@@ -8,7 +8,7 @@ function element(id: string, shapeType = "fashion-image", props: Record<string, 
 
 describe("按本次文字要求编译真实引用", () => {
   const db = {
-    project: { findUnique: vi.fn() }, designAsset: { findFirst: vi.fn() }, fabric: { findFirst: vi.fn() }, trendItem: { findFirst: vi.fn() },
+    project: { findUnique: vi.fn() }, designAsset: { findFirst: vi.fn() }, fabric: { findFirst: vi.fn() },
   };
   const access = { require: vi.fn() };
   const model = { analyzeImage: vi.fn(), enhancePrompt: vi.fn() };
@@ -17,7 +17,7 @@ describe("按本次文字要求编译真实引用", () => {
   beforeEach(() => {
     vi.clearAllMocks(); access.require.mockResolvedValue({ ownerId: "owner" });
     db.project.findUnique.mockResolvedValue({ deletedAt: null, boardElements: [] });
-    db.designAsset.findFirst.mockResolvedValue(null); db.fabric.findFirst.mockResolvedValue(null); db.trendItem.findFirst.mockResolvedValue(null);
+    db.designAsset.findFirst.mockResolvedValue(null); db.fabric.findFirst.mockResolvedValue(null);
   });
 
   it("没有显式引用时不隐式使用整张白板，也不调用角色识别或提示词增强", async () => {

@@ -6,7 +6,7 @@ import { PROJECT, NOW } from "../visual/fixtures";
 export async function generatedFilePlacementFixture(page: Page, options: { width?: number; canEdit?: boolean } = {}) {
   const base = await generatedFilesFixture(page, { ...options, canvasCount: 3 });
   let graph = base.graph;
-  let document: CanvasDocumentView = { projectId: PROJECT, mode: "canvas", revision: 0, formatVersion: 1, initializedFrom: "workflow", canEdit: options.canEdit ?? true, snapshot: {}, bindings: graph.nodes.map(node => ({ nodeId: node.id, shapeId: `shape:canvas-${node.id}`, removed: false })) };
+  let document: CanvasDocumentView = { projectId: PROJECT, revision: 0, formatVersion: 1, initializedFrom: "workflow", canEdit: options.canEdit ?? true, snapshot: {}, bindings: graph.nodes.map(node => ({ nodeId: node.id, shapeId: `shape:canvas-${node.id}`, removed: false })) };
   const state = { ...base, placements: [] as CanvasCommand[], loseResponse: false, failCode: 0, failSave: false, hold: null as Promise<void> | null, saved: [] as CanvasSave[] };
   const receipts = new Map<string, string>();
   await page.route(`**/api/projects/${PROJECT}/workflow**`, route => route.fulfill({ json: route.request().url().endsWith("/tools") ? { agentVersion: 2, tools: [] } : graph }));

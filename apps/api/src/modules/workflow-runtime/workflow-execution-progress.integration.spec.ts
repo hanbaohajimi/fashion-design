@@ -55,9 +55,6 @@ async function fixture() {
     data: { email: `execution-reader-${randomUUID()}@example.test` },
   });
   users.push(viewer.id);
-  await prisma.workspaceMember.create({
-    data: { workspaceId: workspace.id, userId: viewer.id, role: "VIEWER" },
-  });
   const access = new ProjectAccessPolicy(prisma),
     workflows = new WorkflowsService(prisma, access),
     contexts = new DesignContextService(prisma, workflows);
@@ -72,7 +69,7 @@ async function fixture() {
         node: {
           id: constraint,
           kind: "asset",
-          type: "constraint",
+          type: "reference_text",
           title: "立领约束",
           payload: { text: "保留立领与藏蓝色" },
           x: 0,
@@ -86,7 +83,6 @@ async function fixture() {
       projectId: project.id,
       createdById: user.id,
       title: "风衣设计",
-      mode: "workflow",
     },
   });
   const model = {
@@ -149,20 +145,11 @@ async function fixture() {
     undefined,
     access,
   );
-  const chats = new AgentConversationsService(
-    prisma,
-    model as never,
-    generation as never,
-    {} as never,
-    undefined,
-    assistant,
-    access,
-  );
+  const chats = new AgentConversationsService(prisma, assistant, access);
   const jobs = { cancel: vi.fn(async () => {}) };
   const cancellation = new GenerationService(
     prisma,
     jobs as never,
-    {} as never,
     {} as never,
     {} as never,
     access,
@@ -212,7 +199,7 @@ async function fixture() {
       toolVersion: "1",
       title: "藏蓝风衣方案",
       parameters: { prompt: "保留立领，生成藏蓝风衣", count: 2 },
-      inputs: [{ nodeId: constraint, port: "constraint" }],
+      inputs: [{ nodeId: constraint, port: "reference" }],
       rationale: "明确生成请求",
     }),
   });
@@ -306,9 +293,9 @@ it("确认版本与执行关联落盘，排队及实际处理中按任务记录�
     });
     const queued = await f.get().expect(200);
     expect(queued.body.items[0].proposal.execution.progress).toMatchObject({
-      status: "queued",
-      counts: { total: 2, queued: 2, running: 0, completed: 0 },
+      status: "active",
     });
+    expect(queued.body.items[0].proposal.execution.progress).not.toHaveProperty("counts");
     const first = attempts[0]?.generationTaskId;
     if (!first) throw new Error("缺少任务");
     await prisma.generationTask.update({
@@ -317,8 +304,7 @@ it("确认版本与执行关联落盘，排队及实际处理中按任务记录�
     });
     const running = await f.get().expect(200);
     expect(running.body.items[0].proposal.execution.progress).toMatchObject({
-      status: "running",
-      counts: { queued: 1, running: 1 },
+      status: "active",
     });
     expect(
       running.body.items[0].proposal.execution.progress.cancelTaskIds,
@@ -330,8 +316,7 @@ it("确认版本与执行关联落盘，排队及实际处理中按任务记录�
     expect(
       (await f.get().expect(200)).body.items[0].proposal.execution.progress,
     ).toMatchObject({
-      status: "processing",
-      counts: { completed: 0, queued: 0, running: 0, preparing: 0 },
+      status: "active",
       cancelTaskIds: [],
     });
     expect(f.model.generateJson).not.toHaveBeenCalled();
@@ -444,7 +429,7 @@ it("同版本失败后重试准确关联新执行，原始失败记录保留且�
     await f.execute(mutationId).expect(201);
     await f.execute(mutationId).expect(201);
     const next = (await f.get().expect(200)).body.items[0].proposal.execution;
-    expect(next.progress.status).toBe("queued");
+    expect(next.progress.status).toBe("active");
     expect(next.progress.executionId).not.toBe(old.id);
     expect(
       (
@@ -494,14 +479,13 @@ it("同工具的无关执行不会被标成这条确认尚未开始", async () =
   }
 }, 30000);
 
-it("只读成员自己的进度可读取，归档与只读均不提供停止或重试动作", async () => {
+it("其他账号无法读取或停止项目任务，归档保留所有者进度与结果", async () => {
   const f = await fixture();
   try {
     const chat = await prisma.agentConversation.create({
       data: {
         projectId: f.project.id,
         createdById: f.viewer.id,
-        mode: "workflow",
         title: "成员自己的执行历史",
       },
     });
@@ -549,30 +533,13 @@ it("只读成员自己的进度可读取，归档与只读均不提供停止或�
         },
       },
     });
-    const read = await f.get(f.viewer.id, chat.id).expect(200);
-    expect(read.body.items[0].context.executionProgress).toMatchObject({
-      status: "queued",
-      counts: { queued: 1 },
-      cancelTaskIds: [],
-    });
-    await prisma.workspaceMember.update({
-      where: {
-        workspaceId_userId: {
-          workspaceId: f.workspace.id,
-          userId: f.viewer.id,
-        },
-      },
-      data: { role: "EDITOR" },
-    });
+    await f.get(f.viewer.id, chat.id).expect(403);
     await prisma.generationTask.update({
       where: { id: task.id },
       data: { userId: f.user.id },
     });
-    expect(
-      (await f.get(f.viewer.id, chat.id).expect(200)).body.items[0].context
-        .executionProgress.cancelTaskIds,
-    ).toEqual([task.id]);
-    await f.cancel(task.id, f.viewer.id).expect(200);
+    await f.get(f.viewer.id, chat.id).expect(403);
+    await f.cancel(task.id, f.viewer.id).expect(403);
     expect(
       (
         await prisma.agentMessage.findUniqueOrThrow({
@@ -634,7 +601,6 @@ it("实际取消只停止剩余任务，保留已完成结果，重复请求不�
     const record = (await f.get().expect(200)).body.items[0].proposal.execution;
     expect(record.progress).toMatchObject({
       status: "partial_failed",
-      counts: { completed: 1, canceled: 1 },
       cancelTaskIds: [],
     });
     expect(

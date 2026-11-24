@@ -63,24 +63,25 @@ describe("workflow graph", () => {
   });
 
   it("reserves a single readable summary line without shrinking the photo", () => {
-    const image = { ...node("candidate", "asset", "candidate"), payload: { width: 1920, height: 1080, decision: { kind: "selected", reason: "保留领型" } } };
+    const image = { ...node("candidate", "asset", "candidate"), payload: { width: 1920, height: 1080 } };
     const plain = imageNodeSize({ width: 1920, height: 1080 });
-    expect(nodeSize(image)).toEqual({ w: plain.w, h: plain.h + 22 });
+    expect(nodeSize({ ...image, payload: { ...image.payload, decision: { kind: "selected", reason: "保留领型" } } })).toEqual(plain);
+    expect(nodeSize({ ...image, payload: { ...image.payload, text: "调整袖口" } })).toEqual({ w: plain.w, h: plain.h + 22 });
     const portraitWithSummary = imageNodeSize({ width: 768, height: 1024 }, true);
     expect(portraitWithSummary.h).toBe(460);
     expect((portraitWithSummary.w) / (portraitWithSummary.h - 80)).toBeCloseTo(768 / 1024, 8);
     expect(imageNodeSize({ width: Number.NaN, height: Number.POSITIVE_INFINITY })).toEqual(imageNodeSize({ width: 1, height: 1 }));
-    expect(nodeSize(node("brief", "asset", "brief"))).toEqual({ w: 300, h: 200 });
+    expect(nodeSize(node("brief", "asset", "reference_text"))).toEqual({ w: 300, h: 200 });
     // 工具节点刻意比素材矮一档：过程不该抢作品的视觉高度。
     expect(nodeSize(node("tool", "tool", "generate_design")).h).toBeLessThan(
-      nodeSize(node("brief", "asset", "brief")).h,
+      nodeSize(node("brief", "asset", "reference_text")).h,
     );
   });
 
   it("previews configuration on the existing card and replaces its inputs without changing saved graph", () => {
     const original = { ...node("draft", "tool", "generate_design"), x: 360, y: 200, status: "ready" };
-    const graph: WorkflowGraph = { projectId: "p", revision: 2, layoutRevision: 3, legacyAvailable: false, nodes: [node("old", "asset", "constraint"), node("new", "asset", "constraint"), original], edges: [edge("old-edge", "old", "draft", "constraint")] };
-    const preview = projectWorkflowProposal(graph, { id: "proposal", baseRevision: 2, status: "pending", rationale: "改用新约束", content: "修改", toolNodeId: "draft", referencedNodeIds: ["new"], createdAt: "", operations: [{ type: "update_node", nodeId: "draft", title: "新的方案", payload: { params: { prompt: "新指令" } } }, { type: "remove_edge", edgeId: "old-edge" }, { type: "add_edge", edge: edge("new-edge", "new", "draft", "constraint") }] });
+    const graph: WorkflowGraph = { projectId: "p", revision: 2, layoutRevision: 3, nodes: [node("old", "asset", "reference_text"), node("new", "asset", "reference_text"), original], edges: [edge("old-edge", "old", "draft", "reference")] };
+    const preview = projectWorkflowProposal(graph, { id: "proposal", baseRevision: 2, status: "pending", rationale: "改用新约束", content: "修改", toolNodeId: "draft", referencedNodeIds: ["new"], createdAt: "", operations: [{ type: "update_node", nodeId: "draft", title: "新的方案", payload: { params: { prompt: "新指令" } } }, { type: "remove_edge", edgeId: "old-edge" }, { type: "add_edge", edge: edge("new-edge", "new", "draft", "reference") }] });
     expect(preview.nodes).toHaveLength(3);
     expect(preview.nodes.find((item) => item.id === "draft")).toMatchObject({ x: 360, y: 200, title: "新的方案", status: "proposed" });
     expect(preview.edges.map((item) => item.id)).toEqual(["new-edge"]);
@@ -92,43 +93,63 @@ describe("workflow graph", () => {
       projectId: "project",
       revision: 1,
       layoutRevision: 0,
-      legacyAvailable: false,
+
       nodes: [
-        node("brief", "asset", "brief"),
-        node("analysis", "tool", "analyze_brief"),
-        node("constraint", "asset", "constraint"),
+        node("brief", "asset", "reference_text"),
+        node("analysis", "tool", "generate_text"),
+        node("reference", "asset", "reference_text"),
         node("generate", "tool", "generate_design"),
         node("candidate-a", "asset", "candidate"),
         node("candidate-b", "asset", "candidate"),
       ],
       edges: [
-        edge("e1", "brief", "analysis", "goal"),
-        edge("e2", "analysis", "constraint", "source"),
-        edge("e3", "constraint", "generate", "constraint"),
+        edge("e1", "brief", "analysis", "reference"),
+        edge("e2", "analysis", "reference", "source"),
+        edge("e3", "reference", "generate", "reference"),
         edge("e4", "generate", "candidate-a", "source"),
         edge("e5", "generate", "candidate-b", "source"),
       ],
     };
 
     const path = lineageOf(graph, "candidate-a");
-    expect([...path.nodeIds]).toEqual(expect.arrayContaining(["brief", "analysis", "constraint", "generate", "candidate-a"]));
+    expect([...path.nodeIds]).toEqual(expect.arrayContaining(["brief", "analysis", "reference", "generate", "candidate-a"]));
     expect(path.nodeIds.has("candidate-b")).toBe(false);
     expect(path.edgeIds.has("e4")).toBe(true);
     expect(path.edgeIds.has("e5")).toBe(false);
   });
 
+  it("indexes each incoming edge once on a long lineage", () => {
+    const count = 1_000;
+    let targetReads = 0;
+    const nodes = Array.from({ length: count + 1 }, (_, index) =>
+      node(String(index), "asset", "reference_image"),
+    );
+    const edges: WorkflowEdge[] = Array.from({ length: count }, (_, index) => ({
+      ...edge("e" + index, String(index), String(index + 1), "source"),
+      get targetNodeId() {
+        targetReads++;
+        return String(index + 1);
+      },
+    }));
+    const graph: WorkflowGraph = { projectId: "p", revision: 1, layoutRevision: 0, nodes, edges };
+
+    const path = lineageOf(graph, String(count));
+
+    expect([...path.nodeIds]).toEqual(nodes.map((item) => item.id).reverse());
+    expect([...path.edgeIds]).toEqual(edges.map((item) => item.id).reverse());
+    expect(targetReads).toBe(count);
+  });
+
   it("offers only typed connections, including historical restore branches", () => {
-    const brief = node("brief", "asset", "brief");
+    const brief = node("brief", "asset", "reference_text");
     const candidate = node("candidate", "asset", "candidate");
     const generate = node("generate", "tool", "generate_design");
-    const evaluate = node("evaluate", "tool", "evaluate_design");
     const restore = node("restore", "tool", "restore_version");
 
     expect(availableInputPorts(brief, generate)).toEqual(["reference"]);
     expect(availableInputPorts(brief, node("text", "tool", "generate_text"))).toEqual(["reference"]);
     expect(availableInputPorts(candidate, node("text", "tool", "generate_text"))).toEqual(["reference"]);
     expect(availableInputPorts(node("video", "asset", "media"), node("text", "tool", "generate_text"))).toEqual([]);
-    expect(availableInputPorts(candidate, evaluate)).toEqual(["candidate"]);
     expect(availableInputPorts(candidate, restore)).toEqual(["source"]);
     expect(availableInputPorts(generate, candidate)).toEqual(["source"]);
     expect(availableInputPorts(generate, brief)).toEqual([]);
@@ -139,6 +160,8 @@ describe("workflow graph", () => {
     const image = node("image", "asset", "reference_image");
     expect(availableInputPorts(image, node("edit", "tool", "edit_design"))).toEqual(["source"]);
     expect(availableInputPorts(image, node("generate", "tool", "generate_design"))).toEqual(["reference"]);
-    expect(availableInputPorts(image, node("restore", "tool", "restore_version"))).toEqual(["reference"]);
+    const restore = node("restore", "tool", "restore_version");
+    expect(availableInputPorts(image, restore)).toEqual(["reference"]);
+    expect(availableInputPorts({ ...image, payload: { assetId: "registered-image" } }, restore)).toEqual(["source"]);
   });
 });

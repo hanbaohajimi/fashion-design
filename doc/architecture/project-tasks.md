@@ -12,7 +12,7 @@
 - 聚合 generation、workflow execution/proposal、旧 Agent Run、runway、export、assistant reply。已关联 workflow attempt 或 Agent Run attempt 的图片任务不重复计数。
 - 运行数和待处理数独立于当前分页。列表与计数是实时读取，不承诺跨领域事务快照；刷新期间的短暂计数差异不代表任务丢失。
 - GET只读取领域数据。没有第二套调度器、状态复制表或全局事件总线。每种操作均委派既有服务；导出不展示停止能力。
-- ProjectAccessPolicy 校验项目读取权限。只读成员的 actions 为空；操作接口再次执行领域鉴权。
+- ProjectAccessPolicy 校验项目所有权，操作接口再次执行领域鉴权。归档项目的 actions 为空。
 - 列表查询只读取任务展示和操作所需字段，不拉取完整会话正文、提示词或执行快照。分页合并与游标边界使用一致的字符串比较，游标日期规范化为 UTC。
 - 展示稿和技术包导出按来源文档类型定位，并携带款式修订；单图导出携带素材 ID。来源文档不可用时回到项目工作室，不猜测文档类型。
 

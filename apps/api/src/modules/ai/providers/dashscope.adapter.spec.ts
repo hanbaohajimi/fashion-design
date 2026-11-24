@@ -17,8 +17,6 @@ const config: DashScopeAdapterConfig = {
   baseUrl: "https://workspace.cn-beijing.maas.aliyuncs.com",
   imageModel: "wan2.7-image-pro",
   imageSize: "2K",
-  imageCostCny: 0.5,
-  creditsPerCny: 20,
 };
 
 const t2iRequest: AiGenerationRequest = {
@@ -77,11 +75,6 @@ describe("DashScopeAdapter", () => {
     expect(job).toMatchObject({
       provider: "dashscope",
       providerJobId: "dash-job-1",
-      cost: {
-        rawCost: 0.5,
-        credits: 10,
-        currency: "CNY",
-      },
     });
   });
 
@@ -185,12 +178,5 @@ function createJob(): AiProviderJob {
     model: "wan2.7-image-pro",
     taskType: "t2i",
     submittedAt: "2026-08-01T00:00:00.000Z",
-    cost: {
-      rawCost: 0.5,
-      credits: 10,
-      currency: "CNY",
-      billableMegapixels: 2,
-      estimated: true,
-    },
   };
 }

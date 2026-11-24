@@ -21,9 +21,8 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { withoutMaterialPurpose } from "@fashion/shared";
 
-import { GenerationLimitExceededException } from "../billing/billing.errors";
+import type { CreateCollectionLookInput } from "../collections/collections.schemas";
 import type { CompiledGenInput } from "./compiler/compiler.types";
-import { BillingService } from "../billing/billing.service";
 import { S3FileStorage } from "../files/storage.service";
 import { requireProjectFile } from "../files/project-file-access";
 import { captureGenerationImageSources } from "./generation-image-sources";
@@ -39,22 +38,12 @@ import {
 
 export const GENERATION_DB = Symbol("GENERATION_DB");
 export const GENERATION_JOBS = Symbol("GENERATION_JOBS");
-const STYLE_REFERENCE_STRENGTH = 0.72;
-const SILHOUETTE_REFERENCE_STRENGTH = 0.55;
-const FABRIC_REFERENCE_STRENGTH = 0.7;
-const DETAIL_REFERENCE_STRENGTH = 0.65;
-const PALETTE_REFERENCE_STRENGTH = 0.6;
 const PRESENTATION_POLICY_VERSION = 1;
 const GARMENT_ONLY_POSITIVE_CONSTRAINT =
   "Presentation constraint, highest priority: create a garment-only design or product image. " +
   "Show the garment without any human wearer. Use an isolated garment, flat lay, hanger, " +
   "dress form, ghost mannequin, or technical fashion illustration as appropriate. " +
   "Do not use on-model, try-on, portrait, runway-model, or lifestyle-model presentation.";
-const WARDROBE_CUTOUT_POSITIVE_CONSTRAINT =
-  "Presentation constraint, highest priority: output the requested standalone garment or accessory only, " +
-  "with a genuine transparent alpha background. Follow the specified source-preserving or generated display view. " +
-  "Do not include any human, mannequin, dress form, hanger, clip, hook, rod, shelf or other display hardware. " +
-  "Keep the item's own straps, handles, fasteners and original artwork. Display hardware is rendered separately by the application.";
 const GARMENT_ONLY_NEGATIVE_TERMS = [
   "human",
   "person",
@@ -83,7 +72,7 @@ interface PresentationPolicy {
   readonly version: typeof PRESENTATION_POLICY_VERSION;
 }
 
-type GenerationDatabase = Pick<PrismaClient, "$transaction" | "designAsset" | "fileAsset" | "generationTask" | "project" | "workspaceMember">;
+type GenerationDatabase = Pick<PrismaClient, "$transaction" | "designAsset" | "fileAsset" | "generationTask" | "project">;
 
 export interface GenerationJobs {
   enqueue(taskId: string, userId: string): Promise<void>;
@@ -114,6 +103,7 @@ export interface CollectionGenerationContext {
   readonly collectionId: string;
   readonly garmentTypeCode?: string;
   readonly garmentTypeLabel?: string;
+  readonly lookRequest?: CreateCollectionLookInput;
   readonly slotKey?: string;
   readonly variationAxis: CollectionVariationAxis;
 }
@@ -127,7 +117,6 @@ interface ExistingGenerationTask {
 
 type GenerationAdmission =
   | { readonly kind: "created"; readonly taskId: string }
-  | { readonly kind: "denied" }
   | { readonly kind: "existing"; readonly task: ExistingGenerationTask };
 
 @Injectable()
@@ -135,7 +124,6 @@ export class GenerationService {
   constructor(
     @Inject(GENERATION_DB) private readonly database: GenerationDatabase,
     @Inject(GENERATION_JOBS) private readonly jobs: GenerationJobs,
-    @Inject(BillingService) private readonly billingService: BillingService,
     @Inject(ContextCompilerService)
     private readonly compiler: ContextCompilerService,
     @Inject(S3FileStorage)
@@ -164,7 +152,6 @@ export class GenerationService {
     idempotencyKey: string,
     rawUserIntent: string,
     frozenCompiled?: CompiledGenInput,
-    preserveLegacyPurpose = false,
   ): Promise<{ taskId: string }> {
     return this.createTask(
       userId,
@@ -172,20 +159,20 @@ export class GenerationService {
       idempotencyKey,
       undefined,
       rawUserIntent,
-      { modelCalls: "skip", ...(preserveLegacyPurpose ? { preserveLegacyPurpose: true } : {}) },
+      { modelCalls: "skip" },
       frozenCompiled,
     );
   }
 
-  /** Explicit wardrobe action: deterministic source snapshot, no assistant/compiler model call. */
-  async createForWardrobe(
+  /** Explicit try-on action with frozen sources and no assistant/compiler model call. */
+  async createFittingRoomFront(
     userId: string,
-    input: { projectId: string; sourceAssetIds: string[]; prompt: string; transparent?: boolean; snapshotId?: string },
+    input: { projectId: string; sourceAssetIds: string[]; prompt: string; snapshotId: string },
     idempotencyKey: string,
   ): Promise<{ taskId: string }> {
-    await this.access.require(userId, input.projectId, "edit");
+    await this.access.require(userId, input.projectId);
     const ids = [...new Set(input.sourceAssetIds)];
-    if (!ids.length || input.sourceAssetIds.length > 16) throw new BadRequestException("试穿或提取需要 1–16 张参考图片");
+    if (!ids.length || input.sourceAssetIds.length > 16) throw new BadRequestException("试穿需要 1–16 张参考图片");
     if (!input.prompt.trim() || input.prompt.length > 4000) throw new BadRequestException("单品说明与搭配要求需在 4000 字以内，请明确缩短后再提交");
     const assets = await this.database.designAsset.findMany({ where: { id: { in: ids }, projectId: input.projectId, archivedAt: null } });
     if (assets.length !== ids.length) throw new BadRequestException("参考图片已移除或不属于当前项目");
@@ -204,9 +191,9 @@ export class GenerationService {
     return this.createTask(userId, {
       projectId: input.projectId, parentAssetId: primary.id, taskType: "i2i", prompt: input.prompt,
       referenceImageUrl: primary.url, referenceImageUrls: ordered.map((asset) => asset.url),
-      width: 1024, height: 1536, outputFormat: "png", ...(input.transparent ? { background: "transparent" } : {}),
+      width: 1024, height: 1536, outputFormat: "png",
     }, idempotencyKey, undefined, input.prompt, { modelCalls: "skip" }, compiled,
-    { assetUrls: ordered.map((asset) => asset.url), ...(input.snapshotId ? { snapshotId: input.snapshotId } : {}) });
+    { assetUrls: ordered.map((asset) => asset.url), snapshotId: input.snapshotId });
   }
 
   async resumeQueuedTask(userId: string, taskId: string): Promise<void> {
@@ -219,7 +206,7 @@ export class GenerationService {
         code: "TASK_NOT_FOUND",
         message: "生成任务不存在",
       });
-    if (task.projectId) await this.access.require(userId, task.projectId, "edit");
+    if (task.projectId) await this.access.require(userId, task.projectId);
     else if (task.userId !== userId)
       throw new ForbiddenException({
         code: "TASK_FORBIDDEN",
@@ -262,13 +249,10 @@ export class GenerationService {
     rawUserIntent: string = request.prompt,
     compilerOptions: ContextCompilerOptions = {},
     frozenCompiled?: CompiledGenInput,
-    wardrobe?: { assetUrls: string[]; snapshotId?: string },
+    fittingRoom?: { assetUrls: string[]; snapshotId: string },
   ): Promise<{ taskId: string }> {
-    const executionActor = userId;
     if (request.projectId) {
-      const permission = await this.access.require(userId, request.projectId, "edit");
-      userId = permission.ownerId;
-      if (executionActor !== userId) idempotencyKey = executionActor + ":" + idempotencyKey;
+      await this.access.require(userId, request.projectId);
     }
     assertImageInputLimit(request);
     const inpaintReferences =
@@ -282,35 +266,29 @@ export class GenerationService {
       frozenCompiled ??
       (compilerOptions.modelCalls
         ? await this.compiler.compile(
-            executionActor,
+            userId,
             request.projectId,
-            compilerOptions.preserveLegacyPurpose ? request.prompt : rawUserIntent,
+            rawUserIntent,
             request.shapeIds,
             compilerOptions,
           )
         : await this.compiler.compile(
-            executionActor,
+            userId,
             request.projectId,
-            compilerOptions.preserveLegacyPurpose ? request.prompt : rawUserIntent,
+            rawUserIntent,
             request.shapeIds,
           ));
     // Trusted module snapshots preserve their explicit instructions and real source
     // identities. Retired purpose channels never participate in a fresh request.
-    const compiledPrompt: CompiledGenInput = compilerOptions.preserveLegacyPurpose ? suppliedPrompt : {
+    const compiledPrompt: CompiledGenInput = {
       ...suppliedPrompt, referencePolicy: "instruction", positivePrompt: frozenCompiled || request.shapeIds?.length ? suppliedPrompt.positivePrompt : rawUserIntent,
       sources: (suppliedPrompt.sources ?? []).map((source) => { const clean = withoutMaterialPurpose(source); return { ...clean, role: clean.role ?? "reference" }; }),
       styleReferences: [], silhouetteReferences: [], fabricReferences: [], fabricInputs: [], patternReferences: [], detailReferences: [], paletteReferences: [], avoidLabels: [],
     };
-    const presentationPolicy: PresentationPolicy = wardrobe ? {
-      mode: wardrobe.snapshotId ? "on_model" : "garment_only",
-      matchedSignals: [wardrobe.snapshotId ? "wardrobe-outfit-tryon" : "wardrobe-item-preparation"],
+    const presentationPolicy: PresentationPolicy = fittingRoom ? {
+      mode: "on_model", matchedSignals: ["fitting-room-front"],
       version: PRESENTATION_POLICY_VERSION,
-    } : !compilerOptions.preserveLegacyPurpose ? { mode: "preserve_source", matchedSignals: [], version: PRESENTATION_POLICY_VERSION } : resolvePresentationPolicy(
-      [rawUserIntent, ...(compiledPrompt.notes ?? []), request.negativePrompt]
-        .filter(Boolean)
-        .join("\n"),
-      request.taskType,
-    );
+    } : { mode: "preserve_source", matchedSignals: [], version: PRESENTATION_POLICY_VERSION };
     const requestFingerprint = generationRequestFingerprint(
       request,
       context,
@@ -326,22 +304,11 @@ export class GenerationService {
       },
     });
     if (existing?.userId === userId) {
-      const saved = existing.compiledPrompt && typeof existing.compiledPrompt === "object" && !Array.isArray(existing.compiledPrompt) ? existing.compiledPrompt : null;
-      const priorPolicy = saved?.presentationPolicy;
-      if (priorPolicy && typeof priorPolicy === "object" && !Array.isArray(priorPolicy) && ["on_model", "garment_only", "preserve_source"].includes(String(priorPolicy.mode)) && priorPolicy.version === PRESENTATION_POLICY_VERSION) {
-        // Confirm an already submitted task against its frozen policy; retired label
-        // compilation must not change its fingerprint or create another task.
-        return this.replayExistingTask(existing, userId, generationRequestFingerprint(request, context, priorPolicy as unknown as PresentationPolicy));
-      }
-      return this.replayExistingTask(existing, userId, requestFingerprint);
+      return this.replayExistingTask(existing, userId, replayFingerprint(existing, request, context, presentationPolicy));
     }
 
-    const quota = await this.billingService.canGenerate(userId);
-    if (!quota.allowed) {
-      throw new GenerationLimitExceededException();
-    }
     const parentAsset = await this.assertParentAsset(
-      executionActor,
+      userId,
       request.projectId,
       request.parentAssetId,
     );
@@ -352,22 +319,22 @@ export class GenerationService {
     const parentObjectKey = parentAsset ? objectKeyFrom(parentAsset.url) : null;
     const inpaintSource = request.taskType === "inpaint" ? {
       version: 1 as const,
-      sourceObjectKey: parentObjectKey ?? await this.inpaintObjectKey(executionActor, request.projectId, request.referenceImageUrl, false),
+      sourceObjectKey: parentObjectKey ?? await this.inpaintObjectKey(userId, request.projectId, request.referenceImageUrl, false),
       maskObjectKey: inpaintReferences ? objectKeyFrom(inpaintReferences.mask.url)
-        : await this.inpaintObjectKey(executionActor, request.projectId, request.maskImageUrl, true),
+        : await this.inpaintObjectKey(userId, request.projectId, request.maskImageUrl, true),
     } : undefined;
     if (inpaintSource && providerRequest.taskType === "inpaint") {
       if (inpaintSource.sourceObjectKey) replaceProviderSource(providerRequest, await this.storage.createDownloadUrl(inpaintSource.sourceObjectKey, 24 * 60 * 60));
       if (inpaintSource.maskObjectKey) providerRequest.maskImageUrl = await this.storage.createDownloadUrl(inpaintSource.maskObjectKey, 24 * 60 * 60);
     }
-    if (wardrobe && providerRequest.taskType === "i2i") {
-      providerRequest.referenceImageUrls = await Promise.all(wardrobe.assetUrls.map(async (url) => {
+    if (fittingRoom && providerRequest.taskType === "i2i") {
+      providerRequest.referenceImageUrls = await Promise.all(fittingRoom.assetUrls.map(async (url) => {
         const key = objectKeyFrom(url);
-        if (!key) throw new BadRequestException("衣架参考图片必须保存在私有存储中");
+        if (!key) throw new BadRequestException("试穿参考图片必须保存在私有存储中");
         return this.storage.createDownloadUrl(key, 24 * 60 * 60);
       }));
       const primaryReference = providerRequest.referenceImageUrls[0];
-      if (!primaryReference) throw new BadRequestException("缺少衣架参考图");
+      if (!primaryReference) throw new BadRequestException("缺少试穿参考图");
       providerRequest.referenceImageUrl = primaryReference;
     }
     if (parentObjectKey && "referenceImageUrl" in providerRequest) {
@@ -393,142 +360,24 @@ export class GenerationService {
       replaceProviderSource(providerRequest, primaryReference);
       providerRequest.maskImageUrl = maskReference;
     }
-    if (!compilerOptions.preserveLegacyPurpose) {
-      providerRequest.referencePolicy = "instruction";
-      if (providerRequest.referenceImages) {
-        providerRequest.referenceImages = providerRequest.referenceImages.map(({ order, url }) => ({ order, url }));
-      } else if (providerRequest.referenceImages === undefined && providerRequest.referenceImageUrls === undefined && compiledPrompt.orderedReferences?.length) {
-        providerRequest.referenceImages = compiledPrompt.orderedReferences.map((reference, index) => ({ order: reference.order ?? index, url: reference.imageUrl }));
-        providerRequest.referenceImageUrls = providerRequest.referenceImages.map((reference) => reference.url);
-      }
-    }
-    if (
-      compilerOptions.preserveLegacyPurpose &&
-      providerRequest.taskType === "t2i" &&
-      !providerRequest.referenceImageUrl &&
-      providerRequest.referenceImages === undefined &&
-      providerRequest.referenceImageUrls === undefined
-    ) {
-      // 收集所有参考图片及其权重
-      interface WeightedReference {
-        role:
-          | "detail_ref"
-          | "fabric_texture"
-          | "palette_ref"
-          | "silhouette_ref"
-          | "style_ref";
-        url: string;
-        weight: number;
-        priority: number; // 类型优先级：style=3, fabric=2, silhouette=1
-      }
-
-      const allReferences: WeightedReference[] = [];
-
-      // Style references (最高优先级)
-      for (const ref of compiledPrompt.styleReferences ?? []) {
-        allReferences.push({
-          url: ref.imageUrl,
-          role: "style_ref",
-          weight: "weight" in ref ? ref.weight : STYLE_REFERENCE_STRENGTH,
-          priority: 3,
-        });
-      }
-
-      // Fabric references (中优先级)
-      for (const ref of compiledPrompt.fabricReferences ?? []) {
-        allReferences.push({
-          url: ref.imageUrl,
-          role: "fabric_texture",
-          weight: "weight" in ref ? ref.weight : FABRIC_REFERENCE_STRENGTH,
-          priority: 2,
-        });
-      }
-
-      // Silhouette references (低优先级)
-      for (const ref of compiledPrompt.silhouetteReferences ?? []) {
-        allReferences.push({
-          url: ref.edgeImageUrl,
-          role: "silhouette_ref",
-          weight: SILHOUETTE_REFERENCE_STRENGTH,
-          priority: 1,
-        });
-      }
-
-      for (const ref of compiledPrompt.detailReferences ?? []) {
-        allReferences.push({
-          role: "detail_ref",
-          url: ref.imageUrl,
-          weight: DETAIL_REFERENCE_STRENGTH,
-          priority: 2,
-        });
-      }
-
-      for (const ref of compiledPrompt.paletteReferences ?? []) {
-        allReferences.push({
-          role: "palette_ref",
-          url: ref.imageUrl,
-          weight: PALETTE_REFERENCE_STRENGTH,
-          priority: 2,
-        });
-      }
-
-      // 设置所有参考图片到请求中
-      if (allReferences.length > 0) {
-        // 按权重和优先级排序，权重高的在前
-        const sorted = allReferences.sort((a, b) => {
-          if (b.weight !== a.weight) return b.weight - a.weight;
-          return b.priority - a.priority;
-        });
-
-        providerRequest.referenceImageUrls = sorted.map(
-          (reference) => reference.url,
-        );
-        providerRequest.referenceImages = sorted.map((reference, order) => ({
-          order,
-          role: reference.role,
-          url: reference.url,
-          weight: reference.weight,
-        }));
-        // 保持向后兼容：referenceImageUrl 设为权重最高的
-        const primaryReference = sorted[0];
-        if (primaryReference) {
-          providerRequest.referenceImageUrl = primaryReference.url;
-        }
-      }
+    providerRequest.referencePolicy = "instruction";
+    if (providerRequest.referenceImages) {
+      providerRequest.referenceImages = providerRequest.referenceImages.map(({ order, url }) => ({ order, url }));
+    } else if (providerRequest.referenceImageUrls === undefined && compiledPrompt.orderedReferences?.length) {
+      providerRequest.referenceImages = compiledPrompt.orderedReferences.map((reference, index) => ({ order: reference.order ?? index, url: reference.imageUrl }));
+      providerRequest.referenceImageUrls = providerRequest.referenceImages.map((reference) => reference.url);
     }
     assertImageInputLimit(providerRequest);
     const imageSources = await captureGenerationImageSources(
-      this.database, this.access, executionActor, request.projectId, providerRequest,
+      this.database, this.access, userId, request.projectId, providerRequest,
     );
-    const requestedPalette =
-      request.taskType === "inpaint" ? request.palette : undefined;
-    const providerPrompts =
-      !compilerOptions.preserveLegacyPurpose && !wardrobe
-        ? { positivePrompt: compiledPrompt.positivePrompt, negativePrompt: request.negativePrompt ?? "" }
-        : request.taskType === "inpaint"
-        ? {
-            negativePrompt: request.negativePrompt?.trim() ?? "",
-            positivePrompt: applyLocalEditPalette(
-              `Local-edit request, highest priority: ${request.prompt.trim()}`,
-              requestedPalette,
-            ),
-          }
-        : applyPresentationPolicy(
-            compiledPrompt.positivePrompt,
-            request.negativePrompt,
-            compiledPrompt.negativePrompt,
-            presentationPolicy,
-          );
+    const providerPrompts = fittingRoom
+      ? applyPresentationPolicy(compiledPrompt.positivePrompt, request.negativePrompt, compiledPrompt.negativePrompt, presentationPolicy)
+      : { positivePrompt: compiledPrompt.positivePrompt, negativePrompt: request.negativePrompt ?? "" };
     const input: AiGenerationRequest = {
       ...providerRequest,
       negativePrompt: providerPrompts.negativePrompt,
-      prompt:
-        context && request.taskType !== "inpaint" && compilerOptions.preserveLegacyPurpose
-          ? collectionProviderPrompt(
-              providerPrompts.positivePrompt,
-              request.prompt,
-            )
-          : providerPrompts.positivePrompt,
+      prompt: providerPrompts.positivePrompt,
     };
     const persistedCompiledPrompt = {
       ...compiledPrompt,
@@ -536,7 +385,6 @@ export class GenerationService {
       presentationPolicy,
       request,
       requestFingerprint,
-      executionActor,
       ...(imageSources ? { imageSources } : {}),
       ...(inpaintSource ? { inpaintSource: {
         version: 1,
@@ -544,8 +392,7 @@ export class GenerationService {
         ...(inpaintSource.maskObjectKey ? { maskObjectKey: inpaintSource.maskObjectKey } : {}),
       } } : {}),
     };
-    const generationInputs = compilerOptions.preserveLegacyPurpose ? compiledPrompt.fabricInputs ?? []
-      : [...new Map((compiledPrompt.sources ?? []).flatMap((source) => source.fabricId ? [[`${source.elementId}:${source.fabricId}`, { boardElementId: source.elementId, fabricId: source.fabricId, role: null, weight: null, tags: source.tags ?? [] }] as const] : [])).values()];
+    const generationInputs = [...new Map((compiledPrompt.sources ?? []).flatMap((source) => source.fabricId ? [[`${source.elementId}:${source.fabricId}`, { boardElementId: source.elementId, fabricId: source.fabricId, tags: source.tags ?? [] }] as const] : [])).values()];
     const stepSnapshot: DesignStepSnapshot = {
       version: 1,
       sources: [
@@ -591,7 +438,7 @@ export class GenerationService {
         ],
       },
       parameters: {
-        ...(wardrobe?.snapshotId ? { outfitSnapshotId: wardrobe.snapshotId } : {}),
+        ...(fittingRoom ? { outfitSnapshotId: fittingRoom.snapshotId } : {}),
         taskType: request.taskType,
         prompt: input.prompt,
         negativePrompt: input.negativePrompt ?? "",
@@ -607,10 +454,18 @@ export class GenerationService {
       },
     };
 
-    const admission = await this.billingService.withLockedGenerationQuota(
-      userId,
-      async (transaction, quota): Promise<GenerationAdmission> => {
-        if (request.projectId) await this.access.require(executionActor, request.projectId, "edit", transaction);
+    const admission = await this.database.$transaction(
+      async (transaction): Promise<GenerationAdmission> => {
+        // Serialize idempotency and collection slot checks for this account.
+        const [user] = await transaction.$queryRaw<{ id: string }[]>(Prisma.sql`
+          SELECT id FROM users
+          WHERE id = ${userId} AND deleted_at IS NULL
+          FOR NO KEY UPDATE
+        `);
+        if (!user) {
+          throw new NotFoundException({ code: "USER_NOT_FOUND", message: "用户不存在" });
+        }
+        if (request.projectId) await this.access.require(userId, request.projectId, transaction);
         const concurrent = await transaction.generationTask.findUnique({
           where: { id: taskId },
           select: {
@@ -623,8 +478,24 @@ export class GenerationService {
         if (concurrent?.userId === userId) {
           return { kind: "existing", task: concurrent };
         }
-        if (!quota.allowed) {
-          return { kind: "denied" };
+        if (context?.slotKey) {
+          const slot = { collectionId: context.collectionId, slotKey: context.slotKey };
+          const [look, task] = await Promise.all([
+            transaction.collectionLook.findFirst({ where: slot, select: { designAssetId: true } }),
+            transaction.generationTask.findFirst({
+              where: {
+                ...slot,
+                status: { in: [GenerationTaskStatus.QUEUED, GenerationTaskStatus.RUNNING, GenerationTaskStatus.SUCCEEDED] },
+              },
+              select: { id: true },
+            }),
+          ]);
+          if (look || task) {
+            throw new ConflictException({
+              code: "COLLECTION_SLOT_ALREADY_EXISTS",
+              message: "该系列槽位已生成或正在生成，请勿重复提交",
+            });
+          }
         }
 
         const task = await transaction.generationTask.create({
@@ -642,12 +513,12 @@ export class GenerationService {
                   designStep: {
                     create: {
                       projectId: request.projectId,
-                      actor: wardrobe ? "wardrobe" : context
+                      actor: fittingRoom ? "fitting-room" : context
                         ? "collection"
                         : compilerOptions.modelCalls === "skip"
                           ? "agent"
                           : "manual",
-                      tool: wardrobe ? (wardrobe.snapshotId ? "wardrobe-tryon" : "wardrobe-prepare") : request.taskType,
+                      tool: fittingRoom ? "fitting-room-front" : request.taskType,
                       intent: rawUserIntent,
                       inputSnapshot:
                         stepSnapshot as unknown as Prisma.InputJsonValue,
@@ -675,9 +546,9 @@ export class GenerationService {
                       boardElementId: generationInput.boardElementId,
                       fabricId: generationInput.fabricId,
                       inputType: "fabric",
-                      role: generationInput.role,
+
                       tagsSnapshot: [...generationInput.tags],
-                      weight: generationInput.weight,
+
                     })),
                   },
                 }
@@ -695,14 +566,11 @@ export class GenerationService {
         return { kind: "created", taskId: task.id };
       },
     );
-    if (admission.kind === "denied") {
-      throw new GenerationLimitExceededException();
-    }
     if (admission.kind === "existing") {
       return this.replayExistingTask(
         admission.task,
         userId,
-        requestFingerprint,
+        replayFingerprint(admission.task, request, context, presentationPolicy),
       );
     }
 
@@ -825,7 +693,7 @@ export class GenerationService {
         message: "父资产不存在",
       });
     }
-    await this.access.require(userId, projectId, "edit");
+    await this.access.require(userId, projectId);
     if (parent.projectId !== projectId) {
       throw new BadRequestException({
         code: "ASSET_PROJECT_MISMATCH",
@@ -845,7 +713,7 @@ export class GenerationService {
         message: "生成任务不存在",
       });
     }
-    if(task.projectId) await this.access.require(userId,task.projectId,"read");
+    if(task.projectId) await this.access.require(userId,task.projectId);
     else if(task.userId!==userId) throw new ForbiddenException("无权读取该任务");
     return this.toView(task);
   }
@@ -854,7 +722,7 @@ export class GenerationService {
     userId: string,
     query: GenerationListQuery,
   ): Promise<GenerationTaskListView> {
-    userId=(await this.access.require(userId,query.projectId,"read")).ownerId;
+    userId=(await this.access.require(userId,query.projectId)).ownerId;
     const cursor = query.cursor
       ? await this.database.generationTask.findFirst({
           where: {
@@ -914,7 +782,7 @@ export class GenerationService {
       });
     }
 
-    if(task.projectId) await this.access.require(userId,task.projectId,"edit");
+    if(task.projectId) await this.access.require(userId,task.projectId);
     else if(task.userId!==userId) throw new ForbiddenException("无权修改该任务");
     userId=task.userId;
     if (
@@ -966,44 +834,37 @@ export class GenerationService {
     index: number,
     disposition: "adopted" | "dismissed",
   ): Promise<GenerationTaskView> {
-    const task = await this.database.generationTask.findFirst({
-      where: { id: taskId },
-    });
-    if (!task) {
-      throw new NotFoundException({
-        code: "GENERATION_TASK_NOT_FOUND",
-        message: "生成任务不存在",
+    return this.database.$transaction(async (tx) => {
+      // All candidates share one JSON column. Read it after locking the row
+      // so simultaneous choices on different images are merged.
+      await tx.$queryRaw`SELECT id FROM generation_tasks WHERE id = ${taskId} FOR UPDATE`;
+      const task = await tx.generationTask.findFirst({ where: { id: taskId } });
+      if (!task) {
+        throw new NotFoundException({
+          code: "GENERATION_TASK_NOT_FOUND",
+          message: "生成任务不存在",
+        });
+      }
+      if (task.projectId) await this.access.require(userId, task.projectId, tx);
+      else if (task.userId !== userId) throw new ForbiddenException("无权修改该任务");
+      const output = jsonObject(task.output);
+      if (!Array.isArray(output?.images) || !Number.isInteger(index) || index < 0 || index >= output.images.length) {
+        throw new BadRequestException({
+          code: "GENERATION_CANDIDATE_NOT_FOUND",
+          message: "生成候选不存在",
+        });
+      }
+      const existingDispositions = jsonObject(output.candidateDispositions ?? null);
+      if (existingDispositions?.[index] === disposition) return this.toView(task);
+      const updated = await tx.generationTask.update({
+        data: { output: {
+          ...output,
+          candidateDispositions: { ...existingDispositions, [index]: disposition },
+        } },
+        where: { id: taskId },
       });
-    }
-    if(task.projectId) await this.access.require(userId,task.projectId,"edit");
-    else if(task.userId!==userId) throw new ForbiddenException("无权修改该任务");
-    userId=task.userId;
-    const output = jsonObject(task.output);
-    if (
-      !output ||
-      !Array.isArray(output.images) ||
-      index >= output.images.length
-    ) {
-      throw new BadRequestException({
-        code: "GENERATION_CANDIDATE_NOT_FOUND",
-        message: "生成候选不存在",
-      });
-    }
-    const existingDispositions = jsonObject(
-      output.candidateDispositions as Prisma.JsonValue | null,
-    );
-    const updatedOutput: Prisma.InputJsonObject = {
-      ...output,
-      candidateDispositions: {
-        ...existingDispositions,
-        [String(index)]: disposition,
-      },
-    };
-    const updated = await this.database.generationTask.update({
-      data: { output: updatedOutput },
-      where: { id: taskId },
+      return this.toView(updated);
     });
-    return this.toView(updated);
   }
 
   private toView(task: {
@@ -1024,8 +885,8 @@ export class GenerationService {
       id: task.id,
       status: task.status.toLowerCase() as GenerationTaskView["status"],
       taskType: task.taskType,
-      request: recoverGenerationRequest(task),
-      compiledPrompt: task.compiledPrompt,
+      request: withoutMaterialPurpose(recoverGenerationRequest(task)),
+      compiledPrompt: withoutMaterialPurpose(task.compiledPrompt),
       output: task.output,
       error:
         task.errorCode && task.errorMessage
@@ -1122,6 +983,13 @@ function generationRequestFingerprint(
   context: CollectionGenerationContext | undefined,
   presentationPolicy: PresentationPolicy,
 ): string {
+  if (context?.lookRequest) {
+    // An identical submission keeps its identity after DNA changes or URL renewal.
+    return createHash("sha256").update(stableJson({
+      collectionId: context.collectionId,
+      look: context.lookRequest,
+    })).digest("hex");
+  }
   return createHash("sha256")
     .update(
       stableJson({
@@ -1136,88 +1004,29 @@ function generationRequestFingerprint(
     .digest("hex");
 }
 
-const ON_MODEL_DENIAL_SIGNALS = [
-  {
-    id: "zh_explicit_denial",
-    pattern:
-      /(?:不要|无需|不需要|禁止|避免|去掉|移除|排除|不能|别).{0,10}(?:模特|真人|人物|试穿|上身|穿着展示)/u,
-  },
-  {
-    id: "en_explicit_denial",
-    pattern:
-      /\b(?:no|without|exclude|avoid|remove)\s+(?:a\s+|any\s+)?(?:human|person|people|model|wearer|try[-\s]?on)\b/iu,
-  },
-] as const;
-
-const ON_MODEL_ALLOW_SIGNALS = [
-  {
-    id: "zh_model_try_on",
-    pattern: /(?:模特|真人|人物).{0,8}(?:试穿|上身|穿|展示)/u,
-  },
-  {
-    id: "zh_explicit_model_subject",
-    pattern: /(?:生成|使用|添加|保留|换成|改成).{0,6}(?:模特|真人|人物)/u,
-  },
-  {
-    id: "zh_try_on_result",
-    pattern: /(?:试穿|上身)(?:效果|展示|图|照|图片)/u,
-  },
-  {
-    id: "zh_worn_on_person",
-    pattern: /(?:穿在|穿到).{0,8}(?:模特|真人|人物|我|人).{0,3}身上/u,
-  },
-  {
-    id: "zh_virtual_try_on",
-    pattern: /(?:虚拟试衣|虚拟试穿|AI试衣|AI试穿)/iu,
-  },
-  {
-    id: "zh_runway_model",
-    pattern: /(?:T台|走秀|秀场).{0,6}(?:模特|试穿|穿着)/iu,
-  },
-  {
-    id: "en_on_model",
-    pattern:
-      /\b(?:on[-\s]?model|model\s+(?:wearing|wears)|worn\s+by\s+(?:a\s+)?model|human\s+wearing|virtual\s+try[-\s]?on|fashion\s+model|runway\s+model)\b/iu,
-  },
-] as const;
-
-function resolvePresentationPolicy(
-  userIntent: string,
-  taskType: GenerationCreateRequest["taskType"],
-): PresentationPolicy {
-  if (taskType === "inpaint") {
-    return {
-      matchedSignals: ["inpaint_source_preservation"],
-      mode: "preserve_source",
-      version: PRESENTATION_POLICY_VERSION,
-    };
+function replayFingerprint(
+  task: ExistingGenerationTask,
+  request: GenerationCreateRequest,
+  context: CollectionGenerationContext | undefined,
+  policy: PresentationPolicy,
+): string {
+  const saved = jsonObject(task.compiledPrompt);
+  const priorPolicy = jsonObject(saved?.presentationPolicy ?? null);
+  const storedPolicy = priorPolicy?.version === PRESENTATION_POLICY_VERSION &&
+    ["on_model", "garment_only", "preserve_source"].includes(String(priorPolicy.mode))
+    ? priorPolicy as unknown as PresentationPolicy : policy;
+  if (context) {
+    const { lookRequest, ...legacyContext } = context;
+    if (lookRequest && !jsonObject(saved?.collectionContext ?? null)?.lookRequest) {
+      // Earlier Look tasks hashed the expanded prompt and short-lived signed URL.
+      const previousRequest = jsonObject(saved?.request ?? null);
+      const referenceImageUrl = previousRequest?.referenceImageUrl;
+      const comparable = request.taskType === "i2i" && typeof referenceImageUrl === "string"
+        ? { ...request, referenceImageUrl } : request;
+      return generationRequestFingerprint(comparable, legacyContext, storedPolicy);
+    }
   }
-  const normalized = userIntent.normalize("NFKC").toLowerCase();
-  const denial = ON_MODEL_DENIAL_SIGNALS.find(({ pattern }) =>
-    pattern.test(normalized),
-  );
-  if (denial) {
-    return {
-      matchedSignals: [denial.id],
-      mode: "garment_only",
-      version: PRESENTATION_POLICY_VERSION,
-    };
-  }
-
-  const allow = ON_MODEL_ALLOW_SIGNALS.find(({ pattern }) =>
-    pattern.test(normalized),
-  );
-  return allow
-    ? {
-        matchedSignals: [allow.id],
-        mode: "on_model",
-        version: PRESENTATION_POLICY_VERSION,
-      }
-    : {
-        matchedSignals: [],
-        mode: "garment_only",
-        version: PRESENTATION_POLICY_VERSION,
-      };
+  return generationRequestFingerprint(request, context, storedPolicy);
 }
 
 function applyPresentationPolicy(
@@ -1227,7 +1036,6 @@ function applyPresentationPolicy(
   policy: PresentationPolicy,
 ): { readonly negativePrompt: string; readonly positivePrompt: string } {
   const garmentOnly = policy.mode === "garment_only";
-  const wardrobeCutout = policy.matchedSignals.includes("wardrobe-item-preparation");
   return {
     negativePrompt: joinUniquePromptSections(
       [
@@ -1239,27 +1047,11 @@ function applyPresentationPolicy(
       3_000,
     ),
     positivePrompt: joinUniquePromptSections(
-      [garmentOnly ? (wardrobeCutout ? WARDROBE_CUTOUT_POSITIVE_CONSTRAINT : GARMENT_ONLY_POSITIVE_CONSTRAINT) : null, positivePrompt],
+      [garmentOnly ? GARMENT_ONLY_POSITIVE_CONSTRAINT : null, positivePrompt],
       "\n\n",
       4_000,
     ),
   };
-}
-
-function applyLocalEditPalette(
-  positivePrompt: string,
-  palette:
-    readonly { readonly hex: string; readonly name: string }[] | undefined,
-): string {
-  if (!palette?.length) return positivePrompt;
-  const colors = palette
-    .map((color) => `${color.name} ${color.hex}`)
-    .join(", ");
-  const directive =
-    "Local-edit color constraint, high priority: apply only these palette " +
-    `colors inside the masked area: ${colors}. Preserve all colors outside ` +
-    "the masked area.";
-  return joinUniquePromptSections([directive, positivePrompt], "\n\n", 4_000);
 }
 
 function joinUniquePromptSections(
@@ -1277,19 +1069,6 @@ function joinUniquePromptSections(
     return [cleaned];
   });
   return sections.join(separator).slice(0, limit);
-}
-
-function collectionProviderPrompt(
-  enhancedPrompt: string,
-  originalPrompt: string,
-): string {
-  if (enhancedPrompt.includes(originalPrompt)) {
-    return enhancedPrompt.slice(0, 4_000);
-  }
-  const directive = `系列变化硬约束（必须逐条执行）：\n${originalPrompt}`;
-  const enhancedLimit = Math.max(0, 4_000 - directive.length - 2);
-  const prefix = enhancedPrompt.slice(0, enhancedLimit);
-  return prefix ? `${prefix}\n\n${directive}` : directive.slice(0, 4_000);
 }
 
 function stableJson(value: unknown): string {

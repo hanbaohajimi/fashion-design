@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 
-export const PROJECT_NAME_HINT = "名称长度为 3–80 个字符，部分特殊符号占 2 个字符。";
 export function validateProjectName(value: string) {
   // 与现有 Zod string.min/max 和原生 maxlength 的 UTF-16 边界一致。
   const length = value.trim().length;
@@ -40,7 +39,7 @@ export function useProjectNameValidation(value: string, active: boolean) {
     }
     return !problem;
   };
-  return { error: validateProjectName(value) ? error : null, valid: Boolean(value.trim()) && !validateProjectName(value), validate,
+  return { error: validateProjectName(value) ? error : null, validate,
     reset: () => { setError(null); setTouched(false); },
     onBlur: () => { if (!composing) { setTouched(true); setError(validateProjectName(value)); } },
     onCompositionStart: () => setComposing(true), onCompositionEnd: () => setComposing(false) };

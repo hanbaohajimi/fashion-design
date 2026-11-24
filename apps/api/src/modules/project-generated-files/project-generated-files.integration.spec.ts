@@ -22,7 +22,6 @@ beforeAll(async () => {
   owner = person.id; workspace = person.ownedWorkspaces[0]?.id ?? ""; project = person.ownedWorkspaces[0]?.projects[0]?.id ?? ""; foreign = person.ownedWorkspaces[0]?.projects[1]?.id ?? "";
   viewer = (await prisma.user.create({ data: { email: `files-viewer-${randomUUID()}@example.com` } })).id;
   outsider = (await prisma.user.create({ data: { email: `files-outsider-${randomUUID()}@example.com` } })).id;
-  await prisma.workspaceMember.create({ data: { workspaceId: workspace, userId: viewer, role: "VIEWER" } });
   original = await sharp({ create: { width: 24, height: 32, channels: 4, background: { r: 50, g: 90, b: 65, alpha: .7 } } }).png().toBuffer();
   const objectKey = `integration/generated-files/${randomUUID()}/original.png`; keys.push(objectKey);
   await storage.uploadBuffer(objectKey, original, "image/png", createHash("sha256").update(original).digest("base64"));
@@ -37,7 +36,11 @@ beforeAll(async () => {
   const probe = await prisma.generationTask.create({ data: { userId: owner, projectId: project, taskType: "i2i", input: {}, compiledPrompt: { notes: ["wardrobe-material-alpha-probe:v1"] }, status: "SUCCEEDED" } });
   const probeId = randomUUID(); await prisma.designAsset.create({ data: { id: probeId, rootAssetId: probeId, projectId: project, generationTaskId: probe.id, operation: "GENERATED", url: `s3://${objectKey}`, createdAt: at } });
   const show = await prisma.runwayShow.create({ data: { projectId: project, ownerId: owner, title: "秋冬服装秀", draft: {}, requestKey: randomUUID() } });
-  const run = await prisma.runwayRun.create({ data: { projectId: project, userId: owner, showId: show.id, requestKey: randomUUID(), inputSnapshot: {}, status: "SUCCEEDED" } });
+  const runData = { projectId: project, userId: owner, showId: show.id, inputSnapshot: {}, status: "SUCCEEDED" as const };
+  const run = await prisma.runwayRun.create({ data: { ...runData, requestKey: randomUUID(), modelSnapshot: { mode: "live" } } });
+  const demo = await prisma.runwayRun.create({ data: { ...runData, requestKey: randomUUID(), modelSnapshot: { mode: "mock" } } });
+  await prisma.runwayMedia.create({ data: { projectId: project, runId: demo.id, kind: "final_video", mimeType: "video/mp4",
+    source: { mode: "mock" }, originalName: "historical-mock.mp4", objectKey: `integration/record-only/${demo.id}`, sha256: "test", sizeBytes: 12, createdAt: at } });
   for (const [kind, mimeType, source] of [["poster", "image/png", {}], ["final_video", "video/mp4", {}], ["music", "audio/mpeg", {}], ["model", "image/png", { input: true }]] as const) {
     const id = randomUUID(); await prisma.runwayMedia.create({ data: { id, runId: run.id, projectId: project, kind, mimeType, source, originalName: `${kind}.test`, objectKey: `integration/record-only/${id}`, sha256: "test", sizeBytes: 12, createdAt: at } });
     if (!("input" in source)) expected.push(`runway:${id}`);
@@ -48,7 +51,7 @@ beforeAll(async () => {
   }
   const module = await Test.createTestingModule({ controllers: [ProjectGeneratedFilesController], providers: [{ provide: ProjectGeneratedFilesService, useValue: service }] }).compile();
   app = module.createNestApplication();
-  app.use((req: Request & { auth?: unknown }, _res: Response, next: NextFunction) => { req.auth = { userId: req.headers["x-test-user"] ?? viewer }; next(); });
+  app.use((req: Request & { auth?: unknown }, _res: Response, next: NextFunction) => { req.auth = { userId: req.headers["x-test-user"] ?? owner }; next(); });
   await app.init();
 }, 30000);
 afterAll(async () => {
@@ -61,78 +64,132 @@ afterAll(async () => {
 describe("真实项目生成文件接口", () => {
   it("同时间跨领域连续分页无遗漏重复，归档结果可读，输入与内部产物排除", async () => {
     const ids: string[] = []; let cursor: string | undefined;
-    do { const page = await service.list(viewer, project, { kind: "all", q: "", limit: 2, ...(cursor ? { cursor } : {}) }); ids.push(...page.items.map(item => item.id)); cursor = page.nextCursor ?? undefined; } while (cursor);
+    do { const page = await service.list(owner, project, { kind: "all", q: "", limit: 2, ...(cursor ? { cursor } : {}) }); ids.push(...page.items.map(item => item.id)); cursor = page.nextCursor ?? undefined; } while (cursor);
     expect(ids).toEqual([...expected].sort().reverse()); expect(new Set(ids).size).toBe(expected.length);
-    const page = await service.list(viewer, project, { kind: "all", q: "", limit: 60 });
+    const page = await service.list(owner, project, { kind: "all", q: "", limit: 60 });
     expect(page.items.some(item => item.archived)).toBe(true);
     expect(page.items.find(item => item.resourceId === downloadable)?.nodeId).toBeTruthy();
     expect(page.items.find(item => item.status === "expired")?.contentUrl).toBeNull();
   });
   it("类型与跨页搜索由数据库过滤，外来用户不可读取和签名", async () => {
     for (const kind of ["image", "video", "audio", "document"] as const) {
-      const page = await service.list(viewer, project, { kind, q: "秋冬", limit: 60 }); expect(page.items.length).toBeGreaterThan(0); expect(page.items.every(item => item.kind === kind)).toBe(true);
+      const page = await service.list(owner, project, { kind, q: "秋冬", limit: 60 }); expect(page.items.length).toBeGreaterThan(0); expect(page.items.every(item => item.kind === kind)).toBe(true);
     }
     await request(app.getHttpServer()).get(`/projects/${project}/generated-files`).set("x-test-user", outsider).expect(403);
-    await request(app.getHttpServer()).get(`/projects/${foreign}/generated-files/asset/${downloadable}/download`).set("x-test-user", viewer).expect(404);
+    await request(app.getHttpServer()).get(`/projects/${foreign}/generated-files/asset/${downloadable}/download`).set("x-test-user", owner).expect(404);
     await request(app.getHttpServer()).get(`/projects/${project}/generated-files?limit=61`).expect(400);
     const response = await request(app.getHttpServer()).get(`/projects/${project}/generated-files?limit=1`).expect(200);
     expect(response.headers["cache-control"]).toBe("private, no-store");
   });
-  it("原文件下载重新核验成员权限，签名返回真实字节和中文文件名", async () => {
+  it("搜索把文件名中的通配符作为普通文字，也能命中界面显示的导出操作", async () => {
+    const records = await Promise.all(["成衣_100%\\定稿.pdf", "成衣X1000定稿.pdf", null].map(fileName => prisma.exportJob.create({
+      data: { userId: owner, projectId: project, format: "PDF", quality: "STANDARD", watermark: false, status: "EXPIRED", fileName },
+    })));
+    try {
+      for (const q of ["_", "%", "\\"]) {
+        const page = await service.list(owner, project, { kind: "document", q, limit: 60 });
+        expect(page.items.map(item => item.resourceId)).toEqual([records[0]?.id]);
+      }
+      const byOperation = await service.list(owner, project, { kind: "document", q: "导出", limit: 60 });
+      expect(byOperation.items.map(item => item.resourceId)).toEqual(expect.arrayContaining(records.map(row => row.id)));
+      const byFallbackTitle = await service.list(owner, project, { kind: "document", q: "pdf 导出", limit: 60 });
+      expect(byFallbackTitle.items.map(item => item.resourceId)).toEqual([records[2]?.id]);
+    } finally {
+      await prisma.exportJob.deleteMany({ where: { id: { in: records.map(row => row.id) } } });
+    }
+  });
+
+  it("同秒混合字符的旧编号与数据库游标顺序一致", async () => {
+    const separate = await prisma.project.create({ data: { wsId: workspace, name: "旧版编号" } });
+    try {
+      const prefix = randomUUID();
+      const ids = ["a", "A", "b", "B", "\uE000", "🧵"].map(suffix => prefix + suffix);
+      await prisma.designAsset.createMany({ data: ids.map(id => ({
+        id, rootAssetId: id, projectId: separate.id, operation: "GENERATED" as const, url: "s3://legacy", createdAt: at,
+      })) });
+      const sorted = await prisma.designAsset.findMany({ where: { projectId: separate.id }, select: { id: true }, orderBy: { id: "desc" } });
+      const results: string[] = [];
+      let cursor: string | undefined;
+      for (let index = 0; index < ids.length; index++) {
+        const page = await service.list(owner, separate.id, { kind: "image", q: "", limit: 2, cursor });
+        results.push(...page.items.map(item => item.resourceId));
+        cursor = page.nextCursor ?? undefined;
+        if (!cursor) break;
+      }
+      expect(results).toEqual(sorted.map(row => row.id));
+      expect(cursor).toBeUndefined();
+    } finally { await prisma.project.delete({ where: { id: separate.id } }); }
+  });
+  it("同一页的画布链接按文件领域定位，多个摆放选用最早的有效节点", async () => {
+    const media = await prisma.runwayMedia.findFirstOrThrow({ where: { projectId: project, kind: "music" } });
+    const asset = await prisma.designAsset.create({
+      data: { projectId: project, rootAssetId: randomUUID(), operation: "GENERATED", url: "s3://record-only" },
+    });
+    const mixedId = randomUUID(), mediaId = randomUUID(), duplicateId = randomUUID();
+    try {
+      await prisma.workflowNode.createMany({ data: [
+        { id: mixedId, projectId: project, kind: "asset", type: "candidate", title: "图片", x: 0, y: 0, payload: { assetId: asset.id, mediaId: media.id }, createdAt: new Date(0) },
+        { id: mediaId, projectId: project, kind: "asset", type: "media", title: "音频", x: 0, y: 0, payload: { mediaId: media.id }, createdAt: new Date(1) },
+        { id: duplicateId, projectId: project, kind: "asset", type: "media", title: "另一处摆放", x: 0, y: 0, payload: { mediaId: media.id }, createdAt: new Date(2) },
+      ] });
+      const page = await service.list(owner, project, { kind: "all", q: "", limit: 60 });
+      expect(page.items.find(item => item.resourceId === asset.id)?.nodeId).toBe(mixedId);
+      expect(page.items.find(item => item.resourceId === media.id)?.nodeId).toBe(mediaId);
+    } finally {
+      await prisma.workflowNode.deleteMany({ where: { id: { in: [mixedId, mediaId, duplicateId] } } });
+      await prisma.designAsset.delete({ where: { id: asset.id } });
+    }
+  });
+  it("原文件下载核验所有者权限，签名返回真实字节和中文文件名", async () => {
     const response = await request(app.getHttpServer()).get(`/projects/${project}/generated-files/asset/${downloadable}/download`).expect(200);
     const file = await fetch(response.body.url); expect(file.ok).toBe(true);
     expect(Buffer.from(await file.arrayBuffer())).toEqual(original);
     expect(decodeURIComponent(file.headers.get("content-disposition") ?? "")).toContain("生成设计-");
     expect(response.body.fileName.endsWith(".png")).toBe(true);
-    await prisma.workspaceMember.delete({ where: { workspaceId_userId: { workspaceId: workspace, userId: viewer } } });
-    await request(app.getHttpServer()).get(`/projects/${project}/generated-files/asset/${downloadable}/download`).expect(403);
-    await prisma.workspaceMember.create({ data: { workspaceId: workspace, userId: viewer, role: "VIEWER" } });
+    await request(app.getHttpServer()).get(`/projects/${project}/generated-files/asset/${downloadable}/download`).set("x-test-user", viewer).expect(403);
   });
   it("翻页期间新增记录和删除游标记录，不重复或遗漏剩余结果", async () => {
     const separate = await prisma.project.create({ data: { wsId: workspace, name: "分页变化" } });
     try {
       const oldIds = Array.from({ length: 8 }, () => randomUUID()).sort().reverse();
       await prisma.designAsset.createMany({ data: oldIds.map(id => ({ id, rootAssetId: id, projectId: separate.id, operation: "GENERATED" as const, url: "s3://record-only", createdAt: at })) });
-      const first = await service.list(viewer, separate.id, { kind: "image", q: "", limit: 3 });
+      const first = await service.list(owner, separate.id, { kind: "image", q: "", limit: 3 });
       const boundary = first.items.at(-1); if (!boundary || !first.nextCursor) throw new Error("缺少边界记录");
       await prisma.designAsset.delete({ where: { id: boundary.resourceId } });
       const newest = randomUUID(); await prisma.designAsset.create({ data: { id: newest, rootAssetId: newest, projectId: separate.id, operation: "GENERATED", url: "s3://record-only", createdAt: new Date(at.getTime() + 1000) } });
       const remaining: string[] = []; let cursor: string | undefined = first.nextCursor;
-      while (cursor) { const next = await service.list(viewer, separate.id, { kind: "image", q: "", limit: 2, cursor }); remaining.push(...next.items.map(file => file.resourceId)); cursor = next.nextCursor ?? undefined; }
+      while (cursor) { const next = await service.list(owner, separate.id, { kind: "image", q: "", limit: 2, cursor }); remaining.push(...next.items.map(file => file.resourceId)); cursor = next.nextCursor ?? undefined; }
       expect(remaining).toEqual(oldIds.slice(3));
-      expect((await service.list(viewer, separate.id, { kind: "image", q: "", limit: 2 })).items[0]?.resourceId).toBe(newest);
+      expect((await service.list(owner, separate.id, { kind: "image", q: "", limit: 2 })).items[0]?.resourceId).toBe(newest);
     } finally { await prisma.project.delete({ where: { id: separate.id } }); }
   });
   it("媒体与导出签名返回真实文件，存储丢失和到期保留记录并拒绝下载", async () => {
-    const run = await prisma.runwayRun.findFirstOrThrow({ where: { projectId: project } });
+    const run = await prisma.runwayRun.findFirstOrThrow({ where: { projectId: project, modelSnapshot: { path: ["mode"], equals: "live" } } });
     const show = await prisma.runwayShow.findUniqueOrThrow({ where: { id: run.showId } });
     const body = Buffer.from("RIFF-test-audio-preserved-bytes");
     const key = `integration/generated-files/${randomUUID()}/track.wav`; keys.push(key);
     await storage.uploadBuffer(key, body, "audio/wav", createHash("sha256").update(body).digest("base64"));
     const track = await prisma.runwayMedia.create({ data: { projectId: project, runId: run.id, kind: "music", objectKey: key, mimeType: "audio/wav", originalName: "秋冬配乐.wav", sizeBytes: body.length, sha256: createHash("sha256").update(body).digest("hex"), source: {} } });
-    const documentId = randomUUID();
-    const document = await prisma.studioDocument.create({ data: { documentId, projectId: project, ownerId: owner, type: "TECH_PACK", revision: 1, payload: { name: "历史技术包" } } });
     const exportKey = `integration/generated-files/${randomUUID()}/old.pdf`; keys.push(exportKey);
     const pdf = Buffer.from("%PDF-1.4\nOriginal revision output\n%%EOF");
     await storage.uploadBuffer(exportKey, pdf, "application/pdf", createHash("sha256").update(pdf).digest("base64"));
-    const exported = await prisma.exportJob.create({ data: { projectId: project, userId: owner, studioRevisionId: document.id, format: "PDF", quality: "STANDARD", watermark: false, status: "SUCCEEDED", objectKey: exportKey, fileName: "历史技术包.pdf", expiresAt: new Date(Date.now() + 30000) } });
+    const exported = await prisma.exportJob.create({ data: { projectId: project, userId: owner, format: "PDF", quality: "STANDARD", watermark: false, status: "SUCCEEDED", objectKey: exportKey, fileName: "设计图.pdf", expiresAt: new Date(Date.now() + 30000) } });
     try {
-      const trackDownload = await service.download(viewer, project, "runway", track.id);
+      const trackDownload = await service.download(owner, project, "runway", track.id);
       expect(Buffer.from(await (await fetch(trackDownload.url)).arrayBuffer())).toEqual(body);
-      const exportDownload = await service.download(viewer, project, "export", exported.id);
+      const exportDownload = await service.download(owner, project, "export", exported.id);
       expect(Number(new URL(exportDownload.url).searchParams.get("X-Amz-Expires"))).toBeLessThanOrEqual(30);
       expect(Buffer.from(await (await fetch(exportDownload.url)).arrayBuffer())).toEqual(pdf);
-      const list = await service.list(viewer, project, { kind: "all", q: "", limit: 60 });
+      const list = await service.list(owner, project, { kind: "all", q: "", limit: 60 });
       expect(list.items.find(item => item.resourceId === track.id)?.sourceHref).toContain(`showId=${show.id}&runId=${run.id}`);
-      expect(list.items.find(item => item.resourceId === exported.id)?.sourceHref).toContain(`documentId=${documentId}`);
+      expect(list.items.find(item => item.resourceId === exported.id)?.sourceHref).toBeNull();
       await storage.delete(key);
-      await expect(service.download(viewer, project, "runway", track.id)).rejects.toThrow("文件暂时无法读取");
-      expect((await service.list(viewer, project, { kind: "audio", q: "", limit: 60 })).items.some(item => item.resourceId === track.id)).toBe(true);
+      await expect(service.download(owner, project, "runway", track.id)).rejects.toThrow("文件暂时无法读取");
+      expect((await service.list(owner, project, { kind: "audio", q: "", limit: 60 })).items.some(item => item.resourceId === track.id)).toBe(true);
       await prisma.exportJob.update({ where: { id: exported.id }, data: { expiresAt: new Date(0) } });
       await request(app.getHttpServer()).get(`/projects/${project}/generated-files/export/${exported.id}/download`).expect(410);
-      expect((await service.list(viewer, project, { kind: "document", q: "", limit: 60 })).items.find(item => item.resourceId === exported.id)?.status).toBe("expired");
+      expect((await service.list(owner, project, { kind: "document", q: "", limit: 60 })).items.find(item => item.resourceId === exported.id)?.status).toBe("expired");
     } finally {
-      await prisma.runwayMedia.delete({ where: { id: track.id } }); await prisma.exportJob.delete({ where: { id: exported.id } }); await prisma.studioDocument.delete({ where: { id: document.id } });
     }
   });
 });

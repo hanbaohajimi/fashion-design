@@ -10,7 +10,7 @@ Python 3.11、LangGraph 0.6 与 FFmpeg 的独立执行器。只通过平台 Post
 
 命令：`python -m runway worker | doctor [--config-only] | init-checkpoints | health | smoke --provider llm|image|video|music`。
 
-`RUNWAY_ENABLED=true` 才会运行 Worker，`RUNWAY_PROVIDER_MODE=mock` 生成带 MOCK / TEST ONLY 标识的有效媒体。live 模式分别读取 `RUNWAY_LLM_*`、`RUNWAY_IMAGE_*`、`RUNWAY_VISION_*`、`RUNWAY_VOLC_AK/SK` 和 `RUNWAY_MUSIC_*`。示例配置见仓库 `.env.example`。密钥不进入运行快照、数据库事件或日志。
+正式工作台设置 `RUNWAY_ENABLED=true`、`RUNWAY_PROVIDER_MODE=live`。文本使用 `AMUX_API_KEY`，图片和视频使用 `ARK_API_KEY`，配乐使用 `RUNWAY_MUSIC_*`。模拟供应商用于隔离测试。配置示例见根目录 `.env.example`。
 
 `doctor` 只检查配置、数据库、检查点、存储和媒体工具，不调用生成模型。`smoke` 是显式生成操作；live 模式可能产生供应商消耗。
 

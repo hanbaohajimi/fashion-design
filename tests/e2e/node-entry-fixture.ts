@@ -46,7 +46,18 @@ export async function prepareNodeEntry(page: Page, width = 1440) {
         const source = state.graph.nodes.find(node => node.id === input.mediaNodeId); if (!source) return route.fulfill({ status: 400, json: { message: "缺少视频" } });
         output(item, null, source);
       }
-      if (input.currentResultNodeId) { const selectedRun = item.runs.find(run => run.results.some(result => result.nodeId === input.currentResultNodeId)); const selected = selectedRun?.results.find(result => result.nodeId === input.currentResultNodeId); if (selected && selectedRun) { item.currentResult = selected; item.currentResultNodeId = selected.nodeId; item.draft = structuredClone(selectedRun.draft); } }
+      if (input.currentResultNodeId) {
+        const selectedRun = item.runs.find(run => run.results.some(result => result.nodeId === input.currentResultNodeId));
+        const selected = selectedRun?.results.find(result => result.nodeId === input.currentResultNodeId);
+        if (selected && selectedRun) {
+          item.currentResult = selected;
+          item.currentResultNodeId = selected.nodeId;
+          if (input.restoreRunDraft) item.draft = structuredClone(selectedRun.draft);
+          if (item.module === "text" && item.draft.textMode === "manual" && typeof selected.text === "string") {
+            item.draft = { ...item.draft, textContent: selected.text, textBaseNodeId: selected.nodeId };
+          }
+        }
+      }
       item.revision++; receipt.set(input.mutationId, item.id);
       if (input.mediaNodeId && loseAttach) { loseAttach = false; return route.abort("connectionfailed"); }
       if (input.publishText && loseText) { loseText = false; return route.abort("connectionfailed"); }

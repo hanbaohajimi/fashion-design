@@ -4,36 +4,23 @@ export interface ProjectIntakeStorage {
   setItem(key: string, value: string): void;
 }
 
-const MAX_BRIEF_LENGTH = 1_200;
 const keyFor = (projectId: string): string =>
   `fashion:project-intake:${projectId}`;
 
 export function writeProjectIntake(
   storage: ProjectIntakeStorage,
   projectId: string,
-  brief: string,
+  prompt: string,
 ): void {
-  const value = brief.trim().slice(0, MAX_BRIEF_LENGTH);
-  if (!value) return;
-  storage.setItem(keyFor(projectId), JSON.stringify({ brief: value, version: 1 }));
-}
-
-export function readProjectIntake(
-  storage: ProjectIntakeStorage,
-  projectId: string,
-): string | null {
-  const brief = peekProjectIntake(storage, projectId);
-  clearProjectIntake(storage, projectId);
-  return brief;
+  if (!prompt.trim()) return;
+  storage.setItem(keyFor(projectId), JSON.stringify({ prompt, version: 1 }));
 }
 
 export function peekProjectIntake(
   storage: ProjectIntakeStorage,
   projectId: string,
 ): string | null {
-  const key = keyFor(projectId);
-  let raw: string | null = null;
-  raw = storage.getItem(key);
+  const raw = storage.getItem(keyFor(projectId));
   if (!raw) return null;
   let parsed: unknown;
   try {
@@ -42,10 +29,9 @@ export function peekProjectIntake(
     return null;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  const brief = (parsed as { brief?: unknown }).brief;
-  return typeof brief === "string" && brief.trim()
-    ? brief.trim().slice(0, MAX_BRIEF_LENGTH)
-    : null;
+  const entry = parsed as { prompt?: unknown; brief?: unknown };
+  const prompt = entry.prompt ?? entry.brief;
+  return typeof prompt === "string" && prompt.trim() ? prompt : null;
 }
 
 export function clearProjectIntake(

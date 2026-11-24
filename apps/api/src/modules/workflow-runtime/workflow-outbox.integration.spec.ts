@@ -14,12 +14,12 @@ async function harness(count = 2) {
   const user = await prisma.user.create({ data: { email: `outbox-${crypto.randomUUID()}@example.com`, ownedWorkspaces: { create: { name: "Recovery", projects: { create: { name: "Design" } } } } }, include: { ownedWorkspaces: { include: { projects: true } } } });
   users.push(user.id);
   const project = required(required(user.ownedWorkspaces[0]).projects[0]);
-  const conversation = await prisma.agentConversation.create({ data: { projectId: project.id, createdById: user.id, mode: "workflow", title: "执行发起会话" } });
+  const conversation = await prisma.agentConversation.create({ data: { projectId: project.id, createdById: user.id, title: "执行发起会话" } });
   const constraintId = crypto.randomUUID(), toolId = crypto.randomUUID();
   await workflows.patch(user.id, project.id, { mode: "semantic", baseRevision: 0, mutationId: crypto.randomUUID(), operations: [
-    { type: "add_node", node: { id: constraintId, kind: "asset", type: "constraint", title: "通勤分支", payload: { text: "保留立领" }, x: 0, y: 0 } },
+    { type: "add_node", node: { id: constraintId, kind: "asset", type: "reference_text", title: "通勤分支", payload: { text: "保留立领" }, x: 0, y: 0 } },
     { type: "add_node", node: { id: toolId, kind: "tool", type: "generate_design", title: "生成", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "navy coat", count, width: 1024, height: 1536, quality: "auto", negativePrompt: "no lettering" } }, x: 400, y: 0 } },
-    { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraintId, targetNodeId: toolId, sourcePort: "out", targetPort: "constraint" } },
+    { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraintId, targetNodeId: toolId, sourcePort: "out", targetPort: "reference" } },
   ] });
   const generation = {
     createFromAgent: vi.fn(async (_user: string, request: { projectId: string }, executionKey: string) => {

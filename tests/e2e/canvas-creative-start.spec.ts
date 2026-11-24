@@ -156,31 +156,6 @@ test("快捷起步链接为设计助手预填未发送简报", async ({ page }) 
   expect(state.errors).toEqual([]);
 });
 
-test("趋势简报接力会预填研究型设计计划且不自动发送", async ({ page }) => {
-  const state = await prepareZhiya(page, { count: 0, realClock: true });
-  await loadZhiya(page, "/atelier-visual?starter=research");
-  await openZhiya(page);
-
-  await expect(page).toHaveURL(/\/atelier-visual$/u);
-  await expect(
-    page.getByRole("textbox", { name: "描述设计需求", exact: true }),
-  ).toHaveValue(/趋势简报.*待验证假设/);
-  expect(state.mutations).toEqual([]);
-  expect(state.errors).toEqual([]);
-});
-
-test("趋势简报深链会把已保存报告作为明确助手引用", async ({ page }) => {
-  const state = await prepareZhiya(page, { count: 1, realClock: true });
-  await loadZhiya(page, "/atelier-visual?starter=research&referenceNodeId=material-0");
-  await openZhiya(page);
-
-  await expect(page).toHaveURL(/\/atelier-visual$/u);
-  await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("通勤外套 1");
-  await expect(page.getByRole("status")).toContainText("刚保存的趋势简报");
-  expect(state.mutations).toEqual([]);
-  expect(state.errors).toEqual([]);
-});
-
 test("已有方案可一键准备设计审阅上下文且不自动发送", async ({ page }) => {
   const state = await prepareZhiya(page, { count: 3, realClock: true });
   await loadZhiya(page);
@@ -256,61 +231,6 @@ test("主设计助手可以查看设计要求而不离开当前对话", async ({
   expect(state.errors).toEqual([]);
 });
 
-test.describe("触屏输入", () => {
-  test.use({ hasTouch: true });
-  test("320px 触屏起步不强制聚焦输入，短屏操作保持可达", async ({ page }) => {
-    const state = await prepareZhiya(page, {
-      count: 0,
-      realClock: true,
-      viewport: { width: 320, height: 568 },
-    });
-    await loadZhiya(page);
-    await page.getByRole("button", { name: "描述设计想法" }).tap();
-    const input = page.getByRole("textbox", {
-      name: "描述设计需求",
-      exact: true,
-    });
-    await expect(input).toBeVisible();
-    await expect(input).not.toBeFocused();
-    await expect(
-      page.getByRole("button", { name: "返回画布", exact: true }),
-    ).toBeInViewport({ ratio: 1 });
-    await page.screenshot({
-      path: "output/playwright/creative-start/short-mobile.png",
-    });
-    expect(state.mutations).toEqual([]);
-  });
-  test("触屏点选引用恢复光标，退出聊天后浮层彻底关闭", async ({ page }) => {
-    const state = await prepareZhiya(page, {
-      count: 3,
-      realClock: true,
-      viewport: { width: 390, height: 844 },
-    });
-    await loadZhiya(page);
-    await hit(page).tap({ position: { x: 48, y: 78 } });
-    const input = page.getByRole("textbox", {
-      name: "描述设计需求",
-      exact: true,
-    });
-    await input.tap();
-    await input.fill("参考@通勤");
-    const list = page.getByRole("listbox", {
-      name: "引用画布节点",
-      exact: true,
-    });
-    await list.getByRole("option", { name: "通勤外套 3", exact: true }).tap();
-    await expect(input).toHaveValue("参考@通勤外套 3 ");
-    await expect(input).toBeFocused();
-    await expect(list).toBeHidden();
-    await input.fill("再看看@");
-    await expect(list).toBeVisible();
-    await page.getByRole("button", { name: "返回画布", exact: true }).tap();
-    await expect(page.locator("[data-assistant-mention-popup]")).toHaveCount(0);
-    expect(state.mutations).toEqual([]);
-    expect(state.errors).toEqual([]);
-  });
-});
-
 test("只读空白白板说明当前状态，不提供创建或上传入口", async ({ page }) => {
   const state = await prepareZhiya(page, {
     count: 0,
@@ -323,6 +243,7 @@ test("只读空白白板说明当前状态，不提供创建或上传入口", as
     welcome.getByRole("heading", { name: "白板中还没有素材" }),
   ).toBeVisible();
   await expect(welcome.getByRole("button")).toHaveCount(0);
+  await expect(welcome).toHaveText("白板中还没有素材");
   expect(state.mutations).toEqual([]);
 });
 

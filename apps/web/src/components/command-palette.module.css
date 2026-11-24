@@ -30,9 +30,9 @@
   border: 1px solid var(--border-thin, color-mix(in oklab, var(--color-ink) 7%, transparent));
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-float,
-    0 2px 4px rgba(28,43,38,.05),
-    0 8px 24px -8px rgba(28,43,38,.14),
-    0 16px 40px -16px rgba(28,43,38,.10));
+    0 2px 4px rgba(24,29,36,.05),
+    0 8px 24px -8px rgba(24,29,36,.14),
+    0 16px 40px -16px rgba(24,29,36,.10));
   overflow: hidden;
   animation: panelEnter var(--motion-page-enter, 220ms) var(--ease-enter, cubic-bezier(0.23,1,0.32,1)) both;
 }
@@ -140,7 +140,7 @@
 }
 
 .itemActive {
-  background: var(--color-action-subtle, #eef3e8);
+  background: var(--color-action-subtle);
   color: var(--color-ink);
 }
 

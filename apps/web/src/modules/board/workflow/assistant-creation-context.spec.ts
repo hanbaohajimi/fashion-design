@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
   emptyCanvasCreationDraft,
+  creationReferenceNumbers,
   type CanvasCreation,
   type CanvasCreationDraft,
 } from "@fashion/shared";
@@ -8,6 +9,16 @@ import {
   mergeAssistantConnectionDraft,
   syncAssistantCreationDraft,
 } from "./assistant-creation-context";
+
+it("助手移除连接和本机继续输入同时发生时，保留后来文字引用的同一件样衣", () => {
+  const inputs = [{ id: "a", assetId: "first", nodeId: "first" }, { id: "b", assetId: "second", nodeId: "second" }];
+  const base = { ...emptyCanvasCreationDraft(), prompt: "沿用图2", inputs, promptReferences: { 图2: "b" } };
+  const saved = { ...base, inputs: inputs.slice(1), prompt: "沿用图1", promptReferences: { 图1: "b" } };
+  const local = { ...base, prompt: "沿用图2的宽袖口" };
+  expect(mergeAssistantConnectionDraft(local, base, saved, values => creationReferenceNumbers(values, value => Boolean(value.assetId)))).toMatchObject({
+    prompt: "沿用图1的宽袖口", promptReferences: { 图1: "b" },
+  });
+});
 
 it("助手连接回填合并后续文字与引用，重复回执不重复添加，移除仅作用于指定引用", () => {
   const base = {

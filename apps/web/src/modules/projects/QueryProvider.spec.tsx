@@ -8,7 +8,6 @@ import { privateFetch, setPrivateRequestUser } from "../auth/private-fetch";
 let user = "startup-user";
 vi.mock("../auth/AuthProvider", () => ({ useAuth: () => ({ session: { user: { id: user } } }) }));
 vi.mock("../navigation", () => ({ installNavigationHistory: () => () => {} }));
-vi.mock("../trends/active-board", () => ({ setActiveBoardUser: () => {} }));
 afterEach(() => { cleanup(); setPrivateRequestUser(null); vi.unstubAllGlobals(); });
 
 it("establishes identity before descendant layout reads and cancels only the previous account", () => {

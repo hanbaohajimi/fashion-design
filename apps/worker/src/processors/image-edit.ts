@@ -72,6 +72,91 @@ function outpaintFrame(
   return frame;
 }
 
+async function featherSelectionEdges(selection: Buffer, width: number, height: number) {
+  const protectedPixels = Buffer.allocUnsafe(width * height);
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const pixel = y * width + x;
+      const fullyProtected = selection[pixel * 4 + 3] === 255;
+      protectedPixels[pixel] = fullyProtected ? 255 : 0;
+      if (!fullyProtected) {
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+      }
+    }
+  }
+  const sigma = Math.min(
+    5,
+    Math.min(width, height) / 96,
+    Math.min(right - left + 1, bottom - top + 1) / 32,
+  );
+  if (sigma < 0.3) return;
+  // Blur fully protected pixels so already feathered interiors keep their mask opacity.
+  return sharp(protectedPixels, { raw: { width, height, channels: 1 } })
+    .blur(sigma)
+    .greyscale()
+    .raw()
+    .toBuffer();
+}
+
+function featherOutpaintBoundary(
+  source: { data: Buffer; info: { width: number; height: number } },
+  expanded: Buffer,
+  frame: ReturnType<typeof outpaintFrame>,
+) {
+  const { width, height } = source.info;
+  const radius = Math.min(24, Math.round(Math.min(width, height) / 48));
+  if (radius < 2) return;
+  const startX = Math.max(0, frame.left - radius + 1);
+  const startY = Math.max(0, frame.top - radius + 1);
+  const endX = Math.min(frame.width, frame.left + width + radius - 1);
+  const endY = Math.min(frame.height, frame.top + height + radius - 1);
+
+  for (let y = startY; y < endY; y += 1) {
+    const sourceY = Math.max(0, Math.min(height - 1, y - frame.top));
+    for (let x = startX; x < endX; x += 1) {
+      const sourceX = Math.max(0, Math.min(width - 1, x - frame.left));
+      const distance = Math.max(Math.abs(x - frame.left - sourceX), Math.abs(y - frame.top - sourceY));
+      if (distance === 0 || distance >= radius) continue;
+      const sourceOffset = (sourceY * width + sourceX) * 4;
+      const targetOffset = (y * frame.width + x) * 4;
+      const fade = (radius - distance) / (radius - 1);
+      const weight = fade * fade * (3 - 2 * fade) * (source.data.readUInt8(sourceOffset + 3) / 255);
+      // Only the generated-side colours are blended. Keep the generated alpha.
+      for (let channel = 0; channel < 3; channel += 1) {
+        expanded[targetOffset + channel] = Math.round(
+          source.data.readUInt8(sourceOffset + channel) * weight
+          + expanded.readUInt8(targetOffset + channel) * (1 - weight),
+        );
+      }
+    }
+  }
+}
+
+function hasOutpaintContent(
+  expanded: Buffer,
+  sourceWidth: number,
+  sourceHeight: number,
+  frame: ReturnType<typeof outpaintFrame>,
+): boolean {
+  const right = frame.left + sourceWidth;
+  const bottom = frame.top + sourceHeight;
+  for (let y = 0; y < frame.height; y += 1) {
+    const sourceRow = y >= frame.top && y < bottom;
+    for (let x = 0; x < frame.width; x += 1) {
+      if (sourceRow && x >= frame.left && x < right) continue;
+      if (expanded.readUInt8((y * frame.width + x) * 4 + 3) > 0) return true;
+    }
+  }
+  return false;
+}
+
 export async function prepareImageEdit(
   request: AiGenerationRequest,
   source: Buffer,
@@ -98,7 +183,7 @@ export async function prepareImageEdit(
         width: outpaint.width,
         height: outpaint.height,
         channels: 4,
-        background: "#ffffff",
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
       },
     })
       .composite([{ input: sourcePng, left: outpaint.left, top: outpaint.top }])
@@ -229,6 +314,10 @@ export async function finishImageEdit(
       .ensureAlpha()
       .raw()
       .toBuffer();
+    if (!hasOutpaintContent(expanded, original.info.width, original.info.height, frame)) {
+      throw new ImageEditValidationError("IMAGE_EDIT_INVALID_RESULT", "模型未补全原图外的区域，请重试扩图");
+    }
+    featherOutpaintBoundary(original, expanded, frame);
     // Alpha compositing blends generated pixels into translucent source pixels.
     // Replace whole RGBA rows so even transparent source regions stay unchanged.
     const rowBytes = original.info.width * 4;
@@ -259,12 +348,15 @@ export async function finishImageEdit(
     } catch {
       throw new ImageEditValidationError("IMAGE_EDIT_INVALID_RESULT", "局部编辑结果无法读取，请保留原图后重试");
     }
+    const edgeGuide = await featherSelectionEdges(selection, original.info.width, original.info.height);
     for (let offset = 0; offset < original.data.length; offset += 4) {
-      const protection = (selection[offset + 3] ?? 255) / 255;
-      if (protection === 1) {
+      const maskOpacity = selection[offset + 3] ?? 255;
+      if (maskOpacity === 255) {
         original.data.copy(generated, offset, offset, offset + 4);
         continue;
       }
+      const edgeOpacity = Math.min(254, (edgeGuide?.[offset / 4] ?? 0) * 2);
+      const protection = Math.max(maskOpacity, edgeOpacity) / 255;
       if (protection === 0) continue;
       const sourceAlpha = (original.data[offset + 3] ?? 0) * protection;
       const resultAlpha = (generated[offset + 3] ?? 0) * (1 - protection);

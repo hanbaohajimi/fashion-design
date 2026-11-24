@@ -1,6 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
-import { canvasCommandFixture } from "../e2e/node-stage-fixture";
-import { seedReturningFeatureGuideUser } from "../e2e/feature-guide-fixture";
+import type { WorkflowGraph, WorkflowNode } from "../../apps/web/src/modules/board/workflow/workflow-api";
+import { canvasCommandFixture } from "../e2e/canvas-command-fixture";
 import { studioFixture } from "../../apps/web/src/modules/studio/studio-test-fixtures";
 import {
   runwayRunFixture,
@@ -23,12 +23,12 @@ const project = {
 };
 const node = (
   id: string,
-  type: string,
+  type: WorkflowNode["type"],
   title: string,
   x: number,
   y: number,
   payload: Record<string, unknown>,
-) => ({
+): WorkflowNode => ({
   id,
   type,
   title,
@@ -45,16 +45,11 @@ const graph = {
   projectId: PROJECT,
   revision: 1,
   layoutRevision: 0,
-  legacyAvailable: false,
+
   proposals: [],
   nodes: [
-    node("brief", "constraint", "设计约束", 80, 180, {
-      brief: {
-        summary: "宽松廓形，藏蓝配色，适合日常通勤",
-        garmentType: "外套",
-        constraints: [],
-        unknowns: [],
-      },
+    node("brief", "reference_text", "通勤外套参考", 80, 180, {
+      text: "宽松廓形，藏蓝配色，适合日常通勤",
     }),
     node("tool", "generate_design", "方案生成", 430, 180, {
       toolKey: "generate_design",
@@ -74,7 +69,7 @@ const graph = {
       sourceNodeId: "brief",
       targetNodeId: "tool",
       sourcePort: "out",
-      targetPort: "constraint",
+      targetPort: "reference",
     },
     {
       id: "output",
@@ -84,7 +79,7 @@ const graph = {
       targetPort: "source",
     },
   ],
-};
+} satisfies WorkflowGraph;
 
 export const test = base.extend({
   browser: async ({ playwright }, use) => {
@@ -100,10 +95,8 @@ export const test = base.extend({
 });
 export { expect };
 
-export async function seedVisualApp(page: Page, { guides = false, firstAssistantVisit = false, realClock = false }: { guides?: boolean; firstAssistantVisit?: boolean; realClock?: boolean } = {}) {
-  // Existing fixtures represent returning users; guide scenarios opt into the first look.
-  if (!guides) await seedReturningFeatureGuideUser(page, ["visual-designer"]);
-  let canvasDocument = { projectId: PROJECT, mode: "canvas", revision: 0, formatVersion: 1, snapshot: {}, bindings: graph.nodes.filter(node => node.kind === "asset").map(node => ({ shapeId: `shape:canvas-${node.id}`, nodeId: node.id, removed: false })), initializedFrom: "workflow", canEdit: true };
+export async function seedVisualApp(page: Page, { firstAssistantVisit = false, realClock = false }: { firstAssistantVisit?: boolean; realClock?: boolean } = {}) {
+  let canvasDocument = { projectId: PROJECT, revision: 0, formatVersion: 1, snapshot: {}, bindings: graph.nodes.filter(node => node.kind === "asset").map(node => ({ shapeId: `shape:canvas-${node.id}`, nodeId: node.id, removed: false })), initializedFrom: "workflow", canEdit: true };
   if (!firstAssistantVisit) await page.addInitScript(() => {
     const key = "fashion:workspace-split:visual-designer:atelier-visual";
     if (localStorage.getItem(key) === null) {
@@ -144,13 +137,14 @@ export async function seedVisualApp(page: Page, { guides = false, firstAssistant
       return json({
         enabled: true,
         workerOnline: true,
-        mode: "mock",
+        mode: "live",
         canEdit: true,
-        capabilities: { image: true, video: true, music: true },
+        capabilities: { llm: true, image: true, video: true, music: true },
       });
     if (path === `/projects/${PROJECT}/runway/shows`)
       return json([
         runwayShowFixture({
+          title: "庭院亚麻秀（视觉测试样例）",
           projectId: PROJECT,
           runs: [runwayRunFixture({ projectId: PROJECT })],
         }),
@@ -158,6 +152,7 @@ export async function seedVisualApp(page: Page, { guides = false, firstAssistant
     if (path === `/projects/${PROJECT}/runway/shows/show-1`)
       return json(
         runwayShowFixture({
+          title: "庭院亚麻秀（视觉测试样例）",
           projectId: PROJECT,
           runs: [runwayRunFixture({ projectId: PROJECT })],
         }),
@@ -166,8 +161,12 @@ export async function seedVisualApp(page: Page, { guides = false, firstAssistant
       return json(runwayRunFixture({ projectId: PROJECT }));
     if (path === `/projects/${PROJECT}/runway/runs/run-1/events`)
       return route.fulfill({ status: 204, body: "" });
+    if (path.includes("/runway/media/model-")) {
+      const file = path.includes("/model-a/") ? "lin-ran" : "chen-yu";
+      return route.fulfill({ contentType: "image/webp", path: `apps/api/assets/fitting-room/presets/${file}.webp` });
+    }
     if (path.includes("/runway/media/"))
-      return route.fulfill({ contentType: "image/svg+xml", body: garment });
+      return route.fulfill({ contentType: "image/svg+xml", body: path.includes("/cloth-b/") ? garment.replace("#263950", "#58725b") : garment });
     if (path.startsWith("/image-shares/"))
       return json({ imageUrl: "/visual-garment.svg" });
     if (path === "/me")
@@ -177,7 +176,6 @@ export async function seedVisualApp(page: Page, { guides = false, firstAssistant
           email: "designer@example.com",
           name: "设计师",
         },
-        credits: { limit: 600, used: 0, remaining: 600 },
       });
     if (path === "/generations") return json({ items: [], nextCursor: null });
     if (path === "/projects")
@@ -207,7 +205,12 @@ export async function seedVisualApp(page: Page, { guides = false, firstAssistant
       return json(canvasDocument);
     }
     if (path.endsWith("/canvas/commands")) return canvasCommandFixture(page, route);
-    if (path.endsWith("/canvas/initialize")) return json({ projectId: PROJECT, mode: "node", revision: 0, formatVersion: 1, snapshot: {}, bindings: [], initializedFrom: "workflow", canEdit: true });
+    if (path.endsWith("/canvas/initialize")) {
+      const projectId = path.split("/").at(-3) ?? PROJECT;
+      return json(projectId === PROJECT ? canvasDocument : {
+        ...canvasDocument, projectId, revision: 0, snapshot: {}, bindings: [], initializedFrom: "empty",
+      });
+    }
     if (path.endsWith("/workflow/sync") || path.endsWith("/workflow"))
       return json(graph);
     if (path.endsWith("/workflow/tools"))
@@ -261,7 +264,7 @@ export async function seedVisualApp(page: Page, { guides = false, firstAssistant
     if (path.endsWith("/versions"))
       return json({ items: [], nextCursor: null });
     if (path.endsWith("/path"))
-      return json({ steps: [], decisions: [], incomplete: false });
+      return json({ steps: [], incomplete: false });
     if (path === "/exports")
       return json({ items: [], total: 0, page: 1, limit: 20, totalPages: 0 });
     if (path === "/exports/capabilities")
@@ -283,39 +286,8 @@ export async function seedVisualApp(page: Page, { guides = false, firstAssistant
         page: 1,
         limit: 30,
       });
-    if (path === "/trends/digest/current") return json(null);
-    if (path === "/trends")
-      return json({
-        items: Array.from({ length: 3 }, (_, index) => ({
-          id: `trend-${index}`,
-          category: ["women", "men", "fabric"][index],
-          platform: "vogue.com",
-          title: [
-            "克制的都市通勤廓形",
-            "轻盈层次与功能细节",
-            "自然肌理与柔和配色",
-          ][index],
-          summary: "通过简洁轮廓与细腻材质，探索日常穿着中的舒适与秩序。",
-          tags: ["通勤", "肌理"],
-          coverImageUrl: "/visual-garment.svg",
-          sourceUrl: "https://www.vogue.com/fashion-shows",
-          publishedAt: NOW,
-          curatedAt: NOW,
-          status: "ready",
-          extracted: {
-            fabricMentions: ["棉布"],
-            keyColors: ["#263950", "#d8c9b8"],
-            keywords: ["克制", "层次"],
-            silhouettes: ["宽松"],
-          },
-        })),
-        total: 3,
-        page: 1,
-        pageSize: 60,
-        hasMore: false,
-      });
     if (/^\/projects\/[^/]+\/(assistant-skills|assistant-delegations)$/u.test(path) && route.request().method() === "GET") return json([]);
-    if (/^\/projects\/[^/]+\/tasks$/u.test(path)) return json({ items: [], nextCursor: null, counts: { running: 0, attention: 0 } });
+    if (/^\/projects\/[^/]+\/tasks\/activity$/u.test(path)) return json({ items: [], nextCursor: null, counts: { running: 0, attention: 0 } });
     if (/^\/projects\/[^/]+\/studio\/shares$/u.test(path) && route.request().method() === "GET") return json([]);
     if (path === "/auth/login") return json({ ok: true });
     throw new Error(

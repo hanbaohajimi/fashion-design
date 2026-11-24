@@ -1,16 +1,12 @@
 import {
-  studioBrandSchema,
   studioSlotSchema,
   studioSampleSchema,
   studioPrintPatternSchema,
-  studioPresentationSchema,
   type StudioDocumentView,
 } from "../../packages/shared/src/studio";
 import type { ExperimentView } from "../../packages/shared/src/experiments";
 import {
   studioFixture,
-  styleFixture,
-  techPackFixture,
 } from "../../apps/web/src/modules/studio/studio-test-fixtures";
 
 const NOW = "2026-10-20T02:00:00.000Z";
@@ -30,55 +26,12 @@ function document(
 }
 
 export function workspaceFixture() {
-  const style = styleFixture();
-  style.currentRevision.views[0]!.url = "/visual-garment.svg";
   return studioFixture({
-    styles: [style],
     assets: ["front", "back", "detail"].map((name) => ({
       id: `asset-${name}`,
       url: "/visual-garment.svg",
       thumbnailUrl: null,
     })),
-    techPacks: [
-      techPackFixture({
-        bom: [
-          {
-            name: "主面料",
-            material: "棉尼龙",
-            quantity: 1.8,
-            unit: "米",
-            supplier: "供应商待确认",
-            reviewed: false,
-            source: "manual",
-          },
-        ],
-        pom: [
-          {
-            name: "胸围",
-            value: 112,
-            unit: "cm",
-            tolerance: 1,
-            reviewed: false,
-            source: "measured",
-          },
-        ],
-        colors: [{ name: "藏蓝", hex: "#263950", reviewed: false }],
-      }),
-    ],
-    brandProfiles: [
-      document(
-        "BRAND_PROFILE",
-        studioBrandSchema.parse({
-          name: "山岚",
-          silhouettes: ["宽松短款"],
-          signatureDetails: ["双口袋"],
-          fabricPreferences: ["哑光棉尼龙"],
-          avoid: ["大面积标识"],
-          colors: [{ name: "藏蓝", hex: "#263950" }],
-          referenceAssetIds: ["asset-front"],
-        }),
-      ),
-    ],
     collections: [{ id: "collection-1", name: "城市漫步 · 秋冬" }],
     slots: [
       document(
@@ -89,7 +42,7 @@ export function workspaceFixture() {
           category: "外套",
           role: "HERO",
           status: "DESIGNING",
-          styleRevisionId: "style-r1",
+          assetId: "asset-front",
         }),
       ),
     ],
@@ -123,32 +76,6 @@ export function workspaceFixture() {
           sourceAssetId: "asset-detail",
         }),
       ),
-    ],
-    presentationSets: [
-      document(
-        "PRESENTATION_SET",
-        studioPresentationSchema.parse({
-          name: "夹克商品展示",
-          styleRevisionId: "style-r1",
-          items: [
-            {
-              assetId: "asset-front",
-              kind: "front",
-              label: "夹克正面",
-              reviewed: false,
-            },
-          ],
-        }),
-      ),
-    ],
-    members: [
-      {
-        id: "member-1",
-        userId: "visual-designer",
-        email: "designer@example.com",
-        role: "OWNER",
-        version: 1,
-      },
     ],
   });
 }

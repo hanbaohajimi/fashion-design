@@ -68,12 +68,46 @@
   border: 0;
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-4);
-  background: var(--color-action);
-  color: var(--color-on-inverse);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   font: inherit;
   cursor: pointer;
 }
 .card :is(button, a):focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 3px;
+}
+.statusCard {
+  width: min(100%, 480px);
+  gap: var(--space-6);
+}
+.statusCopy {
+  display: grid;
+  gap: var(--space-2);
+}
+.statusCopy h1 {
+  font-size: var(--text-2xl);
+  line-height: var(--leading-tight);
+}
+.statusActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+.statusActions > button,
+.statusActions > .recoveryLink {
+  min-height: var(--control-height-touch);
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .statusActions > button:hover,
+  .statusActions > .recoveryLink:hover {
+    background: var(--color-primary-fill-hover);
+  }
 }

@@ -1,6 +1,7 @@
 import type { Editor, TLShape, TLShapeId } from "tldraw";
 
 const preparedImages = new WeakMap<Editor, ReadonlyMap<string, string>>();
+const privateCanvasRaster = /^\/api\/(?:files\/[^/]+\/(?:content|thumbnail\/(?:256|1024))|design-assets\/[^/]+\/(?:content|thumbnail)|fabrics\/[^/]+\/image)$/u;
 
 /** Export copies use verified bytes; normal canvas rendering always uses its original URL. */
 export function preparedCanvasImage(editor: Editor, source: string | undefined): string | undefined {
@@ -11,23 +12,26 @@ function imageSource(shape: TLShape, editor: Editor): { source: string; title: s
   const props = shape.props as unknown as Record<string, unknown>;
   const title = typeof props.title === "string" && props.title ? props.title.slice(0, 60) : "画布图片";
   let source: unknown;
-  if (shape.type === "fashion-media") throw new Error(`媒体“${title}”不能导出为静态图片。请从媒体卡片下载原文件，或先隐藏媒体后导出画布。`);
+  if (shape.type === "fashion-media") throw new Error(`媒体“${title}”不能导出为静态图片。请下载媒体原文件，或选择其他对象或画框导出。`);
   if (shape.type === "fashion-image") {
     source = props.url;
-    if (!source) throw new Error(`图片“${title}”尚未就绪，请等待完成或隐藏后再导出。`);
+    if (!source) throw new Error(`图片“${title}”尚未就绪，请等待完成或选择其他对象导出。`);
   } else if (shape.type === "fashion-fabric") source = props.thumbnailUrl;
   else if (shape.type === "fashion-creation") {
-    if (props.module === "video") throw new Error(`视频“${title}”不能作为静态图片导出，请先隐藏视频或下载源文件。`);
+    if (props.module === "video") throw new Error(`视频“${title}”不能作为静态图片导出，请选择其他对象或下载视频原文件。`);
     source = props.imageUrl;
-    if (!source && !props.text) throw new Error(props.module === "text" ? `文本“${title}”尚未保存，请先保存文本再导出。` : `创作“${title}”尚未产生结果，请等待完成或隐藏后再导出。`);
+    if (!source && !props.text) throw new Error(props.module === "text" ? `文本“${title}”尚未保存，请先保存文本或缩小导出范围。` : `创作“${title}”尚未产生结果，请选择已完成的对象或画框导出。`);
+  } else if (shape.type === "image") {
+    source = shape.props.assetId ? editor.getAsset(shape.props.assetId)?.props.src : undefined;
   }
-  else if (shape.type === "fashion-workflow-node") source = props.imageUrl;
-  else if (shape.type === "image") source = shape.props.assetId ? editor.getAsset(shape.props.assetId)?.props.src : undefined;
   return typeof source === "string" && source ? { source, title } : null;
 }
 
 async function validatedImageData(source: string, signal: AbortSignal): Promise<string> {
-  const response = await fetch(source, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
+  const url = new URL(source, window.location.href);
+  // A canvas export reads the actual bytes. Use the authorized same-origin representation of private images.
+  if (url.origin === window.location.origin && privateCanvasRaster.test(url.pathname)) url.searchParams.set("inline", "1");
+  const response = await fetch(url, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
   if (!response.ok) throw new Error("图片读取失败");
   const blob = await response.blob();
   signal.throwIfAborted();

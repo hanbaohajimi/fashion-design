@@ -92,7 +92,7 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
   }
 
   async list(userId: string, projectId: string): Promise<AssistantDelegationView[]> {
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     const rows = await this.database.assistantDelegation.findMany({
       where: { ownerId: userId, projectId },
       orderBy: [{ status: "asc" }, { nextRunAt: "asc" }, { updatedAt: "desc" }],
@@ -108,7 +108,7 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
     requestKey: string,
   ): Promise<AssistantDelegationView> {
     const input = assistantDelegationInputSchema.parse(raw);
-    await this.access.require(userId, projectId, "edit");
+    await this.access.require(userId, projectId);
     const nextRunAt = new Date(input.nextRunAt);
     if (!Number.isFinite(nextRunAt.getTime()) || nextRunAt <= new Date()) {
       throw new ConflictException({
@@ -122,7 +122,6 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
         archivedAt: null,
         createdById: userId,
         id: input.conversationId,
-        mode: "workflow",
         projectId,
       },
     });
@@ -192,7 +191,7 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
     delegationId: string,
     status: "ACTIVE" | "PAUSED",
   ): Promise<AssistantDelegationView> {
-    const delegation = await this.owned(userId, delegationId, "edit");
+    const delegation = await this.owned(userId, delegationId);
     if (delegation.status === DbStatus.RUNNING) {
       throw new ConflictException({
         code: "ASSISTANT_DELEGATION_RUNNING",
@@ -212,7 +211,7 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
   }
 
   async remove(userId: string, delegationId: string): Promise<{ ok: true }> {
-    const delegation = await this.owned(userId, delegationId, "edit");
+    const delegation = await this.owned(userId, delegationId);
     if (delegation.status === DbStatus.RUNNING) {
       throw new ConflictException({
         code: "ASSISTANT_DELEGATION_RUNNING",
@@ -224,7 +223,7 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
   }
 
   async runNow(userId: string, delegationId: string): Promise<AssistantDelegationView> {
-    const delegation = await this.owned(userId, delegationId, "edit");
+    const delegation = await this.owned(userId, delegationId);
     if (delegation.status === DbStatus.RUNNING) return asView(delegation);
     const token = randomUUID();
     const claimed = await this.database.assistantDelegation.updateMany({
@@ -303,14 +302,14 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
       }) : null;
       if (execution && ["failed", "partial_failed", "moderation_failed", "not_admitted"].includes(execution.status)) {
         failedReply = true;
-        throw new Error("本次设计执行未全部完成，已产生的结果与失败原因保留在设计对话和任务中心。");
+        throw new Error("本次设计执行未全部完成，请打开本次委托的设计对话，查看已有结果和失败原因。");
       }
       const waiting = reply.status === "canceled" || execution?.status === "canceled"
         ? "本次委托已取消。需要继续时，请先回到设计对话核对。"
         : reply.proposal?.status === "pending" || reply.kind === "clarify"
           ? "这一步需要你在设计对话中补充内容或确认方案，委托已暂停。"
           : reply.status === "completed" && (receipt?.status === "submitted" || reply.executionId) && !execution
-            ? "本次执行关联尚未核实，请回到设计对话或任务中心确认。"
+            ? "本次执行关联尚未核实，请打开本次委托的设计对话核对执行记录。"
             : null;
       if (waiting) {
         await this.database.assistantDelegation.updateMany({
@@ -383,12 +382,12 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
     }
   }
 
-  private async owned(userId: string, delegationId: string, action: "read" | "edit" = "read") {
+  private async owned(userId: string, delegationId: string) {
     const delegation = await this.database.assistantDelegation.findFirst({
       where: { id: delegationId, ownerId: userId },
     });
     if (!delegation) throw new NotFoundException("设计委托不存在");
-    await this.access.require(userId, delegation.projectId, action);
+    await this.access.require(userId, delegation.projectId);
     return delegation;
   }
 }

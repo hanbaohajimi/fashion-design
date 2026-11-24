@@ -14,7 +14,7 @@ beforeAll(async () => {
   const workspace = owner.ownedWorkspaces[0], project = workspace?.projects[0];
   if (!workspace || !project) throw new Error("缺少测试项目");
   workspaceId = workspace.id; projectId = project.id;
-  conversationId = (await prisma.agentConversation.create({ data: { projectId, createdById: userId, mode: "workflow", title: "隔离持续设计对话" } })).id;
+  conversationId = (await prisma.agentConversation.create({ data: { projectId, createdById: userId, title: "隔离持续设计对话" } })).id;
 });
 afterAll(async () => {
   if (workspaceId) await prisma.workspace.delete({ where: { id: workspaceId } });

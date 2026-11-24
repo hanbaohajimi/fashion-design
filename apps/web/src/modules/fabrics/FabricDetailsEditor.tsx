@@ -80,7 +80,7 @@ export function FabricDetailsEditor({ value, onChange, disabled = false }: {
 }) {
   return <fieldset className={styles.detailsEditor} disabled={disabled}>
     <legend>面料档案（选填）</legend>
-    <p className={styles.provenanceHelp}>未知规格请留空。成分、物性和报价需注明资料来源；AI 建议仅用于外观说明。</p>
+    <p className={styles.provenanceHelp}>填写规格或报价时，请注明资料来源。</p>
     <div className={styles.specFields}>
       {FIELDS.map((field) => {
         const source = value.sources[field.key as FabricSpecField];
@@ -93,7 +93,7 @@ export function FabricDetailsEditor({ value, onChange, disabled = false }: {
               step={"type" in field && field.type === "number" ? "any" : undefined}
               min={"type" in field && field.type === "number" ? 0 : undefined}
               maxLength={"max" in field ? field.max : 200}
-              placeholder={"placeholder" in field ? field.placeholder : "未知请留空"}
+              placeholder={"placeholder" in field ? field.placeholder : undefined}
               value={value.values[field.key]}
               onChange={(event) => onChange({ ...value, values: { ...value.values, [field.key]: event.currentTarget.value } })}
             />
@@ -132,7 +132,7 @@ const SOURCE_LABELS: Record<FabricProvenance["source"], string> = {
 };
 
 export function FabricDetailsSummary({ details }: { readonly details?: FabricDetails | null | undefined }) {
-  if (!details) return <p className={styles.provenanceHelp}>尚未填写面料规格，原有图片和标签仍可使用。</p>;
+  if (!details) return <p className={styles.provenanceHelp}>暂无规格</p>;
   return <dl className={styles.fabricDetailList}>
     {FIELDS.map((field) => {
       const value = details[field.key];

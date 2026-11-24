@@ -4,7 +4,7 @@
 
 ## 接口与状态
 
-旧版 `POST /agent-conversations/:id/messages` 和新版 `POST /agent-conversations/:id/workflow-messages` 保持原 JSON 请求体。API 设置 `ASSISTANT_STREAMING_ENABLED=true` 且请求声明 `Accept: text/event-stream` 时协商 SSE；否则返回原 JSON。
+`POST /agent-conversations/:id/workflow-messages` 提交当前助手消息。API 设置 `ASSISTANT_STREAMING_ENABLED=true` 且请求声明 `Accept: text/event-stream` 时协商 SSE。其余请求返回 JSON。
 
 共享契约位于 `packages/shared/src/assistant-stream.ts`。事件包含 `eventId`、`attemptId`、`messageId`，类型为 accepted、phase、message.delta、message.reset、message.completed、message.failed、message.canceled、snapshot。delta 仅含正文新增文本；phase 只报告分析、补读、校验。reset 使旧候选失效；只有 completed 中经过校验和事务保存的消息可以开放提案确认。原始工具参数及内部推理不进入事件。
 

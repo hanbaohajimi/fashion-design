@@ -14,7 +14,7 @@ import { navigateAfterSave } from "../navigation";
 import { Button } from "../../components/ui";
 import { useCreateProject } from "./use-projects";
 import {
-  canvasShortcutHref,
+  homeShortcutHref,
   projectDestinationHref,
   type HomeShortcut,
   type ProjectDestination,
@@ -33,10 +33,7 @@ const EntryContext = createContext<EntryActions>({
 });
 export const useProjectEntry = () => useContext(EntryContext);
 
-interface CreationIntent {
-  target: ProjectDestination;
-  shortcut: HomeShortcut | null;
-}
+type CreationIntent = { destination: ProjectDestination } | { shortcut: HomeShortcut };
 
 export function ProjectEntryProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
@@ -63,7 +60,7 @@ function ProjectEntrySession({
   const [error, setError] = useState<string | null>(null);
   const lock = useRef(false);
   const alive = useRef(true);
-  const intent = useRef<CreationIntent>({ target: "canvas", shortcut: null });
+  const intent = useRef<CreationIntent>({ destination: "canvas" });
   const requestKeys = useRef(new Map<string, string>());
   useEffect(() => {
     alive.current = true;
@@ -83,7 +80,9 @@ function ProjectEntrySession({
         return;
       }
       if (!alive.current) return;
-      const storageKey = `fashion:quick-project:${accountId}:${next.shortcut ? "canvas:" : ""}${next.target}`;
+      // Keep the original shortcut key so an unfinished creation can retry after a route change.
+      const target = "shortcut" in next ? `canvas:${next.shortcut}` : next.destination;
+      const storageKey = `fashion:quick-project:${accountId}:${target}`;
       let key = requestKeys.current.get(storageKey);
       if (!key) {
         try {
@@ -104,9 +103,9 @@ function ProjectEntrySession({
         idempotencyKey: key,
       });
       if (!alive.current) return;
-      const href = next.shortcut
-        ? canvasShortcutHref(project.id, next.shortcut)
-        : projectDestinationHref(project.id, next.target);
+      const href = "shortcut" in next
+        ? homeShortcutHref(project.id, next.shortcut)
+        : projectDestinationHref(project.id, next.destination);
       if (await router.push(href)) {
         requestKeys.current.delete(storageKey);
         try {
@@ -128,8 +127,8 @@ function ProjectEntrySession({
   return (
     <EntryContext
       value={{
-        create: (target = "canvas") => runCreate({ target, shortcut: null }),
-        start: (shortcut) => runCreate({ target: shortcut, shortcut }),
+        create: (destination = "canvas") => runCreate({ destination }),
+        start: (shortcut) => runCreate({ shortcut }),
         creating,
       }}
     >

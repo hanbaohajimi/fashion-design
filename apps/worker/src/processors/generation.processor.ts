@@ -6,7 +6,6 @@ import {
   type AiProviderResult,
   type AiRuntimeService,
 } from "@fashion/ai";
-import type { BillingService } from "@fashion/billing";
 import {
   ContentModerationStatus,
   DesignAssetOperation,
@@ -23,8 +22,10 @@ import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import sharp from "sharp";
+import { Agent } from "undici";
 import { prepareImageEdit, prepareInpaintInputs, finishImageEdit, imageEditTemporaryKeys, ImageEditValidationError } from "./image-edit";
 import { refreshGenerationImageSources } from "./generation-image-sources";
+import { generationOutputKeys } from "./generation-output-cleanup";
 
 import type {
   ContentModerationDecision,
@@ -38,10 +39,13 @@ const MAX_GENERATED_IMAGE_PIXELS = 40_000_000;
 const GENERATION_LEASE_MS = 30_000;
 const GENERATION_HEARTBEAT_MS = 10_000;
 const GENERATION_LEASE_RETRY_PADDING_MS = 250;
+const GENERATION_RECONCILE_DELAY_MS = 2_000;
 const MAX_GENERATED_IMAGE_REDIRECTS = 3;
 const PROVIDER_CANCEL_TIMEOUT_MS = 5_000;
 const MATERIALIZED_OBJECT_DELETE_ATTEMPTS = 3;
 const MATERIALIZED_OBJECT_DELETE_RETRY_BASE_MS = 25;
+// A batch row is locked only for a pair of bounded S3 PUTs (15 seconds each).
+const OUTPUT_PAIR_TRANSACTION_MS = 45_000;
 const DEFAULT_GENERATION_TIMEOUT_MS = 720_000;
 const ALLOWED_GENERATED_IMAGE_TYPES = new Set([
   "image/avif",
@@ -52,7 +56,7 @@ const ALLOWED_GENERATED_IMAGE_TYPES = new Set([
 
 type GenerationDatabase = Pick<
   PrismaClient,
-  "$transaction" | "collectionLook" | "designAsset" | "fileAsset" | "generationTask"
+  "$queryRaw" | "$transaction" | "collectionLook" | "designAsset" | "fileAsset" | "generationOutputBatch" | "generationTask"
 >;
 
 type GenerationAi = Pick<
@@ -67,7 +71,6 @@ type GenerationHostnameResolver = (
 
 export interface GenerationProcessorDependencies {
   readonly ai: GenerationAi;
-  readonly billing: Pick<BillingService, "incrementCount">;
   readonly database: GenerationDatabase;
   readonly heartbeatIntervalMs?: number;
   readonly moderator: ContentModerationService;
@@ -89,6 +92,7 @@ class GenerationCanceledError extends Error {}
 class GenerationTimedOutError extends Error {}
 class GenerationLeaseLostError extends UnrecoverableError {}
 class GenerationStateConflictError extends UnrecoverableError {}
+class GenerationPublicationUnknownError extends Error {}
 class ContentModerationUnavailableError extends Error {}
 
 export function generationTimeoutMsFromEnv(
@@ -105,7 +109,6 @@ export function generationTimeoutMsFromEnv(
 
 export function createGenerationProcessor({
   ai,
-  billing,
   database,
   heartbeatIntervalMs = GENERATION_HEARTBEAT_MS,
   moderator,
@@ -118,6 +121,55 @@ export function createGenerationProcessor({
   imageInputCleanup,
   timeoutMs = generationTimeoutMsFromEnv(),
 }: GenerationProcessorDependencies) {
+  async function enqueueResultAnalysis(task: { id: string; projectId: string | null; collectionId: string | null }) {
+    const { collectionId } = task;
+    if (collectionId && similarityJobs) {
+      let failedAssetIds: string[] | undefined;
+      try {
+        const generatedAssets = await database.designAsset.findMany({
+          where: {
+            generationTaskId: task.id,
+            collectionLook: { is: { collectionId, analysisStatus: SimilarityAnalysisStatus.PENDING } },
+          },
+          select: { id: true },
+        });
+        const enqueued = await Promise.allSettled(
+          generatedAssets.map(async (asset) =>
+            similarityJobs.enqueue(collectionId, asset.id),
+          ),
+        );
+        failedAssetIds = generatedAssets
+          .filter((_, index) => enqueued[index]?.status === "rejected")
+          .map((asset) => asset.id);
+      } catch {
+        // A failed lookup leaves the affected assets unknown; only then use
+        // the task as the compensation scope.
+      }
+      if (failedAssetIds === undefined || failedAssetIds.length > 0) {
+        // The generation result has already committed. An optional analysis
+        // failure must not turn the completed Bull job into a failed one.
+        await database.collectionLook.updateMany({
+          where: {
+            collectionId,
+            analysisStatus: SimilarityAnalysisStatus.PENDING,
+            ...(failedAssetIds === undefined
+              ? { designAsset: { generationTaskId: task.id } }
+              : { designAssetId: { in: failedAssetIds } }),
+          },
+          data: { analysisStatus: SimilarityAnalysisStatus.FAILED },
+        }).catch(() => undefined);
+      }
+    }
+    if (task.projectId && visualSummaryJobs) {
+      // Analysis is recoverable from the context builder and never changes generation success.
+      await database.designAsset.findMany({
+        where: { generationTaskId: task.id }, select: { id: true },
+      }).then((assets) => Promise.all(assets.map((asset) =>
+        visualSummaryJobs.enqueue({ kind: "asset", id: asset.id }))))
+        .catch(() => undefined);
+    }
+  }
+
   return async (
     job: Job<GenerationJobData>,
     workerSignal?: AbortSignal,
@@ -128,6 +180,13 @@ export function createGenerationProcessor({
   }> => {
     const task = await database.generationTask.findUnique({
       where: { id: job.data.taskId },
+    }).catch((error: unknown) => {
+      // A delayed or stalled delivery may already have published its result.
+      // A failed read is insufficient evidence to consume its last attempt.
+      if (job.attemptsStarted > job.attemptsMade + 1) {
+        return delayGenerationJob(job, Date.now() + GENERATION_RECONCILE_DELAY_MS);
+      }
+      throw error;
     });
     if (!task || task.userId !== job.data.userId) {
       throw new UnrecoverableError("生成任务不存在或队列数据无效");
@@ -152,11 +211,7 @@ export function createGenerationProcessor({
     if (task.status === GenerationTaskStatus.SUCCEEDED) {
       await repairTerminalReceipt(database, task.id);
       await cleanupInputs();
-      if (task.projectId && visualSummaryJobs) {
-        await database.designAsset.findMany({ where: { generationTaskId: task.id }, select: { id: true } })
-          .then((assets) => Promise.all(assets.map((asset) => visualSummaryJobs.enqueue({ kind: "asset", id: asset.id }))))
-          .catch(() => undefined);
-      }
+      await enqueueResultAnalysis(task);
       return { skipped: true, status: "succeeded", taskId: task.id };
     }
     if (task.status === GenerationTaskStatus.FAILED) {
@@ -309,7 +364,7 @@ export function createGenerationProcessor({
         (!storage || !task.projectId && editRequest.taskType !== "inpaint")
       ) {
         throw new UnrecoverableError(
-          "GPT Image 2 内联结果必须关联项目并配置对象存储",
+          "内联生图结果必须关联项目并配置对象存储",
         );
       }
       const moderation = await moderateSafely(
@@ -340,6 +395,7 @@ export function createGenerationProcessor({
       let durableResult = result;
       if (storage && (task.projectId || editRequest.taskType === "inpaint")) {
         const materialized = await materializeResult(
+          database,
           storage,
           task.userId,
           task.id,
@@ -354,11 +410,9 @@ export function createGenerationProcessor({
         durableResult = materialized.result;
         materializedObjectKeys = materialized.objectKeys;
       }
-      const finalStatus = await persistSuccessOnce(
+      const publication = await persistSuccessOnce(
         database,
-        billing,
         task.id,
-        task.userId,
         leaseAttempt,
         durableResult,
         moderation,
@@ -373,55 +427,15 @@ export function createGenerationProcessor({
           garmentTypeLabel: task.garmentTypeLabel,
           slotKey: task.slotKey,
         },
-      );
-      materializationCommitted = finalStatus === "succeeded";
-      if (finalStatus === "canceled" && storage) {
+        materializedObjectKeys.length > 0,
+      ).catch((error: unknown) => reconcilePublication(database, task.id, leaseAttempt, error));
+      const finalStatus = publication === "superseded" ? "succeeded" : publication;
+      materializationCommitted = publication === "succeeded";
+      if (!materializationCommitted && storage) {
         await deleteMaterializedObjects(storage, materializedObjectKeys);
         materializedObjectKeys = [];
       }
-      const collectionId = task.collectionId;
-      if (finalStatus === "succeeded" && collectionId && similarityJobs) {
-        let failedAssetIds: string[] | undefined;
-        try {
-          const generatedAssets = await database.designAsset.findMany({
-            where: { generationTaskId: task.id },
-            select: { id: true },
-          });
-          const enqueued = await Promise.allSettled(
-            generatedAssets.map(async (asset) =>
-              similarityJobs.enqueue(collectionId, asset.id),
-            ),
-          );
-          failedAssetIds = generatedAssets
-            .filter((_, index) => enqueued[index]?.status === "rejected")
-            .map((asset) => asset.id);
-        } catch {
-          // A failed lookup leaves the affected assets unknown; only then use
-          // the task as the compensation scope.
-        }
-        if (failedAssetIds === undefined || failedAssetIds.length > 0) {
-          // Generation and billing have already committed. An optional analysis
-          // failure must not turn the completed Bull job into a failed one.
-          await database.collectionLook.updateMany({
-            where: {
-              collectionId,
-              analysisStatus: SimilarityAnalysisStatus.PENDING,
-              ...(failedAssetIds === undefined
-                ? { designAsset: { generationTaskId: task.id } }
-                : { designAssetId: { in: failedAssetIds } }),
-            },
-            data: { analysisStatus: SimilarityAnalysisStatus.FAILED },
-          }).catch(() => undefined);
-        }
-      }
-      if (finalStatus === "succeeded" && task.projectId && visualSummaryJobs) {
-        // Analysis is recoverable from the context builder and never changes generation success.
-        await database.designAsset.findMany({
-          where: { generationTaskId: task.id }, select: { id: true },
-        }).then((assets) => Promise.all(assets.map((asset) =>
-          visualSummaryJobs.enqueue({ kind: "asset", id: asset.id }))))
-          .catch(() => undefined);
-      }
+      if (finalStatus === "succeeded") await enqueueResultAnalysis(task);
       await updateProgressSafely(job, event(task.id, finalStatus));
       return {
         ...(finalStatus === "canceled" ? { skipped: true as const } : {}),
@@ -429,6 +443,10 @@ export function createGenerationProcessor({
         taskId: task.id,
       };
     } catch (error) {
+      if (error instanceof GenerationPublicationUnknownError) {
+        // The transaction may own these objects. Recheck the durable task on redelivery.
+        return delayGenerationJob(job, Date.now() + GENERATION_RECONCILE_DELAY_MS);
+      }
       if (!materializationCommitted && storage) {
         await deleteMaterializedObjects(storage, materializedObjectKeys);
         materializedObjectKeys = [];
@@ -482,7 +500,8 @@ export function createGenerationProcessor({
       }
 
       const finalAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
-      const retryable = !(error instanceof ImageEditValidationError) && (!(error instanceof AiProviderError) || error.retryable);
+      const retryable = !(error instanceof UnrecoverableError || error instanceof ImageEditValidationError)
+        && (!(error instanceof AiProviderError) || error.retryable);
       if (!finalAttempt && retryable) {
         const released = await database.generationTask.updateMany({
           where: {
@@ -539,6 +558,7 @@ export function createGenerationProcessor({
         };
       }
       if (!retryable) {
+        if (error instanceof UnrecoverableError) throw error;
         throw new UnrecoverableError(safeErrorMessage(error));
       }
       throw error;
@@ -596,7 +616,6 @@ async function prepareInpaintTask(
         await response.body?.cancel().catch(() => undefined);
         throw new ImageEditValidationError("IMAGE_EDIT_INVALID_INPUT", "局部编辑原图或蒙版已无法下载，请重新选择图片");
       }
-      assertDeclaredImageSize(response.headers.get("content-length"));
       return readBodyWithLimit(response, MAX_GENERATED_IMAGE_BYTES);
     };
     const [source, mask] = await Promise.all([
@@ -701,7 +720,6 @@ function resultWithoutCompletedJob(result: AiProviderResult): AiProviderResult {
   return {
     ...result,
     job: {
-      cost: result.job.cost,
       model: result.job.model,
       provider: result.job.provider,
       providerJobId: result.job.providerJobId,
@@ -713,9 +731,7 @@ function resultWithoutCompletedJob(result: AiProviderResult): AiProviderResult {
 
 async function persistSuccessOnce(
   database: GenerationDatabase,
-  billing: Pick<BillingService, "incrementCount">,
   taskId: string,
-  userId: string,
   attemptCount: number,
   result: AiProviderResult,
   moderation: Extract<
@@ -740,19 +756,18 @@ async function persistSuccessOnce(
     readonly garmentTypeLabel: string | null;
     readonly slotKey: string | null;
   },
-): Promise<"canceled" | "succeeded"> {
+  hasStagedOutputs: boolean,
+): Promise<"canceled" | "succeeded" | "superseded"> {
   return database.$transaction(async (transaction) => {
     const completedAt = new Date();
     const claimed = await transaction.generationTask.updateMany({
       where: {
         attemptCount,
-        countedAt: null,
         id: taskId,
         status: GenerationTaskStatus.RUNNING,
       },
       data: {
         completedAt,
-        countedAt: completedAt,
         errorCode: null,
         errorMessage: null,
         output: toJson(result),
@@ -778,25 +793,51 @@ async function persistSuccessOnce(
         where: { id: taskId },
         data: { output: toJson(output) },
       });
-      await billing.incrementCount(userId, transaction);
+      if (hasStagedOutputs) {
+        await transaction.generationOutputBatch.delete({
+          where: { taskId_attemptCount: { taskId, attemptCount } },
+        });
+      }
       await appendGenerationTerminalOutbox(transaction, { taskId, status: "SUCCEEDED", assetIds: output.images.flatMap((image) => "assetId" in image && typeof image.assetId === "string" ? [image.assetId] : []) });
       return "succeeded";
     }
     const current = await transaction.generationTask.findUnique({
       where: { id: taskId },
-      select: { status: true },
+      select: { status: true, attemptCount: true },
     });
     if (current?.status === GenerationTaskStatus.CANCELED) {
       await appendGenerationTerminalOutbox(transaction, { taskId, status: "CANCELED" });
       return "canceled";
     }
     if (current?.status === GenerationTaskStatus.SUCCEEDED) {
-      return "succeeded";
+      return current.attemptCount === attemptCount ? "succeeded" : "superseded";
     }
     throw new GenerationStateConflictError(
       `生成任务成功落库状态冲突：${current?.status ?? "NOT_FOUND"}`,
     );
   });
+}
+
+async function reconcilePublication(
+  database: GenerationDatabase,
+  taskId: string,
+  attemptCount: number,
+  publicationError: unknown,
+): Promise<"succeeded" | "superseded"> {
+  // Wait for the publishing transaction to commit or roll back before deciding
+  // whether its attempt-specific objects are safe to remove.
+  let current;
+  try {
+    [current] = await database.$queryRaw<Array<{ status: GenerationTaskStatus; attemptCount: number }>>`
+      SELECT status, attempt_count AS "attemptCount" FROM generation_tasks WHERE id = ${taskId} FOR UPDATE
+    `;
+  } catch (cause) {
+    throw new GenerationPublicationUnknownError("生成结果提交状态待核对", { cause });
+  }
+  if (current?.status === GenerationTaskStatus.SUCCEEDED) {
+    return current.attemptCount === attemptCount ? "succeeded" : "superseded";
+  }
+  throw publicationError;
 }
 
 async function persistDesignAssets(
@@ -897,6 +938,7 @@ async function persistDesignAssets(
 }
 
 async function materializeResult(
+  database: GenerationDatabase,
   storage: ThumbnailStorage,
   userId: string,
   taskId: string,
@@ -921,6 +963,7 @@ async function materializeResult(
         signal,
       );
       if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
         throw new Error(`生成结果下载失败（HTTP ${response.status}）`);
       }
       const declaredContentType = response.headers
@@ -929,9 +972,9 @@ async function materializeResult(
         ?.trim()
         .toLowerCase();
       if (!declaredContentType || !ALLOWED_GENERATED_IMAGE_TYPES.has(declaredContentType)) {
+        await response.body?.cancel().catch(() => undefined);
         throw new Error("生成结果 Content-Type 不受支持");
       }
-      assertDeclaredImageSize(response.headers.get("content-length"));
       let body = await readBodyWithLimit(response, MAX_GENERATED_IMAGE_BYTES);
       if (editRequest && (editRequest.imageEdit || editRequest.taskType === "inpaint")) body = await finishImageEdit(body, editRequest, editSource, editMask);
       if (body.byteLength === 0) {
@@ -952,9 +995,7 @@ async function materializeResult(
             : metadata.format === "heif" && metadata.compression === "av1" ? "image/avif" : null;
       if (!contentType) throw new Error("生成结果图片编码不受支持");
       const assetId = `${taskId}-${index + 1}`;
-      const attemptPrefix = `generated/${userId}/${assetId}/attempt-${attemptCount}`;
-      const contentKey = `${attemptPrefix}/source`;
-      const thumbnailKey = `${attemptPrefix}/thumbnail-1024.webp`;
+      const { contentKey, thumbnailKey } = generationOutputKeys(userId, taskId, attemptCount, index);
       const thumbnail = await sharp(body, {
         failOn: "error",
         limitInputPixels: MAX_GENERATED_IMAGE_PIXELS,
@@ -968,10 +1009,34 @@ async function materializeResult(
         })
         .webp({ quality: 84 })
         .toBuffer();
-      objectKeys.push(contentKey);
-      await storage.put(contentKey, body, contentType);
-      objectKeys.push(thumbnailKey);
-      await storage.put(thumbnailKey, thumbnail, "image/webp");
+      if (index === 0) {
+        // Register the actual output count before the first S3 PUT.
+        assertNotAborted(signal);
+        await database.generationOutputBatch.create({
+          data: { taskId, userId, attemptCount, imageCount: result.images.length },
+        });
+      }
+      await database.$transaction(async (tx) => {
+        for (const file of [
+          { key: contentKey, bytes: body, type: contentType },
+          { key: thumbnailKey, bytes: thumbnail, type: "image/webp" },
+        ]) {
+          // A collector cannot claim this row during a PUT. A resumed writer
+          // must still own its attempt before it can start the next PUT.
+          const batches = await tx.$queryRaw<{ task_id: string }[]>`
+            SELECT b.task_id FROM generation_output_batches b
+            JOIN generation_tasks t ON t.id = b.task_id AND t.user_id = b.user_id AND t.attempt_count = b.attempt_count
+            WHERE b.task_id = ${taskId} AND b.attempt_count = ${attemptCount} AND t.status = 'RUNNING'
+            FOR SHARE OF b`;
+          if (!batches.length) {
+            await assertActive(tx, taskId, attemptCount);
+            throw new GenerationLeaseLostError("生成结果写入登记已失效");
+          }
+          assertNotAborted(signal);
+          objectKeys.push(file.key);
+          await storage.put(file.key, file.bytes, file.type);
+        }
+      }, { timeout: OUTPUT_PAIR_TRANSACTION_MS });
       images.push({
         ...image,
         assetId,
@@ -1002,10 +1067,26 @@ async function fetchImageResponse(
   }
   let current = safeImageUrl(value);
   for (let redirectCount = 0; ; redirectCount += 1) {
-    await assertHostnameResolvesPublicly(current, resolveHostname);
-    const response = await fetch(current.toString(), {
-      redirect: "manual",
-      signal,
+    const addresses = await resolvePublicImageAddresses(current, resolveHostname);
+    signal.throwIfAborted();
+    const dispatcher = new Agent({ connect: {
+      lookup: (_hostname, options, callback) => {
+        const family = options.family === "IPv4" ? 4 : options.family === "IPv6" ? 6 : options.family;
+        const eligible = addresses.filter(address => !family || address.family === family);
+        const first = eligible[0];
+        if (!first) {
+          callback(new Error("生成结果没有符合要求的公网地址"), "", 0);
+        } else if (options.all) {
+          callback(null, eligible);
+        } else {
+          callback(null, first.address, first.family);
+        }
+      },
+    } });
+    // Keep the URL hostname for TLS and use only the validated addresses to connect.
+    const options = { redirect: "manual", signal, dispatcher } satisfies RequestInit & { dispatcher: Agent };
+    const response = await fetch(current.toString(), options).finally(() => {
+      void dispatcher.close().catch(() => undefined);
     });
     if (![301, 302, 303, 307, 308].includes(response.status)) {
       return response;
@@ -1072,15 +1153,13 @@ async function resolveGeneratedImageHostname(
   return addresses.map(({ address }) => address);
 }
 
-async function assertHostnameResolvesPublicly(
+async function resolvePublicImageAddresses(
   url: URL,
   resolveHostname: GenerationHostnameResolver,
-): Promise<void> {
+) {
   const hostname = normalizedHostname(url);
-  if (isIP(hostname) !== 0) {
-    return;
-  }
-
+  const family = isIP(hostname);
+  if (family) return [{ address: hostname, family }];
   let addresses: readonly string[];
   try {
     addresses = await resolveHostname(hostname);
@@ -1097,7 +1176,7 @@ async function assertHostnameResolvesPublicly(
     throw new Error("生成结果域名解析到不允许的地址");
   }
 
-  // 标准 fetch 不暴露已解析地址绑定能力；网络出口仍需防御校验与连接间的 DNS rebinding。
+  return addresses.map(address => ({ address, family: isIP(address) }));
 }
 
 function safeImageUrl(value: string): URL {
@@ -1107,7 +1186,7 @@ function safeImageUrl(value: string): URL {
   } catch {
     throw new Error("生成结果 URL 无效");
   }
-  if (parsed.protocol !== "https:") {
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
     throw new Error("生成结果仅允许 HTTPS URL");
   }
   const hostname = normalizedHostname(parsed);
@@ -1141,23 +1220,17 @@ function isPrivateIpLiteral(hostname: string): boolean {
       (first === 100 && second >= 64 && second <= 127) ||
       (first === 169 && second === 254) ||
       (first === 172 && second >= 16 && second <= 31) ||
+      (first === 192 && second === 0) ||
       (first === 192 && second === 168) ||
       (first === 198 && (second === 18 || second === 19)) ||
       first >= 224
     );
   }
   if (family === 6) {
-    const normalized = hostname.toLowerCase();
-    const firstGroup = Number.parseInt(normalized.split(":")[0] || "0", 16);
-    return (
-      normalized === "::" ||
-      normalized === "::1" ||
-      normalized.startsWith("::ffff:") ||
-      normalized.startsWith("fc") ||
-      normalized.startsWith("fd") ||
-      (firstGroup & 0xffc0) === 0xfe80 ||
-      (firstGroup & 0xff00) === 0xff00
-    );
+    const [firstGroup = 0, secondGroup = 0] = hostname.split(":").map(group => Number.parseInt(group || "0", 16));
+    return (firstGroup & 0xe000) !== 0x2000 ||
+      firstGroup === 0x2002 ||
+      (firstGroup === 0x2001 && secondGroup === 0);
   }
   return false;
 }
@@ -1223,6 +1296,7 @@ async function readBodyWithLimit(
   const chunks: Buffer[] = [];
   let total = 0;
   try {
+    assertDeclaredImageSize(response.headers.get("content-length"));
     while (true) {
       const { done, value } = await reader.read();
       if (done) {
@@ -1230,11 +1304,13 @@ async function readBodyWithLimit(
       }
       total += value.byteLength;
       if (total > limit) {
-        await reader.cancel().catch(() => undefined);
         throw new Error("生成结果超过 25MB，拒绝持久化");
       }
       chunks.push(Buffer.from(value));
     }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
   } finally {
     reader.releaseLock();
   }
@@ -1257,6 +1333,10 @@ async function delayForActiveLease(
       GENERATION_LEASE_MS +
       GENERATION_LEASE_RETRY_PADDING_MS,
   );
+  return delayGenerationJob(job, retryAt);
+}
+
+async function delayGenerationJob(job: Job<GenerationJobData>, retryAt: number): Promise<never> {
   await job.moveToDelayed(retryAt, job.token);
   throw new DelayedError();
 }
@@ -1312,7 +1392,7 @@ function startLeaseHeartbeat(
 }
 
 async function assertActive(
-  database: GenerationDatabase,
+  database: Pick<GenerationDatabase, "generationTask">,
   taskId: string,
   attemptCount: number,
 ): Promise<void> {
@@ -1456,7 +1536,6 @@ async function markModerationFailed(
   const updated = await transaction.generationTask.updateMany({
     where: {
       attemptCount,
-      countedAt: null,
       id: taskId,
       status: GenerationTaskStatus.RUNNING,
     },

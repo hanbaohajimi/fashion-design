@@ -26,7 +26,9 @@ export function generatedFileBoundary(cursor: Cursor | null, domain: GeneratedFi
 }
 
 export function mergeGeneratedFiles(rows: ProjectGeneratedFile[], project: string, input: GeneratedFileQuery) {
-  const sorted = [...rows].sort((a, b) => descending(a.createdAt, b.createdAt) || descending(a.id, b.id));
+  // Each domain is already ordered by its database ID collation. A stable
+  // merge keeps that ordering consistent with the SQL cursor on tied dates.
+  const sorted = [...rows].sort((a, b) => descending(a.createdAt, b.createdAt) || descending(a.domain, b.domain));
   const items = sorted.slice(0, input.limit), last = items.at(-1);
   return { items, nextCursor: sorted.length > input.limit && last ? Buffer.from(JSON.stringify({ project, kind: input.kind, q: input.q, date: last.createdAt, domain: last.domain, id: last.resourceId })).toString("base64url") : null };
 }

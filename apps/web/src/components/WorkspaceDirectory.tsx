@@ -2,56 +2,64 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { BRAND_NAME } from "../brand";
 import { BrandLockup } from "./BrandLockup";
 import { Dialog } from "./ui";
 import { useWorkspaceChrome } from "./WorkspaceChrome";
 import { WorkspaceToolIcon } from "../modules/projects/WorkspaceToolIcon";
-import type { StudioTab } from "../modules/studio/studio-navigation";
 import styles from "./archive-navigation.module.css";
 
 export type ArchiveSection =
   | "home"
   | "projects"
-  | "design"
   | "studio"
   | "fabrics"
-  | "trends"
-  | "discover"
-  | "assets"
-  | "wardrobe";
-export interface StudioDirectoryNavigation {
-  id: string;
-  tab: StudioTab;
-  onChange: (tab: StudioTab) => void;
+  | "assets";
+
+export function WorkspaceDirectoryToggle() {
+  const { open, setOpen, compact, focused } = useWorkspaceChrome();
+  return (
+    <button
+      id="workspace-navigation-toggle"
+      className={`${styles.toggle} ${styles.reopen}`}
+      type="button"
+      hidden={focused || (open && !compact)}
+      aria-label="展开工作区目录"
+      title="展开工作区目录"
+      aria-controls="workspace-navigation"
+      aria-expanded={open}
+      data-guide={!open ? "projects-navigation" : undefined}
+      data-guide-variant="collapsed"
+      onClick={() => {
+        setOpen(!open);
+        if (!compact && !open)
+          requestAnimationFrame(() =>
+            document.querySelector<HTMLElement>("#workspace-navigation button")?.focus(),
+          );
+      }}
+    >
+      <BrandLockup tone="color" size={36} showText={false} alt="" />
+    </button>
+  );
 }
 
 /** Global destinations only; project operations live in the canvas catalog. */
 export function ArchiveNavigation({
   current,
-  projectId,
   account,
 }: {
   readonly current: ArchiveSection;
-  readonly projectId?: string | undefined;
-  readonly projectName?: string | undefined;
   readonly account?: ReactNode;
-  readonly navigation?: ReactNode;
-  readonly hideProjectReturn?: boolean;
-  readonly currentIsParent?: boolean;
-  readonly studioNavigation?: StudioDirectoryNavigation | undefined;
 }) {
-  const { open, setOpen, compact, focused, kind } = useWorkspaceChrome();
-  const context = projectId
-    ? `?from=board&boardId=${encodeURIComponent(projectId)}`
-    : "?from=projects";
-  const close = () => {
+  const { open, setOpen, compact, kind } = useWorkspaceChrome();
+  const close = (preventScroll = false) => {
     setOpen(false);
     requestAnimationFrame(() =>
-      document.getElementById("workspace-navigation-toggle")?.focus(),
+      document.getElementById("workspace-navigation-toggle")?.focus({ preventScroll }),
     );
   };
   const link = (
-    id: "home" | "projects" | "assets" | "discover" | "fabrics" | "wardrobe",
+    id: "home" | "projects" | "assets",
     label: string,
     href: string,
   ) => (
@@ -59,8 +67,7 @@ export function ArchiveNavigation({
       href={href}
       aria-current={
         current === id ||
-        (id === "discover" && current === "trends") ||
-        (id === "projects" && (current === "studio" || current === "design"))
+        (id === "projects" && current === "studio")
           ? "page"
           : undefined
       }
@@ -95,7 +102,7 @@ export function ArchiveNavigation({
         <Link
           href="/"
           className={styles.brand}
-          aria-label="森织 设计工作室 首页"
+          aria-label={`${BRAND_NAME} 首页`}
         >
           <BrandLockup tone="color" size={44} />
         </Link>
@@ -103,7 +110,7 @@ export function ArchiveNavigation({
           className={styles.toggle}
           type="button"
           aria-label="收起工作区目录"
-          onClick={close}
+          onClick={(event) => close(event.detail > 0)}
         >
           <svg
             width="18"
@@ -124,77 +131,23 @@ export function ArchiveNavigation({
         data-guide="projects-navigation"
         data-workspace-navigation-scroll
       >
-        <div className={styles.navGroup}>
-          <span className={styles.navGroupLabel}>工作空间</span>
-          {link("home", "首页", "/")}
-          {link("projects", "项目", "/projects")}
-          {link("assets", "资产库", "/assets")}
-        </div>
-        <div className={styles.navGroup}>
-          <span className={styles.navGroupLabel}>灵感与资料</span>
-          {link(
-            "wardrobe",
-            "衣橱",
-            projectId
-              ? `/wardrobe?projectId=${encodeURIComponent(projectId)}`
-              : "/wardrobe",
-          )}
-          {link("fabrics", "面料库", `/fabrics${context}`)}
-          {link("discover", "发现", `/trends${context}`)}
-        </div>
+        {link("home", "首页", "/")}
+        {link("projects", "项目", "/projects")}
+        {link("assets", "资产库", "/assets")}
       </nav>
       <div className={styles.account}>{account}</div>
     </aside>
   );
-  return (
-    <>
-      <button
-        id="workspace-navigation-toggle"
-        className={`${styles.toggle} ${styles.reopen}`}
-        type="button"
-        hidden={focused || (open && !compact)}
-        aria-label="展开工作区目录"
-        aria-controls="workspace-navigation"
-        aria-expanded={open}
-        data-guide={!open ? "projects-navigation" : undefined}
-        data-guide-variant="collapsed"
-        onClick={() => {
-          setOpen(!open);
-          if (!compact && !open)
-            requestAnimationFrame(() =>
-              document
-                .querySelector<HTMLElement>("#workspace-navigation button")
-                ?.focus(),
-            );
-        }}
-      >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          aria-hidden="true"
-        >
-          <rect x="3" y="4" width="18" height="16" rx="3" />
-          <path d="M9 4v16m4-11 3 3-3 3" />
-        </svg>
-      </button>
-      {compact ? (
-        <Dialog
-          open={open}
-          label="工作区目录"
-          variant="navigation"
-          className={styles.drawer}
-          returnFocusSelector="#workspace-navigation-toggle"
-          onClose={() => setOpen(false)}
-        >
-          {directory}
-        </Dialog>
-      ) : (
-        directory
-      )}
-    </>
-  );
+  return compact ? (
+    <Dialog
+      open={open}
+      label="工作区目录"
+      variant="navigation"
+      className={styles.drawer}
+      returnFocusSelector="#workspace-navigation-toggle"
+      onClose={() => setOpen(false)}
+    >
+      {directory}
+    </Dialog>
+  ) : directory;
 }

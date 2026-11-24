@@ -5,7 +5,7 @@ import { seedVisualApp, settleImages, PROJECT } from "../visual/fixtures";
 import { workspaceFixture, experimentFixture } from "../visual/workspace-fixture";
 import { seedCollectionWorkbench } from "./collection-workbench-fixture";
 
-const tabs = ["tasks", "styles", "experiments", "patterns", "presentation", "runway", "planning", "tech", "samples", "team", "trends", "brand"];
+const tabs = ["tasks", "styles", "experiments", "patterns", "presentation", "runway", "planning", "tech", "samples", "team", "brand"];
 const clipAudit = readFileSync("scripts/manual/clip-audit.js", "utf8");
 const phase = process.env.DESKTOP_UI_PHASE ?? "after";
 
@@ -22,13 +22,13 @@ for (const width of [1920, 1440, 1366, 1024, 768, 390]) {
     const directory = `output/desktop-agent-ui/${phase}/${width}`;
     await mkdir(directory, { recursive: true });
     for (const [name, url] of [
-      ["projects", "/"], ["workbench", `/${PROJECT}`], ["fabrics", "/fabrics"], ["trend-library", "/trends"],
-      ...tabs.map(tab => [tab, `/${PROJECT}/studio?tab=${tab}${tab === "runway" ? "&showId=show-1&runId=run-1" : ""}`]),
-      ["login", "/login"], ["confirm", "/auth/confirm"], ["share", `/share/${"a".repeat(43)}`],
-    ]) {
-      await page.goto(url!);
+      ["projects", "/"], ["workbench", `/${PROJECT}`], ["fabrics", "/fabrics"],
+      ...tabs.map(tab => [tab, `/${PROJECT}/studio?tab=${tab}${tab === "runway" ? "&showId=show-1&runId=run-1" : ""}`] as const),
+      ["login", "/login"], ["confirm", "/auth/confirm"],
+    ] as const) {
+      await page.goto(url);
       await expect(page.locator("main")).toBeVisible();
-      if (url!.includes("/studio?")) await expect(page.locator('[role="tabpanel"]:not([hidden]) h2').first()).toBeVisible();
+      if (url.includes("/studio?")) await expect(page.locator('[role="tabpanel"]:not([hidden]) h2').first()).toBeVisible();
       if (name === "workbench") {
         await expect(page.getByRole("heading", { name: "方案与灵感" })).toBeVisible();
         await writeFile(`${directory}/geometry.json`, JSON.stringify(await page.evaluate(() => Array.from(document.querySelectorAll("main, [data-split-docked], [data-group], [data-panel], [aria-label='设计作品工作台']")).map(node => ({ tag: node.tagName, class: node.className, rect: node.getBoundingClientRect().toJSON(), display: getComputedStyle(node).display, flex: getComputedStyle(node).flex, overflow: getComputedStyle(node).overflow }))), null, 2));

@@ -275,7 +275,7 @@ try {
   }
   Write-Host "已更新 .env 中的本地 Supabase 地址与公钥（密钥内容不会输出）。"
 
-  Write-Step "应用已保存的数据库迁移（保留现有数据）"
+  Write-Step "应用已保存的数据库迁移"
   Invoke-Native $pnpm "db:deploy"
 
   Write-Step "核对数据库结构"

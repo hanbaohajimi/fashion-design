@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clearProjectIntake, peekProjectIntake, readProjectIntake, writeProjectIntake, type ProjectIntakeStorage } from "./project-intake";
+import { clearProjectIntake, peekProjectIntake, writeProjectIntake, type ProjectIntakeStorage } from "./project-intake";
 
 function storage(): ProjectIntakeStorage {
   const values = new Map<string, string>();
@@ -12,15 +12,15 @@ function storage(): ProjectIntakeStorage {
 }
 
 describe("project intake handoff", () => {
-  it("hands a brief to the first canvas load and consumes it once", () => {
+  it("hands off the full draft including newlines and whitespace", () => {
     const store = storage();
-    writeProjectIntake(store, "project-1", "  先确认廓形，再看面料。  ");
+    const prompt = `  先确认廓形，再看面料。\n${"这是一段参考文字。".repeat(150)}  `;
+    writeProjectIntake(store, "project-1", prompt);
 
-    expect(readProjectIntake(store, "project-1")).toBe("先确认廓形，再看面料。");
-    expect(readProjectIntake(store, "project-1")).toBeNull();
+    expect(peekProjectIntake(store, "project-1")).toBe(prompt);
   });
 
-  it("can keep a brief during a failed first load", () => {
+  it("can keep a prompt during a failed first load", () => {
     const store = storage();
     writeProjectIntake(store, "project-3", "先保留品牌色");
 
@@ -30,11 +30,16 @@ describe("project intake handoff", () => {
     expect(peekProjectIntake(store, "project-3")).toBeNull();
   });
 
-  it("ignores malformed intake records without leaving stale drafts", () => {
+  it("loads older pending text as the same plain prompt", () => {
+    const store = storage();
+    store.setItem("fashion:project-intake:project-old", JSON.stringify({ version: 1, brief: "请先问我想做什么。" }));
+    expect(peekProjectIntake(store, "project-old")).toBe("请先问我想做什么。");
+  });
+
+  it("does not surface malformed intake records as drafts", () => {
     const store = storage();
     store.setItem("fashion:project-intake:project-2", "not-json");
 
-    expect(readProjectIntake(store, "project-2")).toBeNull();
-    expect(readProjectIntake(store, "project-2")).toBeNull();
+    expect(peekProjectIntake(store, "project-2")).toBeNull();
   });
 });

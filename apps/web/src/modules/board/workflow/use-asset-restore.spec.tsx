@@ -22,7 +22,7 @@ const graph = {
   projectId,
   revision: 1,
   layoutRevision: 0,
-  legacyAvailable: false,
+
   edges: [],
   nodes: [
     {

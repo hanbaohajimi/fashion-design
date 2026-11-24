@@ -29,7 +29,7 @@ export function CanvasObjectHistory({ target, onClose, onOpenWorkspace }: {
     </div>
     <div className={styles.body} data-object-history-scroll>
       <div hidden={path}><VersionTimeline assetId={target.assetId} readOnly onComparisonChange={setComparing} /></div>
-      {path ? <div className={styles.path}><DesignPathPanel assetId={target.assetId} readOnly embedded /></div> : null}
+      {path ? <div className={styles.path}><DesignPathPanel assetId={target.assetId} embedded /></div> : null}
     </div>
     <footer hidden={comparing} className={styles.footer}>
       {onOpenWorkspace && target.nodeId ? <button type="button" onClick={() => {

@@ -28,10 +28,10 @@ function anchor(name: string, metadata: Record<string, string> = {}): HTMLElemen
 
 describe("设计助手导览与当前入口一致", () => {
   it.each([
-    ["collapsed", "点击画布中的织芽或助手入口展开对话"],
-    ["mobile", "从画布中的织芽进入对话"],
+    ["toolbar", "点击底部工具栏右侧的“设计助手”"],
+    ["collapsed", "点击画布内的设计助手按钮展开对话"],
+    ["mobile", "用设计助手按钮打开对话"],
     ["input", "核对草稿后发送"],
-    ["history", "顶部“新建对话”"],
     ["paused", "输入区的“恢复设计助手”"],
   ])("在 %s 状态说明当前可用操作", (variant, action) => {
     anchor("workspace-assistant", { guideVariant: variant });
@@ -45,11 +45,6 @@ describe("设计助手导览与当前入口一致", () => {
   it("同一对话区切换为历史或暂停后，不继续介绍输入设计需求", () => {
     const target = anchor("workspace-assistant", { guideVariant: "input" });
     expect(resolveGuideSteps("workspace")[0]?.description).toContain("核对草稿后发送");
-
-    target.dataset.guideVariant = "history";
-    const history = resolveGuideSteps("workspace")[0]?.description;
-    expect(history).toContain("只读历史");
-    expect(history).not.toContain("在这里描述设计想法");
 
     target.dataset.guideVariant = "paused";
     const paused = resolveGuideSteps("workspace")[0]?.description;

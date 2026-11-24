@@ -49,7 +49,7 @@ describe("explicit canvas placements", () => {
       projectId: "project",
       revision: 0,
       layoutRevision: 0,
-      legacyAvailable: false,
+
       edges: [],
       nodes: ["asset", "tool"].map((kind) => ({
         id: kind,

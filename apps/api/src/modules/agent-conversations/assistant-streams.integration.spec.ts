@@ -33,7 +33,7 @@ function collect(response: Response) {
 }
 
 describe("助手 SSE / PostgreSQL / Redis 联调", () => {
-  let app: INestApplication; let second: INestApplication; let ownerId: string; let workflowId: string; let legacyId: string;
+  let app: INestApplication; let second: INestApplication; let ownerId: string; let workflowId: string;
   let origin: string; let secondOrigin: string;
   let release: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -43,12 +43,11 @@ describe("助手 SSE / PostgreSQL / Redis 联调", () => {
   const streams = new AssistantStreamsService(redis);
   const streams2 = new AssistantStreamsService(redis2);
   const reply = { kind: "reply", message: "亚麻适合夏季设计。", plan: null, objectiveUpdate: null, preferences: [] };
-  const decision = (name: string) => name === "fashion_agent_decision" ? { action: "reply", message: reply.message, generation: null } : reply;
   const model = {
-    generateJson: vi.fn(async (request: AmuxClaudeJsonRequest<unknown>) => request.parse(decision(request.schemaName))),
+    generateJson: vi.fn(async (request: AmuxClaudeJsonRequest<unknown>) => request.parse(reply)),
     streamJson: vi.fn(async (request: AmuxClaudeJsonRequest<unknown>, delta: (update: { text: string; kind: string | null }) => Promise<void>) => {
       await delta({ text: "亚麻", kind: "reply" }); await modelGate;
-      await delta({ text: reply.message, kind: "reply" }); return request.parse(decision(request.schemaName));
+      await delta({ text: reply.message, kind: "reply" }); return request.parse(reply);
     }),
   };
   const generation = { createFromAgent: vi.fn() };
@@ -56,13 +55,12 @@ describe("助手 SSE / PostgreSQL / Redis 联调", () => {
     vi.stubEnv("ASSISTANT_STREAMING_ENABLED", "true");
     const owner = await prisma.user.create({ data: { email: `stream-${crypto.randomUUID()}@example.com`, ownedWorkspaces: { create: { name: "Stream integration", projects: { create: { name: "Streaming" } } } } }, include: { ownedWorkspaces: { include: { projects: true } } } });
     ownerId = owner.id; const project = owner.ownedWorkspaces[0]?.projects[0]; if (!project) throw new Error("Missing project");
-    workflowId = (await prisma.agentConversation.create({ data: { projectId: project.id, createdById: ownerId, mode: "workflow", title: "流式测试" } })).id;
-    legacyId = (await prisma.agentConversation.create({ data: { projectId: project.id, createdById: ownerId, mode: "legacy", title: "流式历史测试" } })).id;
+    workflowId = (await prisma.agentConversation.create({ data: { projectId: project.id, createdById: ownerId, title: "流式测试" } })).id;
     const workflows = new WorkflowsService(prisma); const contexts = new DesignContextService(prisma, workflows);
     const visual = { enrich: vi.fn(async () => ({ index: [], images: [], imageBindings: [], coverage: { total: 0, ready: 0, pending: 0, failed: 0, attachedNodeIds: [], unreadNodeIds: [] } })) };
     const runtime = new WorkflowRuntimeService(prisma, workflows, generation as never, model as AmuxClaudeJsonClient, {} as never, {} as never);
     const assistant = new WorkflowAssistantService(prisma, workflows, runtime, contexts, visual as never, model as AmuxClaudeJsonClient);
-    const conversations = new AgentConversationsService(prisma, model as AmuxClaudeJsonClient, generation as never, {} as never, undefined, assistant);
+    const conversations = new AgentConversationsService(prisma, assistant, new ProjectAccessPolicy(prisma));
     const create = async (streamService: AssistantStreamsService) => {
       const module = await Test.createTestingModule({ controllers: [AgentConversationsController, WorkflowAssistantController], providers: [
         { provide: AssistantCancellationService, useValue: new AssistantCancellationService(prisma, new ProjectAccessPolicy(prisma), streamService) },
@@ -70,14 +68,18 @@ describe("助手 SSE / PostgreSQL / Redis 联调", () => {
       ] }).overrideGuard(RateLimitGuard).useValue({ canActivate: () => true }).compile();
       const instance = module.createNestApplication({ logger: false });
       instance.use((request: AuthenticatedRequest, _response: unknown, next: () => void) => { request.auth = { userId: String(request.headers["x-test-user"] ?? ownerId), email: "stream@example.com", authUserId: "integration" }; next(); });
-      await instance.listen(process.env.ASSISTANT_PROXY_ORIGIN && streamService === streams ? 3001 : 0, "127.0.0.1"); return instance;
+      const listenPort = process.env.ASSISTANT_PROXY_ORIGIN && streamService === streams
+        ? Number(process.env.ASSISTANT_PROXY_API_PORT ?? "3001")
+        : 0;
+      await instance.listen(listenPort, "127.0.0.1");
+      return instance;
     };
     app = await create(streams); second = await create(streams2); origin = await app.getUrl(); secondOrigin = await second.getUrl();
   }, 30_000);
   afterAll(async () => {
     release(); await app?.close(); await second?.close(); streams.onModuleDestroy(); streams2.onModuleDestroy();
     const cleanup = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379");
-    for (const id of [workflowId, legacyId]) { if (!id) continue; const keys = await cleanup.keys(`assistant-stream:${id}:*`); if (keys.length) await cleanup.del(...keys); }
+    if (workflowId) { const keys = await cleanup.keys(`assistant-stream:${workflowId}:*`); if (keys.length) await cleanup.del(...keys); }
     await cleanup.quit();
     if (ownerId) await prisma.user.delete({ where: { id: ownerId } });
     vi.unstubAllEnvs();
@@ -127,26 +129,26 @@ describe("助手 SSE / PostgreSQL / Redis 联调", () => {
     expect(payload).not.toContain('"terminal":true');
     expect(payload).toContain("event: error");
   });
-  it("streams legacy replies and preserves JSON fallback", async () => {
-    const input = { clientRequestId: crypto.randomUUID(), content: "说明亚麻", fileAssetIds: [], shapeIds: [] };
-    const url = `${origin}/agent-conversations/${legacyId}/messages`;
-    const stream = collect(await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(input) }));
-    await stream.finished;
-    expect(stream.events.some((event) => event.type === "message.delta")).toBe(true);
-    expect(stream.events.at(-1)?.type).toBe("message.completed");
+  it("keeps current JSON replies and removes old message and plan routes", async () => {
+    const base = `${origin}/agent-conversations/${workflowId}`;
+    const input = { clientRequestId: crypto.randomUUID(), content: "说明亚麻", referencedNodeIds: [] };
+    const options = { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(input) };
+    await expect(fetch(`${base}/messages`, options)).resolves.toMatchObject({ status: 404 });
+    await expect(fetch(`${base}/plans`, options)).resolves.toMatchObject({ status: 404 });
+    await expect(fetch(`${base}/plans`)).resolves.toMatchObject({ status: 404 });
     vi.stubEnv("ASSISTANT_STREAMING_ENABLED", "false");
-    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify({ ...input, clientRequestId: crypto.randomUUID() }) });
+    const response = await fetch(`${base}/workflow-messages`, options);
     expect(response.headers.get("content-type")).toContain("application/json");
     expect(await response.json()).toMatchObject({ assistantMessage: { content: reply.message, status: "completed" } });
   });
-  it.each(["workflow", "legacy"])("跨实例停止 %s 回复后，迟到模型输出不能覆盖取消状态", async mode => {
+  it("跨实例停止回复后，迟到模型输出不能覆盖取消状态", async () => {
     vi.stubEnv("ASSISTANT_STREAMING_ENABLED", "true");
     let resume: () => void = () => undefined;
     modelGate = new Promise<void>(resolve => { resume = resolve; });
-    const conversationId = mode === "workflow" ? workflowId : legacyId;
+    const conversationId = workflowId;
     const clientRequestId = crypto.randomUUID();
-    const input = { clientRequestId, content: "停止竞态验证", ...(mode === "workflow" ? { referencedNodeIds: [] } : { fileAssetIds: [], shapeIds: [] }) };
-    const stream = collect(await fetch(`${origin}/agent-conversations/${conversationId}/${mode === "workflow" ? "workflow-messages" : "messages"}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(input) }));
+    const input = { clientRequestId, content: "停止竞态验证", referencedNodeIds: [] };
+    const stream = collect(await fetch(`${origin}/agent-conversations/${conversationId}/workflow-messages`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(input) }));
     await vi.waitFor(() => expect(stream.events.some(event => event.type === "message.delta")).toBe(true));
     const url = `${secondOrigin}/agent-conversations/${conversationId}/message-streams/${clientRequestId}/cancel`;
     const denied = await fetch(url, { method: "POST", headers: { "x-test-user": crypto.randomUUID() } });

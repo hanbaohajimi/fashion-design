@@ -8,11 +8,15 @@ const reply = () => parsePlannerDecision({ kind: "reply", message: "根据已读
 const read = () => ({ ...reply(), kind: "read", reads: [{ type: "nodes", ids: ["brief"] }] });
 function harness(responses: unknown[], declined: unknown[] = [], integrated = false) {
   const focused = { id: "target", projectId: "project", revision: 4, title: "当前创作", module: "image", draft: { ...emptyCanvasCreationDraft(), prompt: "最新要求", inputs: [{ id: "input-1", nodeId: "brief" }] }, currentResultNodeId: null, removedAt: null };
-  const graph = { projectId: "project", revision: 4, layoutRevision: 0, legacyAvailable: false,
-    nodes: [{ id: "brief", kind: "asset", type: "brief", title: "设计需求", payload: { text: "保留立领" }, status: "ready", x: 0, y: 0 }], edges: [] };
+  const graph = { projectId: "project", revision: 4, layoutRevision: 0,
+    nodes: [{ id: "brief", kind: "asset", type: "reference_text", title: "设计需求", payload: { text: "保留立领" }, status: "ready", x: 0, y: 0 }], edges: [] };
   const context = { nodes: graph.nodes, focusNodeIds: [], graphRevision: 4, contextRevision: 1, summaryRevision: 2,
     dialog: [{ id: "message-1", content: "旧对话的偏好" }], preferences: [{ id: "inference-1", origin: "inferred", text: "可能喜欢银色" }], trajectory: "过去的设计轨迹" };
-  const database = { canvasCreation: { findFirst: vi.fn(async (): Promise<typeof focused | null> => null), findMany: vi.fn(async (): Promise<{ id: string; currentResultNodeId: string | null }[]> => []) }, $queryRaw: vi.fn(async () => []), $transaction: vi.fn(async () => undefined), workflowNodeVersion: { findMany: vi.fn(async () => []) },
+  const transaction = {
+    workflowGraph: { createMany: vi.fn(), findUniqueOrThrow: vi.fn(async () => ({ revision: graph.revision })) },
+    $queryRaw: vi.fn(async () => graph.nodes.map((node) => ({ id: `version-${node.id}`, nodeId: node.id, origin: "user", baseline: false }))),
+  };
+  const database = { canvasCreation: { findFirst: vi.fn(async (): Promise<typeof focused | null> => null), findMany: vi.fn(async (): Promise<{ id: string; currentResultNodeId: string | null }[]> => []) }, $queryRaw: vi.fn(async () => []), $transaction: vi.fn(async (action: (tx: typeof transaction) => Promise<unknown>) => action(transaction)), workflowNodeVersion: { findMany: vi.fn(async () => []) },
     workflowAttempt: { groupBy: vi.fn(async () => []) }, workflowProposal: { findMany: vi.fn(async () => declined) }, project: { findUnique: vi.fn(async () => ({ id: "project", wsId: "workspace", deletedAt: null, workspace: { ownerId: "user" } })), findFirst: vi.fn(async () => ({ id: "project" })) } };
   const contexts = { build: vi.fn(async () => ({ graph, context })), get: vi.fn(async () => ({ revision: 1, state: { preferences: [] } })) };
   const visual = { enrich: vi.fn(async (): Promise<VisualContextResult> => ({ images: [], imageBindings: [], index: [], coverage: { total: 0, ready: 0, pending: 0, failed: 0, attachedNodeIds: [], unreadNodeIds: [] } })) };
@@ -24,7 +28,7 @@ function harness(responses: unknown[], declined: unknown[] = [], integrated = fa
   const integration = { integrate: vi.fn(async (_user: string, _project: string, options: { visual: VisualContextResult }) => ({ context,
     slots: { designTrajectory: { visualIndex: options.visual.index, visualCoverage: options.visual.coverage } } })) };
   const coordinator = new WorkflowCoordinator(database as never, {} as never, contexts as never, visual as never, { generateJson } as never, integrated ? integration as never : undefined);
-  return { coordinator, generateJson, database, visual, graph, contexts, focused };
+  return { coordinator, generateJson, database, transaction, visual, graph, contexts, focused };
 }
 
 function visualBatch(ids: string[], pending: string[] = []): VisualContextResult {
@@ -45,7 +49,6 @@ describe("Fig8 bounded coordinator", () => {
     const request = "请把选中的图片向右移动80";
     const decision = { kind: "canvas", message: "等待执行", canvasQuote: request, canvasAction: { type: "move_objects", shapeIds: [record.id], offset: { x: 80, y: 0 } } };
     const h = harness([decision, { ...decision, canvasQuote: "假如我移动图片" }, { ...decision, canvasQuote: "假如我移动图片" }]);
-    h.database.project.findUnique.mockResolvedValue({ canvasInteractionMode: "canvas" } as never);
     Object.assign(h.database, { canvasDocument: { findUnique: vi.fn(async () => ({ revision: 2, snapshot: { store: { [record.id]: record } } })) }, canvasObjectBinding: { findMany: vi.fn(async () => []) }, fabric: { findMany: vi.fn(async () => []) } });
     const result = await h.coordinator.run({ ...input, request, canvasObservation: observation });
     expect(result.decision).toMatchObject({ kind: "canvas", canvasAction: decision.canvasAction, execution: { requested: false } });
@@ -80,10 +83,17 @@ describe("Fig8 bounded coordinator", () => {
   });
   it("exposes trusted copy eligibility without inventing execution history", async () => {
     const h = harness([reply()]);
-    h.database.$queryRaw.mockResolvedValue([{ id: "copy-version", nodeId: "brief", origin: "project_copy", baseline: true }] as never);
+    h.transaction.$queryRaw.mockResolvedValue([{ id: "copy-version", nodeId: "brief", origin: "project_copy", baseline: true }]);
     await h.coordinator.run(input);
     const prompt = JSON.parse(h.generateJson.mock.calls[0]?.[0].prompt ?? "{}");
     expect(prompt.context.nodes[0]).toMatchObject({ nodeVersionId: "copy-version", attemptCount: 0, copiedSnapshot: true });
+    expect(h.database.$queryRaw).not.toHaveBeenCalled();
+  });
+  it("abandons planning when the locked graph revision differs from the context", async () => {
+    const h = harness([reply()]);
+    h.transaction.workflowGraph.findUniqueOrThrow.mockResolvedValue({ revision: h.graph.revision + 1 });
+    await expect(h.coordinator.run(input)).rejects.toThrow("画布已更新");
+    expect(h.generateJson).not.toHaveBeenCalled();
   });
   it("reserves commit time and refuses to start an expired turn", async () => {
     const h = harness([reply()]);

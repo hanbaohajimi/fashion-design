@@ -99,20 +99,10 @@ const progress = (
   version: 1,
   executionId: "execution",
   toolNodeId: "tool",
-  title: "设计",
   operation: "image",
   status,
   updatedAt: time,
-  counts: {
-    total: 1,
-    completed: status === "completed" ? 1 : 0,
-    queued: status === "queued" ? 1 : 0,
-    running: 0,
-    preparing: 0,
-    failed: 0,
-    canceled: 0,
-  },
-  cancelTaskIds: status === "queued" ? ["task"] : [],
+  cancelTaskIds: status === "active" ? ["task"] : [],
 });
 it("消息本身时间相同也不能让旧历史页回退真实终态", () => {
   const current = item("one", {
@@ -123,7 +113,7 @@ it("消息本身时间相同也不能让旧历史页回退真实终态", () => {
   });
   const old = item("one", {
     executionId: "execution",
-    context: { executionProgress: progress("queued", "2026-11-10T09:00:00Z") },
+    context: { executionProgress: progress("active", "2026-11-10T09:00:00Z") },
   });
   expect(
     mergeMessages([current], [old])[0]?.context?.executionProgress?.status,
@@ -135,14 +125,14 @@ it("消息本身时间相同也不能让旧历史页回退真实终态", () => {
     )[0]?.context?.executionProgress?.status,
   ).toBe("completed");
 });
-it("进度数量与排队切换不误报新结果，明确的关联终态才改变结果标识", () => {
+it("执行期间的更新不误报新结果，明确的关联终态才改变结果标识", () => {
   const queued = item("one", {
     executionId: "execution",
-    context: { executionProgress: progress("queued", "2026-11-10T09:00:00Z") },
+    context: { executionProgress: progress("active", "2026-11-10T09:00:00Z") },
   });
   const running = item("one", {
     executionId: "execution",
-    context: { executionProgress: progress("running", "2026-11-10T10:00:00Z") },
+    context: { executionProgress: progress("active", "2026-11-10T10:00:00Z") },
   });
   const completed = item("one", {
     executionId: "execution",
@@ -170,7 +160,7 @@ it("确认版本变化仍能收到原执行的新终态，同时保持不可重�
     binding: "changed",
     nodeVersionId: "version",
     canExecute: false,
-    progress: progress("queued", "2026-11-10T09:00:00Z"),
+    progress: progress("active", "2026-11-10T09:00:00Z"),
     result: null,
   };
   const current = item("one", {

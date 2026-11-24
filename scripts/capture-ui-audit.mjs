@@ -54,7 +54,6 @@ const screens = [
   ["login", "/login"],
   ["projects", "/"],
   ["fabrics", "/fabrics"],
-  ["trends", "/trends"],
   ["invalid-link", "/auth/confirm"],
   ["canvas", `/${PROJECT}`],
   ...[
@@ -68,7 +67,6 @@ const screens = [
     "tech",
     "samples",
     "team",
-    "trends",
   ].map((tab) => [`studio-${tab}`, `/${PROJECT}/studio?tab=${tab}`]),
 ].filter(([name]) => !filter || filter.includes(name));
 const results = [];
@@ -127,10 +125,6 @@ try {
             .getByRole("img", { name: "棉布、哑光、通勤", exact: true })
             .first()
             .waitFor();
-        if (name === "trends")
-          await page
-            .getByRole("heading", { name: "克制的都市通勤廓形" })
-            .waitFor();
         if (name === "projects")
           await page
             .getByRole("heading", { name: "秋冬通勤服装设计" })
@@ -149,9 +143,9 @@ try {
           animations: "disabled",
         });
         const metrics = await page.evaluate(() => ({
-          overflow: document.documentElement.scrollWidth > innerWidth,
+          overflow: globalThis.document.documentElement.scrollWidth > globalThis.innerWidth,
           firstControlTop: [
-            ...document.querySelectorAll(
+            ...globalThis.document.querySelectorAll(
               'main input:not([type="file"]):not([type="checkbox"]),main textarea',
             ),
           ]

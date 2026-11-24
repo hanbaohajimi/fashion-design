@@ -1,17 +1,20 @@
 import type { Metadata } from "next";
 
+import { BRAND_NAME } from "../brand";
 import { WorkspaceHome } from "../modules/projects/HomePage";
 
+const homeTitle = `${BRAND_NAME} · 从灵感到交付的服装设计工作室`;
+
 export const metadata: Metadata = {
-  title: "从灵感到交付的服装设计工作室",
+  title: { absolute: homeTitle },
   description:
-    "把设计简报、参考素材、服装方案、评审记录与交付资料放进同一条可以继续的创作链路。",
+    "在个人工作区整理设计想法与参考素材，创作服装方案并继续试穿与编排服装秀。",
   robots: { index: true, follow: true },
   openGraph: {
-    title: "从灵感到交付的服装设计工作室 · 森织",
+    title: homeTitle,
     description:
       "把需求、参考、生成结果和交付资料放进同一条可以继续的服装设计工作流。",
-    siteName: "森织设计工作室",
+    siteName: BRAND_NAME,
     type: "website",
   },
 };

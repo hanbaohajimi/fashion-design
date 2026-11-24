@@ -1,0 +1,360 @@
+.collectionDrawer {
+  container-type: inline-size;
+  width: min(1080px, calc(100vw - 32px));
+  min-width: 0;
+}
+
+.collectionDrawer[data-embedded] {
+  width: 100%;
+}
+
+.collectionContents {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.collectionContents[hidden] {
+  display: none;
+}
+
+.collectionExport {
+  width: min(1040px, calc(100vw - 32px));
+}
+
+.collectionNavigation {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-paper);
+}
+
+.collectionHeader,
+.collectionIdentity,
+.collectionActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.collectionHeader {
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+}
+
+.collectionIdentity {
+  flex: 1 1 220px;
+}
+
+.collectionIdentity h3 {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saveIndicator {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-ink-secondary);
+  font-size: var(--text-xs);
+}
+.saveIndicator i {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-success);
+}
+.saveIndicator[data-state="saving"] i,
+.saveIndicator[data-state="unsaved"] i {
+  background: var(--color-warning);
+}
+.saveIndicator[data-state="error"] {
+  color: var(--color-error);
+}
+.saveIndicator[data-state="error"] i {
+  background: currentColor;
+}
+
+.collectionNavigation > .collectionTabs {
+  gap: var(--space-1);
+  padding-inline: var(--space-3);
+  border-top: var(--border-hairline) solid var(--color-divider);
+  border-bottom: 0;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+}
+
+.collectionTabs button {
+  min-width: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.collectionDirection:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+.collectionHero {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--color-paper);
+}
+
+.collectionHero figure {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 3 / 4;
+  margin: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--image-stage-background);
+}
+
+.collectionHero img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.collectionHeroFallback {
+  padding: var(--space-3);
+  color: var(--color-ink-secondary);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.sourceGarmentEditor {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.sourceGarmentEditor > div {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.sourceGarmentEditor input {
+  width: 100%;
+}
+.sourceGarmentEditor p {
+  margin: 0;
+  color: var(--color-error);
+  overflow-wrap: anywhere;
+}
+
+.dnaFields {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-4);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-paper);
+}
+
+.dnaFields legend {
+  padding-inline: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: var(--font-semibold);
+}
+
+.dnaFields > p,
+.dnaEmpty {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  font-size: var(--text-sm);
+}
+
+.dnaCard {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-block-start: var(--space-4);
+}
+
+.dnaCard > :first-child {
+  grid-column: 1 / -1;
+}
+
+.dnaSection {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-block-start: var(--space-2);
+  border-top: var(--border-hairline) solid var(--color-divider);
+}
+
+.dnaSection > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height-compact);
+}
+
+.dnaSection h3,
+.sourceGarmentEditor h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+}
+
+.dnaSection > header button[aria-pressed="true"] {
+  background: var(--color-selection-bg);
+  color: var(--color-selection-ink);
+}
+
+.dnaSection > div,
+.paletteEditor {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.paletteRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 480px;
+}
+
+.paletteRow input[type="color"] {
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: var(--space-1);
+  border: var(--border-hairline) solid var(--color-control-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  cursor: pointer;
+}
+
+.paletteRow code {
+  color: var(--color-ink-secondary);
+  font-size: var(--text-xs);
+}
+
+.dnaAdd {
+  justify-self: start;
+}
+
+.collectionPlanning {
+  min-width: 0;
+}
+
+.collectionSkeleton {
+  min-height: 240px;
+}
+
+.lookLab {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.lookGenerator {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-paper);
+}
+
+.lookGenerator > div {
+  flex: 1 1 180px;
+  max-width: 360px;
+  min-width: 0;
+}
+
+.lookGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: var(--space-4);
+}
+
+.lookGrid > section {
+  grid-column: 1 / -1;
+  border-radius: var(--radius-xl);
+  background: var(--color-paper);
+}
+
+.lookGrid figure {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  aspect-ratio: 3 / 4;
+  margin: 0;
+  overflow: hidden;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--image-stage-background);
+}
+
+.lookGrid img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.lookGrid figcaption {
+  padding: var(--space-3);
+  background: var(--color-paper);
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
+}
+
+@container (max-width: 660px) {
+  .collectionDirection:not([hidden]),
+  .dnaCard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .collectionHero {
+    grid-template-columns: 80px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .collectionIdentity h3 {
+    font-size: var(--text-lg);
+  }
+}
+
+@container (max-width: 360px) {
+  .collectionHeader {
+    padding-inline: var(--space-3);
+  }
+  .collectionTabs button {
+    padding-inline: var(--space-1);
+    font-size: var(--text-sm);
+  }
+  .paletteRow {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .paletteRow code {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .paletteRow > button {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .lookGenerator > div,
+  .lookGenerator > button {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+}

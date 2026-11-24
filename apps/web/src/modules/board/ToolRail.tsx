@@ -184,7 +184,6 @@ interface ToolRailProps {
   readonly ready?: boolean;
   readonly onOpenSketch?: () => void;
   readonly onUpload?: () => void;
-  readonly onOpenTrends?: () => void;
   readonly children?: ReactNode;
   readonly addNodeControl?: ReactNode;
 }

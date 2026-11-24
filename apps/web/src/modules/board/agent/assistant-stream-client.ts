@@ -1,7 +1,10 @@
 import { compareAssistantEventIds, SseDecoder, type AssistantStreamEvent, type AssistantTurnView } from "@fashion/shared";
 import { privateFetch, privateRequestSignal } from "../../auth/private-fetch";
+import { abortableDelay } from "../../abortable-delay";
 
 export type AssistantEventHandler = (event: AssistantStreamEvent) => void;
+const MAX_RECONNECTS = 8;
+
 export async function sendAssistantTurn<T extends AssistantTurnView>(url: string, conversationId: string, input: { readonly clientRequestId: string }, onEvent?: AssistantEventHandler, requestSignal?: AbortSignal): Promise<T> {
   const signal = privateRequestSignal(requestSignal);
   let cursor = ""; let final: T | null = null;
@@ -9,7 +12,25 @@ export async function sendAssistantTurn<T extends AssistantTurnView>(url: string
   const retiredAttempts = new Set<string>();
   let attempt = "";
   let response = await privateFetch(url, { method: "POST", credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(input), signal });
-  for (let reconnect = 0; reconnect < 8; reconnect++) {
+  for (let reconnect = 0; reconnect <= MAX_RECONNECTS; reconnect++) {
+    if (reconnect > 0) {
+      await abortableDelay(Math.min(2000, 250 * 2 ** (reconnect - 1)), signal);
+      // A disconnected stream may already have generated a reply. Resume by GET only.
+      const eventsUrl = `/api/agent-conversations/${encodeURIComponent(conversationId)}/message-streams/${encodeURIComponent(input.clientRequestId)}/events`;
+      try {
+        response = await privateFetch(`${eventsUrl}${cursor ? `?after=${encodeURIComponent(cursor)}` : ""}`, {
+          credentials: "include", cache: "no-store", headers: { Accept: "text/event-stream" }, signal,
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof TypeError && reconnect < MAX_RECONNECTS) continue;
+        throw error;
+      }
+      if (reconnect < MAX_RECONNECTS && [502, 503, 504].includes(response.status)) {
+        await response.body?.cancel();
+        continue;
+      }
+    }
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { message?: unknown } | null;
       throw new Error(typeof body?.message === "string" ? body.message : "设计消息发送或恢复失败，请读取消息状态后重试");
@@ -39,17 +60,9 @@ export async function sendAssistantTurn<T extends AssistantTurnView>(url: string
         }
         if (final || chunk.done) break;
       }
-    } catch (error) { signal.throwIfAborted(); if (reconnect === 7) throw error; }
+    } catch (error) { signal.throwIfAborted(); if (reconnect === MAX_RECONNECTS) throw error; }
     finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
     if (final) return final;
-    await new Promise<void>((resolve, reject) => {
-      const abort = () => { clearTimeout(timer); reject(signal.reason); };
-      const timer = setTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, Math.min(2000, 250 * 2 ** reconnect));
-      signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted) abort();
-    });
-    // Reconnect is always a read. The original POST is never retried here.
-    response = await privateFetch(`/api/agent-conversations/${encodeURIComponent(conversationId)}/message-streams/${encodeURIComponent(input.clientRequestId)}/events${cursor ? `?after=${encodeURIComponent(cursor)}` : ""}`, { credentials: "include", cache: "no-store", headers: { Accept: "text/event-stream" }, signal });
   }
   throw new Error("连接暂时中断，请从消息历史恢复本轮结果");
 }

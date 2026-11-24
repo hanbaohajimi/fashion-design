@@ -18,6 +18,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES } from "../files/files.schemas";
 import { detectImageMime } from "../files/files.service";
+import { readPrivateRaster } from "../files/private-raster";
 import type { S3FileStorage } from "../files/storage.service";
 import type { ThumbnailJobs } from "../files/thumbnail-queue.service";
 import type {
@@ -44,7 +45,7 @@ type FabricsDatabase = Pick<PrismaClient, "fabric" | "fileAsset">;
 type FabricRecord = Prisma.FabricGetPayload<{
   include: typeof FABRIC_INCLUDE;
 }>;
-type FabricStorage = Pick<S3FileStorage, "createDownloadUrl" | "uploadBuffer">;
+type FabricStorage = Pick<S3FileStorage, "createDownloadUrl" | "uploadBuffer" | "head" | "readPrefix">;
 
 export interface FabricImageUpload {
   readonly buffer: Buffer;
@@ -186,9 +187,17 @@ export class FabricsService {
   }
 
   async imageUrl(userId: string, fabricId: string): Promise<string> {
+    return this.storage.createDownloadUrl(await this.imageObjectKey(userId, fabricId), 60);
+  }
+
+  async inlineImage(userId: string, fabricId: string) {
+    return readPrivateRaster(this.storage, await this.imageObjectKey(userId, fabricId));
+  }
+
+  private async imageObjectKey(userId: string, fabricId: string) {
     const record = await this.findRecord(fabricId, true);
     await this.assertReadable(userId, record);
-    return this.storage.createDownloadUrl(record.mainFile.objectKey, 60);
+    return record.mainFile.objectKey;
   }
 
   private async findRecord(

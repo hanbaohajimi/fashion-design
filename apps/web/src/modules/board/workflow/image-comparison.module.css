@@ -86,9 +86,9 @@
   padding: 12px 16px;
 }
 .comparison .primary {
-  color: var(--color-action-on);
-  background: var(--color-action);
-  border-color: var(--color-action);
+  color: var(--color-on-primary-fill);
+  background: var(--color-primary-fill);
+  border-color: var(--color-primary-fill);
 }
 .hint {
   margin: 0;

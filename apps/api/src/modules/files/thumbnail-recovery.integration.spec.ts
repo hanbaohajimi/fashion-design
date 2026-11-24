@@ -11,14 +11,8 @@ it("从真实上传状态补回丢失的 Redis 任务，保持幂等并跳过终
   const user = await prisma.user.create({
     data: { email: `thumbnail-recovery-${suffix}@example.com` },
   });
-  const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
   const queue = new Queue<ThumbnailJobData>(`thumbnail-recovery-${suffix}`, {
-    connection: {
-      host: redis.hostname,
-      port: Number(redis.port || 6379),
-      username: redis.username || undefined,
-      password: redis.password || undefined,
-    },
+    connection: { url: process.env.REDIS_URL ?? "redis://127.0.0.1:6379" },
   });
   const jobs = new BullThumbnailJobs();
   // Exercise the production adapter against a unique queue, never the user's queue.

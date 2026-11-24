@@ -47,6 +47,22 @@ export function constrainAssistantBounds(
   };
 }
 
+export function keepAssistantLauncherClear(
+  bounds: AssistantBounds,
+  size: WorkspaceSize,
+  launcher: AssistantBounds,
+): AssistantBounds {
+  if (
+    bounds.x + bounds.width <= launcher.x ||
+    bounds.x >= launcher.x + launcher.width ||
+    bounds.y + bounds.height <= launcher.y - ASSISTANT_WINDOW.gap ||
+    bounds.y >= launcher.y + launcher.height
+  ) {
+    return bounds;
+  }
+  return constrainAssistantBounds(bounds, { ...size, height: launcher.y });
+}
+
 export function initialAssistantBounds(size: WorkspaceSize): AssistantBounds {
   return constrainAssistantBounds(
     {

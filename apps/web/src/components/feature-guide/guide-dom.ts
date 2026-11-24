@@ -41,14 +41,3 @@ export function hasGuideBlocker(): boolean {
     !element.closest("[data-feature-guide]") && hasGuideLayout(element),
   );
 }
-
-export function isGuideInputFocused(): boolean {
-  return document.activeElement instanceof HTMLElement && Boolean(document.activeElement.closest('input,textarea,select,[contenteditable="true"]'));
-}
-
-export function guideLayoutSignature(steps: readonly ResolvedGuideStep[]): string {
-  return steps.map(step => {
-    const box = step.target.getBoundingClientRect();
-    return `${step.id}:${Math.round(box.x)}:${Math.round(box.y)}:${Math.round(box.width)}:${Math.round(box.height)}`;
-  }).join("|");
-}

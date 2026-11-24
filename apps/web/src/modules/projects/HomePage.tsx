@@ -1,13 +1,18 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { AppHeader } from "../../components/AppHeader";
+import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
+import controls from "../../components/ui.module.css";
+import pageStyles from "../../components/workspace-page.module.css";
 import { Button, Notice, Skeleton } from "../../components/ui";
 import { useAuth } from "../auth/AuthProvider";
 import { useGuardedRouter } from "../use-guarded-router";
 import { PublicLanding } from "./PublicLanding";
+import { lookImage, packshot } from "./lookbook-data";
 import { useProjects } from "./use-projects";
 import { useProjectEntry } from "./ProjectEntryProvider";
 import { HOME_SHORTCUTS } from "./workspace-tools";
@@ -26,7 +31,8 @@ export function WorkspaceHome() {
   }, [session, params, router]);
   if (loading)
     return (
-      <main className={styles.page}>
+      <main className={`${pageStyles.page} ${styles.page}`}>
+        <WorkspacePageHeader title="创作首页" />
         <Skeleton label="正在打开工作室" />
       </main>
     );
@@ -38,28 +44,36 @@ export function WorkspaceHome() {
       .slice(0, 6) ?? [];
   return (
     <main
-      className={styles.page}
+      className={`${pageStyles.page} ${styles.page}`}
       data-guide-page="home"
       data-guide-ready={query.isSuccess ? "true" : "false"}
     >
-      <AppHeader current="home" />
-      <div className={styles.content}>
-        <header className={styles.heading} data-workspace-heading>
-          <h1>首页</h1>
-          <span>从一个想法，开始新的设计</span>
-        </header>
+      <AppHeader current="home" guideReady={query.isSuccess} />
+      <div>
+        <WorkspacePageHeader title="创作首页" showDirectoryToggle />
         <button
           type="button"
           className={styles.createCanvas}
           data-guide="home-create"
           disabled={entry.creating}
+          aria-busy={entry.creating}
           onClick={() => void entry.create()}
         >
-          <span className={styles.createMark}>
-            <WorkspaceToolIcon name="plus" size={30} />
+          <span className={styles.createCopy}>
+            <strong>{entry.creating ? "正在创建项目…" : "新建项目创作"}</strong>
+            <span className={styles.createMark}><WorkspaceToolIcon name="plus" size={17} />打开空白画布</span>
           </span>
-          <strong>{entry.creating ? "正在创建项目…" : "新建项目创作"}</strong>
-          <span>一个空白画布，无限创作可能</span>
+          <span className={styles.study} aria-hidden="true">
+            <span className={styles.studyHalo} />
+            <span className={styles.studyCard}>
+              <span className={styles.shirt} style={packshot(0, 1)} />
+              <span className={styles.studyCaption}>参考单品</span>
+            </span>
+            <span className={styles.studyModel}>
+              <Image src={lookImage(0, true)} width={571} height={1010} alt="" unoptimized />
+              <i /><i /><i /><i />
+            </span>
+          </span>
         </button>
         <section
           className={styles.shortcuts}
@@ -69,6 +83,7 @@ export function WorkspaceHome() {
           {HOME_SHORTCUTS.map((tool) => (
             <button
               key={tool.value}
+              data-tool={tool.value}
               type="button"
               disabled={entry.creating}
               aria-busy={entry.creating || undefined}
@@ -88,10 +103,7 @@ export function WorkspaceHome() {
         >
           <header className={styles.sectionHeading}>
             <h2 id="recent-projects">最近项目</h2>
-            <Link href="/projects">
-              查看全部
-              <WorkspaceToolIcon name="arrow" size={16} />
-            </Link>
+            <Link className={controls.button} href="/projects">全部项目</Link>
           </header>
           {query.isError ? (
             <Notice tone="error">
@@ -124,28 +136,17 @@ export function WorkspaceHome() {
                     </span>
                     <span className={styles.projectInfo}>
                       <strong title={project.name}>{project.name}</strong>
-                      <time dateTime={project.updatedAt}>
-                        {new Date(project.updatedAt).toLocaleDateString(
+                      <time dateTime={project.lastEditedAt ?? project.updatedAt}>
+                        {new Date(project.lastEditedAt ?? project.updatedAt).toLocaleDateString(
                           "zh-CN",
                         )}
                       </time>
-                    </span>
-                    <span className={styles.projectArrow}>
-                      <WorkspaceToolIcon name="arrow" size={18} />
                     </span>
                   </Link>
                 ))}
           </div>
           {!query.isPending && !query.isError && !projects.length ? (
-            <div className={styles.empty}>
-              <p>你的第一个设计项目，从这里开始。</p>
-              <Button
-                onClick={() => void entry.create()}
-                disabled={entry.creating}
-              >
-                新建项目创作
-              </Button>
-            </div>
+            <p className={styles.empty}>暂无最近项目</p>
           ) : null}
         </section>
       </div>

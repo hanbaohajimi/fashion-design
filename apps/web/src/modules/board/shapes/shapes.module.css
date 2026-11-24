@@ -490,19 +490,6 @@
   overflow-wrap: break-word;
 }
 
-.noteSourceLink {
-  position: relative;
-  z-index: 1;
-  align-self: flex-start;
-  margin-top: calc(8px * var(--note-content-scale));
-  color: var(--color-success);
-  font-size: calc(12px * var(--note-content-scale));
-  font-weight: 600;
-  pointer-events: auto;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 .swatchShape {
   --swatch-content-scale: var(--swatch-scale, 1);
 

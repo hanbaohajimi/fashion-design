@@ -7,7 +7,7 @@ import { WorkflowRuntimeService } from "../workflow-runtime/workflow-runtime.ser
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { WorkflowsService } from "./workflows.service";
 
-function setup(role: "EDITOR" | "REVIEWER" | "VIEWER" = "EDITOR") {
+function setup() {
   const file = {
     id: "shared-file",
     ownerId: "owner",
@@ -34,7 +34,6 @@ function setup(role: "EDITOR" | "REVIEWER" | "VIEWER" = "EDITOR") {
         }),
       findFirst: vi.fn().mockResolvedValue({ id: "project" }),
     },
-    workspaceMember: { findUnique: vi.fn().mockResolvedValue({ role }) },
     fileAsset: { findUnique: vi.fn().mockResolvedValue(file), create: vi.fn() },
     workflowProposal: {
       findMany: vi.fn().mockResolvedValue([]),
@@ -90,7 +89,7 @@ function setup(role: "EDITOR" | "REVIEWER" | "VIEWER" = "EDITOR") {
     layoutRevision: 0,
     nodes: [],
     edges: [],
-    legacyAvailable: false,
+
   };
   const workflows = { get: vi.fn().mockResolvedValue(graph) };
   const files = new FilesService(
@@ -122,22 +121,16 @@ function setup(role: "EDITOR" | "REVIEWER" | "VIEWER" = "EDITOR") {
   };
 }
 
-describe("共享项目旧模块权限", () => {
-  it.each(["REVIEWER", "VIEWER"] as const)(
-    "%s 可以读已有状态，不能通过轮询触发恢复生成",
-    async (role) => {
-      const { runtime, database, generation } = setup(role);
-      expect(await runtime.sync("member", "project")).toMatchObject({
-        projectId: "project",
-        proposals: [],
-      });
+describe("单人项目的跨账号权限", () => {
+  it(
+    "其他账号无法读取状态或通过轮询恢复生成",
+    async () => {
+      const { runtime, database, generation } = setup();
+      await expect(runtime.sync("member", "project")).rejects.toBeInstanceOf(ForbiddenException);
       expect(generation.createFromAgent).not.toHaveBeenCalled();
       expect(database.workflowAttempt.findMany).not.toHaveBeenCalled();
       await expect(
         runtime.execute("member", "project", "tool", {} as never),
-      ).rejects.toBeInstanceOf(ForbiddenException);
-      await expect(
-        runtime.inferRole("member", "project", "reference", {} as never),
       ).rejects.toBeInstanceOf(ForbiddenException);
       await expect(
         runtime.setAgentVersion("member", "project", 2),
@@ -145,10 +138,10 @@ describe("共享项目旧模块权限", () => {
     },
   );
 
-  it.each(["REVIEWER", "VIEWER"] as const)(
-    "%s 不能修改画布、上传文件或修改系列DNA",
-    async (role) => {
-      const h = setup(role);
+  it(
+    "其他账号不能修改画布、上传文件或修改系列 DNA",
+    async () => {
+      const h = setup();
       const workflows = new WorkflowsService(h.database as never, h.access);
       await expect(
         workflows.patch("member", "project", {} as never),
@@ -172,8 +165,8 @@ describe("共享项目旧模块权限", () => {
     },
   );
 
-  it("EDITOR 可用共享系列创建Look，调用保留实际发起人身份", async () => {
-    const h = setup("EDITOR");
+  it("仅所有者可从已有系列扩展款式", async () => {
+    const h = setup();
     const collections = new CollectionsService(
       h.database as never,
       {} as never,
@@ -181,28 +174,29 @@ describe("共享项目旧模块权限", () => {
       h.storage as never,
       h.access,
     );
+    await expect(collections.createLook("member", "collection", { variationAxis: "color" }, "blocked-look"))
+      .rejects.toBeInstanceOf(ForbiddenException);
     expect(
       await collections.createLook(
-        "member",
+        "owner",
         "collection",
         { variationAxis: "color" },
         "new-look",
       ),
     ).toEqual({ taskId: "task" });
     expect(h.generation.createForCollection).toHaveBeenCalledWith(
-      "member",
+      "owner",
       expect.objectContaining({ projectId: "project", parentAssetId: "hero" }),
       expect.objectContaining({ collectionId: "collection" }),
       "new-look",
     );
   });
 
-  it("成员可读取项目明确引用的缩略图，撤销成员后同一URL重新请求立即拒绝", async () => {
-    const h = setup("VIEWER");
-    expect(await h.files.thumbnailUrl("member", "shared-file", "1024")).toBe(
+  it("由所有者签发缩略图，其他账号访问同一 URL 返回拒绝", async () => {
+    const h = setup();
+    expect(await h.files.thumbnailUrl("owner", "shared-file", "1024")).toBe(
       "https://private.test/signed",
     );
-    h.database.workspaceMember.findUnique.mockResolvedValue(null);
     await expect(
       h.files.thumbnailUrl("member", "shared-file", "1024"),
     ).rejects.toBeInstanceOf(ForbiddenException);
@@ -212,8 +206,8 @@ describe("共享项目旧模块权限", () => {
     );
   });
 
-  it("共享资格不公开同一owner的私人文件，也不授权完成他人上传", async () => {
-    const h = setup("EDITOR");
+  it("只有上传者能读取私有文件并确认上传", async () => {
+    const h = setup();
     h.database.project.findFirst.mockResolvedValue(null);
     await expect(
       h.files.get("member", "private-unreferenced"),
@@ -225,13 +219,13 @@ describe("共享项目旧模块权限", () => {
     expect(h.storage.createDownloadUrl).not.toHaveBeenCalled();
   });
 
-  it("EDITOR 的上传仍归上传人，项目owner不会变成文件私有库拥有者", async () => {
-    const h = setup("EDITOR");
+  it("所有者的上传去重按自己的文件库判断", async () => {
+    const h = setup();
     h.database.fileAsset.findUnique.mockResolvedValue({
       ...h.file,
-      ownerId: "member",
+      ownerId: "owner",
     });
-    const result = await h.files.signUpload("member", {
+    const result = await h.files.signUpload("owner", {
       mimeType: "image/png",
       name: "参考图.png",
       projectId: "project",
@@ -240,12 +234,12 @@ describe("共享项目旧模块权限", () => {
     });
     expect(result.deduplicated).toBe(true);
     expect(h.database.fileAsset.findUnique).toHaveBeenCalledWith({
-      where: { ownerId_sha256: { ownerId: "member", sha256: h.file.sha256 } },
+      where: { ownerId_sha256: { ownerId: "owner", sha256: h.file.sha256 } },
     });
   });
 });
 
-describe("共享工作流的恢复身份", () => {
+describe("单人项目的历史工作流恢复", () => {
   const pending = {
     id: "attempt",
     executionId: "execution",
@@ -262,18 +256,17 @@ describe("共享工作流的恢复身份", () => {
       },
     },
   };
-  it("another editor polling recovers with the original actor and stable generation key", async () => {
-    const h = setup("EDITOR");
+  it("the owner recovers an admitted attempt using the original generation key", async () => {
+    const h = setup();
+    h.database.workflowExecution.findUnique.mockResolvedValue({ userId: "owner" });
     h.database.workflowAttempt.findMany.mockResolvedValue([pending]);
     h.generation.createFromAgent.mockResolvedValue({ taskId: "task-original" });
-    await h.runtime.sync("second-editor", "project");
+    await h.runtime.sync("owner", "project");
     expect(h.generation.createFromAgent).toHaveBeenCalledWith(
-      "original-editor",
+      "owner",
       expect.objectContaining({ projectId: "project" }),
       "frozen-execution-key",
       "大衣",
-      undefined,
-      true,
     );
     expect(h.database.workflowAttempt.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -282,15 +275,9 @@ describe("共享工作流的恢复身份", () => {
     );
   });
   it("does not restart an unsubmitted attempt after its original actor loses edit access", async () => {
-    const h = setup("EDITOR");
-    h.database.workspaceMember.findUnique.mockImplementation(
-      async (args: { where: { workspaceId_userId: { userId: string } } }) =>
-        args.where.workspaceId_userId.userId === "original-editor"
-          ? null
-          : { role: "EDITOR" },
-    );
+    const h = setup();
     h.database.workflowAttempt.findMany.mockResolvedValue([pending]);
-    await h.runtime.sync("second-editor", "project");
+    await h.runtime.sync("owner", "project");
     expect(h.generation.createFromAgent).not.toHaveBeenCalled();
     expect(h.database.workflowAttempt.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -300,7 +287,7 @@ describe("共享工作流的恢复身份", () => {
         }),
         data: expect.objectContaining({
           status: "failed",
-          error: expect.stringContaining("权限已撤销"),
+          error: expect.stringContaining("原执行者已无法访问项目"),
         }),
       }),
     );

@@ -24,26 +24,23 @@ import {
   type ImageAnnotation,
   type ImageComment,
   type ImageFeedback,
-  type CanvasCommand,
-  canvasCommandSchema,
 } from "@fashion/shared";
-import { ImageViewer, type ImageSize } from "./ImageViewer";
+import { ImageViewer, type ImageRect, type ImageSize } from "./ImageViewer";
 import { ImageCommentsPanel, type ImageCommentDraft } from "./ImageCommentsPanel";
 import { createImageFeedbackHandoff } from "./image-feedback-handoff";
 import { ImageOrientationControls } from "./ImageOrientationControls";
 import { ImageAdjustmentControls } from "./ImageAdjustmentControls";
 import { ImageOutpaintControls } from "./ImageOutpaintControls";
-import { ImageTextControls } from "./ImageTextControls";
-import { ImageTextRegionOverlay } from "./ImageTextRegionOverlay";
-import { useImageTextEditor } from "./use-image-text-editor";
-import { changedImageText, imageTextEditProblem, imageTextMask } from "./image-text-editor";
-import { signImageUpload, putOriginal, completeUpload, waitForThumbnail } from "../file-upload-api";
 import { emptyOutpaintDraft, initialOutpaintFrame, outpaintBaseline, outpaintProblem, readOutpaintDraft, type OutpaintDraft } from "./image-outpaint";
 import { ImageComparison } from "./ImageComparison";
+import { DesignPathPanel } from "../generation/DesignPathPanel";
+import { FittingRoomSourceActions } from "../../studio/fitting-room/FittingRoomSourceActions";
+import { CanvasPanelHeader } from "./CanvasPanelHeader";
+import { WorkflowDialog } from "./WorkflowDialog";
+import panelStyles from "./canvas-panel.module.css";
 import { imageToolEntryMode, type ImageToolEntryRequest } from "./image-tool-entry";
 import type { AssetRestoreResult } from "./use-asset-restore";
 import { hasOrientationChange, imageOrientationSchema, originalOrientation, type ImageOrientation } from "./image-orientation";
-import { CopyImageLinkButton } from "./CopyImageLinkButton";
 import { Button, IconButton } from "../../../components/ui";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { LegacyAssetTools } from "./LegacyAssetTools";
@@ -51,10 +48,11 @@ import { useWorkspaceDraft } from "./workspace-drafts";
 import {
   executeWorkflowNode,
   fetchWorkflow,
+  type WorkflowGraph,
   type WorkflowNode,
 } from "./workflow-api";
 import { useCanvasCommand } from "./use-canvas-command";
-import { isRejectedCanvasCommand } from "./canvas-api";
+import { isWorkflowImageAsset } from "./workflow-graph";
 import {
   imageRequest,
   imageBlob,
@@ -73,9 +71,7 @@ type Mode =
   | "orient"
   | "adjust"
   | "compare"
-  | "text_edit"
   | "inpaint"
-  | "variation"
   | "history";
 export interface WorkflowAssetWorkspaceProps {
   embedded?: boolean;
@@ -83,8 +79,7 @@ export interface WorkflowAssetWorkspaceProps {
   assetId: string;
   open: boolean;
   onClose: () => void;
-  onSourceDetails?: () => void;
-  onGraphRefresh: () => void;
+  onGraphRefresh: (graph: WorkflowGraph) => void;
   onEnsureConversation?: () => Promise<string>;
   onPrepareAssistantFeedback?: (request: {
     assetId: string;
@@ -100,6 +95,7 @@ export interface WorkflowAssetWorkspaceProps {
   entryRequest?: ImageToolEntryRequest | undefined;
   active?: boolean;
   canEdit?: boolean;
+  draftAction?: { label: string; disabled: boolean; discard: () => Promise<void> } | undefined;
 }
 const tools = [
   { mode: "annotate", label: "标注" },
@@ -109,9 +105,7 @@ const tools = [
   { mode: "resize", label: "调整大小" },
   { mode: "orient", label: "旋转与翻转" },
   { mode: "adjust", label: "色彩与明暗" },
-  { mode: "text_edit", label: "修改文字" },
   { mode: "inpaint", label: "局部重绘" },
-  { mode: "variation", label: "生成变体" },
 ] as const;
 const empty: ImageFeedback = { revision: 0, annotations: [], comments: [] };
 interface ImageFeedbackDraft {
@@ -123,10 +117,59 @@ interface ImageFeedbackDraft {
   selected?: string[];
   commentAnnotationIds?: string[];
 }
-interface Share {
-  id: string;
-  expiresAt: string;
-  revokedAt: string | null;
+
+type OutputSize = ImageSize & { axis: keyof ImageSize };
+interface ImageResizeDraft {
+  crop: ImageRect | null;
+  cropTarget: OutputSize | null;
+  resizeTarget: OutputSize | null;
+  lockRatio: boolean;
+}
+const emptyResizeDraft: ImageResizeDraft = {
+  crop: null,
+  cropTarget: null,
+  resizeTarget: null,
+  lockRatio: true,
+};
+const resizeBaseline = JSON.stringify(emptyResizeDraft);
+
+function ImageDimensionInput({ label, value, min, max, disabled, onChange }: {
+  label: string;
+  value: number | undefined;
+  min: number;
+  max: number;
+  disabled: boolean;
+  onChange: (value: number) => void;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <label>
+      {label}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        value={text ?? value ?? ""}
+        disabled={disabled}
+        onChange={event => setText(event.currentTarget.value)}
+        onBlur={event => {
+          const next = event.currentTarget.valueAsNumber;
+          if (!disabled && text !== null && Number.isFinite(next)) onChange(Math.round(next));
+          setText(null);
+        }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          } else if (event.key === "Escape" && text !== null) {
+            event.preventDefault();
+            setText(null);
+          }
+        }}
+      />
+    </label>
+  );
 }
 
 export function WorkflowAssetWorkspace(props: WorkflowAssetWorkspaceProps) {
@@ -136,7 +179,6 @@ function ImageWorkspace({
   assetId,
   projectId,
   onClose,
-  onSourceDetails,
   onGraphRefresh,
   onEnsureConversation,
   onPrepareAssistantFeedback,
@@ -147,19 +189,21 @@ function ImageWorkspace({
   entryRequest,
   active = true,
   canEdit = true,
+  draftAction,
 }: WorkflowAssetWorkspaceProps) {
   const draftScope = useDraftScope();
   const [storedMode, setMode] = useState<Mode>("view");
+  const choseTool = useRef(false);
   const mode = canEdit || ["view", "compare", "history"].includes(storedMode) ? storedMode : "view";
   const [legacyTab, setLegacyTab] = useState<
-    "inpaint" | "variation" | "erase" | "history" | null
+    "inpaint" | "erase" | "history" | null
   >(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const [size, setSize] = useState<ImageSize | null>(null);
-  const textEditor = useImageTextEditor(assetId, size);
   const [feedback, setFeedback] = useState<ImageFeedback>(empty);
   const [baseline, setBaseline] = useState(JSON.stringify(empty));
   const [feedbackLoaded, setFeedbackLoaded] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackEpoch, setFeedbackEpoch] = useState(0);
   const [conflict, setConflict] = useState(false);
   const [undo, setUndo] = useState<ImageAnnotation[][]>([]);
@@ -178,17 +222,13 @@ function ImageWorkspace({
   const commentInput = useRef<HTMLTextAreaElement>(null);
   const [actionBusy, setBusy] = useState(false);
   const [legacyBusy, setLegacyBusy] = useState(false);
-  const busy = actionBusy || legacyBusy || textEditor.scanning;
+  const busy = actionBusy || legacyBusy;
   const actionLock = useRef(false);
-  const [preparingCommand, setHasPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [menu, setMenu] = useState<"versions" | "export" | null>(null);
-  const [exportView, setExportView] = useState<"options" | "share">("options");
+  const [sourceOpen, setSourceOpen] = useState(false);
   const [includeAnnotations, setIncludeAnnotations] = useState(false);
-  const [shares, setShares] = useState<Share[]>([]);
-  const [now, setNow] = useState(() => Date.now());
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [outpaintDraft, setOutpaintDraft] = useState<OutpaintDraft>(emptyOutpaintDraft);
   const resizeKind = outpaintDraft.kind;
   const setResizeKind = (kind: OutpaintDraft["kind"]) => setOutpaintDraft(value => ({ ...value, kind }));
@@ -211,15 +251,43 @@ function ImageWorkspace({
       if (parsed.success) setOrientation(parsed.data);
     },
   });
-  const [target, setTarget] = useState({ width: 1024, height: 1024 });
-  const [lockRatio, setLockRatio] = useState(true);
-  const [crop, setCrop] = useState({
-    left: 0,
-    top: 0,
-    width: 1024,
-    height: 1024,
+  const [resizeDraft, setResizeDraft] = useState<ImageResizeDraft>(emptyResizeDraft);
+  const resizePersistence = usePersistentDraft({
+    value: resizeDraft,
+    baseline: resizeBaseline,
+    objectKey: `image-resize:${assetId}`,
+    restore: setResizeDraft,
   });
-  const cropInitialized = useRef(false);
+  const [cropRatio, setCropRatio] = useState("free");
+  const crop = size ? resizeDraft.crop ?? { left: 0, top: 0, ...size } : null;
+  const { lockRatio } = resizeDraft;
+  const cropMode = resizeKind === "crop";
+  const sourceSize = cropMode ? crop : size;
+  const targetKey = cropMode ? "cropTarget" : "resizeTarget";
+  const customSize = resizeDraft[targetKey];
+  let target: ImageSize | null = sourceSize;
+  if (customSize && sourceSize) {
+    const { width, height, axis } = customSize;
+    target = { width, height };
+    if (lockRatio) {
+      const other = axis === "width" ? "height" : "width";
+      target[other] = Math.round(target[axis] * sourceSize[other] / sourceSize[axis]);
+    }
+  }
+  const setCrop = (region: ImageRect) => {
+    setCropRatio("free");
+    setResizeDraft(draft => ({
+      ...draft,
+      crop: size && region.left === 0 && region.top === 0 && region.width === size.width && region.height === size.height ? null : region,
+    }));
+  };
+  const cropLimits = size && crop ? {
+    left: size.width - crop.width,
+    top: size.height - crop.height,
+    width: size.width - crop.left,
+    height: size.height - crop.top,
+  } : null;
+  const resizeDirty = Boolean(resizeDraft.crop || resizeDraft.cropTarget || resizeDraft.resizeTarget);
   const frame = outpaintDraft.frame ?? initialOutpaintFrame(size ?? { width: 768, height: 1024 });
   const setFrame = (value: typeof frame) => setOutpaintDraft(draft => ({ ...draft, frame: value }));
   const expandPrompt = outpaintDraft.prompt;
@@ -234,86 +302,88 @@ function ImageWorkspace({
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const versionsTrigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
-  const [shareLoaded, setShareLoaded] = useState(false);
-  const pending = useRef<Extract<CanvasCommand, { type: "run_tool" }> | null>(null);
   const durableCommand = useCanvasCommand(projectId, `image-command:${assetId}`);
-  const hasPending = preparingCommand || durableCommand.pending !== null;
-  useEffect(() => { if (durableCommand.pending?.type === "run_tool") pending.current = durableCommand.pending; }, [durableCommand.pending]);
+  const maskedCommand = useCanvasCommand(projectId, `masked-image-command:${assetId}`);
+  const hasPending = durableCommand.pending !== null;
+  const maskedPending = maskedCommand.pending?.type === "run_tool" ? maskedCommand.pending : null;
+  const pendingMaskMode = maskedPending ? maskedPending.parameters.intent === "erase" ? "erase" : "inpaint" : null;
+  const toolLocked = busy || hasPending || Boolean(maskedPending);
   const dirty = JSON.stringify(feedback) !== baseline || Boolean(comment || point || editingComment || commentAnnotationIds.length);
   const feedbackDraft = (value = feedback): ImageFeedbackDraft => ({ feedback: value, comment, mode, ...(point ? { point } : {}), ...(editingComment ? { editingComment } : {}), ...(selected.length ? { selected } : {}), ...(commentAnnotationIds.length ? { commentAnnotationIds } : {}) });
   const feedbackDraftBaseline = (value: ImageFeedback) => JSON.stringify({ feedback: value, comment: "", mode: "view" });
   // Omit empty optional fields so pre-marker drafts retain the same baseline.
   const feedbackPersistence = usePersistentDraft<ImageFeedbackDraft>({ value: feedbackDraft(), baseline: feedbackDraftBaseline(JSON.parse(baseline) as ImageFeedback), enabled: feedbackLoaded, objectKey: `image:${assetId}`, restore: draft => {
-    setFeedback(draft.feedback); setComment(draft.comment); setMode(["share", "export", "details"].includes(draft.mode) ? "view" : draft.mode);
+    setFeedback(draft.feedback);
+    setComment(draft.comment);
     setPoint(draft.point ?? null);
     setEditingComment(draft.feedback.comments.some(c => c.id === draft.editingComment) ? draft.editingComment ?? null : null);
     setSelected((draft.selected ?? []).filter(id => draft.feedback.comments.some(c => c.id === id)));
     setCommentAnnotationIds((draft.commentAnnotationIds ?? []).filter(id => draft.feedback.annotations.some(a => a.id === id)));
-    if (["inpaint", "variation", "erase", "history"].includes(draft.mode)) setLegacyTab(draft.mode as "inpaint" | "variation" | "erase" | "history");
+    if (!choseTool.current) {
+      setMode(tools.some(tool => tool.mode === draft.mode) || ["compare", "history"].includes(draft.mode) ? draft.mode : "view");
+      if (draft.mode === "inpaint" || draft.mode === "erase" || draft.mode === "history") setLegacyTab(draft.mode);
+    }
   } });
   const consumedEntryRequest = useRef<number | undefined>(undefined);
-  const entryReady = feedbackLoaded && feedbackPersistence.ready && orientationPersistence.ready && adjustmentPersistence.ready && outpaintPersistence.ready && textEditor.ready;
+  const entryReady = (feedbackLoaded && feedbackPersistence.ready || Boolean(feedbackError))
+    && orientationPersistence.ready && adjustmentPersistence.ready && outpaintPersistence.ready && resizePersistence.ready;
   const getPendingEntryCommand = durableCommand.getPending;
+  const getPendingMaskedCommand = maskedCommand.getPending;
   const entryScopeKey = draftScope ? JSON.stringify([draftScope.accountId, draftScope.projectId, draftScope.editor]) : null;
   useEffect(() => {
     if (!entryRequest || entryRequest.assetId !== assetId || entryRequest.nonce === consumedEntryRequest.current) return;
     if (!active) { consumedEntryRequest.current = entryRequest.nonce; return; }
-    if (!entryReady || busy || (entryRequest.action === "crop" && !size)) return;
+    if (!entryReady || busy) return;
     let canceled = false;
     void (async () => {
       const scope = entryScopeKey ? JSON.parse(entryScopeKey) as string[] : null;
       const [normal, masked, restore] = await Promise.all([
         getPendingEntryCommand(),
-        scope ? draftRepository.read<CanvasCommand>(JSON.stringify([...scope, `masked-image-command:${assetId}`])) : undefined,
+        getPendingMaskedCommand(),
         scope ? draftRepository.read(JSON.stringify([...scope, `asset-restore:${assetId}`])) : undefined,
       ]);
       if (canceled) return;
       consumedEntryRequest.current = entryRequest.nonce;
-      const parsed = masked ? canvasCommandSchema.safeParse(masked.value) : null;
-      if (masked && !parsed?.success) { setError("上次图片操作记录暂时无法读取，请保留草稿后重新打开。"); return; }
+      choseTool.current = true;
       if (entryRequest.action !== "history" && (!canEdit || hasPending || normal || masked || restore)) {
         setError(null);
         setNotice(!canEdit ? "当前图片仅可查看。" : "上次操作尚未确认，请先继续原操作；编辑草稿仍保留。");
         if (canEdit && restore) { setMode("history"); setLegacyTab("history"); }
-        else if (canEdit && parsed?.success && parsed.data.type === "run_tool") {
-          const pendingMode = parsed.data.parameters.intent === "erase" ? "erase" : parsed.data.parameters.taskType === "inpaint" ? "inpaint" : "variation";
+        else if (canEdit && masked?.type === "run_tool") {
+          const pendingMode = masked.parameters.intent === "erase" ? "erase" : "inpaint";
           setMode(pendingMode); setLegacyTab(pendingMode);
         }
         return;
       }
       const next = imageToolEntryMode(entryRequest.action);
       setMode(next); setMenu(null); setComparingOriginal(false); setError(null);
-      if (["inpaint", "variation", "erase", "history"].includes(next)) setLegacyTab(next as "inpaint" | "variation" | "erase" | "history");
+      if (["inpaint", "erase", "history"].includes(next)) setLegacyTab(next as "inpaint" | "erase" | "history");
       if (entryRequest.action === "crop" || entryRequest.action === "outpaint") {
         setOutpaintDraft(value => ({ ...value, kind: entryRequest.action as "crop" | "outpaint" }));
-        if (entryRequest.action === "crop" && size && !cropInitialized.current) {
-          cropInitialized.current = true;
-          setTarget(size); setCrop({ left: 0, top: 0, ...size });
-        }
       }
-      if (["orient", "adjust", "text_edit", "resize"].includes(next)) setZoom(null);
+      if (["orient", "adjust", "resize"].includes(next)) setZoom(null);
     })().catch(() => { if (!canceled) { consumedEntryRequest.current = entryRequest.nonce; setError("暂时无法核对上次操作，请保留草稿后重新打开工具。"); } });
     return () => { canceled = true; };
-  }, [entryRequest, assetId, active, entryReady, busy, canEdit, hasPending, size, mode, getPendingEntryCommand, entryScopeKey]);
+  }, [entryRequest, assetId, active, entryReady, busy, canEdit, hasPending, getPendingEntryCommand, getPendingMaskedCommand, entryScopeKey]);
   useWorkspaceDraft(
     "image-workspace",
-    { feedback, comment, mode, orientation, adjustments, point, editingComment, selected, commentAnnotationIds, outpaintDraft, text: textEditor.draft },
-    dirty || orientationDirty || adjustmentsDirty || outpaintDirty || changedImageText(textEditor.draft.regions).length > 0,
-    busy || hasPending,
+    { feedback, comment, mode, orientation, adjustments, point, editingComment, selected, commentAnnotationIds, outpaintDraft, resizeDraft },
+    dirty || orientationDirty || adjustmentsDirty || outpaintDirty || resizeDirty || Boolean(maskedPending),
+    toolLocked,
   );
-  const closeWorkspace = () => {
+  const closeWorkspace = (saved?: ImageFeedback) => {
     void Promise.all([
-      feedbackPersistence.checkpoint(feedbackDraft(), feedbackDraftBaseline(JSON.parse(baseline) as ImageFeedback)),
+      feedbackPersistence.checkpoint(feedbackDraft(saved), feedbackDraftBaseline(saved ?? JSON.parse(baseline) as ImageFeedback)),
       orientationPersistence.checkpoint(orientation, JSON.stringify(originalOrientation)),
       adjustmentPersistence.checkpoint(adjustments, JSON.stringify(originalImageAdjustments)),
       outpaintPersistence.checkpoint(outpaintDraft, outpaintBaseline),
-      textEditor.checkpoint(),
+      resizePersistence.checkpoint(resizeDraft, resizeBaseline),
     ]).then(onClose);
   };
   const current = candidates.find((node) => node.payload.assetId === assetId);
   const groupId = current?.payload.executionId;
   const siblings = groupId
-    ? candidates.filter((node) => node.payload.executionId === groupId)
+    ? candidates.filter((node) => node.type === "candidate" && node.payload.executionId === groupId)
     : current
       ? [current]
       : [];
@@ -326,7 +396,7 @@ function ImageWorkspace({
     .map(node => [String(node.payload.assetId), { id: String(node.payload.assetId), title: node.title }])).values()];
   const title = current?.title ?? "生成图片";
   const siblingIndex = siblings.findIndex((node) => node.payload.assetId === assetId);
-  const canSwipe = mode === "view" && !dirty && !orientationDirty && !adjustmentsDirty && !outpaintDirty && !changedImageText(textEditor.draft.regions).length && !busy && !menu && siblings.length >= 3;
+  const canSwipe = mode === "view" && !dirty && !orientationDirty && !adjustmentsDirty && !outpaintDirty && !resizeDirty && !toolLocked && !menu && siblings.length >= 3;
   const siblingUrl = (index: number) => { const id = siblings[index]?.payload.assetId; return typeof id === "string" ? `/api/design-assets/${encodeURIComponent(id)}/content` : undefined; };
   const base = `/api/design-assets/${encodeURIComponent(assetId)}`;
   const setImageSize = useCallback((next: ImageSize) => {
@@ -343,11 +413,12 @@ function ImageWorkspace({
         if (!active) return;
         setFeedback(value);
         setBaseline(JSON.stringify(value));
+        setFeedbackError(null);
         setFeedbackLoaded(true);
       })
       .catch((cause: unknown) => {
         if (active)
-          setError(cause instanceof Error ? cause.message : "标注读取失败");
+          setFeedbackError(cause instanceof Error ? cause.message : "标注读取失败");
       });
     return () => {
       active = false;
@@ -368,11 +439,10 @@ function ImageWorkspace({
   }, [menu]);
   useLayoutEffect(() => {
     if (menu) menuPanel.current?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)")?.focus({ preventScroll: true });
-  }, [menu, exportView]);
+  }, [menu]);
   const closeMenu = () => { setMenu(null); menuTrigger.current?.focus({ preventScroll: true }); };
   const toggleMenu = (next: "versions" | "export", trigger: HTMLButtonElement) => {
     menuTrigger.current = trigger;
-    setExportView("options");
     setMenu(value => value === next ? null : next);
   };
   const act = async (action: () => Promise<void>) => {
@@ -412,53 +482,53 @@ function ImageWorkspace({
     setFeedback((value) => ({ ...value, annotations: next }));
   };
   const changeMode = (next: Mode) => {
-    if (busy || !canEdit && !["view", "compare", "history"].includes(next)) return;
+    if (busy) return;
+    if (!["view", "compare", "history"].includes(next)) {
+      if (!canEdit) return;
+      if (hasPending || pendingMaskMode) {
+        setNotice("上次操作尚未确认，请先继续原操作；编辑草稿仍保留。");
+        if (pendingMaskMode) {
+          setMode(pendingMaskMode);
+          setLegacyTab(pendingMaskMode);
+        }
+        return;
+      }
+    }
+    choseTool.current = true;
     setMode(next);
     setMenu(null);
     setError(null);
     setComparingOriginal(false);
-    if (next === "orient" || next === "adjust" || next === "text_edit") setZoom(null);
+    if (next === "orient" || next === "adjust" || next === "resize") setZoom(null);
     if (
       next === "inpaint" ||
-      next === "variation" ||
       next === "erase" ||
       next === "history"
     )
       setLegacyTab(next);
-    if (next === "resize" && size && mode !== "resize") {
-      cropInitialized.current = true;
-      setTarget(size);
-      setCrop({ left: 0, top: 0, ...size });
-    }
   };
-  const loadShares = () => {
-    setNow(Date.now());
-    setShareLoaded(false);
-    return act(async () => {
-      setShares(await imageRequest<Share[]>(`${base}/shares`));
-      setShareLoaded(true);
-    });
-  };
-  const submit = async (params: Record<string, unknown>, transform = false) => {
+  const submit = async (params?: Record<string, unknown>, transform = false) => {
     if (!canEdit) throw new Error("当前图片仅可查看，无法提交修改。");
-    if (!size) throw new Error("原图尚未加载");
-    if (pending.current && Object.keys(params).length) throw new Error("上一次提交尚未确认，请使用“重试原操作”继续处理");
-    const graph = await fetchWorkflow(projectId);
-    if (!pending.current) {
+    let request = await durableCommand.getPending();
+    if (params) {
+      if (request || await getPendingMaskedCommand())
+        throw new Error("上一次提交尚未确认，请先重试原操作");
+      if (!size) throw new Error("原图尚未加载");
+      const graph = await fetchWorkflow(projectId);
       const source = graph.nodes.find(
-        (node) => node.payload.assetId === assetId,
+        (node) => isWorkflowImageAsset(node) && node.payload.assetId === assetId,
       );
       if (!source) throw new Error("图片来源节点不存在");
       const key = transform ? "transform_image" : "edit_design";
       const toolTitle = transform
         ? params.adjustments ? "调整图片色彩与明暗" : (params.rotate !== undefined || params.flipHorizontal !== undefined || params.flipVertical !== undefined ? "旋转与翻转图片" : "调整图片尺寸")
-        : params.textEdits ? "修改图片文字" : params.intent === "outpaint"
+        : params.intent === "outpaint"
           ? "AI 扩图"
           : params.intent === "feedback"
             ? "按意见修改"
             : "移除背景";
-      setHasPending(true);
-      pending.current = {
+      const conversationId = await onEnsureConversation?.();
+      request = {
         type: "run_tool",
         mutationId: crypto.randomUUID(),
         toolKey: key,
@@ -467,30 +537,33 @@ function ImageWorkspace({
         inputs: [
           { nodeId: source.id, port: "source" },
         ],
+        ...(conversationId ? { conversationId } : {}),
       };
-      const conversationId = await onEnsureConversation?.();
-      if (conversationId) pending.current.conversationId = conversationId;
     }
-    const request = pending.current;
-    await durableCommand.execute(request).catch((error: unknown) => {
-      if (isRejectedCanvasCommand(error)) { pending.current = null; setHasPending(false); }
-      throw error;
-    });
-    pending.current = null;
-    setHasPending(false);
-    if (request.toolKey === "transform_image" && (request.parameters.rotate !== undefined || request.parameters.flipHorizontal !== undefined || request.parameters.flipVertical !== undefined)) {
-      setOrientation(originalOrientation);
-      setComparingOriginal(false);
-      await orientationPersistence.checkpoint(originalOrientation, JSON.stringify(originalOrientation));
-    }
-    if (request.toolKey === "transform_image" && request.parameters.adjustments) {
-      setAdjustments({ ...originalImageAdjustments });
-      setComparingOriginal(false);
-      await adjustmentPersistence.checkpoint({ ...originalImageAdjustments }, JSON.stringify(originalImageAdjustments));
+    if (request?.type !== "run_tool") throw new Error("没有可恢复的图片操作");
+    const result = await durableCommand.execute(request);
+    if (request.toolKey === "transform_image") {
+      const operation = request.parameters;
+      if (operation.rotate !== undefined || operation.flipHorizontal !== undefined || operation.flipVertical !== undefined) {
+        setOrientation(originalOrientation);
+        setComparingOriginal(false);
+        await orientationPersistence.checkpoint(originalOrientation, JSON.stringify(originalOrientation));
+      } else if (operation.adjustments) {
+        setAdjustments({ ...originalImageAdjustments });
+        setComparingOriginal(false);
+        await adjustmentPersistence.checkpoint({ ...originalImageAdjustments }, JSON.stringify(originalImageAdjustments));
+      } else {
+        const next = operation.crop
+          ? { ...resizeDraft, crop: null, cropTarget: null }
+          : { ...resizeDraft, resizeTarget: null };
+        setResizeDraft(next);
+        setCropRatio("free");
+        await resizePersistence.checkpoint(next, resizeBaseline);
+      }
     }
     setMode("view");
     setNotice("任务已提交，完成后会展示新版本");
-    onGraphRefresh();
+    onGraphRefresh(result.graph);
   };
   const generationParams = () => ({
     taskType: "i2i",
@@ -534,7 +607,8 @@ function ImageWorkspace({
     );
     saveBlob(result, `${title}-标注.png`);
   };
-  const commentsLocked = !canEdit || busy || hasPending || !feedbackLoaded;
+  const commentsLocked = !canEdit || toolLocked || !feedbackLoaded || !feedbackPersistence.ready;
+  const resizeLocked = toolLocked || !size || !resizePersistence.ready;
   const clearComment = () => {
     setComment(""); setPoint(null); setEditingComment(null); setCommentAnnotationIds([]);
   };
@@ -592,11 +666,10 @@ function ImageWorkspace({
   const legacy =
     mode === "erase" ||
     mode === "inpaint" ||
-    mode === "variation" ||
     mode === "history";
   const resizeMethodControl = <label>调整方式
-    <Select value={resizeKind} disabled={busy || hasPending || !outpaintPersistence.ready}
-      onChange={event => setResizeKind(event.target.value as typeof resizeKind)}>
+    <Select value={resizeKind} disabled={toolLocked || !outpaintPersistence.ready || !resizePersistence.ready}
+      onChange={event => { setResizeKind(event.target.value as typeof resizeKind); setZoom(null); }}>
       <option value="resize">缩放尺寸</option>
       <option value="crop">裁剪</option>
       <option value="outpaint">AI 扩图</option>
@@ -614,6 +687,7 @@ function ImageWorkspace({
       data-comparing={mode === "compare"}
       className={styles.workspace}
       onKeyDown={(event) => {
+        if (sourceOpen) return;
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === "Escape" && !event.defaultPrevented) {
           event.stopPropagation();
@@ -664,64 +738,52 @@ function ImageWorkspace({
       }}
     >
       <header className={styles.topbar}>
-        <div className={styles.currentImage}><strong title={title}>{title}</strong><span>{size ? `${size.width} × ${size.height}` : "正在加载原图"}{!canEdit ? " · 仅查看" : ""}</span></div>
+        <div className={styles.currentImage}>
+          <h2 title={title}>{title}</h2>
+          <div className={styles.imageFacts}>
+            <span>{size ? `${size.width} × ${size.height}` : "正在加载原图"}</span>
+            {!canEdit ? <span>仅查看</span> : null}
+          </div>
+        </div>
         <div className={styles.topActions} ref={menuAnchor}>
-          {onSourceDetails ? <Button onClick={onSourceDetails}>来源与设计决策</Button> : null}
+          <Button aria-haspopup="dialog" disabled={busy} onClick={() => {
+            setMenu(null);
+            setSourceOpen(true);
+          }}>来源</Button>
           <Button ref={versionsTrigger} onClick={event => toggleMenu("versions", event.currentTarget)} aria-expanded={menu === "versions"} aria-controls={menu === "versions" ? menuId : undefined}>
             版本与对比<WorkspaceIcon name="chevron" />
           </Button>
           <Button onClick={event => toggleMenu("export", event.currentTarget)} aria-expanded={menu === "export"} aria-controls={menu === "export" ? menuId : undefined}>
             导出<WorkspaceIcon name="chevron" />
           </Button>
-          {menu ? <div ref={menuPanel} id={menuId} className={`${styles.menu} ${menu === "export" && exportView === "share" ? styles.shareMenu : ""}`} role="group" aria-label={menu === "versions" ? "版本与对比选项" : "导出选项"}>
+          {menu ? <div ref={menuPanel} id={menuId} className={styles.menu} role="group" aria-label={menu === "versions" ? "版本与对比选项" : "导出选项"}>
             {menu === "versions" ? <>
               <button disabled={busy} onClick={() => { closeMenu(); changeMode("history"); }}>版本历史</button>
               {comparisonChoices.length > 0 && onSelectAsset ? <button disabled={busy} onClick={() => { closeMenu(); changeMode("compare"); }}>对比图片</button> : null}
-            </> : exportView === "options" || !canEdit ? <>
+            </> : <>
               <button disabled={busy} onClick={() => void act(async () => { await download(includeAnnotations && (feedback.annotations.length > 0 || feedback.comments.some(comment => comment.point))); closeMenu(); })}><WorkspaceIcon name="download" />下载图片</button>
               {feedback.annotations.length > 0 || feedback.comments.some(comment => comment.point) ? <label className={styles.annotationOption}><input type="checkbox" checked={includeAnnotations} disabled={busy} onChange={event => setIncludeAnnotations(event.target.checked)} />包含标注</label> : null}
-              {canEdit ? <button disabled={busy} onClick={() => { setExportView("share"); void loadShares(); }}><WorkspaceIcon name="share" />分享链接</button> : null}
-            </> : <div className={styles.shareContents}>
-              <button className={styles.shareBack} onClick={() => setExportView("options")}>← 返回导出</button>
-              <p>链接有效期 7 天，仅分享当前图片。</p>
-              <button disabled={busy || !shareLoaded} onClick={() => void act(async () => {
-                const result = await imageRequest<{ path: string }>(`${base}/shares`, "POST");
-                setShareUrl(new URL(result.path, window.location.origin).href);
-                setShares(await imageRequest<Share[]>(`${base}/shares`));
-              })}>创建只读链接</button>
-              {!shareLoaded ? busy ? <span role="status">正在读取分享链接…</span> : <button onClick={() => void loadShares()}>重新读取分享链接</button> : null}
-              {shareUrl ? <div className={styles.shareLink}><input aria-label="分享链接" value={shareUrl} readOnly onFocus={event => event.currentTarget.select()} /><CopyImageLinkButton value={shareUrl} onError={setError} /></div> : null}
-              {shares.map(share => <div className={styles.shareEntry} key={share.id}>
-                <span>{share.revokedAt ? "已撤销" : new Date(share.expiresAt).getTime() < now ? "已过期" : `有效至 ${new Date(share.expiresAt).toLocaleDateString()}`}</span>
-                {!share.revokedAt && new Date(share.expiresAt).getTime() >= now ? <button disabled={busy} onClick={() => void act(async () => {
-                  await imageRequest(`${base}/shares/${share.id}`, "DELETE");
-                  setShareUrl(null);
-                  setShares(current => current.map(value => value.id === share.id ? { ...value, revokedAt: new Date().toISOString() } : value));
-                  requestAnimationFrame(() => menuPanel.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true }));
-                })}>撤销链接</button> : null}
-              </div>)}
-            </div>
-            }
+            </>}
             {menu === "export" && error ? <p className={styles.menuError} role="alert">{error}</p> : null}
           </div> : null}
-          <IconButton className={styles.closeWorkspace} disabled={busy} label="关闭图片工作区" onClick={closeWorkspace}>
+          {draftAction ? <Button disabled={busy || draftAction.disabled} onClick={() => void act(draftAction.discard)}>{draftAction.label}</Button> : null}
+          <IconButton className={styles.closeWorkspace} disabled={busy} label="关闭图片工作区" onClick={() => closeWorkspace()}>
             <WorkspaceIcon name="close" />
           </IconButton>
         </div>
       </header>
+      {feedbackError ? (
+        <div className={styles.notice} role="alert">
+          {feedbackError}
+          <button type="button" onClick={() => {
+            setFeedbackError(null);
+            setFeedbackEpoch(value => value + 1);
+          }}>重新读取标注</button>
+        </div>
+      ) : null}
       {(error || notice) && !(error && menu === "export") ? (
         <div className={styles.notice} role={error ? "alert" : "status"}>
           {error ?? notice}
-          {!feedbackLoaded ? (
-            <button
-              onClick={() => {
-                setError(null);
-                setFeedbackEpoch((n) => n + 1);
-              }}
-            >
-              重新读取标注
-            </button>
-          ) : null}
           <button
             aria-label="关闭图片提示"
             onClick={() => {
@@ -736,7 +798,13 @@ function ImageWorkspace({
       {hasPending && !busy ? (
         <div className={styles.notice} role="status">
           <span>上一次提交尚未确认，重试将继续原操作。</span>
-          {canEdit ? <button onClick={() => void act(() => submit({}))}>重试原操作</button> : <span>当前只读，恢复编辑权限后可继续。</span>}
+          {canEdit ? <button onClick={() => void act(() => submit())}>重试原操作</button> : <span>当前只读，恢复编辑权限后可继续。</span>}
+        </div>
+      ) : null}
+      {pendingMaskMode && !busy && !legacy ? (
+        <div className={styles.notice} role="status">
+          <span>上一次局部修改尚未确认。</span>
+          {canEdit ? <button onClick={() => changeMode(pendingMaskMode)}>继续局部修改</button> : null}
         </div>
       ) : null}
       {mode === "view" && onSelectAsset && (derived.length > 0 || parent) ? (
@@ -785,12 +853,12 @@ function ImageWorkspace({
                 disabled={busy}
                 onClick={() =>
                   void act(async () => {
-                    await executeWorkflowNode(
+                    const graph = await executeWorkflowNode(
                       projectId,
                       task.id,
                       await onEnsureConversation?.(),
                     );
-                    onGraphRefresh();
+                    onGraphRefresh(graph);
                   })
                 }
               >
@@ -820,29 +888,23 @@ function ImageWorkspace({
           commentDraft={mode === "comment" && point ? { point, number: editingComment ? feedback.comments.findIndex(c => c.id === editingComment) + 1 : feedback.comments.length + 1 } : undefined}
           commentsLocked={commentsLocked}
           onSelectComment={editComment}
-          mode={feedbackLoaded || mode === "orient" || mode === "adjust" || mode === "text_edit" ? mode : "view"}
+          mode={mode}
           pen={pen}
+          annotationsLocked={commentsLocked || !size || feedback.annotations.length >= 100}
           onAnnotation={(a) => annotations([...feedback.annotations, a])}
           onPoint={value => { if (!commentsLocked && (editingComment || feedback.comments.length < 100)) setPoint(value); }}
           frame={
             mode === "resize" && resizeKind === "outpaint" ? frame : undefined
           }
           onFrame={setFrame}
-          imageOverlay={mode === "text_edit" ? (imageSize, scale) => <ImageTextRegionOverlay
-            regions={textEditor.draft.regions} selected={textEditor.draft.selected} size={imageSize} scale={scale}
-            locked={busy || hasPending || !textEditor.ready} onSelect={textEditor.select}
-            onRect={(id, rect) => textEditor.update(id, { rect })} /> : undefined}
-          geometryLocked={busy || hasPending || !size || (resizeKind === "outpaint" && (!outpaintPersistence.ready || size.width > 2048 || size.height > 2048))}
-          crop={mode === "resize" && resizeKind === "crop" ? crop : undefined}
-          onCrop={(value) => {
-            setCrop(value);
-            setTarget({ width: value.width, height: value.height });
-          }}
+          geometryLocked={resizeLocked || (resizeKind === "outpaint" && (!outpaintPersistence.ready || Boolean(size && (size.width > 2048 || size.height > 2048))))}
+          crop={mode === "resize" && cropMode ? crop ?? undefined : undefined}
+          onCrop={setCrop}
         />
         {mode !== "view" &&
         mode !== "compare" &&
         !legacy ? (
-          <aside className={`${styles.panel} ${mode === "orient" || mode === "adjust" || mode === "text_edit" || (mode === "resize" && resizeKind === "outpaint") ? styles.orientationPanel : ""} ${mode === "text_edit" || (mode === "resize" && resizeKind === "outpaint") ? styles.outpaintPanel : ""}`} aria-label="图片工具参数">
+          <aside className={`${styles.panel} ${mode === "orient" || mode === "adjust" || (mode === "resize" && resizeKind === "outpaint") ? styles.orientationPanel : ""} ${(mode === "resize" && resizeKind === "outpaint") ? styles.outpaintPanel : ""}`} aria-label="图片工具参数">
             <div className={styles.panelHeading}>
               <h2>{mode === "resize" && resizeKind === "outpaint" ? "AI 扩图" : tools.find((t) => t.mode === mode)?.label}</h2>
               <button
@@ -868,26 +930,13 @@ function ImageWorkspace({
               comparing={comparingOriginal} onCompare={setComparingOriginal}
               onSave={params => void act(() => submit(params, true))}
             /> : null}
-            {mode === "text_edit" ? <ImageTextControls editor={textEditor} size={size} locked={busy || hasPending} busy={actionBusy}
-              onSubmit={() => void act(async () => {
-                const problem = imageTextEditProblem(textEditor.draft, size);
-                if (problem || !size) throw new Error(problem ?? "原图尚未加载");
-                const edits = changedImageText(textEditor.draft.regions);
-                await textEditor.checkpoint();
-                const blob = await imageTextMask(edits, size);
-                const file = new File([blob], "文字修改选区.png", { type: "image/png" });
-                const signed = await signImageUpload(projectId, file);
-                const uploaded = signed.upload ? await putOriginal(signed.upload, file).then(() => completeUpload(signed.file.id)) : signed.file;
-                const mask = await waitForThumbnail(signed.file.id, uploaded);
-                await submit({ ...generationParams(), taskType: "inpaint", textEdits: edits, mask: { fileAssetId: mask.id },
-                  prompt: "按确认的文字与区域修改图片，保留选区外原图。" });
-              })} /> : null}
             {mode === "annotate" ? (
               <>
                 <label>
                   标注工具
                   <Select
                     value={pen.kind}
+                    disabled={commentsLocked}
                     onChange={(e) =>
                       setPen({
                         ...pen,
@@ -905,6 +954,7 @@ function ImageWorkspace({
                   颜色
                   <input
                     type="color"
+                    disabled={commentsLocked}
                     value={pen.color}
                     onChange={(e) => setPen({ ...pen, color: e.target.value })}
                   />
@@ -913,6 +963,7 @@ function ImageWorkspace({
                   粗细
                   <input
                     type="range"
+                    disabled={commentsLocked}
                     min={1}
                     max={30}
                     value={pen.width}
@@ -926,6 +977,7 @@ function ImageWorkspace({
                     标注文字
                     <input
                       maxLength={500}
+                      disabled={commentsLocked}
                       value={pen.text}
                       onChange={(e) => setPen({ ...pen, text: e.target.value })}
                       placeholder="输入后点击图片放置"
@@ -934,7 +986,7 @@ function ImageWorkspace({
                 ) : null}
                 <div className={styles.row}>
                   <button
-                    disabled={!undo.length}
+                    disabled={commentsLocked || !undo.length}
                     onClick={() => {
                       setRedo([...redo, feedback.annotations]);
                       setFeedback({
@@ -947,7 +999,7 @@ function ImageWorkspace({
                     撤销
                   </button>
                   <button
-                    disabled={!redo.length}
+                    disabled={commentsLocked || !redo.length}
                     onClick={() => {
                       setUndo([...undo, feedback.annotations]);
                       setFeedback({
@@ -967,6 +1019,7 @@ function ImageWorkspace({
                     </span>
                     <button
                       aria-label={`删除标注 ${i + 1}`}
+                      disabled={commentsLocked}
                       onClick={() =>
                         annotations(
                           feedback.annotations.filter((v) => v.id !== a.id),
@@ -979,7 +1032,7 @@ function ImageWorkspace({
                 ))}
                 <button
                   className={styles.primary}
-                  disabled={busy || !feedbackLoaded}
+                  disabled={commentsLocked}
                   onClick={() =>
                     void act(async () => {
                       await save();
@@ -1013,7 +1066,7 @@ function ImageWorkspace({
                 onPrepareAssistant={onPrepareAssistantFeedback ? () => void act(async () => {
                   const saved = await save();
                   await prepareAssistantFeedback(saved);
-                  closeWorkspace();
+                  closeWorkspace(saved);
                 }) : undefined}
                 onSubmit={() => void act(async () => {
                   const saved = await save();
@@ -1028,7 +1081,7 @@ function ImageWorkspace({
                   PNG，保留原图作为历史版本。主体细节可能变化。
                 </p>
                 <button
-                  disabled={busy || !size}
+                  disabled={toolLocked || !size}
                   className={styles.primary}
                   onClick={() =>
                     void act(() =>
@@ -1063,30 +1116,27 @@ function ImageWorkspace({
                     })} />
                 ) : (
                   <>
-                    {resizeKind === "crop" ? (
+                    {cropMode ? (
                       <>
                         <label>
                           裁剪比例
                           <Select
-                            defaultValue="free"
+                            value={cropRatio}
+                            disabled={resizeLocked}
                             onChange={(e) => {
-                              if (!size || e.target.value === "free") return;
-                              const ratio = Number(e.target.value);
-                              const width = Math.min(
-                                size.width,
-                                size.height * ratio,
-                              );
-                              const height = width / ratio;
+                              const value = e.target.value;
+                              setCropRatio(value);
+                              if (!size || value === "free") return;
+                              const ratio = Number(value);
+                              const width = Math.max(1, Math.floor(Math.min(size.width, size.height * ratio)));
+                              const height = Math.max(1, Math.floor(width / ratio));
                               setCrop({
                                 left: Math.floor((size.width - width) / 2),
                                 top: Math.floor((size.height - height) / 2),
-                                width: Math.floor(width),
-                                height: Math.floor(height),
+                                width,
+                                height,
                               });
-                              setTarget({
-                                width: Math.floor(width),
-                                height: Math.floor(height),
-                              });
+                              setCropRatio(value);
                             }}
                           >
                             <option value="free">自由比例</option>
@@ -1096,97 +1146,80 @@ function ImageWorkspace({
                             <option value={16 / 9}>16:9</option>
                           </Select>
                         </label>
-                        {(["left", "top", "width", "height"] as const).map(
-                          (key) => (
-                            <label key={key}>
-                              裁剪
-                              {
-                                {
-                                  left: "左边距",
-                                  top: "上边距",
-                                  width: "宽度",
-                                  height: "高度",
-                                }[key]
-                              }
-                              <input
-                                type="number"
-                                min={0}
-                                value={crop[key]}
-                                onChange={(e) =>
-                                  setCrop({
-                                    ...crop,
-                                    [key]: Number(e.target.value),
-                                  })
-                                }
+                        <div className={styles.dimensionGrid}>
+                          {(["left", "top", "width", "height"] as const).map(key => {
+                            const min = key === "left" || key === "top" ? 0 : 1;
+                            return (
+                              <ImageDimensionInput
+                                key={key}
+                                label={{ left: "裁剪左边距", top: "裁剪上边距", width: "裁剪宽度", height: "裁剪高度" }[key]}
+                                value={crop?.[key]}
+                                min={min}
+                                max={cropLimits?.[key] ?? min}
+                                disabled={resizeLocked}
+                                onChange={value => {
+                                  if (!crop || !cropLimits) return;
+                                  setCrop({ ...crop, [key]: Math.max(min, Math.min(cropLimits[key], value)) });
+                                }}
                               />
-                            </label>
-                          ),
-                        )}
+                            );
+                          })}
+                        </div>
                       </>
                     ) : null}
                     <label>
                       <input
                         type="checkbox"
                         checked={lockRatio}
-                        onChange={(e) => setLockRatio(e.target.checked)}
+                        disabled={resizeLocked}
+                        onChange={e => {
+                          const checked = e.currentTarget.checked;
+                          setResizeDraft(draft => ({
+                            ...draft,
+                            lockRatio: checked,
+                            ...(customSize && target ? { [targetKey]: { ...target, axis: customSize.axis } } : {}),
+                          }));
+                        }}
                       />
                       锁定比例
                     </label>
-                    {(["width", "height"] as const).map((key) => (
-                      <label key={key}>
-                        输出{key === "width" ? "宽度" : "高度"}
-                        <input
-                          type="number"
+                    <div className={styles.dimensionGrid}>
+                      {(["width", "height"] as const).map(key => (
+                        <ImageDimensionInput
+                          key={`${targetKey}:${key}`}
+                          label={key === "width" ? "输出宽度" : "输出高度"}
                           min={16}
                           max={8192}
-                          value={target[key]}
-                          onChange={(e) => {
-                            const value = Number(e.target.value);
-                            const source = resizeKind === "crop" ? crop : size;
-                            setTarget(
-                              lockRatio && source
-                                ? key === "width"
-                                  ? {
-                                      width: value,
-                                      height: Math.round(
-                                        (value * source.height) / source.width,
-                                      ),
-                                    }
-                                  : {
-                                      height: value,
-                                      width: Math.round(
-                                        (value * source.width) / source.height,
-                                      ),
-                                    }
-                                : { ...target, [key]: value },
-                            );
+                          value={target?.[key]}
+                          disabled={resizeLocked}
+                          onChange={value => {
+                            if (!target) return;
+                            setResizeDraft(draft => ({
+                              ...draft,
+                              [targetKey]: { ...target, [key]: value, axis: key },
+                            }));
                           }}
                         />
-                      </label>
-                    ))}
+                      ))}
+                    </div>
                   </>
                 )}
                 {resizeKind !== "outpaint" ? (
                   <button
                     className={styles.primary}
-                    disabled={busy || hasPending || !size}
+                    disabled={resizeLocked}
                     onClick={() =>
                       void act(async () => {
+                        if (!target) throw new Error("原图尚未加载");
                         const parsed = imageTransformSchema.safeParse({
-                          ...target,
-                          ...(resizeKind === "crop" ? { crop } : {}),
+                          width: target.width,
+                          height: target.height,
+                          ...(cropMode && crop ? { crop } : {}),
                         });
                         if (!parsed.success)
                           throw new Error(
                             parsed.error.issues[0]?.message ?? "图片尺寸不合法",
                           );
-                        if (
-                          resizeKind === "crop" &&
-                          size &&
-                          (crop.left + crop.width > size.width ||
-                            crop.top + crop.height > size.height)
-                        )
-                          throw new Error("裁剪区域超出原图");
                         await submit(parsed.data, true);
                       })
                     }
@@ -1206,7 +1239,7 @@ function ImageWorkspace({
         {legacyTab ? (
           <div className={styles.legacy} hidden={!legacy}>
             <button className={styles.back} disabled={busy} onClick={() => setMode("view")}>
-              ← 返回图片
+              返回图片
             </button>
             <LegacyAssetTools
               readOnly={!canEdit}
@@ -1219,6 +1252,7 @@ function ImageWorkspace({
               onGraphRefresh={onGraphRefresh}
               {...(onRestoredAsset ? { onRestoredAsset } : {})}
               onBusyChange={setLegacyBusy}
+              maskedCommand={maskedCommand}
               {...(onEnsureConversation ? { onEnsureConversation } : {})}
             />
           </div>
@@ -1254,7 +1288,7 @@ function ImageWorkspace({
         </nav>
         </div>
       ) : null}
-      <nav className={styles.toolbar} data-surface="inverse" aria-label="图片工具" hidden={!canEdit || mode === "compare" || (legacy && mode !== "history")}>
+      <nav className={styles.toolbar} aria-label="图片工具" hidden={!canEdit || mode === "compare" || (legacy && mode !== "history")}>
         {tools.map((tool) => (
           <button
             key={tool.mode}
@@ -1267,6 +1301,17 @@ function ImageWorkspace({
           </button>
         ))}
       </nav>
+      {sourceOpen && active ? (
+        <WorkflowDialog label="图片来源" className={panelStyles.picker} onClose={() => setSourceOpen(false)}>
+          <div className={panelStyles.frame}>
+            <CanvasPanelHeader title="图片来源" closeLabel="关闭图片来源" onClose={() => setSourceOpen(false)} />
+            <div className={panelStyles.body}>
+              <DesignPathPanel assetId={assetId} embedded />
+              <FittingRoomSourceActions projectId={projectId} source={{ kind: "asset", id: assetId }} canEdit={canEdit} />
+            </div>
+          </div>
+        </WorkflowDialog>
+      ) : null}
     </section>
   );
 }

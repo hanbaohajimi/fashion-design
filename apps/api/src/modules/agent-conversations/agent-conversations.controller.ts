@@ -9,7 +9,6 @@ import {
   Post,
   Query,
   UseGuards,
-  Headers,
   Res,
   Optional,
 } from "@nestjs/common";
@@ -21,10 +20,8 @@ import { RateLimit, RateLimitGuard } from "../../security/rate-limit.guard";
 import {
   agentIdSchema,
   createAgentConversationSchema,
-  attachGenerationTaskSchema,
   listAgentConversationsSchema,
   listAgentMessagesSchema,
-  sendAgentMessageSchema,
   updateAgentConversationSchema,
 } from "./agent-conversations.schemas";
 import { AgentConversationsService } from "./agent-conversations.service";
@@ -139,28 +136,6 @@ export class AgentConversationsController {
     );
   }
 
-  @Post(":id/messages")
-  @UseGuards(RateLimitGuard)
-  @RateLimit({
-    keyBy: "user",
-    limit: 60,
-    name: "agent-message-create",
-    windowSeconds: 60 * 60,
-  })
-  async send(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param("id") conversationId: string,
-    @Body() body: unknown,
-    @Res() response: Response,
-    @Headers("accept") accept?: string,
-  ) {
-    const id = parseOrThrow(agentIdSchema, conversationId);
-    const input = parseOrThrow(sendAgentMessageSchema, body);
-    if (!this.streams?.enabled(accept)) return response.json(await (this.streams ? this.streams.runCancelable(id, input.clientRequestId, observer => this.conversations.send(user.userId, id, input, observer), () => this.conversations.recoverStream(user.userId, id, input.clientRequestId)) : this.conversations.send(user.userId, id, input)));
-    await this.conversations.authorizeStream(user.userId, id, true);
-    return this.streams.start(response, id, input.clientRequestId, (observer) => this.conversations.send(user.userId, id, input, observer), () => this.conversations.recoverStream(user.userId, id, input.clientRequestId), JSON.stringify(input));
-  }
-
   @Get(":id/message-streams/:requestId/events")
   async events(@CurrentUser() user: AuthenticatedUser, @Param("id") conversationId: string, @Param("requestId") requestId: string, @Query("after") after: string | undefined, @Res() response: Response) {
     const id = parseOrThrow(agentIdSchema, conversationId); const request = parseOrThrow(agentIdSchema, requestId);
@@ -177,49 +152,4 @@ export class AgentConversationsController {
     return this.cancellation.cancel(user.userId, parseOrThrow(agentIdSchema, conversationId), parseOrThrow(agentIdSchema, requestId));
   }
 
-  @Post(":id/generation-tasks/:taskId")
-  attachGenerationTask(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param("id") conversationId: string,
-    @Param("taskId") taskId: string,
-    @Body() body: unknown,
-  ) {
-    return this.conversations.attachGenerationTask(
-      user.userId,
-      parseOrThrow(agentIdSchema, conversationId),
-      parseOrThrow(agentIdSchema, taskId),
-      parseOrThrow(attachGenerationTaskSchema, body),
-    );
-  }
-
-  @Get(":id/plans")
-  plans(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param("id") conversationId: string,
-  ) {
-    return this.conversations.plans(
-      user.userId,
-      parseOrThrow(agentIdSchema, conversationId),
-    );
-  }
-
-  @Post(":id/plans")
-  @UseGuards(RateLimitGuard)
-  @RateLimit({
-    keyBy: "user",
-    limit: 60,
-    name: "agent-plan-create",
-    windowSeconds: 60 * 60,
-  })
-  createPlan(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param("id") conversationId: string,
-    @Body() body: unknown,
-  ) {
-    return this.conversations.createPlan(
-      user.userId,
-      parseOrThrow(agentIdSchema, conversationId),
-      parseOrThrow(sendAgentMessageSchema, body),
-    );
-  }
 }

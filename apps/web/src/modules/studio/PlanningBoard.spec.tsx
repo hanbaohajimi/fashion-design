@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { studioSlotSchema, type StudioDocumentView } from "@fashion/shared";
 import { PlanningBoard } from "./PlanningBoard";
-import { studioFixture, styleFixture } from "./studio-test-fixtures";
+import { studioFixture } from "./studio-test-fixtures";
 import { saveStudioDocument } from "./studio-api";
 import { DraftScopeProvider } from "../../components/drafts/use-persistent-draft";
 import {
@@ -32,7 +32,7 @@ const slot = (
     name: `${id}主推款`,
     collectionId,
     category: "外套",
-    styleRevisionId: "style-r1",
+    assetId: "asset-front",
   });
   const revision = {
     id: `${id}-r${version}`,
@@ -55,7 +55,6 @@ const data = () =>
       { id: "b", name: "系列 B" },
     ],
     slots: [slot("a-slot", "a"), slot("b-slot", "b")],
-    styles: [styleFixture()],
   });
 const props = () => ({
   projectId: "project-planning",
@@ -74,7 +73,7 @@ afterEach(async () => {
   await flushWorkspaceDrafts();
 });
 
-it("只展示所选系列的位置，保存沿用原文档和确切款式修订", async () => {
+it("只展示所选系列的位置，保存沿用原文档和确切设计图片", async () => {
   const values = props();
   const saved = slot("b-slot", "b", 2);
   saved.currentRevision.payload.name = "修改后的主推款";
@@ -94,7 +93,7 @@ it("只展示所选系列的位置，保存沿用原文档和确切款式修订"
       payload: expect.objectContaining({
         name: "修改后的主推款",
         collectionId: "b",
-        styleRevisionId: "style-r1",
+        assetId: "asset-front",
       }),
     },
     expect.any(String),
@@ -130,7 +129,7 @@ it("保存失败保留输入和请求编号，重试仍更新同一位置", asyn
   );
 });
 
-it("只读成员可查看已有规划，不能新增或修改", async () => {
+it("只读项目可查看已有规划，不能新增或修改", async () => {
   render(<PlanningBoard {...props()} canEdit={false} />);
   expect(screen.getByRole("button", { name: "新增计划位置" })).toHaveProperty(
     "disabled",

@@ -25,7 +25,12 @@ export class ClipImageEmbedder implements ImageEmbedder {
   async embed(imageUrl: string): Promise<readonly number[]> {
     const extractor = await this.getExtractor();
     const tensor = await extractor(await this.resolveImage(imageUrl));
-    const values = Array.from(tensor.data, (value) => Number(value));
+    let values: number[];
+    try {
+      values = Array.from(tensor.data, Number);
+    } finally {
+      tensor.dispose();
+    }
     const magnitude = Math.sqrt(
       values.reduce((sum, value) => sum + value * value, 0),
     );
@@ -66,7 +71,10 @@ export class ClipImageEmbedder implements ImageEmbedder {
       "image-feature-extraction",
       process.env.CLIP_MODEL_ID ?? DEFAULT_CLIP_MODEL,
       { dtype: "q8" },
-    );
+    ).catch((error: unknown) => {
+      this.extractor = undefined;
+      throw error;
+    });
     return this.extractor;
   }
 }

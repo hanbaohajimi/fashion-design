@@ -15,10 +15,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const query = useSearchParams();
   const route = workspaceRoute(pathname);
   const { projectId, document: documentLayout, independent } = route;
-  const editor = route.studio ? `studio:${query.get("tab") ?? "tasks"}` : "workspace";
+  const tab = query.get("tab");
+  const editor = route.studio ? `studio:${tab ?? "planning"}` : "workspace";
   const scope = useMemo(() => session && projectId
     ? { accountId: session.user.id, projectId, editor } : null, [session, projectId, editor]);
   return <Profiler id="workspace" onRender={profileWorkspaceCommit}><DraftScopeProvider scope={scope}><div data-workspace-shell data-workspace-layout={documentLayout ? "document" : "viewport"} style={{ display: "contents" }}>
-    <WorkspaceChrome accountId={independent ? null : session?.user.id ?? null} navigation={route.canvas ? "none" : "standard"} kind={documentLayout ? "document" : "creation"} routeKey={`${pathname}?${query.toString()}`}>{children}</WorkspaceChrome>
+    <WorkspaceChrome accountId={independent ? null : session?.user.id ?? null} navigation={route.canvas || pathname === "/fitting-room" ? "none" : "standard"} kind={documentLayout ? "document" : "creation"} routeKey={`${pathname}?${query.toString()}`}>{children}</WorkspaceChrome>
   </div></DraftScopeProvider></Profiler>;
 }

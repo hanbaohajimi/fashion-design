@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { S3FileStorage } from "../files/storage.service";
 
 export const GENERATION_MASK_DB = Symbol("GENERATION_MASK_DB");
-type MaskDatabase = Pick<PrismaClient, "project" | "workspaceMember">;
+type MaskDatabase = Pick<PrismaClient, "project">;
 const MASK_DOWNLOAD_TTL_SECONDS = 30 * 60;
 
 @Injectable()
@@ -27,7 +27,7 @@ export class GenerationMaskService {
       readonly size: number;
     },
   ) {
-    await this.access.require(userId, input.projectId, "edit");
+    await this.access.require(userId, input.projectId);
     const maskId = randomUUID();
     const objectKey = `temporary/masks/${userId}/${maskId}.png`;
     return {

@@ -24,7 +24,7 @@ import { visualContextCoverage, visualImageIdentity } from "./visual-context-ima
 
 export const VISUAL_CONTEXT_DB = Symbol("VISUAL_CONTEXT_DB");
 type VisualDatabase = Pick<PrismaClient,
-  "project" | "designAsset" | "fileAsset" | "fabric" | "trendItem" | "boardElement" | "imageVisualSummary" | "workspaceMember">;
+  "project" | "designAsset" | "fileAsset" | "fabric" | "boardElement" | "imageVisualSummary">;
 export interface VisualContextNode { readonly id: string; readonly type: string; readonly payload: unknown; }
 interface Source {
   readonly source: VisualSummarySource;
@@ -41,7 +41,7 @@ export interface VisualContextResult {
 }
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const FAILED_SUMMARY_RETRY_COOLDOWN_MS = 5 * 60_000;
-const IMAGE_NODE_TYPES = new Set(["reference", "reference_image", "sketch", "candidate", "fabric", "trend"]);
+const IMAGE_NODE_TYPES = new Set(["reference", "reference_image", "sketch", "candidate", "fabric"]);
 
 @Injectable()
 export class VisualContextService {
@@ -57,8 +57,7 @@ export class VisualContextService {
     const project = await this.database.project.findUnique({ where: { id: projectId },
       select: { deletedAt: true, workspace: { select: { ownerId: true } } } });
     if (!project || project.deletedAt) throw new NotFoundException("项目不存在");
-    const permission = await this.access.require(userId, projectId, "read");
-    const canSchedule = permission.capabilities.edit;
+    await this.access.require(userId, projectId);
 
     const model = amuxClaudeClientConfigFromEnv().model;
     const sources = new Map<string, Source>();
@@ -91,7 +90,6 @@ export class VisualContextService {
             where: { sourceKey: resolved.sourceKey, model, schemaVersion: VISUAL_SUMMARY_SCHEMA_VERSION },
             orderBy: { updatedAt: "desc" },
           });
-          if (!row && !canSchedule) return { ...identity, status: "pending" as const, error: "视觉摘要尚未就绪，请由编辑成员发起分析" };
           if (!row) {
             const bytes = await load(resolved.sourceKey);
             const fingerprint = visualSummaryFingerprint(bytes, model);
@@ -106,7 +104,6 @@ export class VisualContextService {
           if (row.status === "READY" && parsed.success) return {
             ...identity, status: "ready" as const, summary: parsed.data,
           };
-          if (!canSchedule) return { ...identity, status: row.status === "FAILED" ? "failed" as const : "pending" as const, error: row.status === "FAILED" ? "视觉摘要分析失败，请由编辑成员重试" : null };
           if (row.status === "FAILED") {
             if (Date.now() - row.updatedAt.getTime() < FAILED_SUMMARY_RETRY_COOLDOWN_MS) {
               return { ...identity, status: "failed" as const, error: "视觉摘要分析失败，稍后将重试" };
@@ -204,12 +201,6 @@ export class VisualContextService {
       }
       return this.fileSource(fabric.mainFile, null);
     }
-    const trendItemId = stringField(payload, "trendItemId");
-    if (trendItemId) {
-      const trend = await this.database.trendItem.findUnique({ where: { id: trendItemId }, include: { coverFile: true } });
-      if (!trend || trend.status !== "published" || !trend.coverFile) return null;
-      return this.fileSource(trend.coverFile, null);
-    }
     let fileId = stringField(payload, "fileAssetId");
     const elementId = stringField(payload, "boardElementId");
     if (!fileId && elementId) {
@@ -234,5 +225,5 @@ function stringField(value: unknown, key: string): string | null {
   return typeof result === "string" && result.trim() ? result : null;
 }
 function hasImageReference(value: unknown): boolean {
-  return ["assetId", "fileAssetId", "fabricId", "trendItemId", "boardElementId"].some((key) => stringField(value, key));
+  return ["assetId", "fileAssetId", "fabricId", "boardElementId"].some((key) => stringField(value, key));
 }

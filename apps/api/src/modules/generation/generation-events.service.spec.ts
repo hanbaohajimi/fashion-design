@@ -1,18 +1,10 @@
 import type { GenerationJobData } from "@fashion/shared";
-import { Queue } from "bullmq";
+import { Queue, Worker } from "bullmq";
+import { Redis } from "ioredis";
 import { describe, expect, it } from "vitest";
 
+import { queueProducerConnection } from "../../queue-producer-connection";
 import { GenerationEventsService } from "./generation-events.service";
-
-function redisConnection() {
-  const redisUrl = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-  return {
-    host: redisUrl.hostname,
-    password: redisUrl.password || undefined,
-    port: Number(redisUrl.port || 6379),
-    username: redisUrl.username || undefined,
-  };
-}
 
 describe("GenerationEventsService", () => {
   it("QueueEvents 状态在 1 秒内推送给 SSE 订阅者", async () => {
@@ -20,8 +12,15 @@ describe("GenerationEventsService", () => {
     const taskId = crypto.randomUUID();
     const service = new GenerationEventsService(queueName);
     const queue = new Queue<GenerationJobData>(queueName, {
-      connection: redisConnection(),
+      connection: queueProducerConnection(),
     });
+    const url = process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
+    const inspector = new Redis(url);
+    let emittedAt = 0;
+    const worker = new Worker<GenerationJobData>(queueName, async (job) => {
+      emittedAt = Date.now();
+      await job.updateProgress({ taskId, status: "running", timestamp: new Date().toISOString() });
+    }, { connection: { url } });
 
     try {
       const stream = await service.stream({
@@ -43,17 +42,13 @@ describe("GenerationEventsService", () => {
           }
         });
       });
-      const job = await queue.add(
+      await worker.waitUntilReady();
+      await queue.add(
         "generate",
         { taskId, userId: "user-1" },
         { jobId: taskId },
       );
-      const emittedAt = Date.now();
-      await job.updateProgress({
-        taskId,
-        status: "running",
-        timestamp: new Date().toISOString(),
-      });
+      expect(await inspector.exists(queue.toKey(taskId))).toBe(1);
 
       await Promise.race([
         running,
@@ -66,6 +61,8 @@ describe("GenerationEventsService", () => {
       ]);
       expect(pushedAt - emittedAt).toBeLessThan(1_000);
     } finally {
+      await worker.close();
+      inspector.disconnect();
       await queue.obliterate({ force: true });
       await queue.close();
       await service.onModuleDestroy();

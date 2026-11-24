@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "../../../components/ui";
-import { homeShortcut } from "../../projects/workspace-tools";
+import { canvasShortcut } from "../../projects/workspace-tools";
 import styles from "./workflow-canvas.module.css";
 
 interface OpeningRequest {
@@ -27,10 +27,18 @@ export function CanvasShortcutEntry({
   functionsReady: boolean;
   onOpen: (entryId: string, requestId: string) => Promise<void>;
 }) {
-  const shortcut = homeShortcut(useSearchParams().get("openTool"));
+  const openTool = useSearchParams().get("openTool");
+  const shortcut = canvasShortcut(openTool);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const requests = useRef(new Map<string, OpeningRequest>());
+  useEffect(() => {
+    if (!openTool || shortcut) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("openTool") !== openTool) return;
+    url.searchParams.delete("openTool");
+    window.history.replaceState(window.history.state, "", url);
+  }, [openTool, shortcut]);
   useEffect(() => {
     if (
       !shortcut ||

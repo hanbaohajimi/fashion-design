@@ -2,9 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkflowMaterialEntry } from "./WorkflowMaterialDialogs";
-import { ProjectTaskCenter } from "../../tasks/ProjectTaskCenter";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ session: { user: { id: "owner" } } }) }));
+import { AssistantTaskMessage } from "./AssistantTaskMessage";
+import type { AssistantTask } from "./assistant-transcript";
 import type { WorkflowGraph } from "./workflow-api";
 
 HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -22,19 +21,36 @@ it("submits an ordered multicolor palette while retaining the legacy first color
   await waitFor(() => expect(add).toHaveBeenCalledWith("通勤色卡", { text: "", color: "#ffffff", colors: [{ hex: "#ffffff", name: "暖白" }, { hex: "#40536D", name: "色彩 1" }] }));
 });
 
-it("retries failed tasks through their workflow node and never creates a standalone generation", async () => {
-  const graph: WorkflowGraph = { projectId: "p", revision: 1, layoutRevision: 0, nodes: [{ id: "tool", kind: "tool", type: "generate_design", title: "生成", payload: {}, status: "failed", x: 0, y: 0, createdAt: "", updatedAt: "" }], edges: [], legacyAvailable: false };
-  const requests: string[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input); requests.push(`${init?.method ?? "GET"} ${url}`);
-    if (url.includes("/history")) return Response.json({ items: [{ generationTaskId: "task" }] });
-    if (url.includes("/execute")) return Response.json(graph);
-    return Response.json({ items: [{ id: "workflow:task", domain: "workflow", title: "生成", status: "failed", rawStatus: "failed", updatedAt: "2026-10-27T00:00:00Z", createdAt: "2026-10-27T00:00:00Z", href: "/p?nodeId=tool", actions: [{ kind: "retry_workflow", targetId: "tool" }] }], nextCursor: null, counts: { running: 0, attention: 1 } });
-  }));
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ProjectTaskCenter projectId="p" /></QueryClientProvider>);
-  fireEvent.click(screen.getByRole("button", { name: /^项目任务/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "重试执行" }));
-  await waitFor(() => expect(requests).toContain("POST /api/projects/p/workflow/nodes/tool/execute"));
-  expect(requests.some(url => url === "POST /api/projects/p/workflow/nodes/tool/execute")).toBe(true);
-  expect(requests.some(url => url.startsWith("POST /api/generations"))).toBe(false);
+it("retries the exact failed workflow in the message and reuses its request key on network failure", async () => {
+  const graph: WorkflowGraph = {
+    projectId: "p", revision: 1, layoutRevision: 0, edges: [],
+    nodes: [{ id: "tool", kind: "tool", type: "generate_design", title: "生成", payload: {},
+      status: "failed", x: 0, y: 0, createdAt: "", updatedAt: "" }],
+  };
+  const task: AssistantTask = {
+    id: "message", executionId: "execution", messages: [], activity: null, result: null,
+    progress: {
+      version: 1, executionId: "execution", toolNodeId: "tool", operation: "image",
+      status: "failed", updatedAt: "2026-11-18T00:00:00.000Z", cancelTaskIds: [],
+    },
+  };
+  const fetcher = vi.fn<typeof fetch>()
+    .mockRejectedValueOnce(new Error("连接中断"))
+    .mockImplementationOnce(async () => Response.json(graph));
+  vi.stubGlobal("fetch", fetcher);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  const refresh = vi.fn();
+  const noop = () => {};
+  render(<AssistantTaskMessage task={task} graph={graph} projectId="p" disabled={false}
+    onRefresh={refresh} onOpen={noop} onContinue={noop} onCompare={noop} onLocate={noop} />);
+  const retry = screen.getByRole("button", { name: "重试执行" });
+  fireEvent.click(retry);
+  await screen.findByText("连接中断");
+  fireEvent.click(retry);
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    "/api/projects/p/workflow/nodes/tool/execute",
+    "/api/projects/p/workflow/nodes/tool/execute",
+  ]);
+  expect(fetcher.mock.calls[0]?.[1]?.body).toBe(fetcher.mock.calls[1]?.[1]?.body);
 });

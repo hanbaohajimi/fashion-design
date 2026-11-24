@@ -6,7 +6,7 @@ import { projectVersionEpisodes, type NodeVersionFact } from "./information-inte
 
 function fixture() {
   const graph = { projectId: "project", revision: 2, nodes: [{ id: "tool-a" }, { id: "missing-history" }], edges: [] };
-  const context = { projectId: "project", initialObjective: "通勤外套", currentObjective: "轻量通勤外套", objectiveOrigin: "explicit", currentTask: "检查袖口", focusNodeIds: ["tool-a"], referencedNodeIds: [], requirements: [], preferences: [], scopedMemory: [], ambiguities: [], nodes: [], edges: [], trajectory: {}, attempts: [], decisions: [], dialog: [], dialogSummary: { semanticMemory: { rejectedUnderstandings: [] } }, coverage: {} };
+  const context = { projectId: "project", initialObjective: "通勤外套", currentObjective: "轻量通勤外套", objectiveOrigin: "explicit", currentTask: "检查袖口", focusNodeIds: ["tool-a"], referencedNodeIds: [], requirements: [], preferences: [], scopedMemory: [], ambiguities: [], nodes: [], edges: [], trajectory: {}, attempts: [], dialog: [], dialogSummary: { semanticMemory: { rejectedUnderstandings: [] } }, coverage: {} };
   const built = { graph, context } as unknown as Awaited<ReturnType<DesignContextService["build"]>>;
   const versions: NodeVersionFact[] = [{ id: "v1", projectId: "project", nodeId: "tool-a", version: 1, graphRevision: 1, kind: "tool", type: "generate", title: "方案", payload: { params: { prompt: "灰色" }, url: "https://private.example/secret" }, inputBindings: [], previousVersionId: null, origin: "baseline", baseline: true, createdAt: new Date(1) }, { id: "v2", projectId: "project", nodeId: "tool-a", version: 2, graphRevision: 2, kind: "tool", type: "generate", title: "方案", payload: { params: { prompt: "银色" } }, inputBindings: [], previousVersionId: "v1", origin: "user", baseline: false, createdAt: new Date(2) }];
   const database = {
@@ -96,27 +96,27 @@ describe("InformationIntegrationService", () => {
     const { service, built } = fixture();
     const result = await service.integrate("user", "project", { built });
     const episode = result.context.versionHistory.find((item) => item.nodeVersionId === "v2");
-    expect(episode).toMatchObject({ historyCoverage: { absenceClaimAllowed: false, attempts: { included: 0, complete: false }, decisions: { included: 0, complete: false } } });
+    expect(episode).toMatchObject({ historyCoverage: { absenceClaimAllowed: false, attempts: { included: 0, complete: false } } });
     expect(result.coverage.versionHistory.missingHistoryNodeIds).toEqual(["missing-history"]);
     expect(result.coverage.versionHistory.omittedVersionIds).toEqual([]);
   });
 
   it("直接版本编号与冻结快照冲突的尝试不能同时归入两个历史版本", () => {
     const { versions } = fixture();
-    const episodes = projectVersionEpisodes(versions, [{ id: "conflicting-attempt", toolNodeId: "tool-a", status: "completed", nodeVersionId: "v2", requestSnapshot: { nodeVersionId: "v1" } }], []);
+    const episodes = projectVersionEpisodes(versions, [{ id: "conflicting-attempt", toolNodeId: "tool-a", status: "completed", nodeVersionId: "v2", requestSnapshot: { nodeVersionId: "v1" } }]);
     expect(episodes.flatMap((episode) => episode.attempts)).toEqual([]);
     expect(episodes.every((episode) => episode.historyCoverage.attempts.conflictingLoaded === 1)).toBe(true);
   });
 
   it("未记录版本归属的旧尝试与缺失输入记录保持未知，不被描述为未执行或无输入", () => {
     const { versions } = fixture();
-    const episodes = projectVersionEpisodes(versions.map((version) => ({ ...version, inputBindings: null })), [{ id: "legacy-attempt", toolNodeId: "tool-a", status: "completed" }], []);
+    const episodes = projectVersionEpisodes(versions.map((version) => ({ ...version, inputBindings: null })), [{ id: "legacy-attempt", toolNodeId: "tool-a", status: "completed" }]);
     expect(episodes.every((episode) => episode.attempts.length === 0 && episode.historyCoverage.attempts.unversionedLoaded === 1)).toBe(true);
     expect(episodes.every((episode) => episode.historyCoverage.absenceClaimAllowed === false && episode.historyCoverage.inputs.total === null)).toBe(true);
     expect(episodes.every((episode) => episode.description.includes("输入记录未提供"))).toBe(true);
     const second = versions[1];
     if (!second) throw new Error("Missing fixture version");
-    const known = projectVersionEpisodes(versions, [{ id: "known-attempt", toolNodeId: "tool-a", status: "completed", nodeVersionId: second.id }], []);
+    const known = projectVersionEpisodes(versions, [{ id: "known-attempt", toolNodeId: "tool-a", status: "completed", nodeVersionId: second.id }]);
     expect(known.flatMap((episode) => episode.attempts)).toEqual([{ id: "known-attempt", status: "completed" }]);
   });
 });

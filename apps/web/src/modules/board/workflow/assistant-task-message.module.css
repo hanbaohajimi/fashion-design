@@ -6,28 +6,16 @@
   font-size: 14px;
   line-height: 1.65;
 }
-.summary,
-.status {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
+.failure,
+.outcome {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.summary > :first-child,
-.status > :first-child {
-  flex: 0 0 16px;
-  margin-top: 4px;
-}
-.summary > span {
-  min-width: 0;
-}
-.summary[role="alert"] {
+
+.failure {
   color: var(--color-error);
 }
-.root[data-task-state="partial_failed"] .summary {
-  color: var(--color-warning-ink);
-}
+
 .details {
   color: var(--color-ink-secondary);
   font-size: 12px;
@@ -40,11 +28,6 @@
 }
 .details p {
   margin: 8px 0;
-}
-.details ol {
-  display: grid;
-  gap: 6px;
-  padding-inline-start: 18px;
 }
 .prompt {
   white-space: pre-wrap;

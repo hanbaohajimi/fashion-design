@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@fashion/db";
-import { BillingService } from "@fashion/billing";
 import {
   createAiRuntimeFromEnv,
   createAmuxClaudeClientFromEnv,
@@ -16,11 +15,10 @@ import { lookup } from "node:dns/promises";
 describe.skipIf(process.env.IMAGE_WORKSPACE_LIVE !== "1")(
   "真实透明背景编辑",
   () => {
-    it("真实模型经队列、审核、私有存储生成透明新版本，仅计费一次", async () => {
+    it("真实模型经队列、审核、私有存储生成透明新版本", async () => {
       const user = await prisma.user.create({
         data: {
           email: `image-live-${crypto.randomUUID()}@example.com`,
-          generationLimit: 10,
           ownedWorkspaces: {
             create: {
               name: "图片链路验证",
@@ -32,20 +30,13 @@ describe.skipIf(process.env.IMAGE_WORKSPACE_LIVE !== "1")(
       });
       const project = user.ownedWorkspaces[0]?.projects[0];
       if (!project) throw new Error("项目缺失");
-      const url = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-      const connection = {
-        host: url.hostname,
-        port: Number(url.port || 6379),
-        password: url.password || undefined,
-        username: url.username || undefined,
-      };
+      const connection = { url: process.env.REDIS_URL ?? "redis://127.0.0.1:6379" };
       const name = `image-live-test-${crypto.randomUUID()}`;
       const queue = new Queue<GenerationJobData>(name, { connection });
       const events = new QueueEvents(name, { connection });
       const storage = new S3ThumbnailStorage();
       const processor = createGenerationProcessor({
         ai: createAiRuntimeFromEnv(),
-        billing: new BillingService(prisma),
         database: prisma,
         storage,
         moderator: new AmuxClaudeContentModerationService(
@@ -131,10 +122,6 @@ describe.skipIf(process.env.IMAGE_WORKSPACE_LIVE !== "1")(
         ).metadata();
         expect(metadata.hasAlpha).toBe(true);
         await processor(job);
-        expect(
-          (await prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
-            .generationCount,
-        ).toBe(1);
       } finally {
         await worker.close();
         await events.close();

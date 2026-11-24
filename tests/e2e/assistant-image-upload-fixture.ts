@@ -27,7 +27,7 @@ export async function assistantImageUploadFixture(
   let graph = base.graph;
   let document: CanvasDocumentView = {
     projectId: PROJECT,
-    mode: "canvas",
+
     revision: 0,
     formatVersion: 1,
     initializedFrom: "workflow",

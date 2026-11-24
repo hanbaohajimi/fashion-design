@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ImageShape } from "../shapes/shape-types";
 import { canvasImageFitBounds, initialCanvasImageSize, readCanvasImageDimensions } from "./canvas-image-sizing";
+import type { CreationShape } from "./CreationShape";
 
 describe("画布图片比例", () => {
   it("新图片按原比例限制尺寸，小图片不自动放大", () => {
@@ -42,5 +43,23 @@ describe("画布图片比例", () => {
     expect(canvasImageFitBounds(shape)).toBeNull();
     expect(canvasImageFitBounds({ ...shape, props: { ...shape.props, h: 380, imageSource: "/old.png" } })).toBeNull();
     expect(canvasImageFitBounds({ ...shape, props: { ...shape.props, h: 0 } })).toBeNull();
+  });
+
+  it("缩略图尺寸经过舍入时，使用原图的精确比例", () => {
+    const shape = { type: "fashion-image", x: 0, y: 0, rotation: 0,
+      props: { w: 320, h: 380, url: "/thumbnail/1024", imageSource: "/thumbnail/1024",
+        pixelWidth: 1600, pixelHeight: 503, imageWidth: 1024, imageHeight: 322 } } as ImageShape;
+    const fit = canvasImageFitBounds(shape);
+    expect(fit?.w).toBe(320);
+    expect(fit?.h).toBeCloseTo(100.6, 6);
+  });
+
+  it("创作结果同样贴合原图，对小于一像素的有效画布尺寸保持稳定", () => {
+    const shape = { type: "fashion-creation", x: 0, y: 0, rotation: 0,
+      props: { w: 320, h: 380, imageUrl: "/result.png", pixelWidth: 1, pixelHeight: 2000 } } as CreationShape;
+    const fit = canvasImageFitBounds(shape);
+    expect(fit?.w).toBeCloseTo(.19, 6);
+    expect(fit?.h).toBe(380);
+    expect(canvasImageFitBounds({ ...shape, props: { ...shape.props, w: .19, h: 380 } })).toBeNull();
   });
 });

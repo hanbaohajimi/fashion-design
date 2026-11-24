@@ -54,7 +54,6 @@ function setup() {
   const database = {
     $transaction: vi.fn(),
     project: { findUnique: vi.fn().mockResolvedValue({ id: "project-1", wsId: "workspace-1", deletedAt: null, workspace: { ownerId: "user-1" } }) },
-    workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
     collection: {
       findUnique: vi.fn(),
       findUniqueOrThrow: vi.fn().mockResolvedValue(collectionRecord()),
@@ -291,6 +290,7 @@ describe("CollectionsService", () => {
       }),
       {
         collectionId: "collection-1",
+        lookRequest: { prompt: "增加不对称门襟", variationAxis: "detail" },
         variationAxis: "DETAIL",
       },
       "collection-look-1",
@@ -367,36 +367,17 @@ describe("CollectionsService", () => {
         collectionId: "collection-1",
         garmentTypeCode: "dress",
         garmentTypeLabel: "连衣裙",
+        lookRequest: {
+          garmentType: { code: "dress", label: "连衣裙" },
+          prompt: "中长比例",
+          slotKey: "slot-02",
+          variationAxis: "garmentType",
+        },
         slotKey: "slot-02",
         variationAxis: "GARMENT_TYPE",
       },
       "collection-look-dress",
     );
-  });
-
-  it("拒绝重复创建已完成的系列槽位", async () => {
-    const { database, generation, service } = setup();
-    database.collection.findUnique.mockResolvedValue(collectionRecord());
-    database.collectionLook.findFirst.mockResolvedValue({
-      designAssetId: "asset-existing",
-    });
-    database.generationTask.findFirst.mockResolvedValue(null);
-
-    await expect(
-      service.createLook(
-        "user-1",
-        "collection-1",
-        {
-          garmentType: { code: "pants", label: "长裤" },
-          slotKey: "slot-03",
-          variationAxis: "garmentType",
-        },
-        "collection-look-pants",
-      ),
-    ).rejects.toMatchObject({
-      response: { code: "COLLECTION_SLOT_ALREADY_EXISTS" },
-    });
-    expect(generation.createForCollection).not.toHaveBeenCalled();
   });
 
   it("拒绝沿已锁定的 DNA 维度生成", async () => {

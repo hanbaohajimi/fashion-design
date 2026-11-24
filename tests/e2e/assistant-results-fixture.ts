@@ -121,7 +121,7 @@ export async function assistantResultsFixture(
   };
   let document: CanvasDocumentView = {
     projectId: PROJECT,
-    mode: "canvas",
+
     revision: 0,
     formatVersion: 1,
     initializedFrom: "workflow",

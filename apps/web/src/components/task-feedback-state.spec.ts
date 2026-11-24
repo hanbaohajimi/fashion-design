@@ -20,9 +20,9 @@ describe("task feedback", () => {
     expect(
       userFacingError(
         new TypeError("Cannot read properties of undefined (reading '6')"),
-        "趋势暂时无法加载，请重试",
+        "面料暂时无法加载，请重试",
       ),
-    ).toBe("趋势暂时无法加载，请重试");
+    ).toBe("面料暂时无法加载，请重试");
     expect(userFacingError("SQL SELECT * FROM user", "操作失败")).toBe(
       "操作失败",
     );

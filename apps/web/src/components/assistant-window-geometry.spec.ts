@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   constrainAssistantBounds,
   initialAssistantBounds,
+  keepAssistantLauncherClear,
   resizeAssistantBounds,
 } from "./assistant-window-geometry";
 import {
@@ -30,6 +31,31 @@ describe("助手窗口边界与偏好", () => {
       y: 16,
       width: 288,
       height: 368,
+    });
+  });
+  it("浮窗与底栏入口错开时保持原位置", () => {
+    const size = { width: 1440, height: 900 };
+    const bounds = initialAssistantBounds(size);
+    const launcher = { x: 910, y: 828, width: 56, height: 56 };
+    expect(keepAssistantLauncherClear(bounds, size, launcher)).toBe(bounds);
+  });
+  it("窄窗口内浮窗移到按钮上方，保留原宽高", () => {
+    const size = { width: 960, height: 900 };
+    const bounds = initialAssistantBounds(size);
+    const launcher = { x: 670, y: 828, width: 56, height: 56 };
+    expect(keepAssistantLauncherClear(bounds, size, launcher)).toEqual({
+      ...bounds,
+      y: 172,
+    });
+  });
+  it("短桌面窗口按按钮上方的可用高度收纳浮窗", () => {
+    const size = { width: 960, height: 480 };
+    const bounds = initialAssistantBounds(size);
+    const launcher = { x: 670, y: 408, width: 56, height: 56 };
+    expect(keepAssistantLauncherClear(bounds, size, launcher)).toEqual({
+      ...bounds,
+      y: 16,
+      height: 376,
     });
   });
   it("缩小左上角保持右下角锚定并遵守最小尺寸", () => {

@@ -94,14 +94,14 @@ describe("画布工作区草稿", () => {
       w: 96,
       h: 44,
     });
-    expect(nodeSize({ kind: "tool", type: "analyze_brief" })).toEqual({
-      w: 112,
+    expect(nodeSize({ kind: "tool", type: "generate_text" })).toEqual({
+      w: 96,
       h: 44,
     });
     expect(nodeSize({ kind: "tool", type: "generate_design", title: "方案生成" }).w).toBe(96);
     expect(nodeSize({ kind: "tool", type: "generate_design", title: "方案生成 1" }).w).toBe(104);
     expect(nodeSize({ kind: "tool", type: "generate_design", title: "超长工具名称".repeat(10) }).w).toBe(224);
     expect(nodeSize({ kind: "tool", type: "generate_design", title: "a".repeat(32) }).w).toBe(96);
-    expect(nodeSize({ kind: "asset", type: "brief" }).h).toBeGreaterThan(44);
+    expect(nodeSize({ kind: "asset", type: "reference_text" }).h).toBeGreaterThan(44);
   });
 });

@@ -6,16 +6,16 @@ import { applyWorkflowReadPolicy, WorkflowReadGateway } from "./workflow-read-ga
 
 function fixture() {
   const nodes = [
-    { id: "goal", kind: "asset", type: "brief", title: "目标", status: "ready", payload: { text: "藏蓝通勤外套" } },
+    { id: "goal", kind: "asset", type: "reference_text", title: "目标", status: "ready", payload: { text: "藏蓝通勤外套" } },
     { id: "tool-a", kind: "tool", type: "generate_design", title: "同名方案", status: "completed", payload: { params: { prompt: "保留藏蓝色" } } },
     { id: "tool-b", kind: "tool", type: "generate_design", title: "同名方案", status: "completed", payload: { params: { prompt: "另一个分支" } } },
     { id: "candidate-a", kind: "asset", type: "candidate", title: "同名候选", status: "ready", payload: { assetId: "asset-a", decision: { kind: "rejected", reason: "袖口太宽" } } },
     { id: "candidate-b", kind: "asset", type: "candidate", title: "同名候选", status: "ready", payload: { assetId: "asset-b" } },
-    { id: "constraint", kind: "asset", type: "constraint", title: "要求", status: "ready", payload: { brief: { constraints: [{ id: "explicit", requirement: "保持藏蓝", origin: "explicit" }, { id: "hidden", requirement: "推测偏好银色", origin: "inferred" }] } } },
+    { id: "reference-note", kind: "asset", type: "reference_text", title: "要求", status: "ready", payload: { text: "保持藏蓝", rationale: "推测偏好银色" } },
   ];
   const edges = [
-    { id: "ga", sourceNodeId: "goal", targetNodeId: "tool-a", sourcePort: "out", targetPort: "goal" },
-    { id: "gb", sourceNodeId: "goal", targetNodeId: "tool-b", sourcePort: "out", targetPort: "goal" },
+    { id: "ga", sourceNodeId: "goal", targetNodeId: "tool-a", sourcePort: "out", targetPort: "reference" },
+    { id: "gb", sourceNodeId: "goal", targetNodeId: "tool-b", sourcePort: "out", targetPort: "reference" },
     { id: "ac", sourceNodeId: "tool-a", targetNodeId: "candidate-a", sourcePort: "out", targetPort: "source" },
     { id: "bc", sourceNodeId: "tool-b", targetNodeId: "candidate-b", sourcePort: "out", targetPort: "source" },
   ];
@@ -51,7 +51,7 @@ describe("WorkflowReadGateway", () => {
     }
     expect(database.workflowAttempt.findMany).not.toHaveBeenCalled();
     expect(database.agentMessage.findMany).not.toHaveBeenCalled();
-    const result = await gateway.read("user", "project", "conversation", graph, { type: "nodes", ids: ["candidate-a", "constraint"] }, policy);
+    const result = await gateway.read("user", "project", "conversation", graph, { type: "nodes", ids: ["candidate-a", "reference-note"] }, policy);
     expect(JSON.stringify(result)).not.toContain("袖口太宽");
     expect(JSON.stringify(result)).not.toContain("推测偏好银色");
     expect(JSON.stringify(result)).toContain("保持藏蓝");
@@ -61,6 +61,7 @@ describe("WorkflowReadGateway", () => {
     const { gateway, database, graph } = fixture();
     const result = await gateway.read("user", "project", "conversation", graph, { type: "branch_history", ids: ["candidate-a"] });
     expect(JSON.stringify(result)).toContain("candidate-a");
+    expect(JSON.stringify(result)).not.toContain("袖口太宽");
     expect(JSON.stringify(result)).not.toContain("candidate-b");
     expect(database.workflowAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { projectId: "project", toolNodeId: { in: ["tool-a"] } } }));
   });
@@ -83,7 +84,7 @@ describe("WorkflowReadGateway", () => {
     // Use small factual asset versions so the fixed 24,000-character budget can cross a DB page.
     // Full tool provenance and oversized-record continuation are covered independently.
     const rows = Array.from({ length: 65 }, (_, index) => ({ id: `version-${String(65 - index).padStart(3, "0")}`, nodeId: "goal", version: 65 - index,
-      graphRevision: 4, kind: "asset", type: "brief", title: "目标", payload: { text: "藏蓝" }, inputBindings: [], baseline: false, createdAt: new Date(1_000) }));
+      graphRevision: 4, kind: "asset", type: "reference_text", title: "目标", payload: { text: "藏蓝" }, inputBindings: [], baseline: false, createdAt: new Date(1_000) }));
     database.workflowNodeVersion.findMany.mockImplementation(async (...args: unknown[]) => {
       const query = args[0] as { where: { AND?: { OR: ({ id?: { lt: string } })[] }[] }; take: number };
       const before = query.where.AND?.[0]?.OR.find((item) => item.id)?.id?.lt;
@@ -197,17 +198,26 @@ describe("WorkflowReadGateway", () => {
 });
 
 describe("initial prompt ablation policy", () => {
+  it("keeps current text and proposal history when reading an old context with retired candidate decisions", () => {
+    const node = { id: "candidate", content: "保留立领", decision: { reason: "旧版候选否决" } };
+    const snapshot = { nodes: [node], decisions: ["旧版候选否决"], proposalDecisions: [{ rejectionReason: "提案暂缓" }] };
+    const projected = applyWorkflowReadPolicy(snapshot, { designTrajectory: { decisions: snapshot.decisions } }, null);
+    expect(projected.context).toMatchObject({ nodes: [{ id: "candidate", content: "保留立领" }], proposalDecisions: snapshot.proposalDecisions });
+    expect(JSON.stringify(projected)).not.toContain("旧版候选否决");
+    expect(snapshot.nodes[0]?.decision.reason).toBe("旧版候选否决");
+  });
+
   it("初始context、六个slot和旧plan遵守同一消融，保留当前请求和显式事实", () => {
     const context = { currentObjective: "通勤外套", currentTask: "来自旧会话的任务", focusNodeIds: ["old-focus"], referencedNodeIds: ["current-reference"],
       requirements: [{ id: "explicit", origin: "explicit", text: "保留藏蓝" }, { id: "hidden", origin: "inferred", text: "银色猜测" }],
       preferences: [{ id: "hidden", origin: "inferred", text: "银色猜测" }], inactivePreferences: [{ origin: "inferred", text: "停用猜测" }], scopedMemory: [{ id: "hidden", text: "银色猜测" }],
-      nodes: [{ id: "candidate", decision: { reason: "历史否决" } }], edges: ["history-edge"], attempts: ["history-attempt"], executions: ["history-execution"],
+      nodes: [{ id: "candidate", decision: { reason: "历史否决" } }], decisions: ["history-decision"], edges: ["history-edge"], attempts: ["history-attempt"], executions: ["history-execution"],
       dialog: ["history-message"], dialogSummary: { text: "history-summary" }, declinedProposals: ["history-proposal"], objectiveHistory: ["old-goal"],
     };
-    const slots = { initialGoal: { requirements: context.requirements }, currentStepGoal: { currentTask: context.currentTask, plan: { text: "旧完整分析" } }, designTrajectory: { nodes: context.nodes, edges: context.edges, episodes: ["old-episode"] }, dialogue: { messages: context.dialog }, implicitIntent: { preferences: context.preferences } };
+    const slots = { initialGoal: { requirements: context.requirements }, currentStepGoal: { currentTask: context.currentTask, plan: { text: "旧完整分析" } }, designTrajectory: { nodes: context.nodes, decisions: context.decisions, edges: context.edges, episodes: ["old-episode"] }, dialogue: { messages: context.dialog }, implicitIntent: { preferences: context.preferences } };
     const gated = applyWorkflowReadPolicy(context, slots, { text: "旧完整分析" }, { trajectory: false, dialog: false, hiddenIntent: false });
     const output = JSON.stringify(gated);
-    for (const secret of ["银色猜测", "停用猜测", "历史否决", "history-edge", "history-attempt", "history-execution", "history-message", "history-summary", "history-proposal", "old-goal", "old-episode", "旧完整分析"]) expect(output).not.toContain(secret);
+    for (const secret of ["银色猜测", "停用猜测", "历史否决", "history-decision", "history-edge", "history-attempt", "history-execution", "history-message", "history-summary", "history-proposal", "old-goal", "old-episode", "旧完整分析"]) expect(output).not.toContain(secret);
     expect(gated.context.currentObjective).toBe("通勤外套");
     expect(gated.context.focusNodeIds).toEqual(["current-reference"]);
     expect(output).toContain("保留藏蓝");

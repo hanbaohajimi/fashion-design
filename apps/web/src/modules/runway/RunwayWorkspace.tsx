@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { runwayRequiredAbilities } from "@fashion/shared";
 import type {
   RunwayCapabilities,
   RunwayRunView,
@@ -8,7 +9,7 @@ import type {
   StudioSummary,
 } from "@fashion/shared";
 import {
-  Badge,
+  Menu,
   Button,
   EmptyState,
   Notice,
@@ -29,7 +30,7 @@ import {
 import { RunwayDraftEditor } from "./RunwayDraftEditor";
 import { RunwayRunPanel } from "./RunwayRunPanel";
 import { RunwayInputSnapshot } from "./RunwayInputSnapshot";
-import { RUNWAY_STATUS_LABELS } from "./runway-ui";
+import { RUNWAY_STATUS_LABELS, type RunwayReferenceKind, type RunwayReferencePicker } from "./runway-ui";
 import styles from "./runway.module.css";
 
 export function RunwayWorkspace(
@@ -37,7 +38,11 @@ export function RunwayWorkspace(
     readonly data: StudioSummary;
     readonly initialShowId?: string | undefined;
     readonly initialRunId?: string | undefined;
-    readonly initialStyleRevisionId?: string | undefined;
+    readonly initialNew?: boolean;
+    readonly onPickReference?: RunwayReferencePicker | undefined;
+    readonly onPickFromCanvas?: (kind: RunwayReferenceKind, showId: string | null, runId: string | null) => Promise<void>;
+    readonly requestedReference?: RunwayReferenceKind | undefined;
+    readonly onReferenceRequested?: (() => void) | undefined;
     readonly embedded?: boolean;
     readonly active?: boolean;
   },
@@ -51,14 +56,15 @@ export function RunwayWorkspace(
     props.initialShowId ?? null,
   );
   const [run, setRun] = useState<RunwayRunView | null>(null);
+  const [openRequestedDraft] = useState(Boolean(props.requestedReference));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [draftOpen, setDraftOpen] = useState(!props.initialRunId);
-  const [draftVersion, setDraftVersion] = useState(0);
   const [draftDirty, setDraftDirty] = useState(false);
   const [imageDirty, setImageDirty] = useState(false);
-  const [snapshotOpen, setSnapshotOpen] = useState(false);
+  const [progressError, setProgressError] = useState<string | null>(null);
+  const [connectionVersion, reconnect] = useState(0);
   const packet = useRef<{ signature: string; key: string } | null>(null);
   const refreshFlights = useRef(new Map<string, boolean>());
   const selectionEpoch = useRef(0);
@@ -147,11 +153,11 @@ export function RunwayWorkspace(
                 )
               : undefined;
           if (requestedRun && requestedRun.projectId !== props.projectId)
-            throw new Error("运行记录不属于当前项目");
+            throw new Error("该制作记录不属于当前项目");
           const wantedShowId =
             props.initialShowId ??
             requestedRun?.showId ??
-            (props.initialStyleRevisionId
+            (props.initialNew
               ? undefined
               : nextShows.find((item) => !item.archived)?.id);
           if (wantedShowId) {
@@ -181,9 +187,9 @@ export function RunwayWorkspace(
                 requestedRun.projectId !== props.projectId)
             )
               throw new Error(
-                "该运行记录不属于当前服装秀，请重新选择历史记录。",
+                "请选择当前服装秀的制作记录。",
               );
-            const chosenRun = requestedRun ?? current.runs[0];
+            const chosenRun = requestedRun ?? current.runs.find((item) => item.modelSnapshot.mode === "live") ?? current.runs[0];
             const detail =
               chosenRun &&
               !current.runs.some((item) => item.id === chosenRun.id)
@@ -195,7 +201,7 @@ export function RunwayWorkspace(
             ]);
             if (chosenRun) {
               setRun(chosenRun);
-              setDraftOpen(false);
+              setDraftOpen(openRequestedDraft);
             }
           }
         }
@@ -214,7 +220,8 @@ export function RunwayWorkspace(
       props.projectId,
       props.initialShowId,
       props.initialRunId,
-      props.initialStyleRevisionId,
+      props.initialNew,
+      openRequestedDraft,
     ],
   );
   useEffect(() => {
@@ -254,7 +261,8 @@ export function RunwayWorkspace(
         const next = await fetchRunwayRun(props.projectId, runId);
         if (!mounted.current) return;
         if (next.id !== runId || next.projectId !== props.projectId)
-          throw new Error("运行记录不属于当前项目");
+          throw new Error("该制作记录不属于当前项目");
+        if (selectionEpoch.current === epoch) setProgressError(null);
         setRun((current) =>
           current?.id === next.id &&
           current.showId === next.showId &&
@@ -283,11 +291,7 @@ export function RunwayWorkspace(
       );
     } catch (cause) {
       if (mounted.current && selectionEpoch.current === epoch)
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "进度暂时无法读取，请刷新重试",
-        );
+        setProgressError(cause instanceof Error ? cause.message : "进度暂时无法读取。");
     } finally {
       refreshFlights.current.delete(runId);
     }
@@ -305,9 +309,10 @@ export function RunwayWorkspace(
       runId,
       controller.signal,
       () => void refreshRun(),
+      () => { if (!controller.signal.aborted) setProgressError("进度连接中断，正在重新连接。"); },
     );
     return () => controller.abort();
-  }, [props.projectId, runId, runStatus, refreshRun, active]);
+  }, [props.projectId, runId, runStatus, refreshRun, active, connectionVersion]);
   const selectShow = async (show?: RunwayShowView) => {
     if (!(await props.beforeChange())) return;
     const epoch = ++selectionEpoch.current;
@@ -325,18 +330,18 @@ export function RunwayWorkspace(
       props.onDirty(false);
       setDraftDirty(false);
       setImageDirty(false);
-      setSnapshotOpen(false);
+      setProgressError(null);
       if (detail)
         setShows((current) => [
           detail,
           ...current.filter((item) => item.id !== detail.id),
         ]);
       setSelectedId(detail?.id ?? null);
-      setRun(detail?.runs[0] ?? null);
-      setDraftOpen(!detail?.runs.length);
-      setDraftVersion((current) => current + 1);
+      const latest = detail?.runs.find((item) => item.modelSnapshot.mode === "live") ?? detail?.runs[0];
+      setRun(latest ?? null);
+      setDraftOpen(!latest);
       setError(null);
-      updateUrl(detail?.id ?? null, detail?.runs[0]?.id ?? null);
+      updateUrl(detail?.id ?? null, latest?.id ?? null);
     } catch (cause) {
       if (epoch === selectionEpoch.current)
         setError(
@@ -356,11 +361,10 @@ export function RunwayWorkspace(
     updateUrl(show.id, run?.id ?? null);
   };
   const start = async () => {
-    if (!selected || actionFlight.current || !(await props.beforeChange()))
+    if (!selected || !(await props.beforeChange()) || actionFlight.current)
       return;
     actionFlight.current = true;
     const epoch = selectionEpoch.current;
-    setDraftOpen(false);
     setDraftDirty(false);
     setImageDirty(false);
     setBusy(true);
@@ -376,6 +380,7 @@ export function RunwayWorkspace(
       );
       if (!mounted.current || epoch !== selectionEpoch.current) return;
       receiveRun(next);
+      setDraftOpen(false);
       packet.current = null;
     } catch (cause) {
       if (epoch === selectionEpoch.current)
@@ -396,8 +401,7 @@ export function RunwayWorkspace(
   if (!capabilities)
     return (
       <div className={styles.shell}>
-        <Notice tone="error">{error ?? "服装秀暂时无法打开"}</Notice>
-        <Button
+        <Notice tone="error" action={<Button
           onClick={() => {
             setLoading(true);
             setError(null);
@@ -405,232 +409,92 @@ export function RunwayWorkspace(
           }}
         >
           重新加载
-        </Button>
+        </Button>}>{error ?? "服装秀暂时无法打开"}</Notice>
       </div>
     );
   if (!capabilities.enabled)
     return (
       <div className={styles.shell}>
-        <StudioPageHeader
-          title="服装秀"
-          description="把款式推进为可追溯的走秀成片"
-        />
-        <EmptyState title="服装秀尚未启用">
-          管理员完成执行器与生成服务配置后，可在这里制作服装秀。
-        </EmptyState>
+        <div className={styles.availability}>
+          <EmptyState title="服装秀尚未启用" />
+        </div>
       </div>
     );
+  const title = selected?.title ?? (editable ? "新建服装秀" : "服装秀");
+  const showDraft = !run || draftOpen;
+  const canProduce = capabilities.mode === "live" && capabilities.workerOnline;
+  const startReady = canProduce && runwayRequiredAbilities("start", selected?.draft.withMusic ?? false)
+    .every((ability) => capabilities.capabilities[ability] === true);
+  const switchRun = async (id: string) => {
+    const next = selected?.runs.find((item) => item.id === id);
+    if (!next || !(await props.beforeChange())) return;
+    selectionEpoch.current += 1;
+    setDraftDirty(false);
+    setImageDirty(false);
+    setDraftOpen(false);
+    setProgressError(null);
+    receiveRun(next);
+  };
+  const archive = async () => {
+    if (!selected || !(await props.beforeChange())) return;
+    setBusy(true);
+    try {
+      onSavedShow(await archiveRunway(props.projectId, selected, crypto.randomUUID()));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "归档失败，请重试");
+    } finally { setBusy(false); }
+  };
   return (
     <div className={styles.shell}>
-      <StudioPageHeader
-        title={selected?.title ?? "建立服装秀"}
-        type="服装秀"
-        description="从服装与模特到秀场分镜、视频和配乐"
-        status={
-          capabilities.mode === "mock" ? (
-            <Badge tone="warning">模拟生成</Badge>
-          ) : undefined
-        }
-        actions={
-          <>
-            {shows.length ? (
-              <label className={styles.showSelect}>
-                切换服装秀
-                <Select searchable
-                  value={selectedId ?? ""}
-                  disabled={busy}
-                  onChange={(event) =>
-                    void selectShow(
-                      shows.find((show) => show.id === event.target.value),
-                    )
-                  }
-                >
-                  <option value="">新服装秀</option>
-                  {shows.map((show) => (
-                    <option key={show.id} value={show.id}>
-                      {show.title}
-                      {show.archived ? "（已归档）" : ""}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            ) : null}
-            {editable ? (
-              <Button disabled={busy} onClick={() => void selectShow()}>
-                新建服装秀
-              </Button>
-            ) : null}
-          </>
-        }
+      <StudioPageHeader title={title} titleControl={shows.length > 0 && (editable || shows.length > 1) ? (
+        <Menu label="服装秀菜单" align="start" disabled={busy} className={styles.showMenu}
+          trigger={<h2>{title}<span aria-hidden="true" className={styles.caret} /></h2>}>
+          {editable && selected && <Button onClick={() => void selectShow()}>新建服装秀</Button>}
+          {shows.filter((item) => item.id !== selectedId).map((item) => <Button key={item.id} onClick={() => void selectShow(item)}>
+            {item.title}{item.archived ? "（已归档）" : ""}
+          </Button>)}
+          {editable && selected && run && !showDraft && !selected.archived &&
+            (run.modelSnapshot.mode !== "live" || ["SUCCEEDED", "CANCELED", "FAILED", "NEEDS_ATTENTION"].includes(run.status)) &&
+            <Button onClick={async () => { if (await props.beforeChange()) setDraftOpen(true); }}>编辑制作需求</Button>}
+          {editable && selected && (selected.archived || !run || !["QUEUED", "RUNNING", "WAITING_INPUT"].includes(run.status)) && <Button onClick={() => void archive()}>{selected.archived ? "恢复服装秀" : "归档服装秀"}</Button>}
+        </Menu>) : undefined}
+        actions={run && showDraft ? <Button onClick={async () => { if (await props.beforeChange()) setDraftOpen(false); }}>返回本次制作</Button> : undefined}
       />
-      {capabilities.mode === "mock" ? (
-        <Notice tone="warning">
-          当前使用模拟生成服务，图片和视频仅用于验证制作流程，不代表真实模型效果。
-        </Notice>
-      ) : null}
-      {!capabilities.workerOnline ? (
-        <Notice tone="warning">
-          执行器暂时离线。已保存的作品仍可查看，管理员启动执行器后才能继续制作。
-        </Notice>
-      ) : null}
-      {capabilities.mode === "live" &&
-      Object.entries(capabilities.capabilities).some(
-        ([, configured]) => !configured,
-      ) ? (
-        <Notice tone="warning">
-          部分生成能力尚未配置，相关阶段可能无法制作。请联系管理员检查生成服务。
-        </Notice>
-      ) : null}
-      {error ? (
-        <Notice tone="error" onClose={() => setError(null)}>
-          {error}
-        </Notice>
-      ) : null}
-      {selected?.archived ? (
-        <Notice tone="info">该服装秀已归档，恢复后可以继续制作。</Notice>
-      ) : null}
-      {!editable && !selected ? (
-        <EmptyState title="还没有服装秀作品">
-          编辑成员保存需求后，可在这里查看制作进度和成果。
-        </EmptyState>
-      ) : (
-        <>
-          {run ? (
-            <div className={styles.toolbar}>
-              <label className={styles.historySelect}>
-                运行历史
-                <Select searchable
-                  value={run.id}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const next = selected?.runs.find(
-                      (item) => item.id === event.target.value,
-                    );
-                    if (next)
-                      void (async () => {
-                        if (await props.beforeChange()) {
-                          selectionEpoch.current += 1;
-                          props.onDirty(false);
-                          setDraftDirty(false);
-                          setImageDirty(false);
-                          setSnapshotOpen(false);
-                          setDraftOpen(false);
-                          receiveRun(next);
-                        }
-                      })();
-                  }}
-                >
-                  {selected?.runs.map((item, index) => (
-                    <option key={item.id} value={item.id}>
-                      {index === 0
-                        ? "最近运行"
-                        : `历史运行 ${selected.runs.length - index}`}{" "}
-                      {RUNWAY_STATUS_LABELS[item.status]} {" "}
-                      {new Date(item.createdAt).toLocaleString("zh-CN")}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-              <Button
-                aria-expanded={snapshotOpen}
-                onClick={() => setSnapshotOpen((current) => !current)}
-              >
-                {snapshotOpen ? "收起本次运行需求" : "本次运行的需求"}
-              </Button>
-              <Button
-                onClick={async () => {
-                  if (await props.beforeChange()) {
-                    props.onDirty(false);
-                    setDraftOpen((current) => !current);
-                    setDraftVersion((current) => current + 1);
-                  }
-                }}
-              >
-                {draftOpen
-                  ? "收起下一次需求"
-                  : editable
-                    ? "编辑下一次运行需求"
-                    : "查看当前草稿"}
-              </Button>
-              <Button onClick={() => void refreshRun()}>刷新进度</Button>
-            </div>
-          ) : null}
-          {run && snapshotOpen ? (
+      {editable && (showDraft || (run && ["RUNNING", "QUEUED", "WAITING_INPUT", "FAILED", "NEEDS_ATTENTION"].includes(run.status))) &&
+        (!canProduce || (showDraft && !startReady)) && <Notice tone="warning">
+          {capabilities.mode !== "live" ? "真实生成尚未启用，可以先保存需求。"
+            : !capabilities.workerOnline ? "制作服务暂时离线，请稍后再试。"
+              : "当前需求所需的生成服务暂不可用，可以先保存需求。"}
+        </Notice>}
+      {error && <Notice tone="error" onClose={() => setError(null)}>{error}</Notice>}
+      {progressError && run && !showDraft && <Notice tone="warning" action={<Button onClick={() => {
+        void refreshRun(); reconnect((value) => value + 1);
+      }}>重试连接</Button>}>{progressError}</Notice>}
+      {selected?.archived && <Notice tone="info">该服装秀已归档。</Notice>}
+      {!editable && !selected ? <EmptyState title="还没有服装秀作品" /> : showDraft ? <>
+        <RunwayDraftEditor key={`${selected?.id ?? "new"}:${selected?.version ?? 0}`} {...props} onDirty={setDraftDirty}
+          canEdit={editable && !selected?.archived && !busy} musicAvailable={canProduce && capabilities.capabilities.music === true}
+          existing={selected} onPickReference={props.onPickReference ?? (props.onPickFromCanvas
+            ? (kind) => props.onPickFromCanvas?.(kind, selected?.id ?? null, run?.id ?? null) : undefined)}
+          requestedReference={props.requestedReference} onReferenceRequested={props.onReferenceRequested} onSavedShow={onSavedShow} />
+        {editable && selected && !selected.archived && !draftDirty && <div className={styles.productionActions}>
+          <Button variant="primary" loading={busy} disabled={!startReady || (run?.modelSnapshot.mode === "live" && (run.status === "RUNNING" || run.status === "QUEUED"))}
+            onClick={() => void start()}>开始制作服装秀</Button>
+        </div>}
+      </> : run && (
+        <RunwayRunPanel key={run.id} projectId={props.projectId} run={run} capabilities={capabilities}
+          canEdit={editable && !selected?.archived && !busy} onRun={receiveRun} onDirty={setImageDirty} onRefresh={() => void refreshRun()}
+          historyContent={<>
+            {selected && selected.runs.length > 1 && <label className={styles.historySelect}>选择制作记录
+              <Select searchable value={run.id} disabled={busy} onChange={(event) => void switchRun(event.target.value)}>
+                {selected.runs.map((item, index) => <option key={item.id} value={item.id}>
+                  第 {selected.runs.length - index} 次　{RUNWAY_STATUS_LABELS[item.status]}　{new Date(item.createdAt).toLocaleString("zh-CN")}
+                  {item.modelSnapshot.mode === "mock" ? "（历史模拟）" : ""}
+                </option>)}
+              </Select>
+            </label>}
             <RunwayInputSnapshot run={run} data={props.data} />
-          ) : null}
-          {run && draftOpen ? (
-            <p className={styles.muted}>
-              以下草稿用于下一次运行，不会改变本次运行的需求快照和成果。
-            </p>
-          ) : null}
-          {draftOpen || !run ? (
-            <RunwayDraftEditor
-              key={`${selected?.id ?? "new"}:${selected?.version ?? 0}:${draftVersion}`}
-              {...props}
-              onDirty={setDraftDirty}
-              canEdit={editable && !selected?.archived && !busy}
-              existing={selected}
-              initialStyleRevisionId={props.initialStyleRevisionId}
-              onSavedShow={onSavedShow}
-            />
-          ) : null}
-          {editable && selected && (!run || draftOpen || selected.archived) ? (
-            <div className={styles.toolbar}>
-              <Button
-                variant="primary"
-                loading={busy}
-                disabled={
-                  selected.archived ||
-                  !capabilities.workerOnline ||
-                  run?.status === "QUEUED" ||
-                  run?.status === "RUNNING"
-                }
-                onClick={() => void start()}
-              >
-                {run ? "以已保存需求开始新运行" : "开始制作服装秀"}
-              </Button>
-              <Button
-                disabled={busy}
-                onClick={() => {
-                  void (async () => {
-                    if (!(await props.beforeChange())) return;
-                    setBusy(true);
-                    try {
-                      onSavedShow(
-                        await archiveRunway(
-                          props.projectId,
-                          selected,
-                          crypto.randomUUID(),
-                        ),
-                      );
-                    } catch (cause) {
-                      setError(
-                        cause instanceof Error
-                          ? cause.message
-                          : "归档失败，请重试",
-                      );
-                    } finally {
-                      setBusy(false);
-                    }
-                  })();
-                }}
-              >
-                {selected.archived ? "恢复服装秀" : "归档服装秀"}
-              </Button>
-            </div>
-          ) : null}
-          {run ? (
-            <RunwayRunPanel
-              key={run.id}
-              projectId={props.projectId}
-              run={run}
-              canEdit={editable && !selected?.archived && !busy}
-              workerOnline={capabilities.workerOnline}
-              onRun={receiveRun}
-              onDirty={setImageDirty}
-            />
-          ) : null}
-        </>
+          </>} />
       )}
     </div>
   );

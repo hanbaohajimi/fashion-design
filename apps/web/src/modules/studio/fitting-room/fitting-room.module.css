@@ -1,0 +1,902 @@
+.page {
+  --loft-margin: clamp(12px, 1.45vw, 26px);
+  --glass: rgb(34 40 47 / 76%);
+  --line: rgba(255, 255, 255, 0.31);
+  --room-muted: #e4e9ee;
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100dvh;
+  min-height: 505px;
+  overflow: clip;
+  background: #a7a8a6 url("/fitting-room/vell-loft.webp") center / cover;
+  color: #fff;
+}
+.page button,
+.page input,
+.page select {
+  font-family: inherit;
+}
+.pageState {
+  position: absolute;
+  z-index: 5;
+  top: max(76px, 12%);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, 92%);
+  padding: 14px;
+  color: var(--color-ink);
+  background: #fffffff0;
+  border-radius: 16px;
+}
+.pageState:empty {
+  display: none;
+}
+.header {
+  position: absolute;
+  inset: 0 var(--loft-margin) auto;
+  height: clamp(56px, 7dvh, 74px);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  z-index: 6;
+  pointer-events: none;
+}
+.header > * {
+  pointer-events: auto;
+}
+.screenReaderTitle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.projectChoice {
+  width: min(220px, 30vw);
+}
+.projectChoice button,
+.backButton {
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: rgb(40 46 54 / 70%);
+  color: white;
+  min-height: 34px;
+  backdrop-filter: blur(16px);
+}
+.projectChoice button {
+  padding: 4px 14px;
+}
+.backButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 12px 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+  margin-left: auto;
+}
+.room {
+  --scene-filter: none;
+  --scene-tint: transparent;
+  --rail-width: clamp(275px, 28vw, 410px);
+  --tools-width: clamp(310px, 35.5vw, 530px);
+  --tools-bottom: clamp(9px, 1.45dvh, 19px);
+  --filter-h: clamp(50px, 7dvh, 73px);
+  --bar-h: clamp(36px, 4.9dvh, 51px);
+  --controls-y: calc(var(--tools-bottom) + var(--filter-h) + 5px);
+  --figure-bottom: max(17.5%, calc(var(--controls-y) + var(--bar-h) + 2px));
+  --room-border: rgba(255, 255, 255, 0.28);
+  --room-muted: #e4e9ee;
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  color: #fff;
+  font-size: 14px;
+}
+.backdrop,
+.tint,
+.stage {
+  position: absolute;
+  inset: 0;
+}
+.backdrop {
+  background: #a7a8a6 url("/fitting-room/vell-loft.webp") center / cover;
+  filter: var(--scene-filter);
+  transition: filter 0.9s ease;
+}
+.tint {
+  z-index: 2;
+  mix-blend-mode: soft-light;
+  pointer-events: none;
+}
+.tint span {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+.tint [data-active] {
+  opacity: 1;
+}
+.stage {
+  min-width: 0;
+}
+.catalogPanel,
+.actions,
+.viewControls,
+.filterControls,
+.orbitControls {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--glass);
+  color: white;
+  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  backdrop-filter: blur(22px) saturate(1.35);
+  box-shadow:
+    inset 0 1px 0 #ffffff24,
+    0 5px 20px #1e1b1917;
+}
+.stageImage {
+  position: absolute;
+  z-index: 1;
+  inset: 6.9% 29% var(--figure-bottom);
+  overflow: clip;
+}
+.photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+  filter: var(--scene-filter);
+  transform: scale(var(--figure-zoom, 1));
+  transform-origin: 50% 4%;
+  transition:
+    transform 0.48s cubic-bezier(0.2, 0.7, 0.2, 1),
+    filter 0.9s ease;
+}
+.contactShadow {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--figure-bottom) + 0.8%);
+  width: min(12vw, 145px);
+  height: 1.2%;
+  transform: translateX(-50%);
+  background: radial-gradient(closest-side, #332d285f, transparent);
+  filter: blur(3px);
+  pointer-events: none;
+}
+.room:not([data-framing="full"]) .stageImage:not([data-orbit-viewport]) { inset-inline: 0; bottom: 0; }
+.room:not([data-framing="full"]) .contactShadow {
+  visibility: hidden;
+}
+.stageImage[data-orbit-viewport] {
+  cursor: grab;
+  touch-action: pan-y;
+}
+.stageImage[data-dragging] {
+  cursor: grabbing;
+}
+.viewControls,
+.filterControls,
+.orbitControls {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: var(--tools-width);
+  max-width: 98%;
+  box-sizing: border-box;
+}
+.viewControls,
+.orbitControls {
+  bottom: var(--controls-y);
+  height: var(--bar-h);
+  padding: 3px;
+}
+.filterControls {
+  bottom: var(--tools-bottom);
+  height: var(--filter-h);
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 4px;
+  padding: 3px;
+}
+.viewControls button,
+.categories button,
+.setsToggle {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.viewControls button {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+.viewControls .frameChoice,
+.setsToggle[aria-pressed="true"] {
+  border-color: #ffffffae;
+  background: #ffffff23;
+}
+.viewControls button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.viewControls button:not(:disabled):hover,
+.backButton:hover {
+  background-color: #ffffff2e;
+}
+.viewControls svg {
+  width: 15px;
+  height: 15px;
+}
+.swatch {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: white;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  cursor: pointer;
+}
+.swatch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.swatch:has(:checked) {
+  border-color: white;
+  background: rgb(255 255 255 / 16%);
+  font-weight: 600;
+}
+.swatch:has(:focus-visible) {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.faceCrop {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #a7a4a1 center 3.5% / auto 580% no-repeat;
+  filter: var(--scene-filter);
+  pointer-events: none;
+}
+.faceCrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--scene-tint);
+  mix-blend-mode: soft-light;
+}
+.orbitControls {
+  justify-content: space-around;
+  gap: 2px;
+  padding-inline: 7px;
+  font-size: 12px;
+}
+.room .orbitControls button[data-variant="ghost"] {
+  font: inherit;
+  color: white;
+  background: transparent;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+}
+.room .orbitControls button[data-variant="ghost"]:is(:hover, :active):enabled {
+  background: #ffffff36;
+  color: #fff;
+}
+.orbitControls input {
+  min-width: 35px;
+  width: 30%;
+  accent-color: #fff;
+}
+.orbitControls output {
+  min-width: 4ch;
+  text-align: right;
+}
+.reveal,
+.retiring,
+.scan {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.reveal {
+  animation: fitting-room-reveal 1050ms cubic-bezier(0.7, 0, 0.25, 1) both;
+}
+.retiring {
+  animation: fitting-room-retire 1050ms cubic-bezier(0.7, 0, 0.25, 1) both;
+}
+.scan {
+  overflow: clip;
+}
+.scan::before {
+  content: "";
+  position: absolute;
+  inset: 0 13%;
+  background: linear-gradient(
+      90deg,
+      transparent,
+      #fff 28%,
+      #fff 72%,
+      transparent
+    )
+    top / 100% 2px no-repeat;
+  animation: fitting-room-scan 1050ms cubic-bezier(0.7, 0, 0.25, 1) both;
+}
+@keyframes fitting-room-reveal {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes fitting-room-retire {
+  from {
+    clip-path: inset(0);
+  }
+  to {
+    clip-path: inset(100% 0 0);
+  }
+}
+@keyframes fitting-room-scan {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  6%,
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+.hotspots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.hotspot {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid white;
+  border-radius: 50%;
+  background: #514d487a;
+  box-shadow: 0 0 0 3px #ffffff38;
+  color: white;
+  cursor: pointer;
+  pointer-events: auto;
+  font: 600 11px/1 sans-serif;
+}
+.hotspot > span {
+  display: none;
+  position: absolute;
+  left: calc(100% + 5px);
+  white-space: nowrap;
+  padding: 6px 8px;
+  color: #fff;
+  background: #343230ed;
+  border-radius: 5px;
+}
+.hotspot:is(:hover, :focus-visible) > span {
+  display: block;
+}
+.imageError {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 16%;
+  transform: translateX(-50%);
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: #342e29;
+  background: #fff;
+}
+.imageError button {
+  font: inherit;
+  cursor: pointer;
+  color: #514c45;
+  background: none;
+  border: 0;
+  text-decoration: underline;
+}
+.rail {
+  position: absolute;
+  inset: clamp(65px, 9.5dvh, 100px) var(--loft-margin) var(--tools-bottom) auto;
+  z-index: 4;
+  width: var(--rail-width);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  pointer-events: none;
+}
+.catalogPanel,
+.actions {
+  pointer-events: auto;
+  padding: 11px clamp(10px, 1vw, 18px);
+}
+.catalogPanel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tabs {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px;
+  background: #25232335;
+}
+.tabs [role="tab"] {
+  min-height: 32px;
+  padding: 3px 0;
+  color: #eee;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+}
+.tabs [role="tab"][aria-selected="true"] {
+  color: var(--color-selection-ink);
+  background: var(--color-selection-bg);
+  border-color: var(--color-primary-fill);
+  font-weight: 650;
+}
+.room .tabs [role="tab"]:not([aria-selected="true"]):hover:enabled {
+  background: #ffffff32;
+  color: white;
+}
+.categoryBar {
+  border-bottom: 1px solid var(--room-border);
+  padding: 13px 0;
+  flex: none;
+}
+.categoryHeading {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  align-items: baseline;
+  margin-bottom: 9px;
+}
+.categoryHeading > :last-child {
+  color: var(--room-muted);
+  font-size: 10px;
+}
+.categories {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.categories button {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 0;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.categories button > span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  max-width: 42px;
+  aspect-ratio: 1;
+  border: 1px solid #ffffff60;
+  border-radius: 9px;
+  background: #ffffff12;
+}
+.categories button[aria-pressed="true"] > span { background: var(--color-selection-bg); color: var(--color-selection-ink); border-color: var(--color-primary-fill); }
+.categories button:hover:not([aria-pressed="true"]) > span {
+  background: #ffffff32;
+  border-color: #fff;
+}
+.railBody {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #fff6 transparent;
+}
+.railBody [role="tabpanel"] {
+  padding: 0;
+}
+.actions {
+  display: grid;
+  gap: 7px;
+  flex: none;
+}
+.room .actions .primary[data-variant="primary"] {
+  display: flex;
+  justify-content: center;
+  padding-inline: 16px;
+  min-height: 40px;
+  width: 100%;
+  border: 1px solid #fff9;
+  border-radius: 9px;
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
+  font-weight: 600;
+}
+.room .actions .primary[data-variant="primary"]:hover:enabled {
+  background: var(--color-primary-fill-hover);
+  color: var(--color-on-primary-fill);
+}
+.room .actions .primary:disabled {
+  opacity: 0.65;
+}
+.status {
+  font-size: 12px;
+  color: #f5f1ed;
+}
+.taskIssue {
+  color: #ffdfcb;
+  margin: 0;
+  font-size: 12px;
+}
+.line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-bottom: 1px solid var(--room-border);
+}
+.lineButton {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lineButton > :first-child {
+  width: 48px;
+  height: 57px;
+  background: #ffffffbf;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.lineButton img,
+.tileImage img {
+  object-fit: contain;
+}
+.lineButton div > span {
+  display: block;
+  font-size: 11px;
+  color: var(--room-muted);
+}
+.lineButton strong {
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.line button[aria-haspopup],
+.railBody .outfitActions button,
+.railBody .empty button,
+.closetTools button,
+.secondaryActions button,
+.modelPanel > button {
+  color: white;
+  background: #ffffff11;
+  border: 1px solid var(--room-border);
+  border-radius: 7px;
+  min-height: 30px;
+  font-size: 12px;
+}
+.room .railBody button[data-variant="ghost"],
+.room .railBody button[data-variant="secondary"] {
+  color: white;
+  background: #ffffff11;
+  border-color: var(--room-border);
+}
+.room .railBody button[data-variant]:hover:enabled {
+  background: #ffffff30;
+}
+.outfitActions,
+.secondaryActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.outfitActions {
+  padding: 10px 0 1px;
+}
+.empty {
+  padding: clamp(18px, 3dvh, 32px) 0 15px;
+  text-align: center;
+}
+.emptyMark {
+  display: inline-grid; place-items: center; width: 48px; height: 48px; margin-bottom: 3px;
+  color: #f3f0e6; border: 1px solid var(--room-border); border-radius: 14px; background: #ffffff12;
+}
+.empty h3,
+.modelPanel h3 {
+  font-size: 14px;
+  font-weight: 540;
+  margin: 6px 0 12px;
+}
+.muted {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--room-muted, var(--color-ink-secondary));
+}
+.closetTools,
+.railLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 0;
+  font-size: 13px;
+}
+.railLine strong {
+  margin-left: auto;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.setsToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+}
+.setsToggle span {
+  font-size: 10px;
+}
+.closetGrid,
+.modelGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-bottom: 5px;
+}
+.closetGrid > p {
+  grid-column: 1/-1;
+  margin: 8px 0 12px;
+}
+.modelPanel h3 {
+  margin-top: 15px;
+}
+.emptyModelList {
+  margin: 8px 0 12px;
+  color: var(--room-muted);
+  font-size: 12px;
+}
+.modelTile {
+  min-width: 0;
+}
+.tile {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.tile:disabled {
+  cursor: default;
+}
+.tile > span {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.tileImage {
+  position: relative;
+  height: 88px;
+  background: var(--image-stage-background);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  overflow: hidden;
+  padding: 3px;
+}
+.tileImage > * {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.modelGrid .tileImage {
+  height: 114px;
+}
+.tile[aria-pressed="true"] .tileImage {
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px var(--color-selection-border);
+}
+.tile[aria-pressed="true"] .tileImage::before, .tile[aria-pressed="true"] .tileImage::after { content: ""; position: absolute; z-index: 1; }
+.tile[aria-pressed="true"] .tileImage::before { top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--color-action); }
+.tile[aria-pressed="true"] .tileImage::after { top: 9px; right: 8px; width: 9px; height: 5px; border: solid white; border-width: 0 0 1.5px 1.5px; transform: rotate(-45deg); }
+.archiveModel {
+  border: 0;
+  padding: 4px 0;
+  background: none;
+  color: var(--room-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+.sets {
+  display: grid;
+}
+.set {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 9px;
+  color: inherit;
+  padding: 12px 0;
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid var(--room-border);
+  font: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.set strong {
+  overflow-wrap: anywhere;
+  font-weight: 550;
+}
+.set span {
+  color: var(--room-muted);
+  font-size: 12px;
+}
+.room :is(button, input, select):focus-visible,
+.header button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px #514c47;
+}
+.compactDialog { width: min(440px, calc(100vw - 32px)); }
+.dialogText { margin: 0; font-size: var(--text-base); line-height: 1.7; color: var(--color-ink-secondary); }
+
+@media (hover: hover) and (pointer: fine) {
+  .lineButton:hover,
+  .set:hover {
+    background: #ffffff16;
+  }
+  .tile:hover .tileImage {
+    border-color: #fff;
+  }
+}
+@media (max-width: 1000px) and (min-width: 701px) {
+  .room {
+    --rail-width: clamp(236px, 28vw, 280px);
+    --tools-width: clamp(290px, 38vw, 360px);
+  }
+  .categories {
+    gap: 2px;
+  }
+  .categories svg {
+    width: 16px;
+  }
+  .catalogPanel,
+  .actions {
+    padding-inline: 9px;
+  }
+  .stageImage {
+    inset-inline: 26%;
+  }
+}
+@media (max-width: 700px) {
+  .page {
+    overflow: auto;
+    height: auto;
+    min-height: 100dvh;
+    padding-top: 53px;
+  }
+  .header {
+    height: 50px;
+    gap: 8px;
+  }
+  .projectChoice {
+    width: 27vw;
+  }
+  .room {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - 53px);
+    --tools-width: min(380px, 94vw);
+  }
+  .backdrop,
+  .tint {
+    bottom: auto;
+    height: min(73dvh, 590px);
+  }
+  .stage {
+    position: relative;
+    height: min(73dvh, 590px);
+    flex: none;
+    isolation: isolate;
+  }
+  .stageImage {
+    inset: 0 4% calc(var(--controls-y) + var(--bar-h) + 2px);
+  }
+  .rail {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    padding: 9px;
+    background: #5c5854;
+    gap: 8px;
+  }
+  .catalogPanel {
+    max-height: 470px;
+  }
+  .modelGrid,
+  .closetGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scan::before {
+    display: none;
+  }
+  .reveal,
+  .retiring {
+    animation-duration: 1ms;
+  }
+  .backdrop,
+  .photo,
+  .tint span {
+    transition: none;
+  }
+}

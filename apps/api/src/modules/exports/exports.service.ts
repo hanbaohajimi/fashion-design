@@ -65,20 +65,18 @@ export class ExportsService {
     userId: string,
     input: {
       projectId: string;
-      sourceType: "asset" | "collection" | "tech_pack" | "presentation_set";
+      sourceType: "asset" | "collection";
       sourceId: string;
       page: number;
       limit: number;
     },
   ) {
-    await this.access.require(userId, input.projectId, "read");
+    await this.access.require(userId, input.projectId);
     const where: Prisma.ExportJobWhereInput = {
       projectId: input.projectId,
       ...(input.sourceType === "asset"
         ? { designAssetId: input.sourceId }
-        : input.sourceType === "collection"
-          ? { collectionId: input.sourceId }
-          : { studioRevisionId: input.sourceId }),
+        : { collectionId: input.sourceId }),
     };
     const [rows, total] = await Promise.all([
       this.database.exportJob.findMany({
@@ -115,7 +113,7 @@ export class ExportsService {
     };
     const previous = await replay();
     if (previous) {
-      await this.access.require(userId, previous.projectId, "read");
+      await this.access.require(userId, previous.projectId);
       return this.toView(previous);
     }
     const user = await this.database.user.findUnique({
@@ -131,28 +129,7 @@ export class ExportsService {
     const source =
       input.sourceType === "asset"
         ? await this.ownedAsset(userId, input.assetId)
-        : input.sourceType === "collection"
-          ? await this.ownedCollection(userId, input.collectionId)
-          : await this.ownedStudioDocument(
-              userId,
-              input.studioRevisionId,
-              input.sourceType === "tech_pack"
-                ? "TECH_PACK"
-                : "PRESENTATION_SET",
-            );
-    const brandRevisionId = "brandRevisionId" in input ? input.brandRevisionId : undefined;
-    if (brandRevisionId) {
-      const brand = await this.database.studioDocument.findFirst({
-        where: {
-          id: brandRevisionId,
-          projectId: source.projectId,
-          type: "BRAND_PROFILE",
-          ownerId: userId,
-        },
-        select: { id: true },
-      });
-      if (!brand) throw new NotFoundException("品牌资料修订不存在或不属于当前项目");
-    }
+        : await this.ownedCollection(userId, input.collectionId);
     const format = toFormat(input.format);
     const aspect = input.sourceType === "asset"
       ? toAspect(input.aspect)
@@ -164,17 +141,14 @@ export class ExportsService {
     let exportJob;
     try {
       exportJob = await this.database.$transaction(async (tx) => {
-        await this.access.require(userId, source.projectId, "read", tx);
+        await this.access.require(userId, source.projectId, tx);
         const created = await tx.exportJob.create({
           data: {
             ...(input.sourceType === "asset"
               ? { designAssetId: input.assetId }
-              : input.sourceType === "collection"
-                ? { collectionId: input.collectionId }
-                : { studioRevisionId: input.studioRevisionId }),
+              : { collectionId: input.collectionId }),
             format,
             aspect,
-            ...(brandRevisionId ? { brandRevisionId } : {}),
             maxEdge,
             projectId: source.projectId,
             quality,
@@ -200,7 +174,7 @@ export class ExportsService {
       ) {
         const concurrent = await replay();
         if (concurrent) {
-          await this.access.require(userId, concurrent.projectId, "read");
+          await this.access.require(userId, concurrent.projectId);
           return this.toView(concurrent);
         }
       }
@@ -220,7 +194,7 @@ export class ExportsService {
         message: "导出任务不存在",
       });
     }
-    await this.access.require(userId, exportJob.projectId, "read");
+    await this.access.require(userId, exportJob.projectId);
 
     if (
       exportJob.status === ExportStatus.SUCCEEDED &&
@@ -261,7 +235,7 @@ export class ExportsService {
     };
   }
 
-  /** Stable app URLs recheck membership on every click; object-storage URLs live at most a minute. */
+  /** Stable app URLs recheck project ownership on every click; object-storage URLs live at most a minute. */
   async downloadUrl(userId: string, exportId: string): Promise<string> {
     const exportJob = await this.readableJob(userId, exportId);
     const remainingSeconds = exportJob.expiresAt
@@ -294,21 +268,6 @@ export class ExportsService {
     );
   }
 
-  private async ownedStudioDocument(
-    userId: string,
-    revisionId: string,
-    type: "TECH_PACK" | "PRESENTATION_SET",
-  ) {
-    const record = await this.database.studioDocument.findUnique({
-      where: { id: revisionId },
-      include: { project: { include: { workspace: true } } },
-    });
-    if (!record || record.type !== type || record.project.deletedAt)
-      throw new NotFoundException("技术包修订不存在");
-    await this.access.require(userId, record.projectId, "read");
-    return { projectId: record.projectId };
-  }
-
   private async ownedAsset(userId: string, assetId: string) {
     const asset = await this.database.designAsset.findUnique({
       where: { id: assetId },
@@ -328,7 +287,7 @@ export class ExportsService {
         message: "待导出的原始 Look 不存在",
       });
     }
-    await this.access.require(userId, asset.projectId, "read");
+    await this.access.require(userId, asset.projectId);
     return asset;
   }
 
@@ -351,7 +310,7 @@ export class ExportsService {
         message: "待导出的系列不存在",
       });
     }
-    await this.access.require(userId, collection.projectId, "read");
+    await this.access.require(userId, collection.projectId);
     return collection;
   }
 
@@ -364,7 +323,6 @@ export class ExportsService {
     readonly fileName: string | null;
     readonly format: ExportFormat;
     readonly aspect?: ExportAspect;
-    readonly brandRevisionId?: string | null;
     readonly id: string;
     readonly maxEdge: number | null;
     readonly mimeType: string | null;
@@ -382,7 +340,6 @@ export class ExportsService {
       fileName: exportJob.fileName,
       format: exportJob.format.toLowerCase(),
       aspect: exportJob.aspect?.toLowerCase() ?? "original",
-      brandRevisionId: exportJob.brandRevisionId ?? null,
       id: exportJob.id,
       maxEdge: exportJob.maxEdge,
       mimeType: exportJob.mimeType ?? MIME_BY_FORMAT[exportJob.format],

@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { AiProviderError } from "../ai.errors";
 import type {
-  AiGenerationCost,
   AiGenerationRequest,
   AiProvider,
   AiProviderJob,
@@ -13,6 +12,7 @@ import {
   ReferenceImageLoadError,
   type ReferenceImageLoader,
 } from "../reference-image.loader";
+import { parseJsonResponse, safeBodyText } from "./provider-http-response";
 
 const taskStatusSchema = z.enum([
   "PENDING",
@@ -62,8 +62,6 @@ export interface DashScopeAdapterConfig {
   readonly baseUrl: string;
   readonly imageModel: string;
   readonly imageSize: string;
-  readonly imageCostCny: number;
-  readonly creditsPerCny: number;
 }
 
 export interface DashScopeTransport {
@@ -183,7 +181,6 @@ export class DashScopeAdapter implements AiProvider {
         model: this.config.imageModel,
         taskType: request.taskType,
         submittedAt: new Date().toISOString(),
-        cost: this.calculateCost(request),
       };
     } catch (error) {
       throw this.mapError(error);
@@ -238,7 +235,7 @@ export class DashScopeAdapter implements AiProvider {
           retryable: true,
         });
       }
-      return { job, images, cost: job.cost };
+      return { job, images };
     } catch (error) {
       throw this.mapError(error);
     }
@@ -309,20 +306,6 @@ export class DashScopeAdapter implements AiProvider {
       provider: this.name,
       message: `百炼任务不可用：${status}`,
     });
-  }
-
-  private calculateCost(request: AiGenerationRequest): AiGenerationCost {
-    const billableMegapixels = Math.max(
-      1,
-      Math.ceil((request.width * request.height) / 1_000_000),
-    );
-    return {
-      rawCost: this.config.imageCostCny,
-      credits: Math.ceil(this.config.imageCostCny * this.config.creditsPerCny),
-      currency: "CNY",
-      billableMegapixels,
-      estimated: true,
-    };
   }
 
   private assertCredentials(): void {
@@ -446,16 +429,6 @@ function referenceGuidance(taskType: AiGenerationRequest["taskType"]): string {
     : "将上传图片作为高保真视觉参考。";
 }
 
-function safeBodyText(body: unknown): string {
-  try {
-    return (
-      typeof body === "string" ? body : JSON.stringify(body)
-    ).toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
 function dashScopeError(
   code: ConstructorParameters<typeof AiProviderError>[0]["code"],
   message: string,
@@ -470,14 +443,4 @@ function dashScopeError(
     status: error.status,
     cause: error,
   });
-}
-
-async function parseJsonResponse(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return { raw: text.slice(0, 2_000) };
-  }
 }

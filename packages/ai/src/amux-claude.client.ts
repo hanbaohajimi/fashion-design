@@ -70,14 +70,18 @@ export class AmuxClaudeClient implements AmuxClaudeJsonClient {
         type: "image",
       })),
     ];
+    const usesAdaptiveThinking = /^(?:anthropic\/)?claude-(?:opus|sonnet)-5-5(?:-\d+)?$/u.test(this.config.model.split(":")[0] ?? "");
+    const instructions = usesAdaptiveThinking
+      ? `${request.instructions}\nReturn the result using the ${request.schemaName} tool.`
+      : request.instructions;
     const body = {
       max_tokens: request.maxTokens,
       messages: [{ content, role: "user" }],
       model: this.config.model,
       stream: Boolean(onDelta),
-      system: onDelta ? `${request.instructions}\n请先输出根级 kind（如有），再输出 message 字段，便于增量展示。` : request.instructions,
-      temperature: 0,
-      tool_choice: {
+      system: onDelta ? `${instructions}\n请先输出根级 kind（如有），再输出 message 字段，便于增量展示。` : instructions,
+      ...(usesAdaptiveThinking ? { output_config: { effort: "low" } } : { temperature: 0 }),
+      tool_choice: usesAdaptiveThinking ? { type: "auto", disable_parallel_tool_use: true } : {
         disable_parallel_tool_use: true,
         name: request.schemaName,
         type: "tool",

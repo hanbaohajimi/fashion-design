@@ -1,6 +1,7 @@
 "use client";
 
 import * as Sentry from "@sentry/nextjs";
+import { BRAND_NAME } from "../brand";
 import styles from "../components/feedback.module.css";
 import {
   Component,
@@ -50,7 +51,7 @@ export class ErrorBoundary extends Component<
         data-area={this.props.area}
         role="alert"
       >
-        <span className={styles.brand}>森织 设计工作室</span>
+        <span className={styles.brand} lang="en">{BRAND_NAME}</span>
         <strong>出现了一点问题，已自动上报</strong>
         <p>你的项目数据仍会保留，可以重新载入这一部分继续工作。</p>
         <button

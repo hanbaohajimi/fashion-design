@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createCanvasCreationSchema, runCanvasCreationSchema, updateCanvasCreationSchema, type CanvasCreation, type CreateCanvasCreationInput, type RunCanvasCreationInput, type UpdateCanvasCreationInput } from "@fashion/shared";
 import { useDraftScope } from "../../../components/drafts/use-persistent-draft";
-import { CanvasApiError } from "./canvas-api";
+import { CanvasApiError, isRejectedCanvasCommand, isUnacceptedCreationRun } from "./canvas-api";
 import { createCreation, fetchCreations, runCreation, updateCreation } from "./creation-api";
 
 export function useCanvasCreations(projectId: string, enabled: boolean) {
@@ -25,6 +25,7 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const live = useRef({ items, active: true, epoch: 0 });
+  const refreshOrder = useRef({ started: 0, settled: 0 });
   const pending = useRef(initialPending.runs);
   const pendingUpdates = useRef(initialPending.updates);
   const pendingCreates = useRef(initialPending.creates);
@@ -58,8 +59,16 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const epoch = live.current.epoch;
-    const result = await fetchCreations(projectId, signal);
-    if (!live.current.active || epoch !== live.current.epoch) return;
+    const request = ++refreshOrder.current.started;
+    const outcome = await fetchCreations(projectId, signal).then(
+      result => ({ result }),
+      (cause: unknown) => ({ cause }),
+    );
+    if (!live.current.active || signal?.aborted || epoch !== live.current.epoch
+      || request <= refreshOrder.current.settled) return;
+    refreshOrder.current.settled = request;
+    if ("cause" in outcome) throw outcome.cause;
+    const { result } = outcome;
     live.current.items = result.items;
     setItems(result.items);
     setCanEdit(result.canEdit);
@@ -136,10 +145,12 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
       persistPending();
       return accept(item);
     } catch (cause) {
-      if (cause instanceof CanvasApiError && [400, 403, 404, 422].includes(cause.status)) {
+      const rejectedBeforeRun = isUnacceptedCreationRun(cause);
+      if (rejectedBeforeRun || isRejectedCanvasCommand(cause)) {
         pending.current.delete(id);
         persistPending();
       }
+      if (rejectedBeforeRun) await refresh().catch(() => undefined);
       throw cause;
     }
     });
@@ -150,7 +161,7 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
       if (live.current.active) setSubmittingIds([...runFlights.current.keys()]);
     }).catch(() => undefined);
     return flight;
-  }, [accept, persistPending, projectId, serialized]);
+  }, [accept, persistPending, projectId, refresh, serialized]);
   const retrySave = useCallback((id: string) => {
     const saved = pendingUpdates.current.get(id);
     if (!saved) return Promise.resolve();

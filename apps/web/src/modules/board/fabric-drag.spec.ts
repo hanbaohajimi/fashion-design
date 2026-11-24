@@ -9,11 +9,10 @@ import {
 } from "./fabric-drag";
 import {
   createFinalizedSketchImageRecord,
-  isPlatformGeneratedImage,
   normalizeHexColor,
-  normalizeImageRole,
 } from "./shapes";
-import { getSketchPencilPreset, splitStrokeByEraser } from "./tools/MountTool";
+import { getSketchPencilPreset } from "./tools/MountTool";
+import { splitStrokeByEraser } from "./workflow/sketch-eraser";
 
 const payload = {
   fabricId: "fabric-1",
@@ -35,30 +34,6 @@ describe("fabric drag payload", () => {
     expect(
       decodeFabricDragPayload(JSON.stringify({ fabricId: "fabric-1" })),
     ).toBeNull();
-  });
-});
-
-describe("image role scope", () => {
-  it("将用户上传图片上的历史成衣标签归一为参考衣", () => {
-    expect(normalizeImageRole("garment_ref", { fileId: "file-1" })).toBe(
-      "reference_garment",
-    );
-    expect(isPlatformGeneratedImage({ fileId: "file-1" })).toBe(false);
-  });
-
-  it("平台生成图片保留成衣标签", () => {
-    expect(
-      normalizeImageRole("garment_ref", {
-        assetId: "asset-1",
-        generationTaskId: "task-1",
-      }),
-    ).toBe("garment_ref");
-    expect(
-      isPlatformGeneratedImage({
-        assetId: "asset-1",
-        generationTaskId: "task-1",
-      }),
-    ).toBe(true);
   });
 });
 

@@ -1,18 +1,15 @@
 import { DesignAssetOperation, prisma } from "@fashion/db";
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
 } from "@nestjs/common";
-import { studioBrandSchema, studioTechPackSchema } from "@fashion/shared";
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
-import { ExportsService } from "../exports/exports.service";
+import { describe, expect, it } from "vitest";
 import { ProjectAccessPolicy } from "./project-access.policy";
 import { StudioService } from "./studio.service";
 
 describe("工作室真实持久化", () => {
-  it("保持款式修订、私有品牌复用、人工发布和异步导出的完整链路", async () => {
+  it("使用项目图片完成系列规划并保留历史", async () => {
     const owner = await prisma.user.create({
       data: {
         email: "studio-owner-" + randomUUID() + "@example.com",
@@ -33,21 +30,9 @@ describe("工作室真实持久化", () => {
     const reviewer = await prisma.user.create({
       data: { email: "studio-reviewer-" + randomUUID() + "@example.com" },
     });
-    const storage = {
-      createDownloadUrl: vi.fn(async () => "https://private.test/signed"),
-    };
     const access = new ProjectAccessPolicy(prisma);
     const studio = new StudioService(prisma, access);
-    const queue = { enqueue: vi.fn(async () => undefined) };
-    const exports = new ExportsService(prisma, queue, storage as never, access);
     try {
-      await prisma.workspaceMember.create({
-        data: {
-          workspaceId: workspace.id,
-          userId: reviewer.id,
-          role: "REVIEWER",
-        },
-      });
       const assetId = randomUUID();
       const asset = await prisma.designAsset.create({
         data: {
@@ -58,181 +43,33 @@ describe("工作室真实持久化", () => {
           url: "s3://studio-test/source.png",
         },
       });
-      const payload = {
-        name: "短夹克",
-        code: "J-001",
-        category: "外套",
-        season: "SS27",
-        sourceAssetId: asset.id,
-        views: [{ kind: "front", assetId: asset.id }],
-        description: "原始领型",
+      const collection = await prisma.collection.create({
+        data: { projectId: project.id, heroAssetId: asset.id, name: "夹克系列" },
+      });
+      const slot = {
+        type: "COLLECTION_SLOT",
+        requestKey: randomUUID(),
+        payload: { name: "核心夹克", category: "外套", collectionId: collection.id, role: "HERO" },
       };
-      const create = { ...payload, requestKey: randomUUID() };
-      const copies = await Promise.all([
-        studio.createStyle(owner.id, project.id, create),
-        studio.createStyle(owner.id, project.id, create),
-      ]);
-      expect(copies[0]?.id).toBe(copies[1]?.id);
-      expect(
-        await prisma.style.count({ where: { projectId: project.id } }),
-      ).toBe(1);
-      const original = copies[0];
-      if (!original) throw new Error("missing style");
-      const updates = await Promise.allSettled([
-        studio.updateStyle(owner.id, project.id, original.id, {
-          ...payload,
-          name: "领型A",
-          expectedVersion: 1,
-          requestKey: randomUUID(),
-        }),
-        studio.updateStyle(owner.id, project.id, original.id, {
-          ...payload,
-          name: "领型B",
-          expectedVersion: 1,
-          requestKey: randomUUID(),
-        }),
-      ]);
-      expect(
-        updates.filter((result) => result.status === "fulfilled"),
-      ).toHaveLength(1);
-      const rejected = updates.find((result) => result.status === "rejected");
-      expect(
-        rejected?.status === "rejected" &&
-          rejected.reason instanceof ConflictException,
-      ).toBe(true);
-      const current = (await studio.summary(owner.id, project.id)).styles[0];
-      if (!current) throw new Error("missing current style");
-      expect(current.version).toBe(2);
-      expect(current.revisions[1]?.payload.description).toBe("原始领型");
-      const brand = await studio.saveDocument(owner.id, project.id, {
-        type: "BRAND_PROFILE",
-        requestKey: randomUUID(),
-        payload: {
-          name: "Private Atelier",
-          silhouettes: ["短廓形"],
-          referenceAssetIds: [asset.id],
-        },
-      });
-      expect(
-        (await studio.summary(reviewer.id, project.id)).brandProfiles,
-      ).toEqual([]);
-      expect(await studio.brandLibrary(reviewer.id, second.id)).toEqual([]);
-      const library = await studio.brandLibrary(owner.id, second.id);
-      expect(
-        studioBrandSchema.parse(library[0]?.currentRevision.payload)
-          .referenceAssetIds,
-      ).toEqual([]);
-      const importInput = {
-        revisionId: brand.currentRevision.id,
-        requestKey: randomUUID(),
-      };
-      const imported = await studio.importBrand(
-        owner.id,
-        second.id,
-        importInput,
-      );
-      const replay = await studio.importBrand(owner.id, second.id, importInput);
-      expect(imported.id).toBe(replay.id);
-      expect(
-        studioBrandSchema.parse(imported.currentRevision.payload),
-      ).toMatchObject({
-        referenceAssetIds: [],
-        copiedFromRevisionId: brand.currentRevision.id,
-      });
-      const draft = studioTechPackSchema.parse({
-        name: "夹克技术包",
-        styleRevisionId: current.currentRevision.id,
-        views: [
-          { kind: "front", assetId: asset.id, reviewed: true },
-          { kind: "back", assetId: asset.id, reviewed: true },
-        ],
-        bom: [
-          {
-            name: "主料",
-            material: "棉",
-            quantity: 1.8,
-            unit: "m",
-            source: "supplier",
-            reviewed: true,
-          },
-        ],
-        pom: [
-          {
-            name: "胸围",
-            value: 100,
-            tolerance: 1,
-            unit: "cm",
-            source: "measured",
-            reviewed: true,
-          },
-        ],
-        colors: [{ name: "黑色", hex: "#111111", reviewed: true }],
-      });
-      await expect(
-        studio.saveDocument(owner.id, project.id, {
-          type: "TECH_PACK",
-          requestKey: randomUUID(),
-          payload: { ...draft, status: "PUBLISHED" },
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-      const pack = await studio.saveDocument(owner.id, project.id, {
-        type: "TECH_PACK",
-        requestKey: randomUUID(),
-        payload: draft,
-      });
-      const published = await studio.saveDocument(reviewer.id, project.id, {
-        type: "TECH_PACK",
-        documentId: pack.id,
+      await expect(studio.saveDocument(reviewer.id, project.id, slot)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(studio.saveDocument(owner.id, second.id, slot)).rejects.toBeInstanceOf(BadRequestException);
+      const planned = await studio.saveDocument(owner.id, project.id, slot);
+      expect((await studio.saveDocument(owner.id, project.id, slot)).id).toBe(planned.id);
+      const completed = await studio.saveDocument(owner.id, project.id, {
+        ...slot,
+        documentId: planned.id,
         expectedVersion: 1,
         requestKey: randomUUID(),
-        payload: { ...draft, status: "PUBLISHED", reviewConfirmed: true },
+        payload: { ...slot.payload, status: "DONE", assetId: asset.id },
       });
-      expect(
-        studioTechPackSchema.parse(published.currentRevision.payload).status,
-      ).toBe("PUBLISHED");
-      expect(
-        studioTechPackSchema.parse(published.revisions[1]?.payload).status,
-      ).toBe("DRAFT");
-      expect(published.currentRevision.createdById).toBe(reviewer.id);
-      const exportInput = {
-        sourceType: "tech_pack",
-        studioRevisionId: published.currentRevision.id,
-        format: "pdf",
-        quality: "standard",
-      } as const;
-      const key = randomUUID();
-      const exported = await exports.create(reviewer.id, exportInput, key);
-      const exportReplay = await exports.create(reviewer.id, exportInput, key);
-      expect(exported.id).toBe(exportReplay.id);
-      expect(queue.enqueue).toHaveBeenCalledOnce();
-      expect(
-        await prisma.workflowOutbox.count({
-          where: {
-            projectId: project.id,
-            eventKey: "export:" + exported.id + ":dispatch",
-          },
-        }),
-      ).toBe(1);
-      await prisma.workspaceMember.deleteMany({
-        where: { workspaceId: workspace.id, userId: reviewer.id },
-      });
-      await expect(
-        exports.get(reviewer.id, exported.id),
-      ).rejects.toBeInstanceOf(ForbiddenException);
-      await expect(
-        exports.create(reviewer.id, exportInput, key),
-      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(completed.version).toBe(2);
+      expect(completed.currentRevision.payload).toMatchObject({ status: "DONE", assetId: asset.id });
+      expect(completed.revisions[1]?.payload).toMatchObject({ status: "PLANNED" });
     } finally {
       await prisma.exportJob.deleteMany({
         where: { projectId: { in: [project.id, second.id] } },
       });
       await prisma.studioDocument.deleteMany({
-        where: { projectId: { in: [project.id, second.id] } },
-      });
-      await prisma.styleRevision.deleteMany({
-        where: { style: { projectId: { in: [project.id, second.id] } } },
-      });
-      await prisma.style.deleteMany({
         where: { projectId: { in: [project.id, second.id] } },
       });
       await prisma.user.delete({ where: { id: owner.id } });

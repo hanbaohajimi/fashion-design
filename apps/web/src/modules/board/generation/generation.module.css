@@ -185,13 +185,13 @@
 }
 
 .candidateMenu > button:hover {
-  background: var(--color-action);
-  color: var(--color-paper);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
 }
 
 .candidateMenu > button[aria-expanded="true"] {
-  background: var(--color-action);
-  color: var(--color-paper);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
 }
 
 .candidateMenu > button svg {
@@ -260,8 +260,8 @@
 .localEdit > button {
   border: 0;
   border-left: var(--border-hairline) solid var(--color-ink);
-  background: var(--color-action);
-  color: var(--color-paper);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   cursor: pointer;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
@@ -405,11 +405,6 @@
 .designPath > header {
   margin-bottom: var(--space-5);
 }
-.designPath > header span {
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-  letter-spacing: 0.12em;
-}
 .designPath h3 {
   margin: 5px 0;
   font-size: var(--text-xl);
@@ -496,8 +491,7 @@
   background: var(--color-success-bg);
   border-color: var(--color-success);
 }
-.pathOperation span,
-.pathOperation small {
+.pathOperation span {
   font-size: var(--text-sm);
   color: var(--color-success);
 }
@@ -520,8 +514,7 @@
   padding: var(--space-2) var(--space-3);
   background: var(--color-warning-bg);
 }
-.pathDetails,
-.pathDecision {
+.pathDetails {
   border-top: var(--border-hairline) solid var(--color-ink-disabled);
   margin-top: 18px;
   padding-top: var(--space-4);
@@ -551,45 +544,10 @@
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
 }
-.pathDetails summary,
-.pathDecision summary {
+.pathDetails summary {
   cursor: pointer;
   font-size: var(--text-sm);
 }
-.pathDecision > div:first-child {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  justify-content: space-between;
-}
-.pathDecision > div:first-child span {
-  font-size: var(--text-sm);
-  color: var(--color-success);
-}
-.pathDecision label {
-  display: block;
-  margin: var(--space-3) 0 6px;
-  font-size: var(--text-sm);
-}
-.pathDecision textarea {
-  width: 100%;
-  min-height: 64px;
-  box-sizing: border-box;
-  resize: vertical;
-  border: var(--border-hairline) solid var(--color-ink-disabled);
-  padding: 10px;
-  background: var(--color-paper);
-  color: var(--color-ink);
-  font: inherit;
-  font-size: var(--text-sm);
-}
-.pathDecisionActions {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin: 10px 0;
-}
-.pathDecisionActions button,
 .designPath > [role="alert"] button {
   border: var(--border-hairline) solid var(--color-ink-secondary);
   padding: var(--space-2) var(--space-3);
@@ -597,19 +555,7 @@
   color: var(--color-ink);
   cursor: pointer;
 }
-.pathDecisionActions button:disabled {
-  cursor: wait;
-  background: var(--color-disabled-bg);
-  color: var(--color-disabled-ink);
-  border-color: var(--color-disabled-border);
-}
-.pathDecision li {
-  margin: var(--space-2) 0;
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-.designPath button:focus-visible,
-.designPath textarea:focus-visible {
+.designPath button:focus-visible {
   outline: 2px solid var(--color-success);
   outline-offset: 3px;
 }
@@ -691,8 +637,8 @@
 .inpaintSubmit {
   min-height: var(--control-height-touch);
   border: var(--border-hairline) solid var(--color-ink);
-  background: var(--color-action);
-  color: var(--color-paper);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   cursor: pointer;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
@@ -1221,538 +1167,6 @@
   text-align: center;
 }
 
-.collectionDrawer {
-  position: fixed;
-  inset: var(--space-4);
-  width: min(760px, calc(100vw - var(--space-8)));
-  height: calc(100dvh - var(--space-8));
-  margin: auto;
-  overflow-y: auto;
-  border: var(--border-hairline) solid var(--color-ink);
-  border-radius: 8px;
-  color: var(--color-ink);
-  transform: none;
-  overscroll-behavior: contain;
-}
-
-.collectionTabs {
-  position: sticky;
-  z-index: 2;
-  top: var(--studio-header-height);
-  display: grid;
-  min-height: 42px;
-  border-bottom: var(--border-hairline) solid var(--color-ink);
-  /* Opaque paper, not frosted glass: at 96% the blur was invisible anyway
-     and cost a composited layer on every scroll frame. */
-  background: var(--color-surface);
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.collectionPlanning {
-  min-width: 0;
-  padding: var(--space-5);
-}
-
-.collectionNavigation {
-  position: sticky;
-  z-index: 3;
-  top: 0;
-  background: var(--color-paper);
-}
-
-.collectionNavigation > .collectionHeader,
-.collectionNavigation > .collectionTabs {
-  position: static;
-}
-
-.collectionTabs button {
-  font-weight: var(--font-medium);
-}
-
-.collectionTabs button:last-child {
-  border-right: 0;
-}
-
-.collectionTabs button:hover:enabled {
-  background: var(--color-surface);
-  color: var(--color-ink);
-}
-
-.collectionHeader {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  display: flex;
-  align-items: stretch;
-  justify-content: space-between;
-  border-bottom: var(--border-hairline) solid var(--color-ink);
-  background: var(--color-surface);
-}
-
-.collectionHeader > div:first-child {
-  display: grid;
-  min-width: 0;
-  padding: 11px 14px;
-  align-content: center;
-  gap: 0;
-}
-
-.collectionHeader > div:last-child {
-  display: flex;
-  align-items: stretch;
-}
-
-.collectionHeader span,
-.collectionHero span,
-.dnaSection header span {
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.12em;
-}
-
-.collectionHeader strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.collectionHeader button {
-  min-width: 62px;
-  border: 0;
-  border-left: var(--border-hairline) solid var(--color-border-strong);
-  background: transparent;
-  color: var(--color-ink);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-}
-
-.collectionHeader button:hover {
-  background: var(--color-overlay);
-  color: var(--color-ink);
-}
-
-.saveIndicator {
-  display: inline-flex;
-  min-width: 78px;
-  align-items: center;
-  justify-content: center;
-  padding: 0 9px;
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  gap: 6px;
-}
-
-.saveIndicator i {
-  width: 6px;
-  height: 6px;
-  background: var(--color-success);
-}
-
-.saveIndicator[data-state="saving"] i,
-.saveIndicator[data-state="unsaved"] i {
-  background: var(--color-warning);
-  animation: task-breathe 1.2s ease-in-out infinite;
-}
-
-.saveIndicator[data-state="error"] {
-  color: var(--color-error);
-}
-
-.saveIndicator[data-state="error"] i {
-  background: var(--color-error);
-}
-
-.collectionHero {
-  display: grid;
-  min-height: 132px;
-  border-bottom: var(--border-hairline) solid var(--color-ink);
-  grid-template-columns: 156px minmax(0, 1fr);
-}
-
-.collectionHero figure {
-  display: grid;
-  overflow: hidden;
-  border-right: var(--border-hairline) solid var(--color-ink);
-  margin: 0;
-  background: var(--swatch-linen);
-  place-items: center;
-}
-
-.collectionHero img {
-  width: 100%;
-  height: 100%;
-  min-height: 132px;
-  object-fit: cover;
-}
-
-.collectionHeroFallback {
-  display: grid;
-  color: var(--color-ink-secondary);
-  place-items: center;
-  gap: 5px;
-}
-
-.collectionHeroFallback span {
-  font-family: var(--font-sans);
-  font-size: 24px;
-  font-weight: 400;
-}
-
-.collectionHeroFallback small {
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.collectionHero > div {
-  display: grid;
-  padding: 14px 18px;
-  align-content: center;
-  gap: 5px;
-}
-
-.collectionHero strong {
-  max-width: none;
-  font-size: var(--text-xl);
-  font-weight: 400;
-  letter-spacing: -0.04em;
-  line-height: 1.02;
-}
-
-.collectionHero p,
-.collectionError p,
-.collectionInlineError,
-.dnaEmpty {
-  margin: 0;
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-  line-height: 1.55;
-}
-
-.collectionInlineError {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: var(--border-hairline) solid var(--color-error);
-  padding: 9px 14px;
-  background: var(--color-error-bg);
-  color: var(--color-error);
-  font-weight: 600;
-  gap: var(--space-3);
-}
-
-.collectionInlineError button {
-  min-height: 34px;
-  flex: 0 0 auto;
-  border: var(--border-hairline) solid currentcolor;
-  padding: 0 10px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-}
-
-.collectionInlineError button:disabled {
-  cursor: wait;
-  background: var(--color-disabled-bg);
-  color: var(--color-disabled-ink);
-  border-color: var(--color-disabled-border);
-}
-
-.dnaCard {
-  display: grid;
-}
-
-.dnaSection {
-  border-bottom: var(--border-hairline) solid var(--color-ink);
-  background: var(--color-surface);
-  transition:
-    background 180ms ease,
-    opacity 180ms ease;
-}
-
-.dnaSection[data-locked="true"] {
-  background:
-    repeating-linear-gradient(
-      -45deg,
-      transparent 0 8px,
-      var(--color-divider) 8px 9px
-    ),
-    var(--color-surface);
-}
-
-.dnaSection > header {
-  display: flex;
-  min-height: 48px;
-  align-items: stretch;
-  justify-content: space-between;
-  border-bottom: var(--border-hairline) solid var(--color-border);
-}
-
-.dnaSection > header > div {
-  display: grid;
-  padding: 7px 14px;
-  align-content: center;
-  gap: 2px;
-}
-
-.dnaSection h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 400;
-  letter-spacing: -0.035em;
-}
-
-.dnaSection > header button {
-  width: 68px;
-  border: 0;
-  border-left: var(--border-hairline) solid var(--color-border);
-  background: transparent;
-  color: var(--color-ink);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-}
-
-.dnaSection > header button[aria-pressed="true"] {
-  background: var(--color-selection-bg);
-  color: var(--color-paper);
-}
-
-.dnaSection > div {
-  display: grid;
-  padding: 10px 14px var(--space-3);
-  gap: var(--space-2);
-}
-
-.paletteEditor {
-  display: grid;
-  border-top: var(--border-hairline) solid var(--color-border-strong);
-}
-
-.paletteRow {
-  display: grid;
-  min-height: 42px;
-  align-items: center;
-  border-bottom: var(--border-hairline) solid var(--color-border-strong);
-  grid-template-columns: 34px minmax(0, 1fr) 76px 48px;
-}
-
-.paletteRow input[type="color"] {
-  width: 24px;
-  height: 24px;
-  border: var(--border-hairline) solid var(--color-ink);
-  padding: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.paletteRow input:not([type="color"]) {
-  min-width: 0;
-  height: 100%;
-  border: 0;
-  padding: 0 9px;
-  outline: 0;
-  background: transparent;
-  color: var(--color-ink);
-  font: inherit;
-  font-size: var(--text-sm);
-}
-
-.paletteRow code {
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-}
-
-.paletteRow button,
-.dnaAdd,
-.collectionError button {
-  min-height: 30px;
-  border: var(--border-hairline) solid var(--color-ink);
-  background: transparent;
-  color: var(--color-ink);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-}
-
-.paletteRow button {
-  min-height: 41px;
-  border-top: 0;
-  border-right: 0;
-  border-bottom: 0;
-}
-
-.paletteRow button:hover,
-.dnaAdd:hover,
-.collectionError button:hover {
-  background: var(--color-action);
-  color: var(--color-paper);
-}
-
-.paletteRow button:disabled,
-.dnaAdd:disabled {
-  cursor: not-allowed;
-  background: var(--color-disabled-bg);
-  color: var(--color-disabled-ink);
-  border-color: var(--color-disabled-border);
-}
-
-.dnaAdd {
-  justify-self: start;
-  padding: 0 var(--space-3);
-}
-
-.dnaTextarea {
-  display: grid;
-  gap: 7px;
-}
-
-.dnaTextarea > span {
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.dnaTextarea textarea {
-  width: 100%;
-  resize: vertical;
-  border: var(--border-hairline) solid var(--color-scrim-soft);
-  border-radius: 0;
-  padding: 9px;
-  outline: 0;
-  background: var(--color-paper);
-  color: var(--color-ink);
-  font: inherit;
-  font-size: var(--text-sm);
-  line-height: 1.55;
-}
-
-.dnaTextarea textarea:focus {
-  border-color: var(--color-action);
-  box-shadow: inset 3px 0 0 var(--color-action);
-}
-
-.dnaTextarea textarea:disabled {
-  background: transparent;
-  color: var(--color-ink-secondary);
-  cursor: not-allowed;
-}
-
-.sourceGarmentEditor {
-  display: grid;
-  border-bottom: var(--border-hairline) solid var(--color-ink);
-  background: var(--color-surface);
-  grid-template-columns: 156px minmax(0, 1fr);
-}
-
-.sourceGarmentEditor > header {
-  display: grid;
-  min-height: 56px;
-  border-right: var(--border-hairline) solid var(--color-border);
-  padding: 7px 14px;
-  align-content: center;
-  gap: 2px;
-}
-
-.sourceGarmentEditor > header span,
-.sourceGarmentEditor label > span,
-.lookGenerator label > span {
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.08em;
-}
-
-.sourceGarmentEditor h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 400;
-}
-
-.sourceGarmentEditor > div {
-  display: grid;
-  padding: 10px 14px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.sourceGarmentEditor label,
-.lookGenerator label {
-  display: grid;
-  gap: 6px;
-}
-
-.sourceGarmentEditor :is(select, input),
-.lookGenerator :is(select, input) {
-  width: 100%;
-  min-width: 0;
-  border: var(--border-hairline) solid var(--color-scrim-soft);
-  border-radius: 0;
-  padding: var(--space-2) 9px;
-  outline: 0;
-  background: var(--color-paper);
-  color: var(--color-ink);
-  font: inherit;
-  font-size: var(--text-sm);
-}
-
-.sourceGarmentEditor :is(select, input):focus,
-.lookGenerator :is(select, input):focus {
-  border-color: var(--color-action);
-  box-shadow: inset 3px 0 0 var(--color-action);
-}
-
-.sourceGarmentEditor > small,
-.sourceGarmentEditor > p {
-  grid-column: 1 / -1;
-  margin: 0;
-  border-top: var(--border-hairline) solid var(--color-border);
-  padding: var(--space-2) 14px;
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-}
-
-.sourceGarmentEditor > p {
-  color: var(--color-error);
-  font-weight: 600;
-}
-
-.lookGenerator {
-  display: grid;
-  align-items: end;
-  border-bottom: var(--border-hairline) solid var(--color-ink);
-  padding: 14px 18px;
-  background: var(--color-surface);
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-}
-
-.lookGenerator button {
-  min-width: 92px;
-  min-height: 35px;
-  border: var(--border-hairline) solid var(--color-ink);
-  border-radius: 0;
-  padding: 0 18px;
-  background: var(--color-action);
-  color: var(--color-paper);
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-}
-
-.lookGenerator button:disabled {
-  cursor: not-allowed;
-  background: var(--color-disabled-bg);
-  color: var(--color-disabled-ink);
-  border-color: var(--color-disabled-border);
-}
-
 .lookLab,
 .consistencyOverview {
   display: grid;
@@ -1869,63 +1283,6 @@
   opacity: 0.72;
 }
 
-.lookError {
-  border-bottom: var(--border-hairline) solid var(--color-error);
-  margin: 0;
-  padding: 10px 18px;
-  background: var(--color-error-bg);
-  color: var(--color-error);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.lookGrid {
-  display: grid;
-  padding: var(--space-4);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-}
-.lookGrid > section {
-  grid-column: 1 / -1;
-}
-
-.lookGrid article {
-  min-width: 0;
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  background: var(--color-paper);
-}
-
-.lookGrid figure {
-  position: relative;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  overflow: hidden;
-  aspect-ratio: 3 / 4;
-  margin: 0;
-  background: var(--image-stage-background);
-}
-
-.lookGrid img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.lookGrid figcaption {
-  display: flex;
-  min-height: var(--control-height);
-  align-items: center;
-  justify-content: flex-start;
-  padding: var(--space-2) var(--space-3);
-  border-top: var(--border-hairline) solid var(--color-border);
-  background: var(--color-paper);
-  color: var(--color-ink-secondary);
-  font-size: var(--text-base);
-  font-weight: var(--font-medium);
-}
-
 .lookPending {
   display: grid;
   min-height: 320px;
@@ -2005,7 +1362,7 @@
 }
 
 .heatmapScroll td {
-  background: rgb(68 111 85 / var(--similarity-alpha));
+  background: rgb(93 128 155 / var(--similarity-alpha));
   color: var(--color-success);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
@@ -2058,43 +1415,6 @@
 
 .consistencyOverview > footer i[data-tone="high"] {
   background: var(--color-warning);
-}
-
-.collectionSkeleton {
-  display: grid;
-  padding: 18px 14px;
-  gap: var(--space-3);
-}
-
-.collectionSkeleton i {
-  height: 126px;
-  border: var(--border-hairline) solid var(--color-border);
-  background: linear-gradient(
-    90deg,
-    var(--color-surface) 0 30%,
-    var(--color-surface) 44% 56%,
-    var(--color-surface) 70% 100%
-  );
-  background-size: 220% 100%;
-  animation: collection-shimmer 1.4s ease-in-out infinite;
-}
-
-.collectionError {
-  display: grid;
-  min-height: 70dvh;
-  padding: 28px;
-  align-content: center;
-  justify-items: start;
-  gap: 9px;
-}
-
-.collectionError strong {
-  font-size: var(--text-xl);
-  font-weight: 400;
-}
-
-.collectionError button {
-  padding: 0 13px;
 }
 
 .taskTray {
@@ -2275,24 +1595,21 @@
 }
 
 .exportLayout > figure {
-  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
   border-right: var(--border-hairline) solid var(--color-ink);
   margin: 0;
 }
 
 .exportLayout > figure figcaption {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  left: 12px;
   overflow: hidden;
-  padding: var(--space-2) 10px;
-  background: var(--color-scrim);
-  color: var(--color-paper);
+  padding: var(--space-2) var(--space-4);
+  border-top: var(--border-hairline) solid var(--color-border);
+  background: var(--color-paper);
+  color: var(--color-ink-secondary);
   font-size: var(--text-sm);
   font-weight: 600;
-  letter-spacing: 0.04em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2367,7 +1684,7 @@
 }
 
 .exportRetention span {
-  color: var(--color-ink-tertiary);
+  color: var(--color-ink-secondary);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
 }
@@ -2545,8 +1862,8 @@
 .exportActions button,
 .exportActions a {
   min-height: 48px;
-  background: var(--color-action);
-  color: var(--color-paper);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
 }
 
 .exportActions button:disabled {
@@ -2557,7 +1874,6 @@
 
 .candidateDock button:focus-visible,
 .lightbox :where(button, input, textarea, a, summary):focus-visible,
-.collectionDrawer :where(button, input, textarea, a, summary):focus-visible,
 .taskTray button:focus-visible,
 .exportModal :where(button, input, textarea, a, summary):focus-visible {
   outline: 3px solid var(--color-focus-ring);
@@ -2719,54 +2035,8 @@
     padding: var(--space-4);
   }
 
-  .collectionHeader {
-    min-height: 56px;
-  }
-
-  .collectionTabs {
-    top: 56px;
-  }
-
-  .saveIndicator {
-    min-width: 66px;
-    padding: 0 6px;
-  }
-
-  .collectionHero {
-    grid-template-columns: 118px minmax(0, 1fr);
-  }
-
-  .collectionHero > div {
-    padding: 14px;
-  }
-
-  .collectionHero strong {
-    font-size: 16px;
-  }
-
   .axisSelector > div {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .lookGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .sourceGarmentEditor > div {
-    grid-template-columns: 1fr;
-  }
-
-  .sourceGarmentEditor {
-    grid-template-columns: 118px minmax(0, 1fr);
-  }
-
-  .lookGenerator {
-    padding: var(--space-3);
-    grid-template-columns: 1fr;
-  }
-
-  .lookGenerator button {
-    width: 100%;
   }
 
   .lookLab > header,
@@ -2897,7 +2167,8 @@
 }
 .exportLayout > figure img {
   width: 100%;
-  height: auto;
+  height: 100%;
+  min-height: 0;
   max-height: 60dvh;
   object-fit: contain;
 }
@@ -2906,6 +2177,7 @@
   gap: var(--space-5);
 }
 .exportControls section > span {
+  color: var(--color-ink-secondary);
   font-size: var(--text-sm);
   letter-spacing: 0;
   font-weight: var(--font-semibold);
@@ -2982,45 +2254,22 @@
   border-radius: 0;
   box-shadow: none;
 }
-.collectionDrawer {
-  z-index: var(--z-modal);
-  background: var(--color-paper);
-  border-color: var(--color-border);
-  box-shadow: var(--shadow-modal);
-}
-.collectionContents {
-  display: contents;
-}
-.collectionContents[hidden] {
-  display: none;
-}
-.collectionExport {
-  width: min(1040px, calc(100vw - var(--space-8)));
-}
-.collectionHeader {
-  min-height: var(--studio-header-height);
-  border-color: var(--color-border);
-  padding: var(--space-3) var(--space-5);
-}
-
-@media (max-width: 767px) {
-  .collectionPlanning {
-    padding: var(--space-3);
-  }
-}
-.collectionHeader strong {
-  font-size: var(--text-xl);
-  font-weight: var(--font-semibold);
-}
-.collectionHeader button,
-.collectionTabs button {
-  min-height: var(--control-height);
-  border-radius: var(--radius-md);
-  font-size: var(--text-base);
-}
 .inpaintControls {
   background: var(--color-paper);
   padding: var(--space-5);
+}
+.maskHeading {
+  display: grid;
+  gap: var(--space-1);
+}
+.maskHeading h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--font-semibold);
+}
+.maskHeading p {
+  margin: 0;
+  color: var(--color-ink-secondary);
 }
 .inpaintControls textarea,
 .inpaintControls select {
@@ -3062,12 +2311,5 @@
   }
   .exportControls {
     padding: var(--space-4);
-  }
-  .collectionHeader {
-    flex-wrap: wrap;
-    gap: var(--space-3);
-  }
-  .collectionDrawer[data-export-open="true"] {
-    width: 100%;
   }
 }

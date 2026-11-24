@@ -63,22 +63,22 @@ export function FabricFlipCard({
         ? details.composition
             .map(({ fiber, percent }) => `${fiber} ${percent}%`)
             .join(" / ")
-        : "未填写",
+        : undefined,
       wide: true,
     },
     {
       label: "克重",
       value:
-        details?.weightGsm != null ? `${details.weightGsm} g/m²` : "未填写",
+        details?.weightGsm != null ? `${details.weightGsm} g/m²` : undefined,
     },
     {
       label: "门幅",
-      value: details?.widthCm != null ? `${details.widthCm} cm` : "未填写",
+      value: details?.widthCm != null ? `${details.widthCm} cm` : undefined,
     },
-    { label: "弹性", value: details?.stretch || "未填写" },
-    { label: "组织", value: details?.weave || "未填写" },
-    { label: "供应商", value: details?.supplier || "未填写", wide: true },
-  ];
+    { label: "弹性", value: details?.stretch },
+    { label: "组织", value: details?.weave },
+    { label: "供应商", value: details?.supplier, wide: true },
+  ].filter((spec) => spec.value);
 
   useEffect(() => {
     const target = shown ? 180 : 0;
@@ -231,14 +231,12 @@ export function FabricFlipCard({
                   key={spec.label}
                 >
                   <span className={styles.specLabel}>{spec.label}</span>
-                  <span
-                    className={styles.specValue}
-                    data-empty={spec.value === "未填写"}
-                  >
+                  <span className={styles.specValue}>
                     {spec.value}
                   </span>
                 </span>
               ))}
+              {specs.length === 0 ? <span className={styles.specEmpty}>暂无规格</span> : null}
             </span>
           </button>
           <div className={styles.actions}>

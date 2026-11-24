@@ -1,6 +1,4 @@
-import { chooseValue, expectValue } from "./choice-control";
 import { expect, test, type Page } from "@playwright/test";
-import { seedReturningFeatureGuideUser } from "./feature-guide-fixture";
 import { generatedVideoBytes } from "./generated-media-fixture";
 import {
   runwayActionSchema,
@@ -16,7 +14,6 @@ import {
 } from "../../apps/web/src/modules/runway/runway-test-fixtures";
 import {
   studioFixture,
-  styleFixture,
 } from "../../apps/web/src/modules/studio/studio-test-fixtures";
 
 const base = "/api/projects/project-1/runway";
@@ -40,25 +37,32 @@ test.describe("本地视频缓冲反馈", () => {
     await video.evaluate(async element => { element.muted = true; await element.play(); });
     await expect.poll(() => video.evaluate(element => element.videoWidth)).toBeGreaterThan(0);
     await expect(video).toHaveAttribute("controls", "");
+    expect(await video.evaluate((element) => {
+      const frame = element.parentElement?.getBoundingClientRect();
+      if (!frame) return false;
+      const player = element.getBoundingClientRect();
+      return player.top >= frame.top - 1 && player.bottom <= frame.bottom + 1 &&
+        player.left >= frame.left - 1 && player.right <= frame.right + 1;
+    })).toBe(true);
     await video.evaluate(element => {
       Object.defineProperty(element, "readyState", { configurable: true, get: () => 1 });
       element.dispatchEvent(new Event("waiting"));
     });
-    await expect(page.getByText("视频正在缓冲，保留当前画面", { exact: true })).toBeVisible();
+    await expect(page.getByText("视频正在缓冲", { exact: true })).toBeVisible();
     await page.screenshot({ path: "output/ui-motion/video-buffering.png" });
     await page.emulateMedia({ forcedColors: "active" });
-    await expect(page.getByText("视频正在缓冲，保留当前画面", { exact: true })).toHaveCSS("position", "static");
+    await expect(page.getByText("视频正在缓冲", { exact: true })).toHaveCSS("position", "static");
     await page.screenshot({ path: "output/ui-motion/video-buffering-high-contrast.png" });
     await page.emulateMedia({ forcedColors: "none" });
     await video.evaluate(element => {
       Reflect.deleteProperty(element, "readyState");
       element.dispatchEvent(new Event("playing"));
     });
-    await expect(page.getByText("视频正在缓冲，保留当前画面")).not.toBeVisible();
+    await expect(page.getByText("视频正在缓冲")).not.toBeVisible();
     await video.evaluate(element => { element.pause(); element.dispatchEvent(new Event("waiting")); });
     await page.waitForTimeout(350);
     expect(await video.evaluate(element => element.paused)).toBe(true);
-    await expect(page.getByText("视频正在缓冲，保留当前画面")).not.toBeVisible();
+    await expect(page.getByText("视频正在缓冲")).not.toBeVisible();
   });
 });
 
@@ -67,11 +71,8 @@ async function prepare(
   page: Page,
   { canEdit = true, empty = false, enabled = true } = {},
 ) {
-  await seedReturningFeatureGuideUser(page, ["runway-user"]);
   const data = studioFixture({
-    styles: [styleFixture()],
-    role: canEdit ? "OWNER" : "VIEWER",
-    capabilities: { edit: canEdit, review: canEdit, manageMembers: canEdit },
+    capabilities: { edit: canEdit },
   });
   let run = runwayRunFixture();
   let shows = empty ? [] : [runwayShowFixture()];
@@ -93,7 +94,6 @@ async function prepare(
             createdAt: RUNWAY_TEST_NOW,
             deletedAt: null,
           },
-          credits: { limit: 600, remaining: 500, used: 100 },
         },
       });
     if (path === "/api/projects/project-1")
@@ -116,9 +116,9 @@ async function prepare(
         json: {
           enabled,
           workerOnline: true,
-          mode: "mock",
+          mode: "live",
           canEdit,
-          capabilities: { image: true, video: true, music: true },
+          capabilities: { llm: true, image: true, video: true, music: true },
         },
       });
     if (path === `${base}/shows` && method === "GET")
@@ -194,13 +194,12 @@ test("服装秀深链优先于 assetId，配对提交媒体 ID 并在刷新后�
     "/project-1/studio?tab=runway&assetId=asset-front&showId=show-1&runId=run-1",
   );
   await expect(page.getByRole("heading", { name: "庭院亚麻秀" })).toBeVisible();
-  await expect(
-    page.getByText(
-      "当前使用模拟生成服务，图片和视频仅用于验证制作流程，不代表真实模型效果。",
-    ),
-  ).toBeVisible();
-  await chooseValue(page.getByLabel("模特 1 的服装"), "cloth-b");
-  await page.getByRole("button", { name: "确认配对并试衣" }).click();
+  await expect(page.getByRole("heading", { name: "确认出场搭配" })).toBeVisible();
+  await page.getByRole("button", { name: "模特 1 的服装" }).click();
+  const picker = page.getByRole("dialog", { name: "模特 1 的服装" });
+  await picker.getByRole("button", { name: "选择图片 2", exact: true }).click();
+  await picker.getByRole("button", { name: /确认选择/ }).click();
+  await page.getByRole("button", { name: "确认搭配，开始试衣" }).click();
   await expect.poll(() => state.actions.length).toBe(1);
   expect(state.actions[0]).toMatchObject({
     kind: "pair",
@@ -214,20 +213,20 @@ test("服装秀深链优先于 assetId，配对提交媒体 ID 并在刷新后�
   await expect(page.getByText("等待执行", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "庭院亚麻秀" })).toBeVisible();
-  await expectValue(page.getByLabel("运行历史"), "run-1");
+  await expect(page.getByText("等待执行", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "制作记录" })).toBeVisible();
   expect(state.unexpected).toEqual([]);
 });
 
-test("从款式修订建立服装秀，保存与执行分开", async ({ page }) => {
+test("服装秀从文字需求起步，保存与执行分开", async ({ page }) => {
   const state = await prepare(page, { empty: true });
-  await page.goto("/project-1/studio?tab=styles");
-  await page.getByRole("button", { name: "继续创作与交付", exact: true }).click();
-  await page.getByRole("button", { name: "制作服装秀" }).click();
-  await expect(page).toHaveURL(/tab=runway.*styleRevisionId=style-r1/);
-  await expect(page.getByRole("heading", { name: "建立服装秀" })).toBeVisible();
-  await expect(
-    page.getByRole("list").getByText("褶线夹克 r1", { exact: true }),
-  ).toBeVisible();
+  await page.goto("/project-1/studio?tab=runway");
+  await expect(page.getByRole("heading", { name: "新建服装秀" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "新建服装秀" })).toHaveCount(0);
+  await page.screenshot({ path: "output/playwright/runway-draft-desktop.png" });
+  for (const name of ["模特", "服装", "秀场背景"]) {
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  }
   await page
     .getByLabel("秀场需求", { exact: true })
     .fill("保留褶线夹克细节，在清晨庭院中进行两人走秀");
@@ -244,56 +243,69 @@ test("从款式修订建立服装秀，保存与执行分开", async ({ page }) 
   expect(state.unexpected).toEqual([]);
 });
 
-test("只读成员可查看与下载，手机布局无横向溢出", async ({ page }) => {
+test("只读项目可展开和下载原图，缩窄桌面面板无横向溢出", async ({ page }) => {
   const state = await prepare(page, { canEdit: false });
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 940, height: 800 });
   await page.goto("/project-1/studio?tab=runway&showId=show-1&runId=run-1");
-  await expect(page.getByRole("heading", { name: "庭院亚麻秀" })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "确认配对并试衣" }),
-  ).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "下载原图" })).toHaveCount(4);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
-  await page.screenshot({
-    path: "output/playwright/runway-workspace-mobile.png",
-    fullPage: true,
-  });
-  await page.getByRole("button", { name: "本次运行的需求" }).click();
-  await expect(page.getByRole("region", { name: "本次运行的需求快照" })).toContainText("清晨庭院中的亚麻服装秀");
+  await expect(page.getByRole("heading", { name: "确认出场搭配" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认搭配，开始试衣" })).toHaveCount(0);
+  await page.getByText("查看模特和服装原图", { exact: true }).click();
+  await expect(page.getByRole("link", { name: /下载.*原图/ })).toHaveCount(4);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: "output/playwright/runway-input-snapshot-mobile.png", fullPage: true });
+  await page.getByRole("button", { name: "制作记录" }).click();
+  await expect(page.getByRole("region", { name: "本次制作需求" })).toContainText("清晨庭院中的亚麻服装秀");
+  await expect(page.getByRole("heading", { name: "从历史阶段重新制作" })).toHaveCount(0);
   expect(state.actions).toEqual([]);
   expect(state.unexpected).toEqual([]);
 });
 
-test("桌面制作阶段可聚焦与切换，当前阶段可恢复定位", async ({ page }) => {
-  await prepare(page);
-  await page.setViewportSize({ width: 1440, height: 1000 });
+test("配对可以用键盘检查未选原图、下载并返回原选择", async ({ page, context }) => {
+  const state = await prepare(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/project-1/studio?tab=runway&showId=show-1&runId=run-1");
-  await expect(page.getByRole("heading", { name: "庭院亚麻秀" })).toBeVisible();
-  const current = page.getByRole("button", { name: /模特与服装.*当前/ });
-  await current.focus();
-  await expect(current).toBeFocused();
-  await page.getByRole("button", { name: /4.*视频镜头/ }).click();
-  await expect(
-    page.getByRole("heading", { name: "本阶段尚无成果" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "定位当前阶段" }).click();
-  await expect(page.getByLabel("模特 1 的服装")).toBeVisible();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
-  await page.screenshot({
-    path: "output/playwright/runway-workspace-desktop.png",
-    fullPage: true,
-  });
-  await page.getByRole("button", { name: "本次运行的需求" }).click();
-  await expect(page.getByRole("region", { name: "本次运行的需求快照" })).toContainText("清晨庭院中的亚麻服装秀");
-  await page.screenshot({ path: "output/playwright/runway-input-snapshot-desktop.png", fullPage: true });
+  const first = page.getByRole("checkbox", { name: "模特 1 出场" });
+  await first.uncheck();
+  await expect(page.getByText("已选 1 组搭配")).toBeVisible();
+  const pictures = page.getByRole("form", { name: "选择出场配对" }).locator("figure:visible");
+  const row = async () => pictures.evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
+  await expect(pictures).toHaveCount(2);
+  const wide = await row();
+  expect(wide[0]).toBe(wide[1]);
+  const fits = () => page.getByRole("form", { name: "选择出场配对" }).locator("img:visible").evaluateAll((images) =>
+    images.every((image) => {
+      const frame = image.parentElement?.getBoundingClientRect();
+      if (!frame) return false;
+      const rect = image.getBoundingClientRect();
+      return rect.top >= frame.top - 1 && rect.bottom <= frame.bottom + 1 && getComputedStyle(image).objectFit === "contain";
+    }));
+  expect(await fits()).toBe(true);
+  await page.setViewportSize({ width: 820, height: 800 });
+  await expect.poll(async () => {
+    const [first, second] = await row();
+    return first !== undefined && second !== undefined && second > first;
+  }).toBe(true);
+  expect(await fits()).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const originals = page.getByText("查看模特和服装原图", { exact: true });
+  await originals.focus();
+  await originals.press("Enter");
+  const full = page.getByRole("link", { name: "查看服装 1的原图" });
+  await context.route("**/runway/media/cloth-a/content", route => route.fulfill({ contentType: "image/svg+xml", body: image }));
+  const popupPromise = page.waitForEvent("popup");
+  await full.press("Enter");
+  const popup = await popupPromise;
+  await expect(popup).toHaveURL(/cloth-a\/content$/);
+  await popup.close();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("link", { name: "下载服装 1的原图" }).click();
+  expect((await downloadPromise).suggestedFilename()).toBe("cloth.png");
+  await originals.press("Enter");
+  await expect(first).not.toBeChecked();
+  await page.getByRole("button", { name: "制作记录" }).click();
+  await expect(page.getByRole("heading", { name: "从历史阶段重新制作" })).toBeVisible();
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(first).not.toBeChecked();
+  await page.getByRole("button", { name: "确认搭配，开始试衣" }).click();
+  await expect.poll(() => state.actions.length).toBe(1);
+  expect(state.actions[0]?.pairings).toEqual([{ modelMediaId: "model-b", clothMediaId: "cloth-b" }]);
 });

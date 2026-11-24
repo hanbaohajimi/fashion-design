@@ -1,29 +1,26 @@
 /**
- * 新时尚 AI 设计平台 — 设计系统 v3
- *
- * 视觉主张：织物档案。暖白导航与编辑区、深绿重点；作品、当前对象和下一步优先。
- * v3（视觉系统重构）：拉开「墙/纸/台」阶梯 —— 画布更深、纸面更亮，
- *   动作色加深提高对比，茜草作为第二强调色用于 AI 与创作瞬间。
- * 本文件是唯一运行时主题；颜色清单和预览从这里导出。
+ * Atelier 工作区。白色面板、雾白背景、浅天蓝操作和深墨文字。
+ * 颜色清单和对比度预览都从这份运行时主题导出。
  */
 
 :root {
   --border-hairline: 0.5px;
+  --dialog-inset: clamp(18px, 2.25vw, 28px);
+  --surface-menu: var(--surface-3);
+  --surface-menu-border: color-mix(in srgb, var(--color-ink) 16%, var(--surface-3));
   color-scheme: light;
-  /* 表面阶梯 v4：暖米墙面与纯白纸面拉开 6 个亮度点，浮层最亮。
-     v4 把 surface-2 提到 98.5%，让面板/卡片在更深的墙面上有真实"浮起"感。
-     surface-0 → 1 差 3.5，surface-1 → 2 差 3，surface-2 → 3 差 1.5，均 ≥ 1.5。 */
-  --surface-0: oklch(92% 0.011 96);
-  --surface-1: oklch(95.5% 0.009 96);
-  --surface-2: oklch(98.5% 0.007 96);
-  --surface-3: oklch(100% 0.004 96);
+  /* 图像台、次级底面、页面和白纸面。 */
+  --surface-0: #e9ebee;
+  --surface-1: #f1f2f4;
+  --surface-2: #faf9f9;
+  --surface-3: #ffffff;
   --shadow-input-focus: 0 0 0 2px var(--color-focus-ring), 0 0 0 5px color-mix(in srgb, var(--color-focus-ring) 22%, transparent);
-  --color-navigation: var(--surface-2);
-  --color-navigation-ink: #1c2b26;
-  --color-navigation-muted: #52645b;
+  --color-navigation: var(--surface-3);
+  --color-navigation-ink: var(--color-ink);
+  --color-navigation-muted: var(--color-ink-secondary);
   --color-navigation-hover: var(--surface-1);
-  --color-navigation-selected: #e3ebdd;
-  --color-navigation-border: #dfe3d8;
+  --color-navigation-selected: var(--color-selection-bg);
+  --color-navigation-border: var(--color-divider);
   --control-height: 36px;
   --control-height-compact: 32px;
   --control-height-primary: 40px;
@@ -40,17 +37,16 @@
   --upload-preview-height: 200px;
   --content-max-width: 1600px;
   --page-gutter: 32px;
-  --image-stage-background: #e7e9e2;
-  /* 设计助手分区：对话工具、引用对象、生成确认；不表示运行状态。 */
-  --assistant-tools-surface: #e5eee3;
-  --assistant-reference-surface: #f3e7d6;
-  --assistant-reference-ink: #664727;
-  --assistant-review-surface: #e0eee5;
-  --assistant-review-border: #a5bfb1;
-  /* 子功能区域色：不改变服装图片，不代替业务状态。 */
-  --studio-work-surface: #e8eee7;
-  --studio-reference-surface: #eee8dc;
-  --studio-artwork-surface: #ececea;
+  --image-stage-background: #eef0f2;
+  --assistant-tools-surface: var(--color-surface);
+  --assistant-reference-surface: #f2edf6;
+  --assistant-reference-ink: #675276;
+  --assistant-reference-border: #ad92c8;
+  --assistant-review-surface: var(--color-action-subtle);
+  --assistant-review-border: #a7c3db;
+  --studio-work-surface: var(--color-surface);
+  --studio-reference-surface: var(--assistant-reference-surface);
+  --studio-artwork-surface: var(--image-stage-background);
   --studio-navigation-width: var(--workspace-nav-width);
 
   /* 旧组件只引用别名，所有视觉值以本文件为准。 */
@@ -78,22 +74,18 @@
      面板是"纸"，最亮，浮动在墙之上。
   */
 
-  --color-canvas: var(--surface-0);
-  --color-paper: var(--surface-2);
+  --color-canvas: var(--surface-2);
+  --color-paper: var(--surface-3);
   --color-surface: var(--surface-1);
   --color-overlay: var(--surface-3);
-  --color-control-border: #7c8d81;
+  --color-control-border: #80858a;
   --color-disabled-bg: #f5f5f5;
   --color-disabled-ink: #6a6a6a;
   --color-disabled-border: #d7d7d7;
 
-  /* 工作室画布专用表面 —— 只给设计工作台用。
-     全局 --color-canvas 同时被登录、项目库、趋势库复用，改动会波及非画布页面，
-     因此工作台另开一档中性的图像台底色，让节点真正浮起来。
-     v4：工作台底色比全局画布再深一档（约 89% 亮度），与 98.2% 的纸面相距约 9 个点，
-     节点卡片和图片能清楚"浮"在桌面上，这是设计工具最重要的层次。 */
-  --color-studio-canvas: oklch(89% 0.013 96);
-  --color-studio-canvas-edge: oklch(87.5% 0.013 96);
+  /* 白板比文档页深一档，让白色素材与浮动工具条可辨。 */
+  --color-studio-canvas: #f2f3f5;
+  --color-studio-canvas-edge: #e5e8ec;
 
   /* ============================================================
      二、文字层级 —— 墨
@@ -101,37 +93,41 @@
      不用纯黑。纯黑在浅色底上过于尖锐，长时间阅读疲劳。
   */
 
-  /* 墨色 v3：加深主文字，提升正文对比度；次级仍保持低存在感。 */
-  --color-ink: #1c2b26;
-  --color-ink-secondary: #52645b;
-  --color-ink-tertiary: #68786e;
+  --color-ink: #202124;
+  --color-ink-secondary: #44494d;
+  --color-ink-tertiary: #575c62;
   --color-ink-disabled: var(--color-disabled-ink);
 
   /* ============================================================
-     三、强调色 —— 染料
+     三、操作与选择
      ============================================================
-     动作色（深绿）承担一切可点击的主操作；
-     茜草（madder）是第二强调色，只用于 AI / 创作瞬间的标识，
-     不做大面积底色，不与动作色竞争。
+     浅天蓝填充配深字。细线、文字和勾选标记另用较深的同色系。
   */
 
-  --color-action: #1f5c47;
-  --color-action-hover: #174a39;
-  --color-action-active: #123a2d;
+  --color-primary-fill: #9dd2ff;
+  --color-primary-fill-hover: #8dc9fa;
+  --color-primary-fill-active: #7ebbe9;
+  --color-on-primary-fill: #192d3b;
+  --color-welcome-lavender: #e8defa;
+  --color-welcome-mist: #d5eafb;
+  --color-study-outline: #7da4c6;
+  --color-action: #375d78;
+  --color-action-hover: #294c64;
+  --color-action-active: #1b394e;
   --color-action-on: #ffffff;
-  --color-action-subtle: #eef3e8;
-  --color-selection-bg: #e3ebdd;
-  --color-selection-ink: #174a39;
-  --color-selection-border: #1f5c47;
-  --color-focus-ring: #256b52;
-  --color-brand: #1f5c47;
-  --color-brand-hover: #174a39;
-  --color-brand-bg: #e3ebdd;
-  /* 第二强调色 —— 茜草：AI 标识、创作瞬间、新内容提示。 */
-  --color-ai: #a2563f;
-  --color-ai-strong: #8a4632;
-  --color-ai-bg: #f6e7df;
-  --color-ai-border: #d9b4a5;
+  --color-action-subtle: #eff6fc;
+  --color-selection-bg: #dfedf9;
+  --color-selection-ink: #263b49;
+  --color-selection-border: #627f97;
+  --color-focus-ring: #507794;
+  --color-selection-brush: rgb(98 127 151 / 14%);
+  --color-brand: var(--color-action);
+  --color-brand-hover: var(--color-action-hover);
+  --color-brand-bg: var(--color-action-subtle);
+  --color-ai: #546784;
+  --color-ai-strong: #414e68;
+  --color-ai-bg: #edf1f7;
+  --color-ai-border: #aab8ca;
   /* 兼容调用保留解析能力；活跃组件按用途迁移到语义变量。 */
   --color-signal: var(--color-action);
   --color-signal-hover: var(--color-action-hover);
@@ -145,9 +141,9 @@
   */
 
   /* 边框 v3：随画布加深而加强，保证结构线在更深底面上仍清晰。 */
-  --color-border: #ccd2c5;
-  --color-border-strong: #97a49a;
-  --color-divider: #dde1d5;
+  --color-border: #dfe1e4;
+  --color-border-strong: #979da3;
+  --color-divider: #dfe1e4;
 
   /* 遮罩层 —— 模态背景、聚焦遮罩，需要足够暗以隔离内容 */
   --color-scrim: rgba(24, 24, 24, 0.72);
@@ -170,16 +166,16 @@
      五、语义状态
      ============================================================ */
 
-  --color-status-success: #4a6b57;
-  --color-status-success-bg: #effbf5;
-  --color-status-warning: #8c5831;
-  --color-status-warning-bg: #fff6eb;
-  --color-status-error: #b92727;
-  --color-status-error-bg: #ffebed;
-  --color-status-info: #1c4c3d;
-  --color-status-info-bg: #e7eee2;
-  --color-status-running: #1c4c3d;
-  --color-status-running-bg: #e7eee2;
+  --color-status-success: #395b61;
+  --color-status-success-bg: #edf4f4;
+  --color-status-warning: #805322;
+  --color-status-warning-bg: #fff4e3;
+  --color-status-error: #a63d46;
+  --color-status-error-bg: #fcecee;
+  --color-status-info: var(--color-selection-ink);
+  --color-status-info-bg: var(--color-action-subtle);
+  --color-status-running: var(--color-action);
+  --color-status-running-bg: var(--color-selection-bg);
   --color-success: var(--color-status-success);
   --color-success-bg: var(--color-status-success-bg);
   --color-warning: var(--color-status-warning);
@@ -220,9 +216,9 @@
 
   /* 画布连线专用深色：沿用材料色相，提高饱和度并降低亮度。
      以 90% 不透明度叠加工作台底色时，对比度均高于 3.5:1。 */
-  --color-workflow-edge-input: #415879;
-  --color-workflow-edge-reference: #7a5e32;
-  --color-workflow-edge-result: #61476c;
+  --color-workflow-edge-input: #455464;
+  --color-workflow-edge-reference: #786586;
+  --color-workflow-edge-result: #386684;
 
   /* ============================================================
      七、字体
@@ -316,13 +312,13 @@
   --shadow-ui: 0 1px 2px rgba(24, 24, 24, 0.05);
 
   /* 仅用于项目状态切换与继续创作入口，不替代材料及浮层投影。 */
-  --shadow-soft-raised: -3px -3px 8px rgba(255, 255, 255, 0.85), 3px 3px 8px rgba(32, 51, 46, 0.12);
-  --shadow-soft-inset: inset -2px -2px 4px rgba(255, 255, 255, 0.85), inset 2px 2px 4px rgba(32, 51, 46, 0.12);
+  --shadow-soft-raised: -3px -3px 8px rgba(255, 255, 255, 0.85), 3px 3px 8px rgba(24, 29, 36, 0.12);
+  --shadow-soft-inset: inset -2px -2px 4px rgba(255, 255, 255, 0.85), inset 2px 2px 4px rgba(24, 29, 36, 0.12);
 
   /* 画布素材专用 —— 模拟纸张 / 卡纸的物理厚度。
      三层叠加：接触阴影（贴住台面）+ 近距投影（厚度）+ 远距环境影（离台高度）。
      单一阴影会让纸片看起来像贴纸；三层才有"被放在桌上"的重量。
-     基色统一 31,29,26（暖墨），不用纯黑——纯黑阴影会让米色底发灰。 */
+     卡纸和素材保留中性接触阴影。 */
   --shadow-material-1:
     0 1px 1px rgba(24, 24, 24, 0.04), 0 2px 6px rgba(24, 24, 24, 0.06),
     0 8px 18px -8px rgba(24, 24, 24, 0.1);
@@ -334,15 +330,14 @@
     0 32px 64px -24px rgba(24, 24, 24, 0.22);
 
   /* 浮层 */
-  --shadow-popup: 0 4px 16px rgba(24, 24, 24, 0.12);
-  --shadow-modal: 0 12px 40px rgba(24, 24, 24, 0.18);
+  --shadow-popup: 0 2px 5px rgb(24 29 36 / 7%), 0 14px 36px -10px rgb(24 29 36 / 24%);
+  --shadow-modal: 0 3px 10px rgb(24 29 36 / 9%), 0 24px 72px -18px rgb(24 29 36 / 32%);
 
-  /* v3 分层投影 —— 卡片与面板在更深的画布上需要更明确的浮起感。
-     色调统一带暖绿偏移，避免灰色阴影把暖白底压脏。 */
-  --shadow-card-rest: 0 1px 2px rgba(28, 43, 38, 0.05), 0 2px 8px -2px rgba(28, 43, 38, 0.06);
-  --shadow-card-hover: 0 2px 4px rgba(28, 43, 38, 0.06), 0 8px 24px -6px rgba(28, 43, 38, 0.14);
-  --shadow-panel-v3: 0 1px 3px rgba(28, 43, 38, 0.06), 0 12px 32px -12px rgba(28, 43, 38, 0.16);
-  --shadow-nav-v3: 0 1px 2px rgba(28, 43, 38, 0.04), 0 4px 16px -8px rgba(28, 43, 38, 0.1);
+  /* 卡片、导航与浮层共用冷灰墨色，通过高度与透明度区分。 */
+  --shadow-card-rest: 0 1px 2px rgba(24, 29, 36, 0.05), 0 2px 8px -2px rgba(24, 29, 36, 0.06);
+  --shadow-card-hover: 0 2px 4px rgba(24, 29, 36, 0.06), 0 8px 24px -6px rgba(24, 29, 36, 0.14);
+  --shadow-panel-v3: 0 1px 3px rgba(24, 29, 36, 0.06), 0 12px 32px -12px rgba(24, 29, 36, 0.16);
+  --shadow-nav-v3: 0 1px 2px rgba(24, 29, 36, 0.04), 0 4px 16px -8px rgba(24, 29, 36, 0.1);
 
   /* ============================================================
      十一、动效
@@ -365,7 +360,6 @@
   /* Atelier: event-bound decorative timelines, shared by CSS and Mo.js. */
   --motion-archive: 600ms;
   --motion-signature: 500ms;
-  --motion-stitch: 420ms;
   --motion-material: 360ms;
   --motion-needle: 420ms;
   --motion-thread: 260ms;
@@ -459,15 +453,6 @@
   --atelier-rule: var(--color-border);
   --atelier-grid: var(--color-divider);
 
-  /* Trend 系列 */
-  --trend-bg: var(--color-paper);
-  --trend-ink: var(--color-ink);
-  --trend-muted: var(--color-ink-secondary);
-  --trend-grid: var(--color-divider);
-  --trend-divider: var(--color-border);
-  --trend-accent: var(--color-signal);
-  --trend-motion: var(--duration-normal) var(--ease-standard);
-
   /* 字体映射 */
   --type-editorial: var(--font-sans);
   --type-ui: var(--font-sans);
@@ -521,12 +506,12 @@
   /* 选中态：内 1px 动作色环 + 两层柔影，均匀照射感，不用纯黑 */
   --shadow-selection:
     0 0 0 1px color-mix(in oklab, var(--color-action) 45%, transparent),
-    0 2px 8px -2px rgba(28, 43, 38, 0.14),
-    0 12px 32px -12px rgba(28, 43, 38, 0.18);
+    0 2px 8px -2px rgba(24, 29, 36, 0.14),
+    0 12px 32px -12px rgba(24, 29, 36, 0.18);
   --shadow-float:
-    0 2px 4px rgba(28, 43, 38, 0.05),
-    0 8px 24px -8px rgba(28, 43, 38, 0.14),
-    0 16px 40px -16px rgba(28, 43, 38, 0.10);
+    0 2px 4px rgba(24, 29, 36, 0.05),
+    0 8px 24px -8px rgba(24, 29, 36, 0.14),
+    0 16px 40px -16px rgba(24, 29, 36, 0.10);
 
   /* 编辑式打字阶：标题紧排、小字正排，语义名不删旧名 */
   --text-caption: 11px;
@@ -552,7 +537,7 @@
      v4 助手面板专属 token —— Lovart / libtv 级助手视觉
      ============================================================
      助手是一张浮在画布上的工作台纸：大圆角、玻璃头部/composer、
-     茜草色做 AI 细签名。玻璃只在 header 与 composer 两处，
+     引用使用淡紫底和灰紫文字。玻璃只在 header 与 composer 两处，
      不在滚动区用 backdrop-filter（与 content-visibility 冲突掉帧）。
   */
   --radius-2xl: 16px;
@@ -560,8 +545,8 @@
   --glass-blur: blur(14px) saturate(1.06);
   --shadow-composer-glow:
     0 0 0 1px color-mix(in oklab, var(--color-focus-ring) 16%, transparent),
-    0 2px 4px rgba(28, 43, 38, 0.05),
-    0 8px 24px -8px rgba(28, 43, 38, 0.14);
+    0 2px 4px rgba(24, 29, 36, 0.05),
+    0 8px 24px -8px rgba(24, 29, 36, 0.14);
   --assistant-gap: 12px;
 
   /* ── fabrics.module.css 使用的旧 token ──────────────────────────────────
@@ -583,7 +568,7 @@
      对话面板、发现页、起步输入框专用；不影响已有组件。 */
 
   /* 对话面板表面（比 paper 略深，区分于画布白板背景） */
-  --color-chat-surface: oklch(97% 0.007 100);
+  --color-chat-surface: var(--color-paper);
   --color-chat-input-bg: var(--surface-3);
   --color-chat-bubble-user: var(--color-brand-bg);
   --color-chat-bubble-ai: var(--surface-3);
@@ -593,7 +578,7 @@
   --shadow-panel-raised: 0 4px 20px rgba(24,24,24,0.12), 0 2px 4px rgba(24,24,24,0.06);
 
   /* 发现页卡片悬停 */
-  --color-discovery-hover: oklch(96.5% 0.009 100);
+  --color-discovery-hover: var(--color-action-subtle);
 
   /* 创作起步输入框（比普通 input 更突出） */
   --color-starter-border: var(--color-border-strong);

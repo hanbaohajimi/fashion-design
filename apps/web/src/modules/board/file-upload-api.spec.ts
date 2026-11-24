@@ -58,13 +58,40 @@ it.each(["cancel", "account"])("aborts active transfer on %s and removes listene
   expect(UploadRequest.last.onload).toBeNull();
 });
 
-it("cancels thumbnail waiting immediately without issuing the next poll", async () => {
+it.each(["cancel", "account"])("cancels thumbnail waiting on %s without issuing the next poll", async (reason) => {
   vi.useFakeTimers();
   const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
   const controller = new AbortController();
   const result = waitForThumbnail("file", { id: "file", status: "PROCESSING" } as never, 60_000, controller.signal);
   const check = expect(result).rejects.toMatchObject({ name: "AbortError" });
-  controller.abort(); await check;
+  if (reason === "cancel") controller.abort(); else setPrivateRequestUser("another-account");
+  await vi.advanceTimersByTimeAsync(350);
+  await check;
   await vi.advanceTimersByTimeAsync(500);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("aborts a stalled thumbnail status request when the deadline expires", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn((_url, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const pending = waitForThumbnail("file", undefined, 1000);
+  const check = expect(pending).rejects.toThrow("缩略图生成超时");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(true);
+  await check;
+});
+
+it("returns the first ready thumbnail and releases the deadline timer", async () => {
+  vi.useFakeTimers();
+  const ready = { id: "file", status: "READY" };
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(ready));
+  vi.stubGlobal("fetch", fetch);
+  const pending = waitForThumbnail("file", { id: "file", status: "PROCESSING" } as never, 1000);
+  await vi.advanceTimersByTimeAsync(350);
+  await expect(pending).resolves.toEqual(ready);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
 });

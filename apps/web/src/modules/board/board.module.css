@@ -36,7 +36,7 @@
   background-color: var(--color-canvas);
   background-image: radial-gradient(
     circle at center,
-    rgb(66 62 55 / 18%) 0 0.8px,
+    rgb(24 29 36 / 18%) 0 0.8px,
     transparent 0.9px
   );
   background-position: 0 0;
@@ -174,16 +174,6 @@
 .shapeActions {
   display: flex;
   height: 100%;
-}
-
-.quotaPill {
-  align-items: center;
-  border-left: var(--border-hairline) solid var(--color-border);
-  display: flex;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 0 12px;
-  white-space: nowrap;
 }
 
 .shapeActions button {
@@ -360,11 +350,11 @@
 
 .boardError button {
   min-height: 42px;
-  border: var(--border-hairline) solid var(--color-action);
+  border: var(--border-hairline) solid var(--color-primary-fill);
   margin-top: 2rem;
   padding: 0 20px;
-  background: var(--color-action);
-  color: white;
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   cursor: pointer;
 }
 
@@ -458,9 +448,9 @@
 }
 
 .emptyBoardGuide button {
-  background: var(--color-action);
+  background: var(--color-primary-fill);
   border: 0;
-  color: white;
+  color: var(--color-on-primary-fill);
   cursor: pointer;
   font-weight: 600;
   padding: 12px 16px;
@@ -531,10 +521,10 @@
   top: 12px;
   right: 10px;
   min-height: 32px;
-  border: var(--border-hairline) solid var(--color-action);
+  border: var(--border-hairline) solid var(--color-primary-fill);
   padding: 0 12px;
-  background: var(--color-action);
-  color: white;
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   cursor: pointer;
 }
 
@@ -763,11 +753,6 @@
 
   .shapeActions select {
     min-width: 132px;
-    min-height: 44px;
-    flex: 0 0 auto;
-  }
-
-  .quotaPill {
     min-height: 44px;
     flex: 0 0 auto;
   }

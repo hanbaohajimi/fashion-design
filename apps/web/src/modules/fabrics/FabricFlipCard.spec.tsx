@@ -137,7 +137,8 @@ describe("面料库双面卡片", () => {
       name: "返回面料图片：春夏、透气",
     });
     expect(within(back).getByText("未命名面料")).toBeTruthy();
-    expect(within(back).getAllByText("未填写")).toHaveLength(6);
+    expect(within(back).getByText("暂无规格")).toBeTruthy();
+    expect(within(back).queryByText("克重")).toBeNull();
   });
 
   it("长名称和多成分资料原样保留", () => {

@@ -12,6 +12,7 @@ export function useProjects(search: string, status: ProjectStatusFilter, enabled
   const userId = session?.user.id;
   const result = useInfiniteQuery({
     enabled: enabled && Boolean(session),
+    refetchOnMount: "always",
     queryKey: projectKeys.list(search, status, userId),
     queryFn: ({ pageParam, signal }) => fetchProjects(pageParam, search, status, signal),
     initialPageParam: 1,

@@ -5,8 +5,6 @@ import { Select } from "../../../components/ui";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Dialog, DialogView } from "../../../components/ui";
 import controls from "../../../components/ui.module.css";
-import { fetchStudio } from "../../studio/studio-api";
-import type { StudioDocumentView } from "@fashion/shared";
 
 import {
   createExport,
@@ -56,8 +54,6 @@ export function ExportModal({
   const [job, setJob] = useState<ExportJob | null>(null);
   const [batchJobs, setBatchJobs] = useState<readonly ExportJob[] | null>(null);
   const [batchPollAttempt, setBatchPollAttempt] = useState(0);
-  const [brandProfiles, setBrandProfiles] = useState<readonly StudioDocumentView[]>([]);
-  const [brandRevisionId, setBrandRevisionId] = useState("");
   const downloadAnchor = useRef<HTMLAnchorElement>(null);
   const requestedJob = useRef<string | null>(null);
   const play = useCoutureMotion();
@@ -76,7 +72,7 @@ export function ExportModal({
   const sourceType = source.type;
   const sourceId = source.type === "asset" ? source.assetId : source.collectionId;
   // Only the request identity is local; task discovery and ownership remain server-side.
-  const requestStorageKey = `export-request:${sourceType}:${sourceId}:${format}:${quality}:${aspect}:${brandRevisionId || "none"}`;
+  const requestStorageKey = `export-request:${sourceType}:${sourceId}:${format}:${quality}:${aspect}:none`;
   const request = useRef<{ fingerprint: string; key: string } | null>(null);
   const freshRequest = useRef(false);
   const failures = useRef(0);
@@ -89,23 +85,11 @@ export function ExportModal({
       signal.throwIfAborted();
       setRecent(page.items);
       const latest = page.items[0];
-      if (latest) { const detail = await fetchExportJob(latest.id, signal); signal.throwIfAborted(); setJob(detail); setFormat(latest.format); setQuality(latest.quality); setAspect(detail.aspect ?? "original"); setBrandRevisionId(detail.brandRevisionId ?? ""); }
+      if (latest) { const detail = await fetchExportJob(latest.id, signal); signal.throwIfAborted(); setJob(detail); setFormat(latest.format); setQuality(latest.quality); setAspect(detail.aspect ?? "original"); }
     } finally { if (!signal.aborted) setHistoryLoading(false); }
   });
 
   const batchProcessing = Boolean(batchJobs?.some(item => item.status === "queued" || item.status === "running"));
-  useEffect(() => {
-    if (!projectId) return;
-    const controller = new AbortController();
-    void fetchStudio(projectId, controller.signal).then((data) => {
-      const profiles = Array.isArray(data.brandProfiles) ? data.brandProfiles : [];
-      setBrandProfiles(profiles);
-      setBrandRevisionId((current) => current || (profiles.length === 1 ? profiles[0]?.currentRevision.id ?? "" : ""));
-    }).catch(() => {
-      if (!controller.signal.aborted) setBrandProfiles([]);
-    });
-    return () => controller.abort();
-  }, [projectId]);
   useEffect(() => {
     if (!batchJobs || !batchProcessing) return;
     let disposed = false;
@@ -200,7 +184,7 @@ export function ExportModal({
     if (source.type !== "asset") return;
     setSubmitting(true);
     setError(null);
-    const batchPrefix = `export-batch:${sourceType}:${sourceId}:${format}:${quality}:${brandRevisionId || "none"}`;
+    const batchPrefix = `export-batch:${sourceType}:${sourceId}:${format}:${quality}:none`;
     try {
       const results = await Promise.allSettled(ASPECT_OPTIONS.map(async ({ value }) => {
         const storageKey = `${batchPrefix}:${value}`;
@@ -210,7 +194,7 @@ export function ExportModal({
           key = crypto.randomUUID();
           try { sessionStorage.setItem(storageKey, key); } catch { /* same-window retry still uses this key */ }
         }
-        return createExport(source, format, quality, value, key, brandRevisionId || undefined);
+        return createExport(source, format, quality, value, key);
       }));
       const jobs = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
       if (jobs.length) setBatchJobs(jobs);
@@ -226,8 +210,8 @@ export function ExportModal({
     setSubmitting(true);
     setError(null);
     try {
-      const key = `export-batch:${sourceType}:${sourceId}:${format}:${quality}:${brandRevisionId || "none"}:${value}:retry`;
-      const next = await createExport(source, format, quality, value, key, brandRevisionId || undefined);
+      const key = `export-batch:${sourceType}:${sourceId}:${format}:${quality}:none:${value}:retry`;
+      const next = await createExport(source, format, quality, value, key);
       setBatchJobs(current => {
         const existing = current ?? [];
         return existing.some(item => item.aspect === value)
@@ -245,7 +229,7 @@ export function ExportModal({
     setSubmitting(true);
     setError(null);
     try {
-      const fingerprint = JSON.stringify([sourceType, sourceId, format, quality, aspect, brandRevisionId]);
+      const fingerprint = JSON.stringify([sourceType, sourceId, format, quality, aspect, ""]);
       if (request.current?.fingerprint !== fingerprint) {
         let storedKey: string | null = null;
         try { if (!freshRequest.current) storedKey = sessionStorage.getItem(requestStorageKey); } catch { /* storage may be disabled */ }
@@ -253,7 +237,7 @@ export function ExportModal({
         freshRequest.current = false;
         try { sessionStorage.setItem(requestStorageKey, request.current.key); } catch { /* same-window retry still retains the ref */ }
       }
-      const next = await createExport(source, format, quality, aspect, request.current.key, brandRevisionId || undefined);
+      const next = await createExport(source, format, quality, aspect, request.current.key);
       requestedJob.current = next.id;
       setJob(next);
       setNewExport(false);
@@ -304,7 +288,7 @@ export function ExportModal({
             <figcaption>
               {source.type === "collection"
                 ? source.name
-                : "使用原图而非缩略图生成"}
+                : "以完整原图导出"}
             </figcaption>
           </figure>
 
@@ -318,11 +302,9 @@ export function ExportModal({
               <>
                 <section>
                   <span>导出格式</span>
-                  <div className={styles.exportOptions}>
-                    {(source.type === "collection"
-                      ? (["pdf"] as const)
-                      : (["png", "jpg", "webp", "pdf"] as const)
-                    ).map((option) => (
+                  {source.type === "collection" ? <strong>PDF</strong> : (
+                    <div className={styles.exportOptions}>
+                    {(["png", "jpg", "webp", "pdf"] as const).map((option) => (
                       <button
                         aria-pressed={format === option}
                         disabled={Boolean(job || batchJobs)}
@@ -333,28 +315,9 @@ export function ExportModal({
                         {option.toUpperCase()}
                       </button>
                     ))}
-                  </div>
+                    </div>
+                  )}
                 </section>
-
-                {brandProfiles.length ? (
-                  <section>
-                    <span>品牌资料快照</span>
-                    <Select
-                      aria-label="导出品牌资料"
-                      disabled={Boolean(job || batchJobs)}
-                      onChange={(event) => setBrandRevisionId(event.target.value)}
-                      value={brandRevisionId}
-                    >
-                      <option value="">不指定品牌资料</option>
-                      {brandProfiles.map((brand) => (
-                        <option key={brand.currentRevision.id} value={brand.currentRevision.id}>
-                          {String((brand.currentRevision.payload as { name?: unknown }).name ?? "品牌资料")} 修订 {brand.currentRevision.revision}
-                        </option>
-                      ))}
-                    </Select>
-                    <p className={styles.exportNote}>项目只有一个当前品牌时会默认锁定该修订；选择后会将品牌快照写入导出任务与打印 PDF，不会修改品牌资料。</p>
-                  </section>
-                ) : null}
 
                 {source.type === "asset" ? (
                   <section>
@@ -447,7 +410,7 @@ export function ExportModal({
             {historySync.error ? <p role="status">{historySync.error}<button onClick={historySync.retry} type="button">重试读取导出历史</button></p> : null}
             {recent.length > 0 ? <label>最近导出<Select aria-label="最近导出" value={job?.id ?? ""} onChange={(event) => {
               const id = event.target.value;
-              void fetchExportJob(id).then((next) => { setJob(next); setFormat(next.format); setQuality(next.quality); setAspect(next.aspect ?? "original"); setBrandRevisionId(next.brandRevisionId ?? ""); }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "导出读取失败"));
+              void fetchExportJob(id).then((next) => { setJob(next); setFormat(next.format); setQuality(next.quality); setAspect(next.aspect ?? "original"); }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "导出读取失败"));
             }}>{recent.map((item) => <option key={item.id} value={item.id}>{item.format.toUpperCase()} {new Date(item.createdAt).toLocaleString("zh-CN")}</option>)}</Select></label> : null}
             {error && job ? <button onClick={() => { failures.current = 0; setPollAttempt((value) => value + 1); }} type="button">重试状态查询</button> : null}
 

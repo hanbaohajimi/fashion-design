@@ -1,11 +1,7 @@
 import {
-  createStudioStyleSchema,
-  updateStudioStyleSchema,
   studioDocumentInputSchema,
   type StudioDocumentInput,
   type StudioDocumentView,
-  type StudioStyleView,
-  type StudioTechPack,
 } from "@fashion/shared";
 import {
   DraftConflict,
@@ -13,17 +9,8 @@ import {
   serializeDraft,
   type DraftRecord,
 } from "../../components/drafts/draft-repository";
-import { createTechPackDraft } from "./tech-pack-draft";
 
-export type StudioSaveOperation =
-  | {
-      kind: "style";
-      styleId?: string;
-      input:
-        | ReturnType<typeof createStudioStyleSchema.parse>
-        | ReturnType<typeof updateStudioStyleSchema.parse>;
-    }
-  | { kind: "document"; input: StudioDocumentInput };
+export type StudioSaveOperation = { kind: "document"; input: StudioDocumentInput };
 
 export interface StudioSaveContext {
   accountId: string;
@@ -115,19 +102,8 @@ function checkedRecord(
   )
     throw new Error("保存记录与当前项目不一致。");
   const operation = value.operation;
-  if (operation?.kind === "style") {
-    if (
-      operation.styleId !== undefined &&
-      (typeof operation.styleId !== "string" || !operation.styleId)
-    )
-      throw new Error("保存记录的款式信息不完整。");
-    (operation.styleId
-      ? updateStudioStyleSchema
-      : createStudioStyleSchema
-    ).parse(operation.input);
-  } else if (operation?.kind === "document")
-    studioDocumentInputSchema.parse(operation.input);
-  else throw new Error("保存记录的操作类型无法识别。");
+  if (operation?.kind !== "document") throw new Error("保存记录的操作类型无法识别。");
+  studioDocumentInputSchema.parse(operation.input);
   if (
     value.draft &&
     (value.draft.key !==
@@ -141,6 +117,7 @@ function checkedRecord(
 
 export async function pendingStudioSaves(accountId: string, projectId: string) {
   return (await draftRepository.list(prefix(accountId, projectId)))
+    .filter((record) => (record.value as { operation?: { kind?: string } } | null)?.operation?.kind !== "style")
     .map((record) => checkedRecord(record, accountId, projectId))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -162,7 +139,7 @@ export function confirmStudioSave<T>(
       if (draft)
         await draftRepository.remove(draft.key, draft.revision, draft.value);
       // Keep the original operation until a newer local draft is moved onto the
-      // confirmed object. Otherwise a new-style form could create a second style.
+      // confirmed object. Otherwise the new-record form could create a duplicate.
       const newer = await draftRepository.read(formKey(record));
       const active = await forms.get(formKey(record))?.();
       const changed =
@@ -272,7 +249,7 @@ export function acknowledgeRecoveredStudioSave(
 /** Carry edits made after the interrupted save onto the confirmed object's identity. */
 export async function carryStudioSaveDraft(
   record: DraftRecord<PendingStudioSave>,
-  result: StudioStyleView | StudioDocumentView,
+  result: StudioDocumentView,
 ) {
   const key = formKey(record);
   const active = await forms.get(key)?.();
@@ -302,22 +279,13 @@ export async function carryStudioSaveDraft(
     const operation = record.value.operation;
     const payload =
       result.version > studioSaveRevision(operation)
-        ? operation.kind === "style"
-          ? createStudioStyleSchema
-              .omit({ requestKey: true })
-              .strip()
-              .parse(operation.input)
-          : operation.input.payload
+        ? operation.input.payload
         : result.currentRevision.payload;
-    const baseline =
-      operation.kind === "document" && operation.input.type === "TECH_PACK"
-        ? createTechPackDraft(payload as StudioTechPack)
-        : payload;
     await draftRepository.write(
       {
         key: targetKey,
         accountId: record.accountId,
-        baseline: JSON.stringify(baseline),
+        baseline: JSON.stringify(payload),
         value,
       },
       target?.revision ?? 0,
@@ -332,9 +300,7 @@ export async function carryStudioSaveDraft(
 }
 
 export function studioSaveLabel(operation: StudioSaveOperation) {
-  return operation.kind === "style"
-    ? operation.input.name
-    : operation.input.payload.name;
+  return operation.input.payload.name;
 }
 
 export function studioSaveRevision(operation: StudioSaveOperation) {

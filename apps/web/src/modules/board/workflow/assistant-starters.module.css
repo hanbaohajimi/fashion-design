@@ -6,5 +6,3 @@
 .options button:disabled { opacity: 0.55; cursor: default; }
 .icon { display: flex; align-items: center; flex: none; }
 .cardTitle { flex: 1; font-size: 14px; font-weight: 400; line-height: 1.5; }
-.arrow { display: flex; flex: none; }
-.arrow svg { width: 14px; height: 14px; }

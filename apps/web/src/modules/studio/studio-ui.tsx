@@ -13,10 +13,12 @@ import { useRouter } from "next/navigation";
 import {
   Button,
   Dialog,
+  DialogFooter,
+  DialogHeading,
   ImagePreview,
-  Input,
   Notice,
 } from "../../components/ui";
+import { SearchField } from "../../components/SearchField";
 import { ActionBar } from "../../components/workspace-ui";
 import {
   HISTORY_POSITION,
@@ -27,7 +29,7 @@ import {
 import styles from "./studio.module.css";
 import { useStudioAssetName } from "./studio-object-context";
 import { userFacingError } from "../../components/user-facing-error";
-import { PresentationPreview as AssetPreview } from "./PresentationGallery";
+import { PicturePreview } from "../../components/interactions/picture-preview";
 import type { SubmitFeedbackSnapshot } from "../../components/interactions/use-submit-feedback";
 import choiceStyles from "../../components/choice-controls.module.css";
 
@@ -94,8 +96,13 @@ export function AssetPicker({
   const [browsing, setBrowsing] = useState(false);
   const [draft, setDraft] = useState<string[]>([]);
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const clearSearch = () => { setSearch(""); searchInput.current?.focus(); };
   const assetName = useStudioAssetName();
   const nameOf = (id: string) => assets.find(asset => asset.id === id)?.name ?? assetName(id);
+  const closePicker = () => { setBrowsing(false); setLimit(false); };
+  const query = search.trim().toLocaleLowerCase();
+  const matching = browsing ? assets.filter(asset => !query || nameOf(asset.id).toLocaleLowerCase().includes(query)) : [];
   const visibleAssets = (
     selected.length && (max === 1 || selected.length > 4)
       ? assets.filter((asset) => selected.includes(asset.id))
@@ -218,63 +225,48 @@ export function AssetPicker({
         <Dialog
           label={label}
           className={styles.assetPickerDialog}
-          onClose={() => {
-            setBrowsing(false);
-            setLimit(false);
-          }}
+          onClose={closePicker}
         >
-          <div className={styles.recordHeader}>
-            <h2>{label}</h2>
-            <Button onClick={() => setBrowsing(false)}>关闭</Button>
-          </div>
-          <Input
+          <DialogHeading title={label} onClose={closePicker} description="选择要关联到当前资料的项目图片。" />
+          <div className={styles.pickerSearchRow}>
+          <SearchField ref={searchInput} clearLabel="清除搜索框内容" onClear={clearSearch}
             aria-label="搜索设计图片"
-            placeholder="按图片或款式名称搜索"
+            placeholder="按图片名称搜索"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
           <p className={styles.muted} role="status">
-            已选 {draft.length} / {max} 张，确认后应用到当前资料。
+            已选 {draft.length} / {max} 张
           </p>
-          {choices(
-            assets.filter((asset) =>
-              nameOf(asset.id)
-                .toLocaleLowerCase()
-                .includes(search.trim().toLocaleLowerCase()),
-            ),
-            draft,
-            setDraft,
-          )}
-          {!assets.some((asset) =>
-            nameOf(asset.id)
-              .toLocaleLowerCase()
-              .includes(search.trim().toLocaleLowerCase()),
-          ) ? (
-            <p>没有匹配的图片，请调整搜索。</p>
-          ) : null}
+          </div>
+          <div className={styles.pickerResults}>
+          {matching.length ? choices(matching, draft, setDraft) : <div className={styles.pickerNoMatches}>
+            <strong>{query ? "没有匹配的图片，请调整搜索。" : "还没有可选图片"}</strong>
+            {query && <Button size="small" onClick={clearSearch}>清空搜索</Button>}
+          </div>}
           {limit ? (
             <Notice tone="error">最多选择 {max} 张，请先取消一张。</Notice>
           ) : null}
-          <div className={styles.pickerActions}>
-            <Button onClick={() => setBrowsing(false)}>取消</Button>
+          </div>
+          <DialogFooter>
+            <Button onClick={closePicker}>取消</Button>
             <Button
               variant="primary"
               disabled={disabled}
               onClick={() => {
                 onChange(draft);
-                setBrowsing(false);
-                setLimit(false);
+                closePicker();
               }}
             >
               确认选择 {draft.length} 张
             </Button>
-          </div>
+          </DialogFooter>
         </Dialog>
       ) : null}
       {preview ? (
-        <AssetPreview
-          name={nameOf(preview.id)}
-          src={preview.url}
+        <PicturePreview
+          pictures={[{ id: preview.id, name: nameOf(preview.id), src: preview.url }]}
+          initialIndex={0}
           sourceElement={previewSource}
           keyboardOpened={previewKeyboard}
           onClose={() => setPreview(null)}
@@ -465,25 +457,16 @@ export function useStudioLeaveGuard(dirty: boolean) {
       resolveRef.current?.(false);
     };
   }, [router]);
+  const keepEditing = () => { resolveRef.current?.(false); setOpen(false); };
   const dialog = open ? (
     <Dialog
       label="保留未保存的修改"
       className={styles.unsavedDialog}
-      onClose={() => {
-        resolveRef.current?.(false);
-        setOpen(false);
-      }}
+      onClose={keepEditing}
     >
-      <div className={styles.section}>
-        <h2>当前内容尚未保存</h2>
-        <p>继续离开会丢弃这次表单修改。</p>
-        <div className={styles.toolbar}>
-          <Button
-            onClick={() => {
-              resolveRef.current?.(false);
-              setOpen(false);
-            }}
-          >
+      <DialogHeading title="当前内容尚未保存" description="继续离开会丢弃这次表单修改。" onClose={keepEditing} />
+      <DialogFooter>
+          <Button data-autofocus onClick={keepEditing}>
             继续编辑
           </Button>
           <Button
@@ -496,8 +479,7 @@ export function useStudioLeaveGuard(dirty: boolean) {
           >
             丢弃并离开
           </Button>
-        </div>
-      </div>
+      </DialogFooter>
     </Dialog>
   ) : null;
   return { confirmLeave, dialog };

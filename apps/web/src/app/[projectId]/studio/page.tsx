@@ -1,32 +1,26 @@
+import { redirect } from "next/navigation";
 import { StudioWorkspace } from "../../../modules/studio/StudioWorkspace";
+import { isStudioTab } from "../../../modules/studio/studio-navigation";
+import { fittingRoomHrefFromQuery, type FittingRoomSearchParams } from "../../../modules/studio/fitting-room/fitting-room-state";
 
 export default async function StudioPage({
   params,
   searchParams,
 }: {
   readonly params: Promise<{ readonly projectId: string }>;
-  readonly searchParams: Promise<{
-    readonly assetId?: string | string[];
-    readonly tab?: string | string[];
-    readonly styleRevisionId?: string | string[];
-    readonly showId?: string | string[];
-    readonly runId?: string | string[];
-    readonly mode?: string | string[];
-  }>;
+  readonly searchParams: Promise<FittingRoomSearchParams>;
 }) {
-  const { projectId } = await params;
-  const query = await searchParams;
-  const assetId = typeof query.assetId === "string" ? query.assetId : undefined;
-  return (
-    <StudioWorkspace
-      key={projectId}
-      projectId={projectId}
-      initialAssetId={assetId}
-      initialStyleRevisionId={typeof query.styleRevisionId === "string" ? query.styleRevisionId : undefined}
-      initialTab={typeof query.tab === "string" ? query.tab : undefined}
-      initialShowId={typeof query.showId === "string" ? query.showId : undefined}
-      initialRunId={typeof query.runId === "string" ? query.runId : undefined}
-      initialPresentationMode={typeof query.mode === "string" ? query.mode : undefined}
-    />
-  );
+  const [{ projectId }, query] = await Promise.all([params, searchParams]);
+  const tab = typeof query.tab === "string" ? query.tab : undefined;
+  if (tab === "wardrobe" || tab === "fitting-room" || tab === "presentation" && query.mode === "wardrobe") {
+    redirect(fittingRoomHrefFromQuery(projectId, query));
+  }
+  if (isStudioTab(tab)) {
+    return <StudioWorkspace key={projectId} projectId={projectId} initialTab={tab} />;
+  }
+
+  const projectPath = `/${encodeURIComponent(projectId)}`;
+  const source = new URLSearchParams();
+  if (typeof query.assetId === "string") source.set("assetId", query.assetId);
+  redirect(source.size ? `${projectPath}?${source}` : projectPath);
 }

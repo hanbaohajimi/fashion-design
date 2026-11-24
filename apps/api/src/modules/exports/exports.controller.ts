@@ -59,12 +59,7 @@ export class ExportsController {
     const parsed = z
       .object({
         projectId: exportIdSchema,
-        sourceType: z.enum([
-          "asset",
-          "collection",
-          "tech_pack",
-          "presentation_set",
-        ]),
+        sourceType: z.enum(["asset", "collection"]),
         sourceId: exportIdSchema,
         page: z.coerce.number().int().min(1).max(10000).default(1),
         limit: z.coerce.number().int().min(1).max(100).default(20),

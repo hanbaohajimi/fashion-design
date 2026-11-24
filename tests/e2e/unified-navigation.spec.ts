@@ -5,17 +5,13 @@ import { workspaceFixture } from "../visual/workspace-fixture";
 import { contrastFailures } from "./review-accessibility";
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { prepareZhiya } from "./zhiya-fixture";
+import { seedCollectionWorkbench } from "./collection-workbench-fixture";
 
 async function openNavigation(page: Page) {
-  if ((page.viewportSize()?.width ?? 1440) < 1200) {
-    await page.getByRole("button", { name: "展开工作区目录", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "工作区目录", exact: true })).toBeVisible();
-    return;
-  }
-  // Wait for account hydration before observing the responsive/default preference.
-  await expect(page.locator('[data-archive-navigation] summary[aria-label="designer@example.com"]')).toBeAttached();
   const rail = page.getByRole("complementary", { name: "工作区目录" });
-  if (!(await rail.isVisible())) await page.getByRole("button", { name: "展开工作区目录", exact: true }).click();
+  const reopen = page.getByRole("button", { name: "展开工作区目录", exact: true });
+  await expect(rail.or(reopen).first()).toBeVisible();
+  if (await reopen.isVisible()) await reopen.click();
   await expect(rail).toBeVisible();
 }
 
@@ -27,11 +23,37 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
+test("目录只展示全局页面，从全部功能打开面料库并返回来源画布", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/projects");
+  await openNavigation(page);
+  await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("link"))
+    .toHaveText(["首页", "项目", "资产库"]);
+
+  await page.goto(`/${PROJECT}`);
+  await openCanvasFunction(page, "面料库");
+  const picker = page.getByRole("dialog", { name: "选择面料", exact: true });
+  await expect(picker.getByRole("button", { name: "棉布 哑光 通勤", exact: true }).first()).toBeVisible();
+  await expect(page).toHaveURL(`/${PROJECT}`);
+  await picker.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(page.getByRole("button", { name: "全部功能模块", exact: true })).toBeFocused();
+
+  await openCanvasFunction(page, "面料库");
+  await picker.getByRole("button", { name: "完整面料库", exact: true }).click();
+  await expect(page).toHaveURL(`/fabrics?from=board&boardId=${PROJECT}`);
+  await expect(page.getByRole("heading", { name: "面料库", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "返回设计画布", exact: true }).click();
+  await expect(page).toHaveURL(`/${PROJECT}`);
+  await expect(page.getByLabel("无限白板", { exact: true })).toBeVisible();
+});
+
 for (const width of [1440, 1366, 1024, 390, 375])
   test(`统一导航 ${width}：跨页外观、账户位置和当前入口保持一致`, async ({
     page,
   }) => {
     test.setTimeout(90_000);
+    await seedCollectionWorkbench(page, PROJECT, workspaceFixture());
     await page.setViewportSize({
       width,
       height:
@@ -40,9 +62,8 @@ for (const width of [1440, 1366, 1024, 390, 375])
     const pages = [
       ["home", "/"],
       ["projects", "/projects"],
-      ["tech", `/${PROJECT}/studio?tab=tech`],
+      ["planning", `/${PROJECT}/studio?tab=planning`],
       ["fabrics", `/fabrics?from=board&boardId=${PROJECT}`],
-      ["trends", `/trends?from=board&boardId=${PROJECT}`],
     ] as const;
     let baseline: unknown;
     for (const [name, url] of pages) {
@@ -52,13 +73,6 @@ for (const width of [1440, 1366, 1024, 390, 375])
           page
             .getByRole("img", { name: "棉布、哑光、通勤", exact: true })
             .first(),
-        ).toBeVisible();
-      if (name === "trends")
-        await expect(
-          page.getByRole("heading", {
-            name: "克制的都市通勤廓形",
-            exact: true,
-          }),
         ).toBeVisible();
       const rail = page.getByRole("complementary", { name: "工作区目录" });
       await openNavigation(page);
@@ -100,7 +114,7 @@ for (const width of [1440, 1366, 1024, 390, 375])
       expect(geometry.background).toBe(expectedSurface);
       if (baseline) expect(geometry).toEqual(baseline);
       else baseline = geometry;
-      await expect(rail.locator('[aria-current="page"]:visible')).toHaveCount(1);
+      await expect(rail.locator('[aria-current="page"]:visible')).toHaveCount(name === "fabrics" ? 0 : 1);
       expect(
         await contrastFailures(page, true, "[data-archive-navigation]"),
       ).toEqual([]);
@@ -109,14 +123,11 @@ for (const width of [1440, 1366, 1024, 390, 375])
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       ).toBe(true);
-      if (name === "tech") {
+      if (name === "planning") {
+        await expect(page.getByRole("region", { name: "系列工作台" })).toBeVisible();
         await expect(
-          page.getByLabel("技术包名称", { exact: true }),
-        ).toHaveValue("褶线夹克技术资料");
-        if (width >= 1200)
-          await expect(
-            page.getByRole("button", { name: "返回画布", exact: true }),
-          ).toBeInViewport();
+          page.getByRole("button", { name: "返回画布", exact: true }),
+        ).toBeInViewport();
       }
       if (process.env.CAPTURE_NAVIGATION) {
         await settleImages(page);
@@ -133,24 +144,23 @@ for (const width of [1440, 1366, 1024, 390, 375])
     }
   });
 
-test("工作室导航离开保护与面料返回保留项目", async ({ page }) => {
-  await page.goto(`/${PROJECT}/studio?tab=styles&styleRevisionId=style-r1`);
-  await page.getByLabel("款式名称", { exact: true }).fill("仍在编辑的款式");
+test("工作室经目录离开时保留草稿确认与返回画布", async ({ page }) => {
+  await seedCollectionWorkbench(page, PROJECT, workspaceFixture());
+  await page.goto(`/${PROJECT}/studio?tab=planning`);
+  await page.getByRole("button", { name: /轻薄外套主推款/ }).click();
+  const position = page.getByLabel("位置名称", { exact: true });
+  await position.fill("仍在编辑的系列位置");
   const navigation = page.getByRole("navigation", {
     name: "工作区导航",
     exact: true,
   });
-  await navigation.getByRole("link", { name: "面料库", exact: true }).click();
+  await navigation.getByRole("link", { name: "项目", exact: true }).click();
   const guard = page.getByRole("dialog", { name: "保留未保存的修改" });
   await guard.getByRole("button", { name: "继续编辑", exact: true }).click();
-  await expect(page.getByLabel("款式名称", { exact: true })).toHaveValue(
-    "仍在编辑的款式",
-  );
-  await navigation.getByRole("link", { name: "面料库", exact: true }).click();
+  await expect(position).toHaveValue("仍在编辑的系列位置");
+  await navigation.getByRole("link", { name: "项目", exact: true }).click();
   await guard.getByRole("button", { name: "丢弃并离开", exact: true }).click();
-  await expect(page).toHaveURL(
-    new RegExp(`/fabrics\\?from=board&boardId=${PROJECT}`),
-  );
+  await expect(page).toHaveURL("/projects");
   await page.goBack();
   await page.getByRole("button", { name: "返回画布", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
@@ -185,7 +195,7 @@ for (const width of [1440, 390])
     await expect(
       page.getByRole("button", { name: "退出登录", exact: true }),
     ).toBeInViewport();
-    if (width < 1200 && process.env.CAPTURE_NAVIGATION)
+    if (width < 768 && process.env.CAPTURE_NAVIGATION)
       await page.screenshot({
         path: "output/unified-navigation/screens/account-menu-390.png",
       });

@@ -1,3 +1,4 @@
+import { openCanvasFunction } from "./canvas-function-navigation";
 import { mkdir, writeFile } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 import { seedVisualApp, PROJECT } from "../visual/fixtures";
@@ -6,19 +7,19 @@ import { workspaceFixture } from "../visual/workspace-fixture";
 test.describe.configure({ timeout: 90_000 });
 
 const surfaces = [
+  { id: "home", path: "/" },
+  { id: "assets", path: "/assets" },
   { id: "projects", path: "/projects" },
   { id: "workspace", path: `/${PROJECT}` },
-  { id: "studio", path: `/${PROJECT}/studio?tab=styles` },
+  { id: "studio", path: `/${PROJECT}/studio?tab=runway` },
   { id: "fabrics", path: `/fabrics?from=board&boardId=${PROJECT}` },
-  { id: "trends", path: `/trends?from=board&boardId=${PROJECT}` },
 ] as const;
 
-type Surface = typeof surfaces[number]["id"];
-const preferenceKey = (surface: Surface) => `fashion:feature-guide:v1:visual-designer:${surface}`;
 const guide = (page: Page) => page.getByRole("dialog", { name: "界面功能指引", exact: true });
 
 async function prepare(page: Page) {
-  await seedVisualApp(page, { guides: true });
+  await seedVisualApp(page);
+  await page.route("**/api/assets?**", route => route.fulfill({ json: { items: [], counts: { all: 0, image: 0, video: 0, audio: 0, document: 0 }, nextCursor: null } }));
   await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: workspaceFixture() }));
   const writes: string[] = [];
   page.on("request", request => {
@@ -88,6 +89,18 @@ async function replayFromAccount(page: Page) {
   await expect(guide(page)).toBeVisible();
 }
 
+async function openGuide(page: Page) {
+  const root = page.locator('[data-guide-page][data-guide-ready="true"]');
+  await expect(root).toBeVisible();
+  if (await root.getAttribute("data-guide-page") === "workspace") {
+    await openCanvasFunction(page, "画布操作说明");
+    await page.getByRole("button", { name: "查看界面指引" }).click();
+    await expect(guide(page)).toBeVisible();
+  } else {
+    await replayFromAccount(page);
+  }
+}
+
 async function expectHighlightAtTarget(page: Page, selector: string) {
   await expect.poll(async () => {
     const target = await page.locator(selector).boundingBox();
@@ -107,8 +120,8 @@ for (const width of [320, 390, 1024, 1280, 1440]) {
       const writes = await prepare(page);
       await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
       await page.goto(surface.path);
-      await expect(guide(page)).toBeVisible();
-      await expect.poll(() => page.evaluate(key => localStorage.getItem(key), preferenceKey(surface.id))).toBe("viewed");
+      await openGuide(page);
+
       await expectGuideGeometry(page);
       if (width === 1440 || width === 390) {
         await mkdir("output/feature-guide", { recursive: true });
@@ -117,29 +130,33 @@ for (const width of [320, 390, 1024, 1280, 1440]) {
       }
       const titles = await finishGuide(page);
       expect(titles.length).toBeGreaterThanOrEqual(2);
-      await expect.poll(() => page.evaluate(key => localStorage.getItem(key), preferenceKey(surface.id))).toBe("completed");
+
       expect(writes).toEqual([]);
     });
   }
 }
 
-test("跳过后记住选择，账号菜单可重播并完成", async ({ page }) => {
+test("初次进入和刷新都不弹出指引，账号菜单可以随时打开", async ({ page }) => {
   const writes = await prepare(page);
   await page.goto("/projects");
+  await expect(page.locator('[data-guide-page="projects"][data-guide-ready="true"]')).toBeVisible();
+  await page.waitForTimeout(800);
+  await expect(guide(page)).toHaveCount(0);
+  await openGuide(page);
   await guide(page).getByRole("button", { name: "跳过", exact: true }).click();
   await expect(guide(page)).toBeHidden();
-  expect(await page.evaluate(key => localStorage.getItem(key), preferenceKey("projects"))).toBe("skipped");
+
   await page.reload();
   await expect(page.locator('[data-guide-page="projects"][data-guide-ready="true"]')).toBeVisible();
   await page.waitForTimeout(1000);
   await expect(guide(page)).toBeHidden();
   await replayFromAccount(page);
   await finishGuide(page);
-  expect(await page.evaluate(key => localStorage.getItem(key), preferenceKey("projects"))).toBe("completed");
+
   expect(writes).toEqual([]);
 });
 
-test("业务弹窗关闭前不抢焦点，关闭后再展示功能指引", async ({ page }) => {
+test("业务弹窗关闭后仍由用户决定是否查看指引", async ({ page }) => {
   const writes = await prepare(page);
   let releaseProjects: (() => void) | undefined;
   const projectsReady = new Promise<void>(resolve => { releaseProjects = resolve; });
@@ -155,7 +172,8 @@ test("业务弹窗关闭前不抢焦点，关闭后再展示功能指引", async
     await expect(guide(page)).toBeHidden();
     await expect(createDialog.getByRole("textbox", { name: "项目名称", exact: true })).toBeFocused();
     await createDialog.getByRole("button", { name: "取消", exact: true }).click();
-    await expect(guide(page)).toBeVisible();
+    await expect(guide(page)).toHaveCount(0);
+    await openGuide(page);
     await guide(page).getByRole("button", { name: "跳过", exact: true }).click();
     expect(writes).toEqual([]);
   } finally {
@@ -171,7 +189,7 @@ for (const width of [390, 1440]) {
     await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), { key: splitKey, value: savedSplit });
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`/${PROJECT}`);
-    await expect(guide(page)).toBeVisible();
+    await openGuide(page);
     const titles = await finishGuide(page);
     expect(titles).toContain("和设计助手一起创作");
     expect(titles).not.toContain("明确告诉助手参考什么");
@@ -184,7 +202,7 @@ for (const width of [390, 1440]) {
 test("键盘焦点保留在指引内，Escape 退出并可从菜单再次打开", async ({ page }) => {
   const writes = await prepare(page);
   await page.goto("/projects");
-  await expect(guide(page)).toBeVisible();
+  await openGuide(page);
   for (let index = 0; index < 8; index += 1) {
     await page.keyboard.press(index % 3 ? "Tab" : "Shift+Tab");
     expect(await page.evaluate(() => Boolean(document.activeElement?.closest("[data-feature-guide]")))).toBe(true);
@@ -199,31 +217,33 @@ test("键盘焦点保留在指引内，Escape 退出并可从菜单再次打开"
   expect(writes).toEqual([]);
 });
 
-test("加载失败时不显示功能指引或记录已看过", async ({ page }) => {
+test("加载失败时仍可重试，账号菜单省略指引", async ({ page }) => {
   const writes = await prepare(page);
   await page.route("**/api/projects?*", route => route.fulfill({ status: 503, json: { message: "项目读取暂不可用" } }));
   await page.goto("/projects");
   await expect(page.getByRole("heading", { name: "项目", exact: true })).toBeVisible();
   await expect(page.locator('[data-guide-page="projects"]')).toHaveAttribute("data-guide-ready", "false");
+  await page.getByRole("button", { name: "designer@example.com", exact: true }).click();
+  await expect(page.getByRole("button", { name: "功能指引", exact: true })).toHaveCount(0);
   await page.waitForTimeout(1000);
   await expect(guide(page)).toBeHidden();
-  expect(await page.evaluate(key => localStorage.getItem(key), preferenceKey("projects"))).toBeNull();
+
   expect(writes).toEqual([]);
 });
 
-test("空项目库、面料库和趋势档案仅介绍存在的入口", async ({ page }) => {
+test("空项目库和面料库仅介绍存在的入口", async ({ page }) => {
   const writes = await prepare(page);
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
-    if (route.request().method() === "GET" && ["/api/projects", "/api/fabrics", "/api/trends"].includes(path)) {
+    if (route.request().method() === "GET" && ["/api/projects", "/api/fabrics"].includes(path)) {
       await route.fulfill({ json: { items: [], total: 0, page: 1, totalPages: 0, hasMore: false, limit: 30, pageSize: 60 } });
       return;
     }
     await route.fallback();
   });
-  for (const surface of surfaces.filter(item => ["projects", "fabrics", "trends"].includes(item.id))) {
+  for (const surface of surfaces.filter(item => ["projects", "fabrics"].includes(item.id))) {
     await page.goto(surface.path);
-    await expect(guide(page)).toBeVisible();
+    await openGuide(page);
     const titles = await finishGuide(page);
     expect(titles).not.toContain("找回之前的设计");
     expect(titles).not.toContain("先看面料，再看资料");
@@ -237,7 +257,7 @@ test("调整窗口和目标移除后重新定位并跳过失效步骤", async ({
   const writes = await prepare(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/projects");
-  await expect(guide(page)).toBeVisible();
+  await openGuide(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await expectGuideGeometry(page);
   await guide(page).getByRole("button", { name: "下一步", exact: true }).click();
@@ -261,6 +281,7 @@ test("兄弟内容增高和图片加载只移动目标时，高亮仍跟随目�
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/projects");
+    await openGuide(page);
     await guide(page).getByRole("button", { name: "下一步", exact: true }).click();
     await expect(guide(page).locator("[data-guide-step]")).toHaveAttribute("data-guide-step", "create");
     const target = page.locator('[data-guide="projects-create"]');
@@ -311,6 +332,7 @@ test("带边框的滚动祖先只高亮真实内容可视区", async ({ page }) 
   const writes = await prepare(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/projects");
+  await openGuide(page);
   await guide(page).getByRole("button", { name: "下一步", exact: true }).click();
   await expect(guide(page).locator("[data-guide-step]")).toHaveAttribute("data-guide-step", "create");
   await page.locator('[data-guide="projects-create"]').evaluate(element => {
@@ -345,61 +367,51 @@ test("带边框的滚动祖先只高亮真实内容可视区", async ({ page }) 
 test("普通动效下 Escape 经过 120ms 淡出后恢复原焦点", async ({ page }) => {
   const writes = await prepare(page);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  let releaseProjects: (() => void) | undefined;
-  const projectsReady = new Promise<void>(resolve => { releaseProjects = resolve; });
-  await page.route("**/api/projects?*", async route => { await projectsReady; await route.fallback(); });
-  try {
-    await page.goto("/projects");
-    const origin = page.getByRole("button", { name: "新建项目", exact: true });
-    await origin.focus();
-    releaseProjects?.();
-    await expect(guide(page)).toBeVisible();
-    await expect.poll(() => guide(page).evaluate(element => getComputedStyle(element).opacity)).toBe("1");
-    await guide(page).evaluate(element => {
-      const result = new Promise<{ opacities: number[]; durations: (number | string)[] }>(resolve => {
-        const opacities: number[] = [];
-        const durations: (number | string)[] = [];
-        const sample = () => {
-          if (!element.isConnected || !(element as HTMLDialogElement).open) {
-            resolve({ opacities, durations });
-            return;
-          }
-          opacities.push(Number(getComputedStyle(element).opacity));
-          for (const animation of element.getAnimations()) {
-            const duration = animation.effect?.getTiming().duration;
-            if (duration !== undefined) durations.push(duration);
-          }
-          requestAnimationFrame(sample);
-        };
+  await page.goto("/projects");
+  await openGuide(page);
+  const origin = page.getByRole("button", { name: "designer@example.com", exact: true });
+  await expect.poll(() => guide(page).evaluate(element => getComputedStyle(element).opacity)).toBe("1");
+  await guide(page).evaluate(element => {
+    const result = new Promise<{ opacities: number[]; durations: (number | string)[] }>(resolve => {
+      const opacities: number[] = [];
+      const durations: (number | string)[] = [];
+      const sample = () => {
+        if (!element.isConnected || !(element as HTMLDialogElement).open) {
+          resolve({ opacities, durations });
+          return;
+        }
+        opacities.push(Number(getComputedStyle(element).opacity));
+        for (const animation of element.getAnimations()) {
+          const duration = animation.effect?.getTiming().duration;
+          if (duration !== undefined) durations.push(duration);
+        }
         requestAnimationFrame(sample);
-      });
-      (window as Window & { guideExitResult?: typeof result }).guideExitResult = result;
+      };
+      requestAnimationFrame(sample);
     });
-    await page.keyboard.press("Escape");
-    const fade = await page.evaluate(() => (window as Window & { guideExitResult?: Promise<{ opacities: number[]; durations: (number | string)[] }> }).guideExitResult);
-    expect(fade?.opacities.some(opacity => opacity > 0 && opacity < 1), "关闭时应存在可见的中间透明度").toBe(true);
-    expect(fade?.durations).toContain(120);
-    await expect(guide(page)).toBeHidden();
-    await expect(origin).toBeFocused();
-    expect(writes).toEqual([]);
-  } finally {
-    releaseProjects?.();
-  }
+    (window as Window & { guideExitResult?: typeof result }).guideExitResult = result;
+  });
+  await page.keyboard.press("Escape");
+  const fade = await page.evaluate(() => (window as Window & { guideExitResult?: Promise<{ opacities: number[]; durations: (number | string)[] }> }).guideExitResult);
+  expect(fade?.opacities.some(opacity => opacity > 0 && opacity < 1), "关闭时应存在可见的中间透明度").toBe(true);
+  expect(fade?.durations).toContain(120);
+  await expect(guide(page)).toBeHidden();
+  await expect(origin).toBeFocused();
+  expect(writes).toEqual([]);
 });
 
 test("只读款式资料不介绍保存动作，也不会改变原有权限", async ({ page }) => {
   const writes = await prepare(page);
   await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: {
     ...workspaceFixture(),
-    role: "VIEWER",
-    capabilities: { edit: false, review: false, manageMembers: false },
+    capabilities: { edit: false },
   } }));
-  await page.goto(`/${PROJECT}/studio?tab=tech`);
-  await expect(guide(page)).toBeVisible();
+  await page.goto(`/${PROJECT}/studio?tab=runway`);
+  await openGuide(page);
   const titles = await finishGuide(page);
   expect(titles).not.toContain("留意保存与提交状态");
   await expect(page.getByText("只读工作区", { exact: true }).first()).toBeVisible();
-  await expect(page.getByLabel("技术包名称", { exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "编辑下次需求", exact: true })).toHaveCount(0);
   expect(writes).toEqual([]);
 });
 
@@ -410,14 +422,14 @@ test("完成同类页面指引后，切换项目不会重新自动介绍", async
     coverAssetId: null, coverUrl: null, createdAt: "2026-10-20T02:00:00.000Z", updatedAt: "2026-10-20T02:00:00.000Z",
   } }));
   await page.route("**/api/projects/second/studio", route => route.fulfill({ json: workspaceFixture() }));
-  await page.goto(`/${PROJECT}/studio?tab=styles`);
-  await expect(guide(page)).toBeVisible();
+  await page.goto(`/${PROJECT}/studio?tab=runway`);
+  await openGuide(page);
   await finishGuide(page);
-  await page.goto("/second/studio?tab=styles");
+  await page.goto("/second/studio?tab=runway");
   await expect(page.locator('[data-guide-page="studio"][data-guide-ready="true"]')).toBeVisible();
   await page.waitForTimeout(1000);
   await expect(guide(page)).toBeHidden();
-  expect(await page.evaluate(key => localStorage.getItem(key), preferenceKey("studio"))).toBe("completed");
+
   expect(writes).toEqual([]);
 });
 
@@ -429,7 +441,7 @@ test("助手非模态浮窗展开时可介绍工作台，完成后保留助手",
   await expect(assistant).toBeVisible();
   const splitKey = `fashion:workspace-split:visual-designer:${PROJECT}`;
   const preference = await page.evaluate(key => localStorage.getItem(key), splitKey);
-  await expect(guide(page)).toBeVisible();
+  await openGuide(page);
   await finishGuide(page);
   await expect(assistant).toBeVisible();
   expect(await page.evaluate(key => localStorage.getItem(key), splitKey)).toBe(preference);
@@ -439,9 +451,7 @@ test("助手非模态浮窗展开时可介绍工作台，完成后保留助手",
 test("工作室帮助中的入口关闭原弹窗后重播功能指引", async ({ page }) => {
   const writes = await prepare(page);
   await page.goto(`/${PROJECT}`);
-  await guide(page).getByRole("button", { name: "跳过", exact: true }).click();
-  await page.getByRole("button", { name: "流程画布", exact: true }).click();
-  await page.getByRole("button", { name: "工作室帮助", exact: true }).click();
+  await openCanvasFunction(page, "画布操作说明");
   const help = page.getByRole("dialog", { name: "工作室使用帮助", exact: true });
   await expect(help).toBeVisible();
   await help.getByRole("button", { name: "查看界面指引", exact: true }).click();
@@ -454,7 +464,7 @@ test("工作室帮助中的入口关闭原弹窗后重播功能指引", async ({
 test("运行中的指引为新弹窗让出焦点，关闭后恢复当前步骤", async ({ page }) => {
   await prepare(page);
   await page.goto("/projects");
-  await expect(guide(page)).toBeVisible();
+  await openGuide(page);
   await guide(page).getByRole("button", { name: "下一步", exact: true }).click();
   await page.evaluate(() => {
     const dialog = document.createElement("dialog");
@@ -481,6 +491,7 @@ test("320 短屏的说明可滚动，操作按钮与高亮保持可见", async (
   await prepare(page);
   await page.setViewportSize({ width: 320, height: 480 });
   await page.goto("/projects");
+  await openGuide(page);
   for (let index = 0; index < 4; index += 1) {
     await expectGuideGeometry(page);
     await expect.poll(async () => {
@@ -499,7 +510,7 @@ test("320 短屏的说明可滚动，操作按钮与高亮保持可见", async (
 test("指引暂停后将焦点交给非原生业务弹层", async ({ page }) => {
   await prepare(page);
   await page.goto("/projects");
-  await expect(guide(page)).toBeVisible();
+  await openGuide(page);
   await page.evaluate(() => {
     const modal = document.createElement("div");
     modal.setAttribute("role", "dialog");

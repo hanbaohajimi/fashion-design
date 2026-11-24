@@ -4,7 +4,6 @@ import { Module } from "@nestjs/common";
 
 import { SecurityModule } from "../../security/security.module";
 import { AiModule } from "../ai/ai.module";
-import { BillingModule } from "../billing/billing.module";
 import { FilesModule } from "../files/files.module";
 import {
   COMPILER_DB,
@@ -26,7 +25,7 @@ import {
 } from "./generation-mask.service";
 
 @Module({
-  imports: [ProjectAccessModule, AiModule, BillingModule, FilesModule, SecurityModule],
+  imports: [ProjectAccessModule, AiModule, FilesModule, SecurityModule],
   controllers: [GenerationController],
   providers: [
     GenerationEventsService,

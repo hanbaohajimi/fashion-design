@@ -3,7 +3,6 @@ import {
   type AiProviderJob,
   type AiProviderResult,
 } from "@fashion/ai";
-import { BillingService } from "@fashion/billing";
 import {
   CollectionVariationAxis,
   DesignAssetOperation,
@@ -12,7 +11,7 @@ import {
   type GenerationTask,
 } from "@fashion/db";
 import type { GenerationJobData } from "@fashion/shared";
-import { UnrecoverableError, type Job } from "bullmq";
+import { DelayedError, UnrecoverableError, type Job } from "bullmq";
 import sharp from "sharp";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -34,19 +33,11 @@ const providerJob: AiProviderJob = {
   model: "mock/image-generator",
   taskType: "t2i",
   submittedAt: "2026-01-01T00:00:00.000Z",
-  cost: {
-    rawCost: 0.04,
-    credits: 4,
-    currency: "USD",
-    billableMegapixels: 1,
-    estimated: true,
-  },
 };
 
 const providerResult: AiProviderResult = {
   job: providerJob,
   images: [{ url: "https://cdn.test/generated.png" }],
-  cost: providerJob.cost,
 };
 
 function resolvePublicHostname(): Promise<string[]> {
@@ -65,7 +56,7 @@ describe("Generation processor", () => {
     const attempt = await prisma.workflowAttempt.create({ data: { projectId, toolNodeId, ordinal: 1, executionKey: crypto.randomUUID(), executionId: execution.id, generationTaskId: fixture.task.id, status: "queued", requestSnapshot: {} } });
     const ai = successfulAi();
     if (terminal === "FAILED") ai.submit.mockRejectedValue(new AiProviderError({ provider: "mock", message: "provider denied", code: "INVALID_REQUEST", retryable: false }));
-    const process = createGenerationProcessor({ ai, billing: new BillingService(prisma), database: prisma,
+    const process = createGenerationProcessor({ ai, database: prisma,
       moderator: terminal === "MODERATION_FAILED" ? { moderate: async () => ({ status: "rejected", categories: ["unsafe"] }) } : approvedModerator(), pollIntervalMs: 1 });
     try {
       if (terminal === "FAILED") await expect(process(fakeJob(fixture.task, 1))).rejects.toThrow();
@@ -95,7 +86,7 @@ describe("Generation processor", () => {
     await prisma.$disconnect();
   });
 
-  it("正常路径从 queued 流转到 succeeded 并且只计次一次", async () => {
+  it("正常路径从 queued 流转到 succeeded 并保存结果", async () => {
     const fixture = await createTask();
     const ai = successfulAi();
     const job = fakeJob(fixture.task);
@@ -117,14 +108,19 @@ describe("Generation processor", () => {
         },
       }),
     );
+    const batchKey = { taskId_attemptCount: { taskId: fixture.task.id, attemptCount: 1 } };
     const storage = {
       delete: vi.fn().mockResolvedValue(undefined),
       get: vi.fn(),
-      put: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn(async () => {
+        // A separate reader sees the committed manifest before either object is written.
+        expect(await prisma.generationOutputBatch.findUnique({ where: batchKey })).toMatchObject({
+          imageCount: 1, userId: fixture.userId,
+        });
+      }),
     };
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -136,11 +132,10 @@ describe("Generation processor", () => {
       await process(job);
       await process(fakeJob(fixture.task));
 
-      const [task, user, assets] = await Promise.all([
+      const [task, assets] = await Promise.all([
         prisma.generationTask.findUniqueOrThrow({
           where: { id: fixture.task.id },
         }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
         prisma.designAsset.findMany({
           where: { generationTaskId: fixture.task.id },
         }),
@@ -163,8 +158,7 @@ describe("Generation processor", () => {
         url: expect.stringMatching(/^s3:\/\/generated\//),
       });
       expect(storage.put).toHaveBeenCalledTimes(2);
-      expect(task.countedAt).not.toBeNull();
-      expect(user.generationCount).toBe(1);
+      expect(await prisma.generationOutputBatch.findUnique({ where: batchKey })).toBeNull();
       expect(job.updateProgress.mock.calls.map(([value]) => value)).toEqual([
         expect.objectContaining({ status: "running" }),
         expect.objectContaining({ status: "succeeded" }),
@@ -202,7 +196,6 @@ describe("Generation processor", () => {
     const moderator = approvedModerator();
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator,
       pollIntervalMs: 1,
@@ -242,7 +235,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -289,7 +281,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -324,7 +315,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -339,7 +329,7 @@ describe("Generation processor", () => {
       expect(fetchMock).toHaveBeenCalledOnce();
       expect(fetchMock).toHaveBeenCalledWith(
         "https://cdn.test/generated.png",
-        expect.objectContaining({ redirect: "manual" }),
+        expect.objectContaining({ redirect: "manual", dispatcher: expect.objectContaining({ dispatch: expect.any(Function) }) }),
       );
       expect(storage.put).not.toHaveBeenCalled();
     } finally {
@@ -369,7 +359,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -412,7 +401,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -451,7 +439,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -489,7 +476,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -509,11 +495,16 @@ describe("Generation processor", () => {
     }
   });
 
-  it("素材持久化在读取响应体前拒绝非白名单图片类型", async () => {
+  it.each([
+    [503, "image/png", "20", "HTTP 503"],
+    [200, "text/html", "20", "Content-Type 不受支持"],
+    [200, "image/png", String(26 * 1024 * 1024), "超过 25MB"],
+  ] as const)("生成结果响应不合要求时中止下载（%i，%s，长度 %s）", async (status, contentType, length, error) => {
     const fixture = await createTask();
+    const cancel = vi.fn();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response("<html>not an image</html>", {
-        headers: { "Content-Type": "text/html" },
+      new Response(new ReadableStream({ cancel }), {
+        status, headers: { "Content-Type": contentType, "Content-Length": length },
       }),
     );
     const storage = {
@@ -523,7 +514,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -532,10 +522,9 @@ describe("Generation processor", () => {
     });
 
     try {
-      await expect(process(fakeJob(fixture.task, 1))).rejects.toThrow(
-        "生成结果 Content-Type 不受支持",
-      );
+      await expect(process(fakeJob(fixture.task, 1))).rejects.toThrow(error);
       expect(storage.put).not.toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalledOnce();
     } finally {
       fetchMock.mockRestore();
       await cleanup(fixture.userId);
@@ -568,7 +557,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -605,7 +593,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -654,7 +641,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -692,7 +678,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -714,7 +699,7 @@ describe("Generation processor", () => {
     }
   });
 
-  it("物化后并发取消会删除对象且不落资产、不计费", async () => {
+  it("物化后并发取消会删除对象且不落资产", async () => {
     const fixture = await createTask();
     const source = await generatedSource();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -740,7 +725,6 @@ describe("Generation processor", () => {
     };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -753,17 +737,34 @@ describe("Generation processor", () => {
         skipped: true,
         status: "canceled",
       });
-      const [assets, user] = await Promise.all([
-        prisma.designAsset.findMany({
+      const assets = await prisma.designAsset.findMany({
           where: { generationTaskId: fixture.task.id },
-        }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
-      ]);
+        });
       expect(assets).toHaveLength(0);
-      expect(user.generationCount).toBe(0);
       expect(storage.delete).toHaveBeenCalledTimes(2);
     } finally {
       fetchMock.mockRestore();
+      await cleanup(fixture.userId);
+    }
+  });
+
+  it("无法登记输出批次时不向对象存储写入图片", async () => {
+    const fixture = await createTask();
+    const source = await generatedSource();
+    const ai = successfulAi();
+    ai.getResult.mockResolvedValue({
+      ...providerResult, images: [{ url: `data:image/png;base64,${source.toString("base64")}` }],
+    });
+    const failRegistration = vi.fn(async () => { throw new Error("output registration unavailable"); });
+    const database = prisma.$extends({ query: { generationOutputBatch: { create: failRegistration } } });
+    const storage = { get: vi.fn(), put: vi.fn(), delete: vi.fn() };
+    try {
+      const process = createGenerationProcessor({ ai, database: database as never, moderator: approvedModerator(), storage });
+      await expect(process(fakeJob(fixture.task))).rejects.toThrow("output registration unavailable");
+      expect(failRegistration).toHaveBeenCalledOnce();
+      expect(storage.put).not.toHaveBeenCalled();
+      expect(await prisma.designAsset.count({ where: { generationTaskId: fixture.task.id } })).toBe(0);
+    } finally {
       await cleanup(fixture.userId);
     }
   });
@@ -781,13 +782,24 @@ describe("Generation processor", () => {
       get: vi.fn(),
       put: vi.fn().mockResolvedValue(undefined),
     };
+    let failPublication = true;
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: {
-        $transaction: vi.fn().mockRejectedValue(new Error("database down")),
+        async $transaction(...args: Parameters<typeof prisma.$transaction>) {
+          if (!args[1] && failPublication) {
+            failPublication = false;
+            return prisma.$transaction(async tx => {
+              await args[0](tx);
+              throw new Error("database down");
+            });
+          }
+          return prisma.$transaction(...args);
+        },
+        $queryRaw: prisma.$queryRaw.bind(prisma),
         collectionLook: prisma.collectionLook,
         designAsset: prisma.designAsset,
+        generationOutputBatch: prisma.generationOutputBatch,
         generationTask: prisma.generationTask,
       } as never,
       moderator: approvedModerator(),
@@ -800,14 +812,140 @@ describe("Generation processor", () => {
       await expect(process(fakeJob(fixture.task, 1))).rejects.toThrow(
         "database down",
       );
+      expect(storage.put).toHaveBeenCalledTimes(2);
       expect(storage.delete).toHaveBeenCalledTimes(2);
+      expect(await prisma.designAsset.count({ where: { generationTaskId: fixture.task.id } })).toBe(0);
     } finally {
       fetchMock.mockRestore();
       await cleanup(fixture.userId);
     }
   });
 
-  it("审核不通过时 task=moderation_failed、不给用户计次且不落设计资产", async () => {
+  it.each([false, true])("成功事务回执丢失时保留已发布图片，首次对账失败=%s", async (failReadback) => {
+    const fixture = await createTask();
+    const source = await generatedSource();
+    const storage = {
+      get: vi.fn(), put: vi.fn().mockResolvedValue(undefined), delete: vi.fn().mockResolvedValue(undefined),
+    };
+    const ai = successfulAi();
+    ai.getResult.mockResolvedValue({
+      ...providerResult, images: [{ url: `data:image/png;base64,${source.toString("base64")}` }],
+    });
+    let losePublicationAck = true;
+    const database = {
+      collectionLook: prisma.collectionLook,
+      designAsset: prisma.designAsset,
+      fileAsset: prisma.fileAsset,
+      generationOutputBatch: prisma.generationOutputBatch,
+      generationTask: prisma.generationTask,
+      async $transaction(...args: Parameters<typeof prisma.$transaction>) {
+        const result = await prisma.$transaction(...args);
+        if (args[1] || !losePublicationAck) return result;
+        losePublicationAck = false;
+        throw new Error("commit acknowledgement lost");
+      },
+      $queryRaw: failReadback ? vi.fn().mockRejectedValue(new Error("database temporarily unavailable")) : prisma.$queryRaw.bind(prisma),
+    };
+    const process = createGenerationProcessor({
+      ai, database: database as never, moderator: approvedModerator(), storage,
+    });
+    const job = fakeJob(fixture.task);
+    try {
+      if (failReadback) {
+        await expect(process(job)).rejects.toBeInstanceOf(DelayedError);
+        expect(job.moveToDelayed).toHaveBeenCalledOnce();
+      } else {
+        await expect(process(job)).resolves.toMatchObject({ status: "succeeded" });
+      }
+      const asset = await prisma.designAsset.findFirstOrThrow({ where: { generationTaskId: fixture.task.id } });
+      expect(storage.put.mock.calls.map(([key]) => `s3://${key}`)).toEqual([asset.url, asset.thumbnailUrl]);
+      expect(storage.delete).not.toHaveBeenCalled();
+      const replay = createGenerationProcessor({ ai, database: prisma, moderator: approvedModerator(), storage });
+      await expect(replay(job)).resolves.toMatchObject({ skipped: true, status: "succeeded" });
+      expect(ai.submit).toHaveBeenCalledOnce();
+    } finally {
+      await cleanup(fixture.userId);
+    }
+  });
+
+  it("不可恢复的生成错误在首次失败时写入终态", async () => {
+    const fixture = await createTask(GenerationTaskStatus.QUEUED, false, true);
+    const ai = successfulAi();
+    ai.getResult.mockResolvedValue({ ...providerResult, images: [{ url: "data:image/png;base64,YQ==" }] });
+    const process = createGenerationProcessor({ ai, database: prisma, moderator: approvedModerator() });
+    const job = fakeJob(fixture.task);
+    try {
+      await expect(process(job)).rejects.toBeInstanceOf(UnrecoverableError);
+      const task = await prisma.generationTask.findUniqueOrThrow({ where: { id: fixture.task.id } });
+      expect(task).toMatchObject({ status: "FAILED", attemptCount: 1, completedAt: expect.any(Date) });
+      expect(job.updateProgress).toHaveBeenLastCalledWith(expect.objectContaining({ status: "failed" }));
+    } finally {
+      await cleanup(fixture.userId);
+    }
+  });
+
+  it.each([1, 2])("第 %i 次 PUT 后租约更替，旧作业不能继续写入该批次", async (takeoverAfter) => {
+    const fixture = await createTask();
+    const ai = successfulAi();
+    const bytes = await generatedSource();
+    const image = { url: `data:image/png;base64,${bytes.toString("base64")}` };
+    ai.getResult.mockResolvedValue({ ...providerResult, images: [image, image] });
+    let writes = 0;
+    const storage = {
+      get: vi.fn(), delete: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn(async () => {
+        writes += 1;
+        if (writes === takeoverAfter) {
+          await prisma.generationTask.update({
+            where: { id: fixture.task.id }, data: { attemptCount: { increment: 1 } },
+          });
+        }
+      }),
+    };
+    try {
+      const process = createGenerationProcessor({ ai, database: prisma, moderator: approvedModerator(), storage });
+      await expect(process(fakeJob(fixture.task))).rejects.toBeInstanceOf(UnrecoverableError);
+      expect(storage.put).toHaveBeenCalledTimes(takeoverAfter);
+      expect(await prisma.designAsset.count({ where: { generationTaskId: fixture.task.id } })).toBe(0);
+      const winner = await prisma.generationTask.findUniqueOrThrow({ where: { id: fixture.task.id } });
+      expect(winner).toMatchObject({ status: "RUNNING", attemptCount: 2 });
+    } finally {
+      await cleanup(fixture.userId);
+    }
+  });
+
+  it("新租约先完成时，旧作业只清理自己已经写入的对象", async () => {
+    const fixture = await createTask();
+    const ai = successfulAi();
+    const bytes = await generatedSource();
+    ai.getResult.mockResolvedValue({
+      ...providerResult, images: [{ url: `data:image/png;base64,${bytes.toString("base64")}` }],
+    });
+    const storage = {
+      get: vi.fn(), delete: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn(async (key: string) => {
+        if (key.endsWith("/thumbnail-1024.webp")) {
+          await prisma.generationTask.update({
+            where: { id: fixture.task.id }, data: { status: "SUCCEEDED", attemptCount: 2, completedAt: new Date() },
+          });
+        }
+      }),
+    };
+    try {
+      const process = createGenerationProcessor({ ai, database: prisma, moderator: approvedModerator(), storage });
+      await expect(process(fakeJob(fixture.task))).resolves.toMatchObject({ status: "succeeded" });
+      const removed = storage.delete.mock.calls.map(([key]) => key);
+      expect(removed).toEqual([
+        expect.stringContaining("/attempt-1/source"), expect.stringContaining("/attempt-1/thumbnail-1024.webp"),
+      ]);
+      const winner = await prisma.generationTask.findUniqueOrThrow({ where: { id: fixture.task.id } });
+      expect(winner).toMatchObject({ status: "SUCCEEDED", attemptCount: 2 });
+    } finally {
+      await cleanup(fixture.userId);
+    }
+  });
+
+  it("审核不通过时 task=moderation_failed，且不落设计资产", async () => {
     const fixture = await createTask();
     const moderator = {
       moderate: vi.fn().mockResolvedValue({
@@ -818,7 +956,6 @@ describe("Generation processor", () => {
     const job = fakeJob(fixture.task);
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator,
       pollIntervalMs: 1,
@@ -828,17 +965,15 @@ describe("Generation processor", () => {
       await expect(process(job)).resolves.toMatchObject({
         status: "moderation_failed",
       });
-      const [task, user, assets] = await Promise.all([
+      const [task, assets] = await Promise.all([
         prisma.generationTask.findUniqueOrThrow({
           where: { id: fixture.task.id },
         }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
         prisma.designAsset.findMany({
           where: { generationTaskId: fixture.task.id },
         }),
       ]);
       expect(task).toMatchObject({
-        countedAt: null,
         errorCode: "CONTENT_MODERATION_FAILED",
         errorMessage: "该内容不符合平台规范",
         manualReviewRequired: false,
@@ -847,7 +982,6 @@ describe("Generation processor", () => {
       });
       expect(task.output).toBeNull();
       expect(task.providerJob).toBeNull();
-      expect(user.generationCount).toBe(0);
       expect(assets).toHaveLength(0);
       expect(job.updateProgress).toHaveBeenLastCalledWith(
         expect.objectContaining({ status: "moderation_failed" }),
@@ -857,11 +991,10 @@ describe("Generation processor", () => {
     }
   });
 
-  it("审核服务异常时隔离结果、不落资产且不计费", async () => {
+  it("审核服务异常时隔离结果、不落资产", async () => {
     const fixture = await createTask();
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: {
         moderate: vi.fn().mockRejectedValue(new Error("moderation timeout")),
@@ -873,23 +1006,20 @@ describe("Generation processor", () => {
       await expect(process(fakeJob(fixture.task, 1))).rejects.toThrow(
         "内容审核服务暂时不可用",
       );
-      const [task, user, assets] = await Promise.all([
+      const [task, assets] = await Promise.all([
         prisma.generationTask.findUniqueOrThrow({
           where: { id: fixture.task.id },
         }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
         prisma.designAsset.findMany({
           where: { generationTaskId: fixture.task.id },
         }),
       ]);
       expect(task).toMatchObject({
-        countedAt: null,
         errorCode: "CONTENT_MODERATION_UNAVAILABLE",
         manualReviewRequired: false,
         output: null,
         status: GenerationTaskStatus.FAILED,
       });
-      expect(user.generationCount).toBe(0);
       expect(assets).toHaveLength(0);
       expect(task.providerJob).toBeNull();
     } finally {
@@ -901,7 +1031,6 @@ describe("Generation processor", () => {
     const fixture = await createTask(GenerationTaskStatus.QUEUED, true);
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -964,7 +1093,6 @@ describe("Generation processor", () => {
     const similarityJobs = { enqueue: vi.fn().mockResolvedValue(undefined) };
     const process = createGenerationProcessor({
       ai: successfulAi(),
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -990,6 +1118,17 @@ describe("Generation processor", () => {
         collection.id,
         looks[1]?.designAssetId,
       );
+      const generatedLook = looks[1];
+      if (!generatedLook) throw new Error("系列生成结果缺失");
+      similarityJobs.enqueue.mockClear();
+      await expect(process(fakeJob(fixture.task))).resolves.toMatchObject({ skipped: true });
+      expect(similarityJobs.enqueue).toHaveBeenCalledExactlyOnceWith(collection.id, generatedLook.designAssetId);
+      await prisma.collectionLook.update({
+        where: { designAssetId: generatedLook.designAssetId }, data: { analysisStatus: "READY" },
+      });
+      similarityJobs.enqueue.mockClear();
+      await process(fakeJob(fixture.task));
+      expect(similarityJobs.enqueue).not.toHaveBeenCalled();
     } finally {
       await cleanup(fixture.userId);
     }
@@ -1000,7 +1139,6 @@ describe("Generation processor", () => {
     const ai = successfulAi();
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
     });
@@ -1012,10 +1150,6 @@ describe("Generation processor", () => {
         taskId: fixture.task.id,
       });
       expect(ai.submit).not.toHaveBeenCalled();
-      const user = await prisma.user.findUniqueOrThrow({
-        where: { id: fixture.userId },
-      });
-      expect(user.generationCount).toBe(0);
     } finally {
       await cleanup(fixture.userId);
     }
@@ -1027,7 +1161,6 @@ describe("Generation processor", () => {
     const job = fakeJob(fixture.task);
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
     });
@@ -1057,7 +1190,7 @@ describe("Generation processor", () => {
     const stale = await prisma.generationTask.update({ where: { id: fixture.task.id },
       data: { updatedAt: new Date(Date.now() - 60_000), attemptCount: 1 } });
     const ai = successfulAi();
-    const process = createGenerationProcessor({ ai, billing: new BillingService(prisma), database: prisma, moderator: approvedModerator(), pollIntervalMs: 1 });
+    const process = createGenerationProcessor({ ai, database: prisma, moderator: approvedModerator(), pollIntervalMs: 1 });
     try {
       await expect(process(fakeJob(stale))).rejects.toThrow("无法安全恢复");
       expect(ai.submit).not.toHaveBeenCalled();
@@ -1066,19 +1199,21 @@ describe("Generation processor", () => {
     } finally { await cleanup(fixture.userId); }
   });
 
-  it("过期 RUNNING 租约可原子接管并复用 provider job", async () => {
+  it("过期 RUNNING 租约可原子接管并复用含旧计费信息的 provider job", async () => {
     const fixture = await createTask(GenerationTaskStatus.RUNNING);
     const stale = await prisma.generationTask.update({
       where: { id: fixture.task.id },
       data: {
-        providerJob: providerJob as never,
+        providerJob: {
+          ...providerJob,
+          cost: { rawCost: 0.04, credits: 4, currency: "USD", billableMegapixels: 1, estimated: true },
+        } as never,
         updatedAt: new Date(Date.now() - 60_000),
       },
     });
     const ai = successfulAi();
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -1100,7 +1235,7 @@ describe("Generation processor", () => {
     }
   });
 
-  it("旧 Worker 丢失 attempt fencing token 后不能持久化或计费", async () => {
+  it("旧 Worker 丢失 attempt fencing token 后不能持久化", async () => {
     const fixture = await createTask();
     let releaseSubmit: (() => void) | undefined;
     const submitGate = new Promise<void>((resolve) => {
@@ -1113,7 +1248,6 @@ describe("Generation processor", () => {
     });
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -1132,18 +1266,15 @@ describe("Generation processor", () => {
       releaseSubmit?.();
 
       await expect(running).rejects.toThrow("生成任务执行租约已失效");
-      const [task, user, assets] = await Promise.all([
+      const [task, assets] = await Promise.all([
         prisma.generationTask.findUniqueOrThrow({
           where: { id: fixture.task.id },
         }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
         prisma.designAsset.findMany({
           where: { generationTaskId: fixture.task.id },
         }),
       ]);
       expect(task.status).toBe(GenerationTaskStatus.RUNNING);
-      expect(task.countedAt).toBeNull();
-      expect(user.generationCount).toBe(0);
       expect(assets).toHaveLength(0);
     } finally {
       releaseSubmit?.();
@@ -1154,7 +1285,6 @@ describe("Generation processor", () => {
   it("领取 CAS 输给并发取消时不把任务改回 running", async () => {
     const queuedTask = {
       attemptCount: 0,
-      countedAt: null,
       id: "task-cancel-race",
       startedAt: null,
       status: GenerationTaskStatus.QUEUED,
@@ -1169,7 +1299,6 @@ describe("Generation processor", () => {
     const ai = successfulAi();
     const process = createGenerationProcessor({
       ai,
-      billing: { incrementCount: vi.fn() },
       database: {
         generationTask: { findUnique, updateMany },
       } as never,
@@ -1194,7 +1323,7 @@ describe("Generation processor", () => {
     expect(ai.submit).not.toHaveBeenCalled();
   });
 
-  it("生成结果返回前被取消时不落成功结果也不计次", async () => {
+  it("生成结果返回前被取消时不落成功结果", async () => {
     const fixture = await createTask();
     const ai = successfulAi();
     ai.getResult.mockImplementation(async () => {
@@ -1210,7 +1339,6 @@ describe("Generation processor", () => {
     });
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -1221,15 +1349,11 @@ describe("Generation processor", () => {
         skipped: true,
         status: "canceled",
       });
-      const [task, user] = await Promise.all([
-        prisma.generationTask.findUniqueOrThrow({
+      const task = await prisma.generationTask.findUniqueOrThrow({
           where: { id: fixture.task.id },
-        }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
-      ]);
+        });
       expect(task.status).toBe(GenerationTaskStatus.CANCELED);
       expect(task.output).toBeNull();
-      expect(user.generationCount).toBe(0);
     } finally {
       await cleanup(fixture.userId);
     }
@@ -1251,7 +1375,6 @@ describe("Generation processor", () => {
     });
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -1294,7 +1417,6 @@ describe("Generation processor", () => {
     });
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -1349,7 +1471,6 @@ describe("Generation processor", () => {
     );
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       heartbeatIntervalMs: 5,
       moderator: approvedModerator(),
@@ -1404,7 +1525,6 @@ describe("Generation processor", () => {
       const job = fakeJob(fixture.task, attemptsMade);
       const process = createGenerationProcessor({
         ai,
-        billing: new BillingService(prisma),
         database: prisma,
         moderator: approvedModerator(),
         pollIntervalMs: 1,
@@ -1443,7 +1563,6 @@ describe("Generation processor", () => {
     });
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -1457,20 +1576,16 @@ describe("Generation processor", () => {
       expect(error).toMatchObject({
         message: expect.stringContaining("生成任务成功落库状态冲突"),
       });
-      const [task, user] = await Promise.all([
-        prisma.generationTask.findUniqueOrThrow({
+      const task = await prisma.generationTask.findUniqueOrThrow({
           where: { id: fixture.task.id },
-        }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
-      ]);
+        });
       expect(task.status).toBe(GenerationTaskStatus.FAILED);
-      expect(user.generationCount).toBe(0);
     } finally {
       await cleanup(fixture.userId);
     }
   });
 
-  it("最终失败时 task=failed 且 generation_count 不增加", async () => {
+  it("重试耗尽后保留失败状态", async () => {
     const fixture = await createTask();
     const ai = successfulAi();
     ai.getResult.mockRejectedValue(
@@ -1483,7 +1598,6 @@ describe("Generation processor", () => {
     );
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -1493,20 +1607,16 @@ describe("Generation processor", () => {
       await expect(process(fakeJob(fixture.task, 1))).rejects.toBeInstanceOf(
         AiProviderError,
       );
-      const [task, user] = await Promise.all([
-        prisma.generationTask.findUniqueOrThrow({
+      const task = await prisma.generationTask.findUniqueOrThrow({
           where: { id: fixture.task.id },
-        }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
-      ]);
+        });
       expect(task.status).toBe(GenerationTaskStatus.FAILED);
-      expect(user.generationCount).toBe(0);
     } finally {
       await cleanup(fixture.userId);
     }
   });
 
-  it("重试复用已入库 provider job，最终成功只计次一次", async () => {
+  it("重试复用已入库 provider job 并成功完成", async () => {
     const fixture = await createTask();
     const ai = successfulAi();
     ai.getResult
@@ -1521,7 +1631,6 @@ describe("Generation processor", () => {
       .mockResolvedValueOnce(providerResult);
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       pollIntervalMs: 1,
@@ -1533,22 +1642,18 @@ describe("Generation processor", () => {
       });
       await process(fakeJob(fixture.task, 1));
 
-      const [task, user] = await Promise.all([
-        prisma.generationTask.findUniqueOrThrow({
+      const task = await prisma.generationTask.findUniqueOrThrow({
           where: { id: fixture.task.id },
-        }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
-      ]);
+        });
       expect(task.status).toBe(GenerationTaskStatus.SUCCEEDED);
       expect(task.attemptCount).toBe(2);
-      expect(user.generationCount).toBe(1);
       expect(ai.submit).toHaveBeenCalledOnce();
     } finally {
       await cleanup(fixture.userId);
     }
   });
 
-  it("策略超时后自动标记 failed 且不计次", async () => {
+  it("策略超时后自动标记 failed", async () => {
     const fixture = await createTask();
     const ai = successfulAi();
     ai.submit.mockImplementation(
@@ -1561,7 +1666,6 @@ describe("Generation processor", () => {
     );
     const process = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       moderator: approvedModerator(),
       timeoutMs: 10,
@@ -1571,15 +1675,11 @@ describe("Generation processor", () => {
       await expect(process(fakeJob(fixture.task))).rejects.toThrow(
         "生成任务超过 10 毫秒",
       );
-      const [task, user] = await Promise.all([
-        prisma.generationTask.findUniqueOrThrow({
+      const task = await prisma.generationTask.findUniqueOrThrow({
           where: { id: fixture.task.id },
-        }),
-        prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
-      ]);
+        });
       expect(task.status).toBe(GenerationTaskStatus.FAILED);
       expect(task.errorCode).toBe("GENERATION_TIMEOUT");
-      expect(user.generationCount).toBe(0);
     } finally {
       await cleanup(fixture.userId);
     }
@@ -1665,7 +1765,6 @@ async function createTask(
   const user = await prisma.user.create({
     data: {
       email: `generation-worker-${crypto.randomUUID()}@example.com`,
-      generationLimit: 100,
       ownedWorkspaces: {
         create: {
           name: "Generation worker workspace",
@@ -1715,5 +1814,6 @@ async function createTask(
 }
 
 async function cleanup(userId: string): Promise<void> {
+  await prisma.generationOutputBatch.deleteMany({ where: { userId } });
   await prisma.user.delete({ where: { id: userId } });
 }

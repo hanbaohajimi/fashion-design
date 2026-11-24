@@ -3,21 +3,15 @@
 /* §2.1/§2.8: review the request, then one explicit execution action.
  * Parameter editing belongs to node details; prose changes use the existing composer. */
 import type { WorkflowGraph, WorkflowProposal } from "./workflow-api";
-import { useLayoutEffect, useRef } from "react";
 import {
   getWorkflowToolContract,
   workflowProposalExecutionSchema,
   type WorkflowResultImage,
 } from "@fashion/shared";
 import { resultImageNode } from "./assistant-result-data";
-import { AssistantExecutionStatus } from "./AssistantExecutionStatus";
+import { AssistantStopGeneration } from "./AssistantStopGeneration";
 import { AssistantResultGallery } from "./AssistantResultGallery";
 import { Button } from "../../../components/ui";
-import {
-  motionEase,
-  motionTime,
-  observeMotionCancellation,
-} from "../../../components/interactions/motion-policy";
 import styles from "./workflow-canvas.module.css";
 
 export function ProposalReview({
@@ -55,45 +49,6 @@ export function ProposalReview({
   readonly onCompare?: (images: readonly WorkflowResultImage[]) => void;
   readonly onRevealResult?: (() => void) | undefined;
 }) {
-  const previousProposal = useRef({ id: proposal.id, status: proposal.status });
-  const acceptanceReceipt = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const previous = previousProposal.current;
-    previousProposal.current = { id: proposal.id, status: proposal.status };
-    const receipt = acceptanceReceipt.current;
-    if (!receipt) return;
-    receipt.hidden = true;
-    // Only acknowledge a real transition observed here. Historical accepted
-    // proposals and subsequent node polling must not replay submission success.
-    if (
-      previous.id !== proposal.id ||
-      previous.status !== "pending" ||
-      proposal.status !== "accepted"
-    )
-      return;
-    receipt.hidden = false;
-    const duration = motionTime("--motion-feedback-check", 350);
-    const path = receipt.querySelector("path");
-    const animation =
-      duration > 0 && !window.matchMedia?.("(forced-colors: active)").matches
-        ? path?.animate?.([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], {
-            duration,
-            easing: motionEase(),
-          })
-        : undefined;
-    const cancelMotion = () => animation?.cancel();
-    const unsubscribe = observeMotionCancellation(cancelMotion);
-    // This is only a receipt for acceptance, never a delay to starting work.
-    const timer = window.setTimeout(() => {
-      receipt.hidden = true;
-    }, 1000);
-    return () => {
-      window.clearTimeout(timer);
-      unsubscribe();
-      cancelMotion();
-      receipt.hidden = true;
-    };
-  }, [proposal.id, proposal.status]);
   const node = graph.nodes.find((item) => item.id === proposal.toolNodeId);
   const added = proposal.operations.find(
     (operation) =>
@@ -154,65 +109,9 @@ export function ProposalReview({
               ? "生成记录"
               : "分析记录"}
         </strong>
-        <span>
-          <span
-            ref={acceptanceReceipt}
-            hidden
-            aria-hidden="true"
-            data-proposal-accepted
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              style={{ verticalAlign: "-2px", marginRight: "4px" }}
-            >
-              <path
-                d="m5 12 4 4L19 6"
-                pathLength="1"
-                strokeDasharray="1"
-                strokeDashoffset="0"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            已受理{" "}
-          </span>
-          <span
-            role="status"
-            className={styles.proposalState}
-            key={`${submitting}:${proposal.status}:${status}:${Boolean(error)}`}
-          >
-            {submitting
-              ? "提交中"
-              : error
-                ? "提交失败"
-                : pending
-                  ? "待确认"
-                  : accepted
-                    ? status
-                      ? {
-                          preparing: "准备执行",
-                          queued: "排队中",
-                          running: "处理中",
-                          processing: "正在确认结果",
-                          completed: "已完成",
-                          partial_failed: "部分未完成",
-                          failed: "执行失败",
-                          canceled: "已取消",
-                          moderation_failed: "内容检查未通过",
-                        }[status]
-                      : execution?.binding === "not_started"
-                        ? "已确认，待执行"
-                        : "历史执行未核实"
-                    : proposal.status === "rejected"
-                      ? "未采用"
-                      : "已失效"}
-          </span>
-        </span>
+        {!accepted ? <span className={styles.proposalState}>
+          {pending ? "待确认" : proposal.status === "rejected" ? "未采用" : "已失效"}
+        </span> : null}
       </header>
       {pending || resumable ? (
         <>
@@ -242,8 +141,6 @@ export function ProposalReview({
               typeof params.height === "number"
                 ? ` ${params.width} × ${params.height}`
                 : ""}
-              <br />
-              生成成功后按额度计次。
             </p>
           ) : null}
         </>
@@ -263,14 +160,13 @@ export function ProposalReview({
         </p>
       ) : accepted && (!execution || execution.binding === "unrecorded") ? (
         <p className={styles.proposalMeta}>
-          这条旧确认缺少可核实的执行关联，可查看任务记录，或发送新需求继续。
+          找不到这条确认所对应的结果，可以发送新需求继续。
         </p>
       ) : null}
-      {execution?.progress && projectId && !onRevealResult ? (
-        <AssistantExecutionStatus
+      {execution?.progress?.cancelTaskIds.length && projectId && !onRevealResult ? (
+        <AssistantStopGeneration
           key={execution.progress.executionId}
-          progress={execution.progress}
-          projectId={projectId}
+          taskIds={execution.progress.cancelTaskIds}
           onRefresh={onRefresh}
           disabled={disabled}
         />

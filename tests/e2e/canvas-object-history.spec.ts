@@ -2,9 +2,8 @@ import { openCanvasFunction } from "./canvas-function-navigation";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { prepareImageComparison } from "./image-comparison-fixture";
-import { openZhiya, prepareZhiya, loadZhiya, zhiya } from "./zhiya-fixture";
+import { assistantTool, openZhiya, prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { PROJECT } from "../visual/fixtures";
-import { seedReturningFeatureGuideUser } from "./feature-guide-fixture";
 
 test.setTimeout(60_000);
 const history = (page: Page) => page.getByRole("dialog", { name: "对象历史", exact: true });
@@ -13,7 +12,7 @@ const openObjects = async (page: Page) => { await openCanvasFunction(page, "画�
 async function pathFixture(page: Page) {
   await page.route("**/api/design-assets/*/path", route => {
     const id = new URL(route.request().url()).pathname.split("/")[3];
-    return route.fulfill({ json: { assetId: id, incomplete: false, decisions: [], steps: [{ id: "original-step", version: 1, actor: "agent", tool: "t2i", intent: "原来的藏蓝外套", sources: [], constraints: { palette: [], notes: ["保留藏蓝色和宽松廓形"], avoidLabels: [], fabricTerms: [] }, parameters: {}, createdAt: "2026-11-08T12:00:00.000Z", status: "succeeded", snapshotAvailable: true, conversationId: null, outputs: [{ id, url: `/api/design-assets/${id}/content`, thumbnailUrl: null, parentAssetId: null }] }] } });
+    return route.fulfill({ json: { assetId: id, incomplete: false, steps: [{ id: "original-step", version: 1, actor: "agent", tool: "t2i", intent: "原来的藏蓝外套", sources: [], constraints: { palette: [], notes: ["保留藏蓝色和宽松廓形"], avoidLabels: [], fabricTerms: [] }, parameters: {}, createdAt: "2026-11-08T12:00:00.000Z", status: "succeeded", snapshotAvailable: true, conversationId: null, outputs: [{ id, url: `/api/design-assets/${id}/content`, thumbnailUrl: null, parentAssetId: null }] }] } });
   });
 }
 
@@ -65,9 +64,9 @@ test("隐藏锁定图片仍能读历史，关闭返回原目录及查询", async
   const trigger = row.getByRole("button", { name: "查看 藏蓝通勤外套 的历史", exact: true });
   await trigger.click();
   await expect(history(page).getByRole("region", { name: "版本时间线" })).toBeVisible();
-  await expect(zhiya(page)).toHaveAttribute("data-active", "false");
   await history(page).getByRole("button", { name: "关闭对象历史" }).press("Escape");
   await expect(history(page)).toHaveCount(0); await expect(trigger).toBeFocused();
+  await expect(assistantTool(page)).toBeVisible();
   await expect(row).toHaveAttribute("data-hidden", "true"); await expect(row).toHaveAttribute("data-locked", "true");
   await expect(objects(page).getByRole("searchbox")).toHaveValue("藏蓝");
   expect(state.restores).toEqual([]); expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
@@ -150,8 +149,7 @@ test("账号切换关闭旧历史并重新读取，不复用上一账号内容",
   await openObjects(page);
   await objects(page).getByRole("button", { name: "查看 藏蓝通勤外套 的历史", exact: true }).click();
   await expect(history(page)).toContainText("局部重绘");
-  await page.route("**/api/me", route => route.fulfill({ json: { user: { id: "history-other-user", email: "history-other@example.test", name: "另一位设计师" }, credits: { limit: 600, used: 0, remaining: 600 } } }));
-  await seedReturningFeatureGuideUser(page, ["history-other-user"]);
+  await page.route("**/api/me", route => route.fulfill({ json: { user: { id: "history-other-user", email: "history-other@example.test", name: "另一位设计师" } } }));
   let calls = 0;
   await page.route("**/api/design-assets/*/versions?*", route => { calls++; return route.fulfill({ json: { items: [], nextCursor: null } }); });
   await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "fashion:session-change", newValue: "history-account-change" })));

@@ -1,7 +1,75 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { prepareZhiya, loadZhiya } from "./zhiya-fixture";
+import { elementBox, prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { useCanvasPhotograph } from "./canvas-photo-fixture";
+
+for (const width of [1440, 960]) {
+  test(`${width}px 桌面圆形按钮开合当前对话并保留草稿`, async ({ page }) => {
+    const hasHistory = width === 960;
+    const state = await prepareZhiya(page, { count: 1, history: hasHistory, realClock: true, viewport: { width, height: 900 } });
+    await useCanvasPhotograph(page);
+    await loadZhiya(page);
+
+    const toolbar = page.getByRole("complementary", { name: "工具条", exact: true });
+    const launcher = toolbar.getByRole("button", { name: "设计助手", exact: true });
+    const launcherIcon = launcher.locator('[data-bottom-toolbar-icon="assistant"]');
+    await expect(launcher).toHaveText("");
+    await expect(launcherIcon).toHaveCount(1);
+    await expect(launcher).toHaveAttribute("aria-expanded", "false");
+    await expect(launcher).toBeInViewport({ ratio: 1 });
+    const collapsedBackground = await launcher.evaluate(button => getComputedStyle(button).backgroundColor);
+    const launcherBox = await elementBox(launcher);
+    const toolbarBox = await elementBox(toolbar);
+    const gap = launcherBox.x - toolbarBox.x - toolbarBox.width;
+    expect(gap).toBeCloseTo(12, 0);
+    expect(launcherBox.y).toBeCloseTo(toolbarBox.y, 0);
+    expect(launcherBox.height).toBeCloseTo(toolbarBox.height, 0);
+    expect(launcherBox.width).toBeCloseTo(toolbarBox.height, 0);
+    await expect(launcher).toHaveCSS("border-radius", "50%");
+    await expect(launcherIcon).toHaveCSS("width", "22px");
+    await expect(launcherIcon).toHaveCSS("height", "22px");
+    await expect(page.locator("[data-zhiya]")).toHaveCount(0);
+
+    await mkdir("output/canvas-toolbar", { recursive: true });
+    await page.screenshot({ path: `output/canvas-toolbar/desktop-assistant-closed-${width}.png`, animations: "disabled" });
+    if (width === 1440) {
+      await launcher.click();
+    } else {
+      await launcher.focus();
+      await expect(page.getByRole("tooltip")).toHaveText("设计助手");
+      await launcher.press("Enter");
+    }
+    const assistant = page.locator("#workflow-design-assistant");
+    const input = assistant.getByRole("textbox", { name: "描述设计需求", exact: true });
+    const existingReply = assistant.getByText(/^第 20 条设计讨论/);
+    if (hasHistory) await expect(existingReply).toBeVisible();
+    else await expect(assistant.getByRole("heading", { name: "从已有方案继续设计" })).toBeVisible();
+    await expect(assistant.locator('img[src$="/sprout.webp"]')).toHaveCount(0);
+    await expect(input).toBeFocused();
+    await expect(launcher).toHaveAttribute("aria-expanded", "true");
+    expect(await elementBox(launcher)).toEqual(launcherBox);
+    const selectedBackground = "rgb(238, 243, 232)";
+    await page.mouse.move(0, 0);
+    await expect(launcher).toHaveCSS("background-color", selectedBackground);
+    await page.screenshot({ path: `output/canvas-toolbar/desktop-assistant-open-${width}.png`, animations: "disabled" });
+    await launcher.hover();
+    await expect(launcher).toHaveCSS("background-color", selectedBackground);
+
+    await input.fill("保留这份尚未发送的设计草稿");
+    await launcher.click();
+    await expect(input).toBeHidden();
+    await expect(launcher).toBeFocused();
+    await expect(launcher).toHaveAttribute("aria-expanded", "false");
+    await page.mouse.move(0, 0);
+    await expect(launcher).toHaveCSS("background-color", collapsedBackground);
+    await launcher.press("Enter");
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("保留这份尚未发送的设计草稿");
+    if (hasHistory) await expect(existingReply).toBeVisible();
+    expect(state.mutations).toEqual([]);
+    expect(state.errors).toEqual([]);
+  });
+}
 
 async function prepare(page: Page, width = 1440) {
   const state = await prepareZhiya(page, { count: 2, realClock: true, viewport: { width, height: width < 700 ? 844 : 900 } });
@@ -13,9 +81,10 @@ async function prepare(page: Page, width = 1440) {
   return state;
 }
 
-for (const width of [1440, 1280, 390, 320]) test(`${width}px 图上分组工具、图下创作框与纯图标常驻入口`, async ({ page }) => {
+for (const width of [1440, 1280, 390, 320]) test(`${width}px 图下创作框与纯图标常驻入口`, async ({ page }) => {
   const state = await prepare(page, width);
   const composer = page.getByRole("region", { name: "图片创作框" });
+  await expect(page.getByRole("toolbar", { name: "常用图片工具" })).toHaveCount(0);
   await composer.getByRole("textbox", { name: "本次创作要求" }).fill("保留图1的版型，改为墨绿色羊毛面料");
   for (const button of [page.getByRole("button", { name: "全部功能模块", exact: true }), page.getByRole("switch", { name: "显示连接关系" })]) {
     await expect(button).toHaveText(""); await expect(button.locator("svg")).toHaveCount(1);
@@ -29,7 +98,10 @@ for (const width of [1440, 1280, 390, 320]) test(`${width}px 图上分组工具�
   await expect(composer.getByLabel("画面比例")).toBeInViewport();
   await expect(composer.getByLabel("数量")).toBeInViewport();
   await page.screenshot({ path: `output/canvas-toolbar/settings-${width}.png`, animations: "disabled" });
-  await composer.getByLabel("画面比例").press("Escape");
+  await composer.getByRole("radio", { name: "16:9" }).click();
+  await composer.getByRole("radio", { name: "16:9" }).press("ArrowRight");
+  await expect(composer.getByRole("radio", { name: "9:16" })).toBeChecked();
+  await composer.getByRole("radio", { name: "9:16" }).press("Escape");
   await expect(composer.getByRole("button", { name: "生成参数" })).toBeFocused();
   await composer.getByRole("button", { name: "展开创作框" }).click();
   await expect(composer).toHaveAttribute("data-expanded", "true");
@@ -48,11 +120,10 @@ for (const width of [1440, 1280, 390, 320]) test(`${width}px 图上分组工具�
 
 test("图标提示支持悬停快速切换、键盘立即显示与Escape关闭", async ({ page }) => {
   await prepare(page);
-  const toolbar = page.getByRole("toolbar", { name: "常用图片工具" });
-  await toolbar.getByRole("button", { name: "局部重绘", exact: true }).hover();
-  await expect(page.getByRole("tooltip")).toHaveText("局部重绘");
-  await toolbar.getByRole("button", { name: "擦除", exact: true }).hover();
-  await expect(page.getByRole("tooltip")).toHaveText("擦除", { timeout: 300 });
+  await page.getByRole("button", { name: "全部功能模块", exact: true }).hover();
+  await expect(page.getByRole("tooltip")).toHaveText("全部功能模块");
+  await page.getByRole("button", { name: "更多白板操作", exact: true }).hover();
+  await expect(page.getByRole("tooltip")).toHaveText("更多白板操作", { timeout: 300 });
   await page.screenshot({ path: "output/canvas-toolbar/warm-tooltip.png", animations: "disabled" });
   await page.keyboard.press("Escape"); await expect(page.getByRole("tooltip")).toHaveCount(0);
   await page.mouse.move(900, 700);
@@ -77,26 +148,4 @@ test("减弱动态和边缘提示保持可见，空画布入口也使用图标",
   expect(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= 390 && box.y + box.height <= 844).toBe(true);
   await page.screenshot({ path: "output/canvas-toolbar/empty-mobile-reduced.png", animations: "disabled" });
   await page.keyboard.press("Escape"); await expect(tooltip).toHaveCount(0);
-});
-
-test.describe("触屏图标说明", () => {
-  test.use({ hasTouch: true });
-  test("长按松手保留提示，不执行；下一次轻触正常打开功能目录", async ({ page }) => {
-    await prepare(page, 390);
-    const button = page.getByRole("button", { name: "全部功能模块", exact: true });
-    const box = await button.boundingBox(); if (!box) throw new Error("功能入口不可见");
-    const session = await page.context().newCDPSession(page);
-    const touchPoints = [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }];
-    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints });
-    await expect(page.getByRole("tooltip")).toHaveText("全部功能模块");
-    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    // The old unconditional pointerleave dismissed at80ms after native touchend.
-    await page.waitForTimeout(250);
-    await expect(page.getByRole("tooltip")).toHaveText("全部功能模块");
-    await expect(page.getByRole("dialog", { name: "全部功能模块", exact: true })).toHaveCount(0);
-    await page.screenshot({ path: "output/canvas-toolbar/touch-tooltip-390.png", animations: "disabled" });
-    await button.tap();
-    await expect(page.getByRole("dialog", { name: "全部功能模块", exact: true })).toBeVisible();
-    await session.detach();
-  });
 });

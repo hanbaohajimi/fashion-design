@@ -24,13 +24,6 @@ const nextConfig: NextConfig = {
   },
   reactStrictMode: true,
   transpilePackages: ["@fashion/shared"],
-  async headers() {
-    return [{ source: "/share/:path*", headers: [
-      { key: "Cache-Control", value: "private, no-store" },
-      { key: "X-Robots-Tag", value: "noindex, nofollow" },
-      { key: "Referrer-Policy", value: "no-referrer" },
-    ] }];
-  },
   async rewrites() {
     return [
       {
@@ -38,6 +31,9 @@ const nextConfig: NextConfig = {
         destination: `${apiOrigin}/:path*`,
       },
     ];
+  },
+  async redirects() {
+    return [{ source: "/wardrobe", destination: "/fitting-room", permanent: false }];
   },
 };
 

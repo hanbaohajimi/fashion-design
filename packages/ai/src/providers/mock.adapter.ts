@@ -11,8 +11,6 @@ export interface MockAdapterOptions {
   name?: string;
   latencyMs?: number;
   imageUrl?: string;
-  rawCost?: number;
-  credits?: number;
   submitError?: AiProviderError;
   statusError?: AiProviderError;
   resultError?: AiProviderError;
@@ -55,16 +53,6 @@ export class MockAdapter implements AiProvider {
       model: "mock/image-generator",
       taskType: request.taskType,
       submittedAt: new Date().toISOString(),
-      cost: {
-        rawCost: this.options.rawCost ?? 0,
-        credits: this.options.credits ?? 0,
-        currency: "USD",
-        billableMegapixels: Math.max(
-          1,
-          Math.ceil((request.width * request.height) / 1_000_000),
-        ),
-        estimated: true,
-      },
     };
     this.jobs.set(providerJobId, job);
     return job;
@@ -100,7 +88,6 @@ export class MockAdapter implements AiProvider {
             `https://example.test/generated/${job.providerJobId}.png`,
         },
       ],
-      cost: job.cost,
     };
   }
 

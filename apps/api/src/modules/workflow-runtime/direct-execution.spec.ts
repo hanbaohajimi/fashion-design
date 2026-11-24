@@ -24,11 +24,8 @@ function decision(request: string) {
   });
 }
 describe("direct execution authorization", () => {
-  it("分析或评价本身不能授权图片生成，退役工具也不能执行", () => {
+  it("分析或评价本身不能授权图片生成", () => {
     for (const request of ["分析需求", "评价这件外套", "评估这张图片"]) expect(allowsDirectExecution(request, decision(request))).toBe(false);
-    const legacy = decision("分析需求"); if (!legacy.action) throw new Error("缺少动作");
-    legacy.action.toolKey = "analyze_brief"; legacy.execution.operation = "analyze_brief";
-    expect(allowsDirectExecution("分析需求", legacy)).toBe(false);
   });
   it("文本起草需要明确执行指令，讨论与否定不启动模型", () => {
     const textDecision = (request: string) => {

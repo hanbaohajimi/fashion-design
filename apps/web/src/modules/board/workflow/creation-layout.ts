@@ -17,11 +17,13 @@ export function creationOverlayLayout(rect: ScreenRect, viewport: { w: number; h
   const toolbarX = Math.max(margin, Math.min(rect.x + rect.w / 2 - toolbarWidth / 2, viewport.w - toolbarWidth - margin));
   const compact = viewport.w < 700 || viewport.h < 650;
   const composerHeight = compact ? 226 : 230;
+  const composerBottom = viewport.h - 90;
   const topClearance = viewport.w < 700 ? 132 : 76;
   return {
     x, width, compact, toolbarX, toolbarWidth,
     toolbarY: Math.max(topClearance, Math.min(rect.y - 78, viewport.h - composerHeight - 140)),
-    composerY: compact ? Math.max(80, viewport.h - composerHeight - 90) : Math.max(100, Math.min(rect.y + rect.h + 16, viewport.h - composerHeight - 90)),
+    composerBottom,
+    composerY: compact ? Math.max(80, composerBottom - composerHeight) : Math.max(100, Math.min(rect.y + rect.h + 16, composerBottom - composerHeight)),
   };
 }
 

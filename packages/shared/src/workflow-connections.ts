@@ -1,49 +1,19 @@
-export type WorkflowConnectionPort =
-  "goal" | "reference" | "constraint" | "candidate" | "source";
+export type WorkflowConnectionPort = "reference" | "source";
 
 const referenceTypes = new Set([
-  "reference_text",
-  "reference_image",
-  "swatch",
-  "sketch",
-  "trend",
-  "fabric",
-  "legacy",
-  "candidate",
-  "brief",
-  "constraint",
-  "evaluation",
+  "reference_text", "reference_image", "swatch", "sketch", "fabric", "legacy", "candidate",
 ]);
+const imageTypes = new Set(["candidate", "reference_image", "sketch"]);
 
 /** The same input contract is used by the canvas and API. Order expresses preference. */
-export function workflowInputPorts(
-  assetType: string,
-  toolType: string,
-): readonly WorkflowConnectionPort[] {
-  if (toolType === "transform_image") return ["candidate", "reference_image", "sketch"].includes(assetType) ? ["source"] : [];
-  if (toolType === "generate_text") return referenceTypes.has(assetType) ? ["reference"] : [];
-  if (toolType === "analyze_brief") {
-    if (assetType === "brief") return ["goal", "reference"];
-    if (assetType === "reference_text") return ["goal", "reference"];
-    return referenceTypes.has(assetType) ? ["reference"] : [];
+export function workflowInputPorts(materialType: string, toolType: string): readonly WorkflowConnectionPort[] {
+  if (toolType === "transform_image") return imageTypes.has(materialType) ? ["source"] : [];
+  if (toolType === "edit_design" && imageTypes.has(materialType)) return ["source", "reference"];
+  if (toolType === "restore_version" && imageTypes.has(materialType)) return ["source", "reference"];
+  if (toolType === "generate_text" || toolType === "generate_design" || toolType === "edit_design" || toolType === "restore_version") {
+    return referenceTypes.has(materialType) ? ["reference"] : [];
   }
-  if (
-    ![
-      "generate_design",
-      "edit_design",
-      "evaluate_design",
-      "restore_version",
-    ].includes(toolType)
-  )
-    return [];
-  if (assetType === "constraint") return toolType === "evaluate_design" ? ["constraint"] : ["constraint", "reference"];
-  if (toolType === "edit_design" && ["reference_image", "sketch"].includes(assetType))
-    return ["source", "reference"];
-  if (assetType === "candidate" || toolType === "evaluate_design" && ["reference_image", "sketch"].includes(assetType))
-    return toolType === "evaluate_design"
-      ? ["candidate", "reference"]
-      : ["source", "reference"];
-  return referenceTypes.has(assetType) ? ["reference"] : [];
+  return [];
 }
 
 export function isWorkflowInputPort(
@@ -71,22 +41,26 @@ export function workflowInputConnectionError(
 ): string | null {
   if (!isWorkflowInputPort(assetType, toolType, proposed.targetPort))
     return "这类素材不能作为该工具的输入";
-  const inputs = edges.filter(
-    (edge) => edge.targetNodeId === proposed.targetNodeId,
-  );
-  if (
-    inputs.some(
-      (edge) =>
-        edge.sourceNodeId === proposed.sourceNodeId &&
-        edge.targetPort === proposed.targetPort,
-    )
-  )
-    return "这条连接已存在";
-  if (
-    proposed.targetPort === "source" &&
-    inputs.some((edge) => edge.targetPort === "source")
-  )
+  let targetHasSource = false;
+  let targetHasOutputs = false;
+  for (const edge of edges) {
+    if (edge.sourceNodeId === proposed.targetNodeId) targetHasOutputs = true;
+    if (edge.targetNodeId !== proposed.targetNodeId) continue;
+    if (edge.sourceNodeId === proposed.sourceNodeId && edge.targetPort === proposed.targetPort)
+      return "这条连接已存在";
+    if (edge.targetPort === "source") targetHasSource = true;
+  }
+  if (proposed.targetPort === "source" && targetHasSource)
     return "原图只能连接一个，请选择已有连线后更换原图";
+  if (proposed.sourceNodeId === proposed.targetNodeId)
+    return "这条连接会形成循环，请从新分支继续";
+  if (!targetHasOutputs) return null;
+  const outgoing = new Map<string, string[]>();
+  for (const edge of edges) {
+    const targets = outgoing.get(edge.sourceNodeId);
+    if (targets) targets.push(edge.targetNodeId);
+    else outgoing.set(edge.sourceNodeId, [edge.targetNodeId]);
+  }
   const stack = [proposed.targetNodeId];
   const visited = new Set<string>();
   while (stack.length) {
@@ -96,11 +70,7 @@ export function workflowInputConnectionError(
       return "这条连接会形成循环，请从新分支继续";
     if (visited.has(id)) continue;
     visited.add(id);
-    stack.push(
-      ...edges
-        .filter((edge) => edge.sourceNodeId === id)
-        .map((edge) => edge.targetNodeId),
-    );
+    for (const target of outgoing.get(id) ?? []) stack.push(target);
   }
   return null;
 }

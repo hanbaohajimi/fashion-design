@@ -67,7 +67,7 @@ export function ImageAdjustmentControls({ value, onChange, size, locked, compari
     <div className={styles.save}>
       <button type="button" className={workspaceStyles.primary} disabled={locked || invalid || !changed || !parsed?.success}
         onClick={() => { if (parsed?.success) onSave(parsed.data); }}>保存为新版本</button>
-      <small>原图保留，不消耗生图额度。</small>
+      <small>原图保留。</small>
     </div>
   </>;
 }

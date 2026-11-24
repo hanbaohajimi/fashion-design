@@ -4,6 +4,7 @@ import signal
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,19 +15,31 @@ from .providers import ProviderError
 from .repository import ExecutionStopped, LostLease, Repository
 
 logger = logging.getLogger("runway")
+HEARTBEAT_INTERVAL_SECONDS = 10
 
 
 def captured_settings(settings, snapshot):
     """Model selection belongs to the run; credentials remain environment-only."""
-    mode = snapshot.get("mode") or settings.mode
+    mode = snapshot.get("mode") or ("mock" if settings.mode == "mock" else None)
     if mode != settings.mode:
         raise ExecutionStopped("PROVIDER_MODE_MISMATCH")
+    legacy = snapshot.get("videoProvider") == "jimeng" or snapshot.get("pipelineVersion") == "runway-v1"
+    music_model = snapshot.get("musicModel")
+    music_provider = snapshot.get("musicProvider") or ("minimax" if music_model else settings.music_provider)
     return replace(settings, mode=mode,
+                   legacy=legacy,
+                   llm_base_url=settings.legacy_llm_base_url if legacy else settings.llm_base_url,
+                   llm_key=settings.legacy_llm_key if legacy else settings.llm_key,
                    llm_model=snapshot.get("llmModel", settings.llm_model),
+                   image_base_url=settings.legacy_image_base_url if legacy else settings.image_base_url,
+                   image_key=settings.legacy_image_key if legacy else settings.image_key,
                    image_model=snapshot.get("imageModel", settings.image_model),
                    vision_model=snapshot.get("visionModel", settings.vision_model),
+                   video_model=snapshot.get("videoModel", settings.video_model),
                    video_req_key=snapshot.get("videoReqKey", settings.video_req_key),
-                   music_model=snapshot.get("musicModel", settings.music_model))
+                   music_model=music_model or settings.music_model,
+                   music_provider=music_provider,
+                   music_volc_billing=snapshot.get("musicVolcBilling") or settings.music_volc_billing)
 
 
 def execute_command(repository, settings):
@@ -72,7 +85,8 @@ def execute_command(repository, settings):
         record_failure(str(error), canceled=True)
     except ProviderError as error:
         record_failure(error.code, attention=error.uncertain)
-        logger.warning("provider_failed code=%s command=%s", error.code, command["id"])
+        logger.warning("provider_failed code=%s provider_code=%s provider_request_id=%s command=%s",
+                       error.code, error.details.get("providerCode"), error.details.get("requestId"), command["id"])
     except Exception as error:
         # Detailed provider responses and input content are deliberately absent from logs.
         code = str(error) if isinstance(error, ValueError) else f"EXECUTION_{type(error).__name__.upper()}"
@@ -102,34 +116,37 @@ def run_worker(settings: Settings):
 
     def consume(index):
         worker_settings = replace(settings, worker_id=f"{settings.worker_id}-{index}")
-        repository = Repository(worker_settings)
-
-        def pulse():
-            while not stop.is_set():
-                try:
-                    repository.heartbeat()
-                    local_heartbeat(settings)
-                except Exception:
-                    logger.warning("heartbeat_failed")
-                stop.wait(10)
-
-        heartbeat = threading.Thread(target=pulse, daemon=True)
-        heartbeat.start()
         try:
-            while not stop.is_set():
-                command = repository.claim()
-                if command:
-                    try:
-                        execute_command(repository, worker_settings)
-                    finally:
-                        repository.release()
-                else:
-                    stop.wait(1)
+            with closing(Repository(worker_settings)) as repository:
+                heartbeat_stop = threading.Event()
+
+                def pulse():
+                    while not heartbeat_stop.is_set():
+                        try:
+                            repository.heartbeat()
+                            local_heartbeat(settings)
+                        except Exception:
+                            logger.warning("heartbeat_failed")
+                        heartbeat_stop.wait(HEARTBEAT_INTERVAL_SECONDS)
+
+                heartbeat = threading.Thread(target=pulse, daemon=True)
+                heartbeat.start()
+                try:
+                    while not stop.is_set():
+                        command = repository.claim()
+                        if command:
+                            try:
+                                execute_command(repository, worker_settings)
+                            finally:
+                                repository.release()
+                        else:
+                            stop.wait(1)
+                finally:
+                    heartbeat_stop.set()
+                    heartbeat.join()
         except Exception:
             stop.set()
             raise
-        finally:
-            repository.close()
 
     with ThreadPoolExecutor(max_workers=settings.concurrency) as pool:
         futures = [pool.submit(consume, i) for i in range(settings.concurrency)]

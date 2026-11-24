@@ -23,7 +23,6 @@ function projectFixture(overrides: Record<string, unknown> = {}) {
 describe("ProjectsService ownership and soft deletion", () => {
   it("returns the real design asset count and falls back to the latest asset as cover", async () => {
     const database = {
-      workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
       designAsset: { count: vi.fn().mockResolvedValue(3) },
       project: {
         count: vi.fn().mockResolvedValue(1),
@@ -58,7 +57,8 @@ describe("ProjectsService ownership and soft deletion", () => {
     expect(database.project.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         include: {
-          _count: { select: { designAssets: true } },
+          _count: { select: { designAssets: true, canvasCreations: true } },
+          canvasDocument: { select: { objectCount: true } },
           designAssets: {
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             select: { id: true },
@@ -71,7 +71,6 @@ describe("ProjectsService ownership and soft deletion", () => {
 
   it("returns an owned project detail for the board header", async () => {
     const database = {
-      workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
       designAsset: { count: vi.fn().mockResolvedValue(0) },
       project: {
         findUnique: vi.fn().mockResolvedValue({
@@ -91,7 +90,6 @@ describe("ProjectsService ownership and soft deletion", () => {
 
   it("returns 403 when user A tries to update user B's project", async () => {
     const database = {
-      workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
       project: {
         findUnique: vi.fn().mockResolvedValue({
           ...projectFixture({ id: "project-b", wsId: "workspace-b" }),
@@ -121,7 +119,6 @@ describe("ProjectsService ownership and soft deletion", () => {
     const storedProject = projectFixture();
     let deletedAt: Date | null = null;
     const database = {
-      workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
       designAsset: { count: vi.fn().mockResolvedValue(0) },
       project: {
         count: vi.fn().mockImplementation(() =>
@@ -173,7 +170,6 @@ describe("ProjectsService ownership and soft deletion", () => {
 
   it("does not allow a soft-deleted project to be updated", async () => {
     const database = {
-      workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
       project: {
         findUnique: vi.fn().mockResolvedValue({
           ...projectFixture({ deletedAt: now }),
@@ -194,7 +190,6 @@ describe("ProjectsService ownership and soft deletion", () => {
   it("returns the existing project when an idempotency key is retried", async () => {
     const existing = projectFixture();
     const database = {
-      workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
       project: {
         create: vi.fn(),
         findFirst: vi.fn().mockResolvedValue(existing),
@@ -215,14 +210,17 @@ describe("ProjectsService ownership and soft deletion", () => {
     expect(database.project.create).not.toHaveBeenCalled();
   });
 
-  it("duplicates design assets and remaps asset references in board records", async () => {
+  it("duplicates design assets and remaps references in the current whiteboard", async () => {
     const source = {
       ...projectFixture(),
       canvasCreations: [{ id: "creation-source", title: "图片创作", module: "image", draft: { prompt: "保留设计", inputs: [{ creationId: "creation-source", nodeId: "ref-source", assetId: "asset-source" }] }, position: null, currentResultNodeId: "ref-source", removedAt: null, createdAt: new Date(), runs: [
         { id: "run-source", toolNodeId: "tool-source", draftSnapshot: { prompt: "保留设计" }, requestHash: "completed-hash", createdAt: new Date() },
         { id: "run-pending", toolNodeId: "running-source", draftSnapshot: {}, requestHash: "pending-hash", createdAt: new Date() },
       ] }],
-      canvasBindings: [],
+      canvasBindings: [
+        { shapeId: "shape:creation-creation-source", nodeId: "ref-source", removedAt: null },
+        { shapeId: "shape:manual", nodeId: "ref-source", removedAt: now },
+      ],
       canvasDocument: { formatVersion: 1, snapshot: { document: { store: { "shape:creation-creation-source": { id: "shape:creation-creation-source", typeName: "shape", type: "fashion-creation", props: { creationId: "creation-source" }, meta: { canvasNodeId: "ref-source" } } } } } },
       boardElements: [
         {
@@ -310,6 +308,7 @@ describe("ProjectsService ownership and soft deletion", () => {
       canvasCreation: { create: vi.fn().mockResolvedValue({}) },
       canvasCreationRun: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
       canvasDocument: { create: vi.fn().mockResolvedValue({}) },
+      canvasObjectBinding: { createMany: vi.fn() },
       boardElement: { createMany: boardElementCreateMany },
       boardSnapshot: { create: boardSnapshotCreate },
       collection: { create: vi.fn() },
@@ -337,7 +336,6 @@ describe("ProjectsService ownership and soft deletion", () => {
       },
     };
     const database = {
-      workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
       $transaction: vi.fn(
         async (operation: (client: typeof transaction) => unknown) =>
           operation(transaction),
@@ -381,24 +379,31 @@ describe("ProjectsService ownership and soft deletion", () => {
     const copiedStore = transaction.canvasDocument.create.mock.calls[0]?.[0].data.snapshot.document.store;
     expect(copiedStore[`shape:creation-${creation.id}`]).toMatchObject({ id: `shape:creation-${creation.id}`, props: { creationId: creation.id } });
     expect(copiedStore).not.toHaveProperty("shape:creation-creation-source");
+    expect(transaction.canvasObjectBinding.createMany).toHaveBeenCalledWith({ data: [
+      { projectId: "project-copy", shapeId: `shape:creation-${creation.id}`, nodeId: copiedResult.id, removedAt: null },
+      { projectId: "project-copy", shapeId: "shape:manual", nodeId: copiedResult.id, removedAt: now },
+    ] });
+    expect(nodes.find((node: { title: string }) => node.title === "设计").status).toBe("completed");
     expect(nodes.find((node: { title: string }) => node.title === "处理中").status).toBe("ready");
     expect(transaction.workflowNodeVersion.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { origin: "project_copy" } }));
-    expect(boardElementCreateMany.mock.calls[0]?.[0].data[0].record).toMatchObject({
-      props: { assetId: duplicatedAsset.id },
-    });
-    expect(boardElementCreateMany.mock.calls[0]?.[0].data).toHaveLength(1);
-    expect(boardSnapshotCreate.mock.calls[0]?.[0].data.snapshot).toEqual({
-      document: {
-        store: {
-          "shape:image": {
-            id: "shape:image",
-            props: { assetId: duplicatedAsset.id },
-            type: "fashion-image",
-            typeName: "shape",
-          },
-        },
+    expect(boardElementCreateMany).not.toHaveBeenCalled();
+    expect(boardSnapshotCreate).not.toHaveBeenCalled();
+  });
+
+  it("replays a project copy without loading its graph or canvas snapshot again", async () => {
+    const source = { ...projectFixture(), workspace: { ownerId: "user-a" } };
+    const transaction = {
+      project: {
+        findUnique: vi.fn().mockResolvedValue(source),
+        findFirst: vi.fn().mockResolvedValue(projectFixture({ id: "existing-copy" })),
       },
-      selectedAssetId: duplicatedAsset.id,
-    });
+    };
+    const service = new ProjectsService({
+      project: { findUnique: vi.fn().mockResolvedValue(source) },
+      $transaction: (work: (tx: typeof transaction) => Promise<unknown>) => work(transaction),
+    } as never);
+    await expect(service.duplicate("user-a", source.id, "same-copy")).resolves.toMatchObject({ id: "existing-copy" });
+    expect(transaction.project.findUnique).toHaveBeenCalledOnce();
+    expect(transaction.project.findUnique).toHaveBeenCalledWith(expect.objectContaining({ select: expect.any(Object) }));
   });
 });

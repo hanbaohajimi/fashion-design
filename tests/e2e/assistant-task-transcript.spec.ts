@@ -111,9 +111,7 @@ for (const width of [1440, 390, 320])
     ];
     await state.open();
     await expect(panel(page).locator("[data-assistant-task]")).toHaveCount(1);
-    await expect(
-      panel(page).getByText("生成任务排队中…", { exact: true }),
-    ).toBeVisible();
+    await expect(panel(page).getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
     await expect(
       panel(page).getByText(messages.saved.content, { exact: true }),
     ).toHaveCount(0);
@@ -130,13 +128,10 @@ for (const width of [1440, 390, 320])
     await page.evaluate(() =>
       window.dispatchEvent(new Event("fashion-workflow:refresh")),
     );
-    const task = panel(page).locator('[data-task-state="completed"]');
+    const task = panel(page).locator("[data-assistant-task]").filter({ has: page.getByRole("region", { name: "本次图片结果", exact: true }) });
     await expect(task).toBeVisible();
     await expect(panel(page).locator("[data-assistant-task]")).toHaveCount(1);
     await expect(task.getByRole("img")).toHaveCount(1);
-    await expect(task.locator("[data-task-summary]")).toHaveText(
-      "已生成 1 张「雾蓝通勤」设计图。",
-    );
     await expect(task.locator("[data-execution-progress]")).toHaveCount(0);
     expect(await taskElement?.evaluate((element) => element.isConnected)).toBe(
       true,
@@ -152,7 +147,7 @@ for (const width of [1440, 390, 320])
       await image.evaluate((element) => getComputedStyle(element).objectFit),
     ).toBe("contain");
     await mkdir(output, { recursive: true });
-    await task.locator("[data-task-summary]").scrollIntoViewIfNeeded();
+    await image.scrollIntoViewIfNeeded();
     await panel(page).screenshot({
       path: `${output}/result-${width}.png`,
       animations: "disabled",
@@ -243,7 +238,7 @@ test("同一目标的两次执行分别显示，迟到提交不会把完成状�
     window.dispatchEvent(new Event("fashion-workflow:refresh")),
   );
   await expect(
-    panel(page).locator('[data-task-state="completed"]'),
+    panel(page).locator("[data-assistant-task]").filter({ has: page.getByRole("region", { name: "本次图片结果", exact: true }) }),
   ).toHaveCount(2);
   await expect(panel(page).getByRole("img")).toHaveCount(2);
   expect(state.errors).toEqual([]);
@@ -260,11 +255,11 @@ test("部分失败突出异常并保留图片，失败事件不会显示创作�
   state.messages = [messages.submitted, messages.completed];
   await state.open();
   await expect(
-    panel(page).locator('[data-task-state="partial_failed"]'),
-  ).toContainText("其余操作未完成");
+    panel(page).locator("[data-assistant-task]"),
+  ).toContainText("有些结果未能生成");
   await expect(panel(page).getByRole("img")).toHaveCount(1);
   await expect(
-    panel(page).getByRole("button", { name: "查看任务详情", exact: true }),
+    panel(page).getByText("查看原请求", { exact: true }),
   ).toBeVisible();
   state.messages = [
     {
@@ -278,8 +273,8 @@ test("部分失败突出异常并保留图片，失败事件不会显示创作�
   ];
   await page.reload();
   await expect(panel(page)).toBeVisible();
-  await expect(panel(page).locator('[data-task-state="failed"]')).toContainText(
-    "这次生成未完成",
+  await expect(panel(page).locator("[data-assistant-task]")).toContainText(
+    "这次生成未能完成",
   );
   await expect(panel(page).getByRole("img")).toHaveCount(0);
   await expect(

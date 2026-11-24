@@ -1,5 +1,3 @@
-import type { BoardElementRole } from "@fashion/shared";
-
 export type SubstrateMaterial =
   "paper" | "photo" | "card" | "fabric" | "tracing-paper";
 
@@ -110,34 +108,6 @@ export function createUserMount(
     y: Math.max(0, Math.min(1, normalizedY)),
     rotation: r,
   };
-}
-
-/**
- * Resolve material appearance from board element role.
- */
-export function resolveMaterialAppearance(
-  role: BoardElementRole,
-): MaterialPreset {
-  switch (role) {
-    case "style_ref":
-    case "garment_ref":
-    case "reference_garment":
-      return "editorial-photo";
-    case "fabric_ref":
-      return "fabric-swatch";
-    case "palette":
-      return "color-card";
-    case "silhouette_ref":
-      return "sketch-paper";
-    case "detail_ref":
-      return "editorial-photo";
-    case "note":
-      return "archive-note";
-    case "avoid":
-      return "editorial-photo";
-    default:
-      return "clean-sheet";
-  }
 }
 
 /**

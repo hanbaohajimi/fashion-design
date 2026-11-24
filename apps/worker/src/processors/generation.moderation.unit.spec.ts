@@ -11,23 +11,15 @@ const providerJob = {
   model: "mock/image-generator",
   taskType: "t2i" as const,
   submittedAt: "2026-01-01T00:00:00.000Z",
-  cost: {
-    rawCost: 0.04,
-    credits: 4,
-    currency: "USD" as const,
-    billableMegapixels: 1,
-    estimated: true as const,
-  },
 };
 
 describe("generation moderation state transition", () => {
-  it("审核拒绝发生在落资产和计次之前", async () => {
+  it("审核拒绝发生在落资产之前", async () => {
     const task = {
       canceledAt: null,
       collectionId: null,
       compiledPrompt: null,
       completedAt: null,
-      countedAt: null,
       createdAt: new Date(),
       errorCode: null,
       errorMessage: null,
@@ -74,7 +66,6 @@ describe("generation moderation state transition", () => {
       },
     };
     database.$transaction.mockImplementation(async (operation: (transaction: typeof database) => Promise<unknown>) => operation(database));
-    const billing = { incrementCount: vi.fn() };
     const moderator = {
       moderate: vi.fn().mockResolvedValue({
         categories: ["violence/graphic"],
@@ -91,14 +82,12 @@ describe("generation moderation state transition", () => {
     const process = createGenerationProcessor({
       ai: {
         getResult: vi.fn().mockResolvedValue({
-          cost: providerJob.cost,
           images: [{ url: "https://cdn.test/generated.png" }],
           job: providerJob,
         }),
         getStatus: vi.fn().mockResolvedValue({ status: "completed" }),
         submit: vi.fn(),
       },
-      billing,
       database: database as never,
       moderator,
       pollIntervalMs: 1,
@@ -114,7 +103,6 @@ describe("generation moderation state transition", () => {
     expect(updateMany).toHaveBeenLastCalledWith({
       where: {
         attemptCount: task.attemptCount + 1,
-        countedAt: null,
         id: task.id,
         status: GenerationTaskStatus.RUNNING,
       },
@@ -132,17 +120,15 @@ describe("generation moderation state transition", () => {
       }),
     }));
     expect(database.designAsset.findMany).not.toHaveBeenCalled();
-    expect(billing.incrementCount).not.toHaveBeenCalled();
   });
 
-  it("审核服务不可用时最终失败且不落资产、不计费", async () => {
+  it("审核服务不可用时最终失败且不落资产", async () => {
     const task = {
       attemptCount: 0,
       canceledAt: null,
       collectionId: null,
       compiledPrompt: null,
       completedAt: null,
-      countedAt: null,
       createdAt: new Date(),
       errorCode: null,
       errorMessage: null,
@@ -188,7 +174,6 @@ describe("generation moderation state transition", () => {
       },
     };
     database.$transaction.mockImplementation(async (operation: (transaction: typeof database) => Promise<unknown>) => operation(database));
-    const billing = { incrementCount: vi.fn() };
     const job = {
       attemptsMade: 1,
       data: { taskId: task.id, userId: task.userId },
@@ -199,14 +184,12 @@ describe("generation moderation state transition", () => {
     const process = createGenerationProcessor({
       ai: {
         getResult: vi.fn().mockResolvedValue({
-          cost: providerJob.cost,
           images: [{ url: "https://cdn.test/generated.png" }],
           job: providerJob,
         }),
         getStatus: vi.fn().mockResolvedValue({ status: "completed" }),
         submit: vi.fn(),
       },
-      billing,
       database: database as never,
       moderator: {
         moderate: vi.fn().mockRejectedValue(new Error("moderation offline")),
@@ -234,6 +217,5 @@ describe("generation moderation state transition", () => {
       }),
     }));
     expect(database.designAsset.findMany).not.toHaveBeenCalled();
-    expect(billing.incrementCount).not.toHaveBeenCalled();
   });
 });

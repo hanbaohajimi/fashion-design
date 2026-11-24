@@ -74,6 +74,11 @@ export function ProjectCard({
   const menuTrigger = useRef<HTMLElement>(null);
   const restoreFocus = useRef(false);
   const validation = useProjectNameValidation(name, renaming);
+  const contentSummary = [
+    project.canvasObjectCount ? `${project.canvasObjectCount} 个画布对象` :
+      project.creationCount ? `${project.creationCount} 项创作记录` : "",
+    project.assetCount ? `${project.assetCount} 张设计图` : "",
+  ].filter(Boolean).join("，");
   useLayoutEffect(() => {
     if (!renaming && restoreFocus.current) {
       restoreFocus.current = false;
@@ -142,19 +147,10 @@ export function ProjectCard({
         project.optimistic ? styles.optimisticCard : ""
       }`}
     >
-      <Link
-        aria-label={`打开项目 ${project.name}`}
-        className={styles.projectOpen}
-        href={`/${project.id}`}
-      >
-        <div
-          className={styles.projectCover}
-          data-has-cover={project.coverUrl ? "true" : undefined}
-        >
-          {project.coverUrl ? <ImagePreview src={project.coverUrl} alt={`${project.name} 封面`} retryable={false} />
-            : <span className={styles.coverFallback}><span aria-hidden="true">▱</span><small>暂无封面</small></span>}
-        </div>
-      </Link>
+      <div className={styles.projectCover} data-has-cover={project.coverUrl ? "true" : undefined}>
+        {project.coverUrl ? <ImagePreview src={project.coverUrl} alt="" retryable={false} />
+          : <span className={styles.coverFallback} aria-hidden="true">▱</span>}
+      </div>
 
       <div className={styles.cardBody}>
         <div className={styles.cardHeading}>
@@ -208,7 +204,11 @@ export function ProjectCard({
             </form>
           ) : (
             <h2>
-              <Link href={`/${project.id}`}>{project.name}</Link>
+              {project.optimistic ? project.name : (
+                <Link className={styles.projectOpen} href={`/${project.id}`} aria-label={`打开项目 ${project.name}`}>
+                  {project.name}
+                </Link>
+              )}
             </h2>
           )}
 
@@ -294,29 +294,18 @@ export function ProjectCard({
         ) : null}
 
         <div className={styles.cardMeta}>
-          <span>{formatDate(project.updatedAt)}</span>
-          <span>
-            {project.optimistic
-              ? "正在保存"
-              : project.assetCount > 0
-                ? `${project.assetCount} 项设计资料`
-                : "空项目"}
-          </span>
+          <span>{formatDate(project.lastEditedAt ?? project.updatedAt)}</span>
+          {project.optimistic || contentSummary ? (
+            <span>{project.optimistic ? "正在保存" : contentSummary}</span>
+          ) : null}
         </div>
 
-        {!project.optimistic && !project.archived ? <Link className={styles.continueProject} href={`/${project.id}`}>
-          继续设计
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
-            <path d="M3 13 13 3M5 3h8v8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </Link> : null}
         {confirmingDelete ? (
           <div className={styles.confirmPanel} role="group">
-            <span>DISCARD 不可撤销</span>
             <p>
-              {project.assetCount > 0
-                ? `"${project.name}"含 ${project.assetCount} 项设计资产，删除后无法找回。`
-                : `确认删除"${project.name}"？`}
+              {contentSummary
+                ? `“${project.name}”含 ${contentSummary}。删除项目及其设计资料后无法找回。`
+                : `确认删除“${project.name}”及其画布和创作记录？删除后无法找回。`}
             </p>
             {deleteError ? <small role="alert">{deleteError}</small> : null}
             <div className={styles.confirmActions}>

@@ -9,7 +9,7 @@ from PIL import Image
 
 from .config import Settings
 from .contracts import MEDIA_STAGES
-from .media import MediaTools, ObjectStorage
+from .media import MediaTools, ObjectStorage, file_sha256
 from .prompts import STORYBOARD, TRYON, image_prompt
 from .providers import ProviderError, Providers
 
@@ -54,7 +54,7 @@ class Pipeline:
         self.repo.check()
         self.repo.update_run(run["id"], status=status, stage=stage or run["stage"], state=state, pending=pending)
 
-    def materialize(self, ids: list[str], directory: Path) -> list[Path]:
+    def materialize(self, ids: list[str], directory: Path, *, preserve_image=False) -> list[Path]:
         paths = []
         for media_id in ids:
             self.repo.check()
@@ -62,7 +62,7 @@ class Pipeline:
             extension = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "video/mp4": ".mp4", "audio/mpeg": ".mp3"}.get(media["mime_type"], ".bin")
             path = directory / f"{uuid.uuid4().hex}{extension}"
             self.storage.download(media["object_key"], path)
-            if media["mime_type"].startswith("image/"):
+            if media["mime_type"].startswith("image/") and not preserve_image:
                 normalized = directory / f"{uuid.uuid4().hex}.png"
                 try:
                     with Image.open(path) as image:
@@ -75,27 +75,33 @@ class Pipeline:
 
     def attempt(self, run, state, key: str, stage: str, provider: str, inputs: dict):
         self.repo.check()
-        existing = self.repo.attempt(run["id"], key)
-        if existing and existing["status"] == "SUCCEEDED":
-            return existing, True
-        if existing and self.recover_media(run, existing):
-            return self.repo.attempt(run["id"], key), True
-        terminal_video = existing and existing.get("error_code") in {"VIDEO_FAILED", "VIDEO_ERROR", "VIDEO_EXPIRED", "VIDEO_NOT_FOUND"}
-        if existing and state.get("retryNonce") and existing["status"] in {"FAILED", "RUNNING", "NEEDS_ATTENTION"} and (not existing.get("provider_job_id") or terminal_video):
-            key = f"{key}:retry:{state['retryNonce']}"
+        nonce = state.get("retryNonce")
+        if nonce or provider in {"volcengine", "seed_audio"}:
+            existing = self.repo.latest_attempt(run["id"], key)
+        else:
             existing = self.repo.attempt(run["id"], key)
-        if existing:
-            if existing["status"] == "SUCCEEDED":
-                return existing, True
-            if self.recover_media(run, existing):
-                return self.repo.attempt(run["id"], key), True
-            if existing.get("provider_job_id"):
-                return existing, False
-            if provider not in {"mock", "local"}:
-                # A call may have reached the provider before the former process died.
-                raise ProviderError("PREVIOUS_SUBMISSION_UNCERTAIN", uncertain=True)
+        # A later confirm/pair command can inherit the nonce from persisted state.
+        # Only the explicit retry that owns it can authorize another submission.
+        command = self.repo.command
+        retry_key = f"{key}:retry:{nonce}" if command["kind"] == "retry" and command["id"] == nonce else None
+        if not existing:
+            return self.repo.begin_attempt(run["id"], retry_key or key, stage, provider, inputs), False
+        if existing["status"] == "SUCCEEDED":
+            return existing, True
+        if self.recover_media(run, existing):
+            return self.repo.attempt(run["id"], existing["operation_key"]), True
+        terminal_provider_task = existing.get("error_code") in {
+            "VIDEO_FAILED", "VIDEO_ERROR", "VIDEO_EXPIRED", "VIDEO_NOT_FOUND", "VIDEO_CANCELED", "VIDEO_CANCELLED",
+            "VOLC_MUSIC_TASK_FAILED",
+        }
+        if (retry_key and retry_key != existing["operation_key"]
+                and existing["status"] in {"FAILED", "RUNNING", "NEEDS_ATTENTION"}
+                and (not existing.get("provider_job_id") or terminal_provider_task)):
+            return self.repo.begin_attempt(run["id"], retry_key, stage, provider, inputs), False
+        if existing.get("provider_job_id") or provider in {"mock", "local"}:
             return existing, False
-        return self.repo.begin_attempt(run["id"], key, stage, provider, inputs), False
+        # A call may have reached the provider before the former process died.
+        raise ProviderError("PREVIOUS_SUBMISSION_UNCERTAIN", uncertain=True)
 
     @staticmethod
     def media_identity(run, attempt, kind):
@@ -127,10 +133,10 @@ class Pipeline:
         with self.storage.workspace() as folder:
             path = folder / f"recovered{extension}"
             self.storage.download(object_key, path)
-            self.register(run, attempt, path, kind, source={"recovered": True})
+            self.register(run, attempt, path, kind, recovered_key=object_key, source={"recovered": True})
         return True
 
-    def register(self, run, attempt, path: Path, kind: str, *, source=None):
+    def register(self, run, attempt, path: Path, kind: str, *, source=None, recovered_key=None):
         self.repo.check()
         media_id = self.media_identity(run, attempt, kind)
         mime_type = "video/mp4" if path.suffix == ".mp4" else "audio/mpeg" if path.suffix == ".mp3" else "image/png"
@@ -140,7 +146,10 @@ class Pipeline:
                 metadata = {"width": image.width, "height": image.height}
         else:
             metadata = self.tools.probe(path)
-        key, digest, size = self.storage.upload(path, run["project_id"], run["id"], media_id, mime_type)
+        if recovered_key is None:
+            key, digest, size = self.storage.upload(path, run["project_id"], run["id"], media_id, mime_type)
+        else:
+            key, digest, size = recovered_key, file_sha256(path), path.stat().st_size
         self.repo.check()
         record = {"id": media_id, "run_id": run["id"], "project_id": run["project_id"], "kind": kind,
                   "object_key": key, "mime_type": mime_type, "original_name": f"{kind}-{media_id[:8]}{path.suffix}",
@@ -150,7 +159,7 @@ class Pipeline:
         return media_id
 
     def image(self, run, state, key: str, kind: str, prompt: str, refs: list[str], index=0):
-        provider = "mock" if self.settings.mode == "mock" else "legacy_google_gateway"
+        provider = "mock" if self.settings.mode == "mock" else ("legacy_google_gateway" if self.settings.legacy else "ark")
         attempt, done = self.attempt(run, state, key, kind, provider, {"prompt": prompt, "mediaIds": refs})
         if done:
             return attempt["output_media_ids"][0]
@@ -159,16 +168,21 @@ class Pipeline:
                 inputs = self.materialize(refs, folder)
                 output = folder / "result.png"
                 self.providers.image(prompt, inputs, output, kind, index)
-                return self.register(run, attempt, output, kind)
+                return self.register(run, attempt, output, kind, source={"provider": provider, "model": self.settings.image_model})
         except ProviderError as error:
             self.repo.update_attempt(attempt["id"], status="NEEDS_ATTENTION" if error.uncertain else "FAILED", error_code=error.code)
             raise
 
     def improve(self, run, state):
-        attempt, done = self.attempt(run, state, "prepare:prompt", "prepare", "mock" if self.settings.mode == "mock" else "openrouter", {"prompt": run["input_snapshot"]["prompt"]})
+        provider = "mock" if self.settings.mode == "mock" else ("openrouter" if self.settings.legacy else "amux")
+        attempt, done = self.attempt(run, state, "prepare:prompt", "prepare", provider, {"prompt": run["input_snapshot"]["prompt"]})
         if done:
             return attempt["provider_data"]["improvedPrompt"]
-        result = self.providers.improve(run["input_snapshot"]["prompt"])
+        try:
+            result = self.providers.improve(run["input_snapshot"]["prompt"])
+        except ProviderError as error:
+            self.repo.update_attempt(attempt["id"], status="NEEDS_ATTENTION" if error.uncertain else "FAILED", error_code=error.code)
+            raise
         self.repo.update_attempt(attempt["id"], status="SUCCEEDED", provider_data={"improvedPrompt": result})
         return result
 
@@ -229,11 +243,11 @@ class Pipeline:
         if action == "retry":
             state["retryNonce"] = command_id
             # If a requested image edit failed, retry that exact edit, not the whole review.
-            previous = self.repo.one("SELECT payload FROM runway_commands WHERE run_id=%s AND kind='edit' AND status='FAILED' ORDER BY created_at DESC LIMIT 1", (run["id"],))
+            previous = self.repo.one("SELECT id, payload FROM runway_commands WHERE run_id=%s AND kind='edit' AND status='FAILED' ORDER BY created_at DESC LIMIT 1", (run["id"],))
             if pending and previous:
                 edit = previous["payload"]
                 if edit.get("interruptId") == pending.get("interruptId"):
-                    state = self.edit(run, state, edit)
+                    state = self.edit(run, state, edit, previous["id"])
         elif action == "keep_silent":
             if not state["mediaByStage"]["silent_video"]:
                 raise ValueError("NO_SILENT_VIDEO")
@@ -243,7 +257,7 @@ class Pipeline:
             if not pending or payload.get("interruptId") != pending.get("interruptId"):
                 raise ValueError("INTERRUPT_CONFLICT")
             if action == "edit":
-                state = self.edit(run, state, payload)
+                state = self.edit(run, state, payload, command_id)
             elif action == "pair":
                 if pending["kind"] != "pair":
                     raise ValueError("NOT_PAIRING_STAGE")
@@ -266,14 +280,14 @@ class Pipeline:
         state.pop("errorCode", None)
         self.persist(run, state, stage=run["stage"])
 
-    def edit(self, run, state, payload):
+    def edit(self, run, state, payload, edit_command_id):
         target = payload.get("mediaId")
         if not run["pending_input"] or target not in run["pending_input"].get("mediaIds", []):
             raise ValueError("EDIT_MEDIA_INVALID")
         kind = self.repo.media(target)["kind"]
         if kind not in {"model", "cloth", "background", "tryon", "storyboard"}:
             raise ValueError("EDIT_REQUIRES_IMAGE")
-        replacement = self.image(run, state, f"edit:{self.repo.command['id']}", kind, payload["instruction"], [target])
+        replacement = self.image(run, state, f"edit:{edit_command_id}", kind, payload["instruction"], [target])
         state["mediaByStage"][kind] = [replacement if value == target else value for value in state["mediaByStage"][kind]]
         return state
 
@@ -346,12 +360,14 @@ class Pipeline:
                             media["silent_video"] = [self.register(run, attempt, output, "silent_video")]
                     self.persist(run, state)
                 self.poster(run, state)
-                self.persist(run, state, stage="music" if run["input_snapshot"]["withMusic"] else "finished")
+                with_music = self.settings.music_enabled and run["input_snapshot"]["withMusic"]
+                self.persist(run, state, stage="music" if with_music else "finished")
                 continue
             if stage == "music":
                 if not media["silent_video"]:
                     raise ValueError("MISSING_SILENT_VIDEO")
-                self.music(run, state)
+                if self.settings.music_enabled:
+                    self.music(run, state)
                 self.persist(run, state, stage="finished")
                 continue
             if stage == "finished":
@@ -362,22 +378,24 @@ class Pipeline:
             raise ValueError("INVALID_PIPELINE_STAGE")
 
     def video(self, run, state, index, image_id):
-        attempt, done = self.attempt(run, state, f"video:{index}", "video", "mock" if self.settings.mode == "mock" else "jimeng", {"imageId": image_id})
+        provider = "mock" if self.settings.mode == "mock" else ("jimeng" if self.settings.legacy else "ark")
+        attempt, done = self.attempt(run, state, f"video:{index}", "video", provider, {"imageId": image_id})
         if done:
             return attempt["output_media_ids"][0]
         try:
             with self.storage.workspace() as folder:
-                image = self.materialize([image_id], folder)[0]
                 output = folder / "video.mp4"
-                if self.settings.mode == "mock":
-                    self.tools.mock_video(image, output)
-                else:
-                    task_id = attempt.get("provider_job_id")
-                    if not task_id:
+                task_id = attempt.get("provider_job_id")
+                if self.settings.mode == "mock" or not task_id:
+                    image = self.materialize([image_id], folder, preserve_image=not self.settings.legacy)[0]
+                    if self.settings.mode == "mock":
+                        self.tools.mock_video(image, output)
+                    else:
                         task_id = self.providers.submit_video(image)
                         self.repo.update_attempt(attempt["id"], provider_job_id=task_id)
+                if self.settings.mode != "mock":
                     self.providers.wait_video(task_id, output, self.repo.check)
-                return self.register(run, attempt, output, "video")
+                return self.register(run, attempt, output, "video", source={"provider": provider, "model": self.settings.video_req_key if self.settings.legacy else self.settings.video_model})
         except ProviderError as error:
             self.repo.update_attempt(attempt["id"], status="NEEDS_ATTENTION" if error.uncertain else "FAILED", error_code=error.code)
             raise
@@ -387,13 +405,8 @@ class Pipeline:
         with self.storage.workspace() as folder:
             video = self.materialize(media["silent_video"], folder)[0]
             if not media["music"]:
-                attempt, done = self.attempt(run, state, "music:generate", "music", "mock" if self.settings.mode == "mock" else "minimax", {"prompt": state["improvedPrompt"]})
-                if done:
-                    media["music"] = attempt["output_media_ids"]
-                else:
-                    output = folder / "music.mp3"
-                    self.providers.music(state["improvedPrompt"], output, self.tools.probe(video)["duration_ms"] / 1000)
-                    media["music"] = [self.register(run, attempt, output, "music")]
+                duration = self.tools.probe(video)["duration_ms"] / 1000
+                media["music"] = self.generate_music(run, state, folder / "music.mp3", duration)
                 self.persist(run, state)
             if not media["final_video"]:
                 attempt, done = self.attempt(run, state, "music:mix", "music", "local", {"video": media["silent_video"], "audio": media["music"]})
@@ -406,6 +419,30 @@ class Pipeline:
                     media["final_video"] = [self.register(run, attempt, output, "final_video")]
                 self.persist(run, state)
             self.poster(run, state)
+
+    def generate_music(self, run, state, output, duration):
+        provider = "mock" if self.settings.mode == "mock" else self.settings.music_provider
+        draft_prompt = run["input_snapshot"]["prompt"]
+        prompt = (draft_prompt if provider in {"volcengine", "seed_audio"}
+                  else (state.get("improvedPrompt") or draft_prompt))
+        attempt, done = self.attempt(run, state, "music:generate", "music", provider, {"prompt": prompt})
+        if done:
+            return attempt["output_media_ids"]
+        source = {"provider": provider, "model": self.settings.music_model}
+        try:
+            if provider == "volcengine":
+                task_id = attempt.get("provider_job_id")
+                if not task_id:
+                    task_id = self.providers.submit_music(prompt, duration)
+                    self.repo.update_attempt(attempt["id"], provider_job_id=task_id)
+                self.providers.wait_music(task_id, output, self.repo.check)
+            else:
+                source.update(self.providers.music(prompt, output, duration) or {})
+            return [self.register(run, attempt, output, "music", source=source)]
+        except ProviderError as error:
+            self.repo.update_attempt(attempt["id"], status="NEEDS_ATTENTION" if error.uncertain else "FAILED",
+                                     error_code=error.code)
+            raise
 
     def poster(self, run, state):
         media = state["mediaByStage"]

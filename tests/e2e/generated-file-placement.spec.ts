@@ -2,7 +2,6 @@ import { openCanvasFunction } from "./canvas-function-navigation";
 import { expect, test, type Page } from "@playwright/test";
 import { generatedFilePlacementFixture } from "./generated-file-placement-fixture";
 import { loadZhiya, openZhiya } from "./zhiya-fixture";
-import { seedReturningFeatureGuideUser } from "./feature-guide-fixture";
 
 test.setTimeout(60_000);
 const panel = (page: Page) => page.getByRole("dialog", { name: "生成文件", exact: true });
@@ -22,9 +21,12 @@ for (const width of [1440, 320]) test(`${width}px归档历史放回为新版本�
   await expect(panel(page)).toHaveCount(0);
   const node = state.getGraph().nodes.find(node => node.payload.assetId === "restored-1"); if (!node) throw new Error("恢复结果不存在");
   const image = page.locator(`[data-canvas-node-id="${node.id}"]`); await expect(image).toBeVisible();
-  await page.getByRole("toolbar", { name: "常用图片工具", exact: true }).getByRole("button", { name: "移除背景", exact: true }).click();
+  const bounds = await image.boundingBox();
+  if (!bounds) throw new Error("恢复图片不可见");
+  await page.mouse.dblclick(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
   await expect(workspace).toBeVisible();
+  await workspace.getByRole("button", { name: "移除背景", exact: true }).click();
   await expect(workspace.getByRole("img", { name: "已移出画布的初稿", exact: true })).toHaveAttribute("src", "/api/design-assets/restored-1/content");
   expect(state.errors).toEqual([]);
 });
@@ -93,8 +95,7 @@ test("已拒绝的放置保留图片和草稿，可更正后重新尝试", async
 
 test("关闭和账号切换不应用迟到放置，不显示上一账号的续办", async ({ page }) => {
   const state = await generatedFilePlacementFixture(page); let account = "visual-designer";
-  await seedReturningFeatureGuideUser(page, ["placement-other"]);
-  await page.route("**/api/me", route => route.fulfill({ json: { user: { id: account, email: "test@example.test", name: "设计师" }, credits: { limit: 600, used: 0, remaining: 600 } } }));
+  await page.route("**/api/me", route => route.fulfill({ json: { user: { id: account, email: "test@example.test", name: "设计师" } } }));
   await loadZhiya(page); await open(page); let release!: () => void; state.hold = new Promise(resolve => { release = resolve; });
   await row(page).getByRole("button", { name: "以新版本放入画布" }).click();
   await expect.poll(() => state.placements.length).toBe(1);

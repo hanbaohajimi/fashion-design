@@ -3,7 +3,6 @@ import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator } from "@playwright/test";
 import { prepareImageEditing } from "./image-editing-fixture";
 import sharp from "../../apps/worker/node_modules/sharp";
-import { seedReturningFeatureGuideUser } from "./feature-guide-fixture";
 
 test.setTimeout(90_000);
 test.beforeEach(async () => {
@@ -19,6 +18,35 @@ async function paintRegion(workspace: Locator) {
   await expect(canvas).toHaveAttribute("data-stroke-count", "1");
   return canvas;
 }
+
+test("上传的参考图可以提交局部重绘并从结果返回原图", async ({ page }) => {
+  const state = await prepareImageEditing(page);
+  const graph = state.getGraph();
+  const source = graph.nodes.find(node => node.payload.assetId === "look-0");
+  if (!source) throw new Error("缺少图片来源");
+  source.type = "reference_image";
+  source.payload.fileAssetId = "uploaded-look";
+  state.replaceGraph({ ...graph, revision: graph.revision + 1 });
+  await page.reload();
+  await state.open();
+  const workspace = page.getByRole("dialog", { name: "图片工作区" });
+  await workspace.getByRole("button", { name: "局部重绘", exact: true }).click();
+  await workspace.getByLabel("局部重绘说明").fill("收窄袖口，保留面料纹理");
+  await paintRegion(workspace);
+  await workspace.getByRole("button", { name: "提交局部重绘" }).click();
+
+  await expect(workspace.getByRole("button", { name: "查看编辑结果" })).toBeVisible({ timeout: 6_000 });
+  expect(state.commands).toHaveLength(1);
+  expect(state.commands[0]).toMatchObject({
+    inputs: [{ nodeId: source.id, port: "source" }],
+    parameters: { taskType: "inpaint", mask: { fileAssetId: "edit-mask" } },
+  });
+  await workspace.getByRole("button", { name: "查看编辑结果" }).click();
+  await expect(workspace.getByRole("heading", { name: "局部编辑新版本" })).toBeVisible();
+  await workspace.getByRole("button", { name: "返回来源图片" }).click();
+  await expect(workspace.getByRole("heading", { name: source.title })).toBeVisible();
+  expect(state.errors).toEqual([]);
+});
 
 for (const width of [1440, 320]) {
   test(`${width}px 局部重绘选区与文字刷新恢复且不会自动提交`, async ({
@@ -167,24 +195,25 @@ test("提交中与回执待确认时锁住选区，刷新重试保留原任务�
   expect(state.errors).toEqual([]);
 });
 
-test("蒙版上传失败保留选区和说明，擦除只在明确提交后执行", async ({ page }) => {
+test("擦除保留局部重绘文案，蒙版上传失败后可以重试", async ({ page }) => {
   const state = await prepareImageEditing(page);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
+  await workspace.getByRole("button", { name: "局部重绘", exact: true }).click();
+  await workspace.getByLabel("局部重绘说明").fill("将袖口改成双层，保留面料纹理");
+  await workspace.getByRole("button", { name: "返回图片", exact: true }).click();
   await workspace.getByRole("button", { name: "擦除", exact: true }).click();
+  await expect(workspace.getByLabel("局部重绘说明")).toHaveCount(0);
   const canvas = await paintRegion(workspace);
   state.failNextUpload();
-  await workspace.getByRole("button", { name: "提交局部重绘" }).click();
+  await workspace.getByRole("button", { name: "提交擦除" }).click();
   await expect(workspace.getByRole("alert")).toContainText("上传");
   expect(state.commands).toHaveLength(0);
   await expect(canvas).toHaveAttribute("data-stroke-count", "1");
-  await expect(workspace.getByLabel("局部重绘说明")).toHaveValue(
-    /移除蒙版内的对象/,
-  );
   await expect(
     workspace.getByRole("button", { name: "撤销一笔" }),
   ).toBeEnabled();
-  await workspace.getByRole("button", { name: "提交局部重绘" }).click();
+  await workspace.getByRole("button", { name: "提交擦除" }).click();
   await expect.poll(() => state.commands.length).toBe(1);
   expect(state.commands[0]?.parameters).toMatchObject({
     taskType: "inpaint",
@@ -198,6 +227,8 @@ test("蒙版上传失败保留选区和说明，擦除只在明确提交后执�
   await expect(
     workspace.getByRole("button", { name: "查看编辑结果" }),
   ).toBeVisible();
+  await workspace.getByRole("button", { name: "局部重绘", exact: true }).click();
+  await expect(workspace.getByLabel("局部重绘说明")).toHaveValue("将袖口改成双层，保留面料纹理");
   expect(state.errors).toEqual([]);
 });
 
@@ -312,7 +343,6 @@ test("切换账号不会恢复另一位设计师的选区和修改说明", async
       },
     }),
   );
-  await seedReturningFeatureGuideUser(page, ["mask-other-account"]);
   await page.reload();
   await state.open();
   await workspace

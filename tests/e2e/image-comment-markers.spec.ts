@@ -67,7 +67,7 @@ for (const width of [1440, 320]) {
   });
 }
 
-test("图片外点击、拖动、取消与双指不落标记，200% 标记保持可点击尺寸", async ({ page }) => {
+test("图片外点击、拖动与取消不落标记，200% 标记保持可点击尺寸", async ({ page }) => {
   const { workspace } = await prepare(page);
   const view = workspace.getByLabel("图片查看区域");
   const box = await view.boundingBox();
@@ -80,14 +80,6 @@ test("图片外点击、拖动、取消与双指不落标记，200% 标记保持
   const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
   await page.mouse.move(x, y); await page.mouse.down();
   await page.mouse.move(x + 20, y + 10); await page.mouse.up();
-  await expect(draftPin(workspace)).toHaveCount(0);
-  const touch = await page.context().newCDPSession(page);
-  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, id: 1 }] });
-  await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
-  await expect(draftPin(workspace)).toHaveCount(0);
-  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, id: 1 }, { x: x + 30, y, id: 2 }] });
-  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await touch.detach();
   await expect(draftPin(workspace)).toHaveCount(0);
   await page.mouse.click(x, y, { button: "right" });
   await page.keyboard.press("Escape");
@@ -135,6 +127,40 @@ test("切换标记不会覆盖当前草稿，提交等待与丢失回执保留�
   expect(state.commands[1]).toEqual(first);
   expect(state.receipts.size).toBe(1);
   await expect(workspace.getByRole("button", { name: "查看编辑结果" })).toBeVisible();
+});
+
+test("画布留白不生成标注，保存期间锁定画笔和已有标注", async ({ page }) => {
+  const state = await prepare(page);
+  const { workspace } = state;
+  await workspace.getByRole("button", { name: "标注", exact: true }).click();
+  const view = workspace.getByLabel("图片查看区域");
+  await expect(workspace.getByText("600 × 800", { exact: true })).toBeVisible();
+  const viewBox = await view.boundingBox();
+  const imageBox = await workspace.getByAltText("藏蓝通勤外套", { exact: true }).boundingBox();
+  if (!viewBox || !imageBox) throw new Error("原图未布局");
+  const mark = workspace.getByRole("button", { name: "删除标注 1", exact: true });
+  await page.mouse.click(viewBox.x + 4, viewBox.y + 4);
+  await expect(mark).toHaveCount(0, { timeout: 2_000 });
+  const x = imageBox.x + imageBox.width / 2;
+  const y = imageBox.y + imageBox.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 24, y + 12, { steps: 3 });
+  await page.mouse.up();
+  await expect(mark).toBeVisible();
+  let releaseSave!: () => void;
+  const saving = new Promise<void>(resolve => { releaseSave = resolve; });
+  await page.route("**/api/design-assets/look-0/feedback", async route => {
+    if (route.request().method() === "PUT") await saving;
+    await route.fallback();
+  });
+  await workspace.getByRole("button", { name: "保存标注" }).click();
+  await expect(mark).toBeDisabled();
+  await page.mouse.click(x, y);
+  await expect(workspace.getByRole("button", { name: "删除标注 2" })).toHaveCount(0);
+  releaseSave();
+  await expect(workspace.getByRole("status")).toContainText("标注已保存");
+  expect(state.feedback().annotations).toHaveLength(1);
 });
 
 test("已保存的图片意见可以带入同一设计助手并先形成修订计划", async ({ page }) => {

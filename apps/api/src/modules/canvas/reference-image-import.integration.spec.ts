@@ -24,7 +24,7 @@ import { S3ThumbnailStorage } from "../../../../worker/src/storage";
 const storage = new S3FileStorage(),
   access = new ProjectAccessPolicy(prisma),
   workflows = new WorkflowsService(prisma, access);
-const canvas = new CanvasService(prisma, access, workflows),
+const canvas = new CanvasService(prisma, access),
   commands = new CanvasCommandService(canvas, workflows, {} as never, storage);
 const enqueued: string[] = [];
 const filesService = new FilesService(
@@ -82,12 +82,6 @@ async function fixture() {
   const viewer = await prisma.user.create({
     data: { email: `reference-viewer-${randomUUID()}@example.test` },
   });
-  await prisma.workspaceMember.createMany({
-    data: [
-      { workspaceId: ws.id, userId: editor.id, role: "EDITOR" },
-      { workspaceId: ws.id, userId: viewer.id, role: "VIEWER" },
-    ],
-  });
   const bytes = await sharp({
     create: {
       width: 24,
@@ -107,7 +101,7 @@ async function fixture() {
   );
   const file = await prisma.fileAsset.create({
     data: {
-      ownerId: editor.id,
+      ownerId: owner.id,
       originalName: "外套原始参考.png",
       mimeType: "image/png",
       sizeBytes: bytes.length,
@@ -127,7 +121,7 @@ async function fixture() {
     fileId: file.id,
     position: { x: 200, y: 320 },
   };
-  const send = (input: CanvasCommand = command, user = editor.id) =>
+  const send = (input: CanvasCommand = command, user = owner.id) =>
     request(app.getHttpServer())
       .post(`/projects/${project.id}/canvas/commands`)
       .set("x-test-user", user)
@@ -166,11 +160,12 @@ it("聊天参考接入不增加摆放，读取与重新初始化不自动放回�
       ).payload.canvasPlacement,
     ).toBe("manual");
     expect(response.body.canvas.bindings).toEqual([]);
-    expect((await canvas.read(f.viewer, f.project)).bindings).toEqual([]);
+    expect((await canvas.read(f.owner, f.project)).bindings).toEqual([]);
+    await expect(canvas.read(f.viewer, f.project)).rejects.toMatchObject({ status: 403 });
     await prisma.canvasDocument.delete({ where: { projectId: f.project } });
     expect((await canvas.initialize(f.owner, f.project)).bindings).toEqual([]);
     expect(
-      await requireProjectFile(prisma, access, f.viewer, f.file, f.project),
+      await requireProjectFile(prisma, access, f.owner, f.file, f.project),
     ).toMatchObject({ id: f.file });
   } finally {
     await f.cleanup();
@@ -276,9 +271,10 @@ it("显式放置复核权限、来源和原文件，失败不写入摆放回执"
   }
 }, 30000);
 
-it("项目编辑成员能接入自己新上传的图片，名称和地址均取自真实文件", async () => {
+it("仅项目所有者可接入参考，名称和地址取自真实文件", async () => {
   const f = await fixture();
   try {
+    await f.send(f.command, f.editor).expect(403);
     const response = await f.send();
     expect(response.status, JSON.stringify(response.body)).toBe(201);
     const node = response.body.graph.nodes.find(
@@ -300,10 +296,9 @@ it("项目编辑成员能接入自己新上传的图片，名称和地址均取�
     const mutation = await prisma.workflowMutation.findFirstOrThrow({
       where: { projectId: f.project },
     });
-    expect(mutation.actorId).toBe(f.editor);
-    expect(
-      await requireProjectFile(prisma, access, f.viewer, f.file, f.project),
-    ).toMatchObject({ id: f.file });
+    expect(mutation.actorId).toBe(f.owner);
+    await expect(requireProjectFile(prisma, access, f.viewer, f.file, f.project))
+      .rejects.toMatchObject({ status: 403 });
     expect(
       await prisma.generationTask.count({ where: { projectId: f.project } }),
     ).toBe(0);
@@ -350,17 +345,12 @@ it("重复导入回执仅保留一份素材和摆放，异参不能复用原编�
   }
 }, 30000);
 
-it("未共享图片不能由其他成员先行引用，只读或撤销成员不能导入", async () => {
+it("其他账号不能在私有项目导入参考图", async () => {
   const f = await fixture();
   try {
-    await f.send(f.command, f.owner).expect(403);
+    await f.send(f.command, f.editor).expect(403);
     await f.send(f.command, f.viewer).expect(403);
-    await prisma.workspaceMember.delete({
-      where: {
-        workspaceId_userId: { workspaceId: f.workspace, userId: f.editor },
-      },
-    });
-    await f.send().expect(403);
+    await f.send(f.command, f.editor).expect(403);
     expect(
       await prisma.workflowNode.count({ where: { projectId: f.project } }),
     ).toBe(0);
@@ -425,7 +415,7 @@ it("实际签名直传和缩略图处理后可接入项目，去重重试保留�
     };
     const signed = await request(app.getHttpServer())
       .post("/files/sign-upload")
-      .set("x-test-user", f.editor)
+      .set("x-test-user", f.owner)
       .send(body)
       .expect(201);
     const signedBody = signed.body as {
@@ -447,7 +437,7 @@ it("实际签名直传和缩略图处理后可接入项目，去重重试保留�
     ).toBe(true);
     const completed = await request(app.getHttpServer())
       .post(`/files/${stored.id}/complete`)
-      .set("x-test-user", f.editor)
+      .set("x-test-user", f.owner)
       .expect(201);
     expect(completed.body.status).toBe("PROCESSING");
     expect(enqueued).toContain(stored.id);
@@ -463,7 +453,7 @@ it("实际签名直传和缩略图处理后可接入项目，去重重试保留�
       if (key) keys.push(key);
     const status = await request(app.getHttpServer())
       .get(`/files/${stored.id}`)
-      .set("x-test-user", f.editor)
+      .set("x-test-user", f.owner)
       .expect(200);
     expect(status.body).toMatchObject({
       status: "READY",
@@ -474,18 +464,31 @@ it("实际签名直传和缩略图处理后可接入项目，去重重试保留�
     await f.send(input).expect(201);
     const duplicate = await request(app.getHttpServer())
       .post("/files/sign-upload")
-      .set("x-test-user", f.editor)
+      .set("x-test-user", f.owner)
       .send(body)
       .expect(201);
     expect(duplicate.body.file.id).toBe(stored.id);
     expect(duplicate.body.upload).toBeNull();
     const thumbnail = await request(app.getHttpServer())
       .get(`/files/${stored.id}/thumbnail/1024`)
-      .set("x-test-user", f.viewer)
+      .set("x-test-user", f.owner)
       .expect(307);
     const thumbBytes = Buffer.from(
       await (await fetch(String(thumbnail.headers.location))).arrayBuffer(),
     );
+    const inline = await request(app.getHttpServer())
+      .get(`/files/${stored.id}/thumbnail/1024?inline=1`)
+      .set("x-test-user", f.owner)
+      .expect(200)
+      .expect("Content-Type", "image/webp")
+      .expect("Cache-Control", "private, no-store")
+      .expect("X-Content-Type-Options", "nosniff");
+    expect(inline.headers.location).toBeUndefined();
+    expect(inline.body).toEqual(thumbBytes);
+    await request(app.getHttpServer())
+      .get(`/files/${stored.id}/thumbnail/1024?inline=1`)
+      .set("x-test-user", f.viewer)
+      .expect(403);
     const metadata = await sharp(thumbBytes).metadata();
     expect(metadata).toMatchObject({ width: 37, height: 55, format: "webp" });
     expect(

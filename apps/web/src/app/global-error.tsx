@@ -1,10 +1,9 @@
 "use client";
 
 import * as Sentry from "@sentry/nextjs";
-import Link from "next/link";
 import "../styles/design-system.css";
-import styles from "../components/feedback.module.css";
 import { useEffect } from "react";
+import { PageStatus } from "../components/PageStatus";
 
 export default function GlobalError({
   error,
@@ -20,17 +19,13 @@ export default function GlobalError({
   return (
     <html lang="zh-CN">
       <body>
-        <main className={styles.page}>
-          <section className={styles.card} role="alert">
-            <span className={styles.brand}>森织 设计工作室</span>
-            <h1>出现了一点问题，已自动上报</h1>
-            <p>你的项目数据仍会保留，可以重新载入继续工作。</p>
-            <button onClick={reset} type="button">
-              重试
-            </button>
-            <Link href="/projects">返回项目库</Link>
-          </section>
-        </main>
+        <PageStatus
+          title="工作室暂时无法打开"
+          description="重新载入以恢复工作区。"
+          role="alert"
+          action={<button onClick={reset} type="button">重新载入</button>}
+          returnLink={{ href: "/projects", label: "返回项目库" }}
+        />
       </body>
     </html>
   );

@@ -8,7 +8,7 @@ const input = { kind: "all" as const, q: "", limit: 2 };
 const at = new Date("2026-11-09T01:00:00.000Z");
 function setup() {
   const table = () => ({ findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn() });
-  const db = { designAsset: table(), runwayMedia: table(), exportJob: table(), workflowNode: table(), studioDocument: table() };
+  const db = { designAsset: table(), runwayMedia: table(), exportJob: table(), $queryRaw: vi.fn().mockResolvedValue([]), studioDocument: table() };
   const access = { require: vi.fn().mockResolvedValue({ capabilities: { edit: false } }) };
   const storage = { head: vi.fn().mockResolvedValue({ contentType: "image/webp", contentLength: 1234 }), createDownloadUrl: vi.fn().mockResolvedValue("https://storage.example/signed") };
   return { db, access, storage, service: new ProjectGeneratedFilesService(db as never, access as never, storage as never) };
@@ -18,7 +18,7 @@ describe("项目生成文件", () => {
   it("媒体行定位原节点，图片筛选包含已支持的WEBP导出", async () => {
     const { db, service } = setup();
     db.runwayMedia.findMany.mockResolvedValue([{ id: "video", kind: "FINAL_VIDEO", mimeType: "video/mp4", createdAt: at, width: 240, height: 160, durationMs: 2000, sizeBytes: 100, originalName: "demo.mp4", runId: "run", run: { showId: "show", show: { title: "秋冬成片", archived: false } } }]);
-    db.workflowNode.findMany.mockResolvedValue([{ id: "media-node", payload: { mediaId: "video" } }]);
+    db.$queryRaw.mockResolvedValue([{ fileId: "runway:video", nodeId: "media-node" }]);
     const page = await service.list("user", "project", { ...input, kind: "video" });
     expect(page.items[0]).toMatchObject({ domain: "runway", kind: "video", nodeId: "media-node" });
     await service.list("user", "project", { ...input, kind: "image" });
@@ -44,11 +44,12 @@ describe("项目生成文件", () => {
   it("列表读取已有产物，分类型不查无关领域，过期状态只投影不写入", async () => {
     const { db, service, access } = setup();
     db.exportJob.findMany.mockResolvedValue([{ id: "pdf", createdAt: at, status: "SUCCEEDED", expiresAt: at, fileName: "秋冬.pdf", format: "PDF", objectKey: "private/pdf", sizeBytes: 180, studioRevisionId: "doc-rev" }]);
-    db.studioDocument.findMany.mockResolvedValue([{ id: "doc-rev", type: "TECH_PACK", documentId: "tech-1", styleRevisionId: "style-2" }]);
+    db.studioDocument.findMany.mockResolvedValue([{ id: "doc-rev", type: "TECH_PACK", documentId: "tech-1" }]);
     const page = await service.list("viewer", "p", { kind: "document", q: "秋冬", limit: 1 });
-    expect(access.require).toHaveBeenCalledWith("viewer", "p", "read");
+    expect(access.require).toHaveBeenCalledWith("viewer", "p");
     expect(db.designAsset.findMany).not.toHaveBeenCalled(); expect(db.runwayMedia.findMany).not.toHaveBeenCalled();
-    expect(page.items[0]).toMatchObject({ kind: "document", status: "expired", contentUrl: null, sourceHref: "/p/studio?tab=tech&documentId=tech-1&documentRevisionId=doc-rev&styleRevisionId=style-2" });
+    expect(page.items[0]).toMatchObject({ kind: "document", status: "expired", contentUrl: null, sourceHref: null });
+    expect(db.studioDocument.findMany).not.toHaveBeenCalled();
     expect(db.exportJob.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 2, where: expect.objectContaining({ projectId: "p", status: { in: ["SUCCEEDED", "EXPIRED"] } }) }));
   });
   it("下载重新读取原文件类型，正确命名并限制签名时长", async () => {
@@ -63,6 +64,18 @@ describe("项目生成文件", () => {
     const page = await service.list("viewer", "project", input);
     expect(page.items).toHaveLength(1);
     expect(page.items[0]).toMatchObject({ resourceId: "orphan", status: "expired", sourceHref: null });
+  });
+  it.each(["current", "previous"])("从配置的 %s CDN 路径解析私有原图", async (origin) => {
+    vi.stubEnv("ASSET_CDN_ORIGIN", "https://current.example/assets");
+    vi.stubEnv("S3_CDN_ORIGIN", "https://previous.example/assets");
+    try {
+      const { db, storage, service } = setup();
+      db.designAsset.findFirst.mockResolvedValue({ id: "asset", operation: "GENERATED", url: `https://${origin}.example/assets/design/coat%201.webp` });
+      await service.download("user", "project", "asset", "asset");
+      expect(storage.head).toHaveBeenCalledWith("design/coat 1.webp");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("过期、输入媒体、外部历史地址和缺失文件不签名", async () => {
     const { db, storage, service } = setup();

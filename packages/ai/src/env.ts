@@ -5,11 +5,12 @@ import {
 } from "./amux-claude.client";
 import type { AiProvider } from "./provider.interface";
 import { AmuxAdapter, type AmuxAdapterConfig } from "./providers/amux.adapter";
+import { ArkSeedream } from "./providers/ark-seedream";
 import { createReferenceImageLoader } from "./reference-image.loader";
 
 const DEFAULT_IMAGE_MODEL = "openai/gpt-image-2.5-sunburst";
 const DEFAULT_AMUX_BASE_URL = "https://gateway.amux.ai/v1";
-const DEFAULT_TEXT_MODEL = "anthropic/claude-haiku-5-5";
+const DEFAULT_TEXT_MODEL = "anthropic/claude-opus-5-5";
 const TEN_MINUTES_MS = 10 * 60 * 1_000;
 
 function numberFromEnv(value: string | undefined, fallback: number): number {
@@ -37,9 +38,6 @@ export function amuxAdapterConfigFromEnv(): AmuxAdapterConfig {
     baseUrl: process.env.AMUX_BASE_URL?.trim() || DEFAULT_AMUX_BASE_URL,
     imageModel: process.env.AMUX_IMAGE_MODEL?.trim() || DEFAULT_IMAGE_MODEL,
     quality: imageQualityFromEnv(process.env.AMUX_IMAGE_QUALITY?.trim()),
-    imageCostUsd: numberFromEnv(process.env.AMUX_IMAGE_COST_USD, 0),
-    editCostUsd: numberFromEnv(process.env.AMUX_EDIT_COST_USD, 0),
-    creditsPerUsd: numberFromEnv(process.env.AI_CREDITS_PER_USD, 100),
   };
 }
 
@@ -61,13 +59,13 @@ export function createAmuxClaudeClientFromEnv(): AmuxClaudeClient {
 
 export function aiServiceOptionsFromEnv(): AiServiceOptions {
   return {
-    primaryProvider: "amux",
+    primaryProvider: "ark",
     timeoutMs: numberFromEnv(
       process.env.AI_PROVIDER_TIMEOUT_MS,
       TEN_MINUTES_MS,
     ),
     retryBaseMs: numberFromEnv(process.env.AI_PROVIDER_RETRY_BASE_MS, 250),
-    // BullMQ 已在任务层重试一次，Provider 内不再叠加重试，避免同步生图重复扣费。
+    // BullMQ 已在任务层重试一次，Provider 内不再叠加重试，避免重复提交同步生图请求。
     maxRetries: 0,
   };
 }
@@ -77,6 +75,8 @@ export function createAiProvidersFromEnv(): AiProvider[] {
     allowedOrigins: referenceImageOriginsFromEnv(),
   });
   return [
+    new ArkSeedream(loadReferenceImage),
+    // Already submitted Amux jobs still use their recorded provider for recovery.
     new AmuxAdapter(amuxAdapterConfigFromEnv(), undefined, loadReferenceImage),
   ];
 }

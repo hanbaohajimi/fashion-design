@@ -21,7 +21,6 @@ const readyFile = {
   objectKey: "original.png",
   thumbnail1024Key: "fabric.png",
   fabricMainImages: [],
-  trendCovers: [],
 };
 
 describe("生成参考的内部文件标识", () => {
@@ -93,7 +92,6 @@ describe("生成参考的内部文件标识", () => {
     expect(access.require).toHaveBeenCalledWith(
       "user-1",
       "project-1",
-      "read",
       undefined,
     );
   });
@@ -115,13 +113,13 @@ describe("生成参考的内部文件标识", () => {
     });
   });
 
-  it.each(["fabricMainImages", "trendCovers"] as const)(
-    "已公开的%s素材可以作为参考",
-    async (relation) => {
+  it(
+    "已公开的预置面料可以作为参考",
+    async () => {
       database.fileAsset.findFirst.mockResolvedValue({
         ...readyFile,
         ownerId: "catalog-owner",
-        [relation]: [{ id: "published-1" }],
+        fabricMainImages: [{ id: "published-1" }],
       });
       expect(await capture()).toMatchObject({
         entries: [{ objectKey: "fabric.png" }],
@@ -131,10 +129,6 @@ describe("生成参考的内部文件标识", () => {
           include: {
             fabricMainImages: {
               where: { scope: "PRESET", status: "active" },
-              select: { id: true },
-            },
-            trendCovers: {
-              where: { status: "published" },
               select: { id: true },
             },
           },

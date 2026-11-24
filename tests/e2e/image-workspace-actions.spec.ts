@@ -11,15 +11,8 @@ async function boundsFor(locator: Locator) {
 }
 test.beforeAll(async () => { await mkdir(output, { recursive: true }); });
 
-for (const width of [1440, 320]) test(`${width}px 精简菜单下载、分享和键盘复位`, async ({ page }) => {
+for (const width of [1440, 320]) test(`${width}px 私有图片下载与键盘复位`, async ({ page }) => {
   const state = await prepareImageOrientation(page, width);
-  let created = 0;
-  let revoked = false;
-  await page.route("**/api/design-assets/*/shares**", route => {
-    if (route.request().method() === "POST") { created++; return route.fulfill({ json: { path: "/share/test-link" } }); }
-    if (route.request().method() === "DELETE") { revoked = true; return route.fulfill({ json: { ok: true } }); }
-    return route.fulfill({ json: created ? [{ id: "share-a", expiresAt: "2099-01-01T00:00:00Z", revokedAt: revoked ? "2026-11-15T00:00:00Z" : null }] : [] });
-  });
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
   const view = workspace.getByLabel("图片查看区域", { exact: true });
@@ -33,32 +26,13 @@ for (const width of [1440, 320]) test(`${width}px 精简菜单下载、分享和
   await expect(workspace.getByRole("button", { name: "版本与对比", exact: true })).toBeFocused();
   await workspace.getByRole("button", { name: "导出", exact: true }).click();
   const menu = workspace.getByRole("group", { name: "导出选项" });
-  await expect(menu.getByRole("button")).toHaveText(["下载图片", "分享链接"]);
+  await expect(menu.getByRole("button")).toHaveText(["下载图片"]);
   await expect(menu).toBeInViewport({ ratio: 1 });
   await workspace.screenshot({ path: `${output}/download-${width}.png` });
   const downloaded = page.waitForEvent("download");
   await menu.getByRole("button", { name: "下载图片", exact: true }).click();
   expect((await downloaded).suggestedFilename()).toBe("藏蓝通勤外套.png");
   await expect(menu).toBeHidden();
-  await workspace.getByRole("button", { name: "导出", exact: true }).click();
-  await menu.getByRole("button", { name: "分享链接", exact: true }).click();
-  await menu.getByRole("button", { name: "创建只读链接" }).click();
-  await expect(menu.getByRole("textbox", { name: "分享链接" })).toHaveValue(/\/share\/test-link$/);
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => undefined } }));
-  await menu.getByRole("button", { name: "复制链接", exact: true }).click();
-  await expect(menu.getByRole("button", { name: "已复制", exact: true })).toBeVisible();
-  await workspace.screenshot({ path: `${output}/share-${width}.png` });
-  await expect(menu.getByRole("button", { name: "复制链接", exact: true })).toBeVisible();
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new Error("Clipboard denied"); } } }));
-  await menu.getByRole("button", { name: "复制链接", exact: true }).click();
-  await expect(menu.getByRole("alert")).toContainText("未能复制链接");
-  await expect(menu.getByRole("button", { name: "复制链接", exact: true })).toHaveAttribute("data-copied", "false");
-  await menu.getByRole("button", { name: "撤销链接" }).click();
-  await expect(menu.getByText("已撤销", { exact: true })).toBeVisible();
-  await expect(menu.getByRole("textbox", { name: "分享链接" })).toHaveCount(0);
-  expect(created).toBe(1);
-  expect(revoked).toBe(true);
-  await page.keyboard.press("Escape");
   await expect(workspace.getByRole("button", { name: "导出", exact: true })).toBeFocused();
   const picture = view.getByRole("img").first();
   const original = await boundsFor(picture);
@@ -96,6 +70,15 @@ test("可对比时只保留一个入口，关闭对比返回触发按钮", async
   const state = await prepareImageComparison(page);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
+  const sourceTrigger = workspace.getByRole("button", { name: "来源", exact: true });
+  await sourceTrigger.click();
+  const source = page.getByRole("dialog", { name: "图片来源", exact: true });
+  await expect(source.getByRole("region", { name: "设计路径", exact: true })).toBeVisible();
+  await expect(source.getByText("设计师决定", { exact: true })).toHaveCount(0);
+  await expect(source.getByRole("button", { name: "选定此方案", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(source).toBeHidden();
+  await expect(sourceTrigger).toBeFocused();
   const trigger = workspace.getByRole("button", { name: "版本与对比", exact: true });
   await trigger.click();
   await expect(workspace.getByRole("button", { name: "对比图片", exact: true })).toHaveCount(1);
@@ -106,21 +89,4 @@ test("可对比时只保留一个入口，关闭对比返回触发按钮", async
   await trigger.click();
   await workspace.getByRole("button", { name: "版本历史", exact: true }).click();
   await expect(workspace.getByRole("region", { name: "版本时间线" })).toBeVisible();
-});
-
-test("分享读取失败可重试，创建失败不显示无效链接", async ({ page }) => {
-  const state = await prepareImageOrientation(page);
-  let failRead = true;
-  await page.route("**/api/design-assets/*/shares", route => route.fulfill(route.request().method() === "POST" ? { status: 503, json: { message: "暂时无法创建分享链接" } } : failRead ? { status: 503, json: { message: "分享读取失败" } } : { json: [] }));
-  await state.open();
-  const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
-  await workspace.getByRole("button", { name: "导出", exact: true }).click();
-  await workspace.getByRole("button", { name: "分享链接", exact: true }).click();
-  await expect(workspace.getByRole("button", { name: "创建只读链接" })).toBeDisabled();
-  failRead = false;
-  await workspace.getByRole("button", { name: "重新读取分享链接" }).click();
-  await workspace.getByRole("button", { name: "创建只读链接" }).click();
-  await expect(workspace.getByRole("alert")).toContainText("暂时无法创建分享链接");
-  await expect(workspace.getByRole("textbox", { name: "分享链接" })).toHaveCount(0);
-  expect(state.commands).toHaveLength(0);
 });

@@ -165,7 +165,11 @@ export function assistantTranscript(
     )
       task.result = result;
   }
-  return { rows, records };
+  return {
+    rows: rows.filter(row => row.kind === "message" ||
+      !isActiveAssistantTask(row.task) || Boolean(row.task.progress?.cancelTaskIds.length)),
+    records,
+  };
 }
 
 /** Only automatic legacy labels are translated; saved titles and prompts are not rewritten. */
@@ -175,5 +179,12 @@ export function assistantTaskState(task: AssistantTask) {
   if (task.result) return task.result.status;
   if (task.progress) return task.progress.status;
   if (task.activity?.status) return task.activity.status;
-  return task.activity?.event === "submitted" ? "preparing" : "unconfirmed";
+  return task.activity?.event === "submitted" || task.messages.some(message => message.status === "pending")
+    ? "preparing"
+    : "unconfirmed";
+}
+
+
+export function isActiveAssistantTask(task: AssistantTask) {
+  return ["active", "preparing", "queued", "running", "processing"].includes(assistantTaskState(task));
 }

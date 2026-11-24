@@ -12,13 +12,7 @@ const point = z
 const ids = z.array(id).min(1).max(64);
 export const ASSISTANT_FUNCTION_IDS = [
   "image",
-  "color",
-  "material",
-  "detail",
-  "patterns",
-  "presentation",
   "collections",
-  "trends",
   "image-inpaint",
   "image-erase",
   "image-remove_background",
@@ -26,9 +20,17 @@ export const ASSISTANT_FUNCTION_IDS = [
   "image-outpaint",
   "image-orient",
   "image-adjust",
+] as const;
+const historicalFunctionIds = [
+  "color",
+  "material",
+  "detail",
+  "patterns",
+  "presentation",
   "image-text_edit",
   "image-variation",
 ] as const;
+const availablePanels = ["fabrics", "functions", "objects", ...ASSISTANT_FUNCTION_IDS] as const;
 export const assistantCanvasActionSchema = z.discriminatedUnion("type", [
   z
     .object({
@@ -99,10 +101,8 @@ export const assistantCanvasActionSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("open_panel"),
       panel: z.enum([
-        "fabrics",
-        "functions",
-        "objects",
-        ...ASSISTANT_FUNCTION_IDS,
+        ...availablePanels,
+        ...historicalFunctionIds,
       ]),
     })
     .strict(),
@@ -122,6 +122,10 @@ export const assistantCanvasActionSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 export type AssistantCanvasAction = z.infer<typeof assistantCanvasActionSchema>;
+
+export function isAvailableAssistantPanel(panel: string) {
+  return availablePanels.some((id) => id === panel);
+}
 
 export const canvasObjectObservationSchema = z
   .object({
@@ -265,7 +269,6 @@ export const ASSISTANT_CANVAS_PANEL_LABELS: Record<
   patterns: "印花工作台",
   presentation: "商品展示",
   collections: "系列工作台",
-  trends: "时尚趋势",
   "image-inpaint": "局部重绘",
   "image-erase": "擦除",
   "image-remove_background": "移除背景",
@@ -323,8 +326,7 @@ export const ASSISTANT_CANVAS_TOOL_CATALOG = [
   },
   {
     type: "open_panel",
-    description:
-      "打开面料库、全部功能、画布对象或给定功能ID对应界面；只打开，不运行生成。",
+    description: `可打开：${availablePanels.map((id) => `${ASSISTANT_CANVAS_PANEL_LABELS[id]}（${id}）`).join("、")}。打开面板不会生成图片。`,
   },
   {
     type: "connect_inputs",

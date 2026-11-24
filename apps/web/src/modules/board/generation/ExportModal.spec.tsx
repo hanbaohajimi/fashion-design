@@ -146,40 +146,24 @@ it("retries only the failed batch ratio with a new stable request key", async ()
   expect(requests.at(-1)?.key).toContain(":square:retry");
 });
 
-it("sends an explicitly selected brand revision with the export snapshot", async () => {
+it("starts current exports without requesting or attaching a retired brand profile", async () => {
   const bodies: Record<string, unknown>[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  const fetchExport = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "POST") {
-      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-      return new Response(JSON.stringify({ id: "brand-export", status: "queued", format: "png", quality: "standard", aspect: "original", brandRevisionId: "brand-r2", createdAt: new Date().toISOString(), error: null }), { status: 202, headers: { "Content-Type": "application/json" } });
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      bodies.push(body);
+      return new Response(JSON.stringify({ id: "plain-export", status: "queued", ...body, createdAt: new Date().toISOString(), error: null }), { status: 202, headers: { "Content-Type": "application/json" } });
     }
-    const url = String(input);
-    if (url.includes("/studio")) return new Response(JSON.stringify({ brandProfiles: [{ type: "BRAND_PROFILE", currentRevision: { id: "brand-r2", revision: 2, payload: { name: "森野" } } }] }), { status: 200, headers: { "Content-Type": "application/json" } });
-    return new Response(JSON.stringify(url.includes("capabilities") ? { downloadLinkHours: 24 } : { items: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
-  }));
-  render(<BoardProjectContext.Provider value="project"><ExportModal onClose={vi.fn()} source={{ type: "asset", assetId: "brand-export", previewUrl: "/image" }} /></BoardProjectContext.Provider>);
-  await screen.findByLabelText("导出品牌资料");
-  fireEvent.click(screen.getByRole("radio", { name: /森野/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "开始导出" }));
+    return new Response(JSON.stringify(String(input).includes("capabilities") ? { downloadLinkHours: 24 } : { items: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetchExport);
+  render(<BoardProjectContext.Provider value="project"><ExportModal onClose={vi.fn()} source={{ type: "asset", assetId: "plain-export", previewUrl: "/image" }} /></BoardProjectContext.Provider>);
+  expect(screen.queryByLabelText("导出品牌资料")).toBeNull();
+  const submit = await screen.findByRole<HTMLButtonElement>("button", { name: "开始导出" });
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  fireEvent.click(submit);
   await waitFor(() => expect(bodies).toHaveLength(1));
-  expect(bodies[0]).toMatchObject({ brandRevisionId: "brand-r2" });
-});
-
-it("defaults the only current brand revision into a new export snapshot", async () => {
-  const bodies: Record<string, unknown>[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === "POST") {
-      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-      return new Response(JSON.stringify({ id: "brand-default", status: "queued", format: "png", quality: "standard", aspect: "original", brandRevisionId: "brand-r2", createdAt: new Date().toISOString(), error: null }), { status: 202, headers: { "Content-Type": "application/json" } });
-    }
-    const url = String(input);
-    if (url.includes("/studio")) return new Response(JSON.stringify({ brandProfiles: [{ type: "BRAND_PROFILE", currentRevision: { id: "brand-r2", revision: 2, payload: { name: "森野" } } }] }), { status: 200, headers: { "Content-Type": "application/json" } });
-    return new Response(JSON.stringify(url.includes("capabilities") ? { downloadLinkHours: 24 } : { items: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
-  }));
-  render(<BoardProjectContext.Provider value="project"><ExportModal onClose={vi.fn()} source={{ type: "asset", assetId: "brand-default", previewUrl: "/image" }} /></BoardProjectContext.Provider>);
-  await screen.findByLabelText("导出品牌资料");
-  await waitFor(() => expect(screen.getByRole("radio", { name: /森野/ }).getAttribute("aria-checked")).toBe("true"));
-  fireEvent.click(await screen.findByRole("button", { name: "开始导出" }));
-  await waitFor(() => expect(bodies).toHaveLength(1));
-  expect(bodies[0]).toMatchObject({ brandRevisionId: "brand-r2" });
+  expect(bodies[0]).toMatchObject({ format: "png", quality: "standard", aspect: "original" });
+  expect(bodies[0]).not.toHaveProperty("brandRevisionId");
+  expect(fetchExport.mock.calls.some(([url]) => String(url).includes("/studio"))).toBe(false);
 });

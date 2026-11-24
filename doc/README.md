@@ -1,5 +1,9 @@
 # 文档目录
 
+已清理的旧入口和当前保留的依赖见[旧版系统清理与留存](history/旧版系统留存清单-2026-11-21.md)。
+
+2026-11-21 的权限、依赖和流程修复，以及隔离环境真实 API 结果，见[全系统审核与真实 API 验收](history/全系统审核与真实API验收-2026-11-21.md)。
+
 当前无限白板阶段见[迁移实施与数据边界](plans/canvas-workspace/README.md)及[验收记录](plans/canvas-workspace/ACCEPTANCE.md)（2026-11-05）。
 
 本轮桌面工作台重构见 [计划与实施记录](plans/desktop-agent-ui/README.md)（2026-10-27）。
@@ -38,7 +42,7 @@
 
 2026-11-12审批发现的七项问题、窄屏修正与实际数据库回归见[审批问题修正验证](design/workspace-approval-fixes-validation.md)，覆盖私有品牌引用、登录返回、WEBP迁移、研究响应、委托状态、技能作用域和评审分页；整体产品优化继续进行。
 
-无限白板已接入毛绒「织芽」，作为现有设计助手聊天框的收起形态。见 [正式接入说明](design/assistant-seed/integration.md)、[接入验证记录](design/assistant-seed/validation.md) 与 [形象探索历史](design/assistant-seed/README.md)（2026-11-08）。
+旧毛绒「织芽」已从画布下线。接入历史见 [正式接入说明](design/assistant-seed/integration.md)、[接入验证记录](design/assistant-seed/validation.md) 与 [形象探索历史](design/assistant-seed/README.md)（2026-11-08）。
 
 全平台目录折叠、画布顶栏精简和织芽关键话语的本轮结果见 [导航与话语验收](design/assistant-seed/navigation-dialogue-validation.md)（2026-11-09），含截图、短录屏、初次48项浏览器功能用例及100对象白板性能记录；同日接续补齐旧接口话语基线和气泡退出暂停，46项单元、30项浏览器复测通过，并独立记录性能结果。最终交接复核另记录当前48项单元和11项浏览器测试通过，重复用例不累加。
 
@@ -104,9 +108,9 @@
 
 旧森林布偶 Live2D 路线的历史资料见[素材与模型审计](design/forest-spirit/asset-audit.md)；原交接、v2 外观、拆层准备与真实模型状态保留，白板已停止挂载旧入口。
 
-实时摄像头试穿 API 接入见[实施与配置](plans/realtime-tryon-api/IMPLEMENTATION.md)及[分层验收记录](plans/realtime-tryon-api/ACCEPTANCE.md)，默认关闭真实收费功能。
+2026-11-22 退役摄像头实时试穿。原 `doc/plans/realtime-tryon-api/` 的文档迁入 `doc/history/realtime-tryon-api/`。 [历史实施记录](history/realtime-tryon-api/IMPLEMENTATION.md) · [历史验收记录](history/realtime-tryon-api/ACCEPTANCE.md)
 
-衣架搭配与双模式试穿见[实施目录](plans/wardrobe-tryon/README.md)，包含视频对照、版本来源、项目权限及单独列出的真实模型验收范围。
+试衣间的入口、账号模特、搭配快照和 360° 服务配置见[实施记录](plans/fitting-room/IMPLEMENTATION.md)与[验收记录](plans/fitting-room/ACCEPTANCE.md)。旧衣架与侧面准备的历史资料见[归档目录](plans/wardrobe-tryon/README.md)。
 
 | 资料 | 用途 |
 | --- | --- |

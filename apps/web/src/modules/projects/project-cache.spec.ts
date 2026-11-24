@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { latestProjectCache, projectKeys, projectTransaction, type ProjectCache } from "./project-cache";
 import type { Project } from "./project-types";
+import { setPrivateRequestUser } from "../auth/private-fetch";
 
 const item = (id: string): Project => ({ id, name: `设计项目 ${id}`, archived: false, assetCount: 0,
   coverAssetId: null, coverUrl: null, createdAt: "2026-10-20", updatedAt: "2026-10-20" });
@@ -65,6 +66,28 @@ describe("项目缓存按操作隔离", () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(current(client)?.total).toBe(1);
     expect(client.getQueryData(other)).toEqual(page([item("a")]));
+  });
+  it("切换账号后不再发送上一账号排队的修改", async () => {
+    setPrivateRequestUser("user-a");
+    const client = new QueryClient();
+    client.setQueryData(key, page([item("a")]));
+    const pending = deferred<Project>();
+    const started = vi.fn(() => pending.promise);
+    const queued = vi.fn(async () => item("a"));
+    const first = projectTransaction(client, "user-a", "a", old => old, started, value => value);
+    const second = projectTransaction(client, "user-a", "a", old => old, queued, value => value);
+    const settled = Promise.allSettled([first, second]);
+    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+    setPrivateRequestUser("user-b");
+    client.clear();
+    pending.resolve(item("a"));
+    expect(await settled).toMatchObject([
+      { status: "rejected", reason: { name: "AbortError" } },
+      { status: "rejected", reason: { name: "AbortError" } },
+    ]);
+    expect(queued).not.toHaveBeenCalled();
+    expect(client.getQueryData(key)).toBeUndefined();
+    setPrivateRequestUser(null);
   });
   it("删除失败按原索引恢复，保留其他记录的新状态", async () => {
     const client = new QueryClient();

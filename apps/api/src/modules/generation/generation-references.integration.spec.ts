@@ -5,7 +5,6 @@ import {
   createReferenceImageLoader,
   type AiGenerationRequest,
 } from "@fashion/ai";
-import { BillingService } from "@fashion/billing";
 import { prisma } from "@fashion/db";
 import type { GenerationJobData } from "@fashion/shared";
 import { Queue, QueueEvents, Worker } from "bullmq";
@@ -141,7 +140,6 @@ it.each([
     const user = await prisma.user.create({
       data: {
         email: `generation-references-${id}@example.com`,
-        generationLimit: 100,
         ownedWorkspaces: {
           create: {
             name: "参考链路验证",
@@ -166,13 +164,7 @@ it.each([
         await store.put(key, bytes, mime);
       },
     };
-    const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-    const connection = {
-      host: redis.hostname,
-      port: Number(redis.port || 6379),
-      username: redis.username || undefined,
-      password: redis.password || undefined,
-    };
+    const connection = { url: process.env.REDIS_URL ?? "redis://127.0.0.1:6379" };
     const queueName = `generation-references-${id}`;
     const queue = new Queue<GenerationJobData>(queueName, { connection });
     const events = new QueueEvents(queueName, { connection });
@@ -207,7 +199,6 @@ it.each([
         },
         cancel: async () => {},
       },
-      new BillingService(prisma),
       {
         compile: async (
           _userId: string,
@@ -311,7 +302,7 @@ it.each([
           node: {
             id: constraintId,
             kind: "asset",
-            type: "constraint",
+            type: "reference_text",
             title: "设计要求",
             payload: { text: "自然的服装设计" },
             x: 0,
@@ -405,7 +396,7 @@ it.each([
             sourceNodeId: constraintId,
             targetNodeId: toolId,
             sourcePort: "out",
-            targetPort: "constraint",
+            targetPort: "reference",
           },
         },
         {
@@ -499,9 +490,6 @@ it.each([
           baseUrl: "https://unused.invalid",
           imageModel: "controlled-reference-test",
           quality: "high",
-          imageCostUsd: 0,
-          editCostUsd: 0,
-          creditsPerUsd: 100,
         },
         { edit, generate },
         createReferenceImageLoader({
@@ -517,7 +505,6 @@ it.each([
       if (mode === "missing-reference") await store.delete(fabricKey);
       const process = createGenerationProcessor({
         database: prisma,
-        billing: new BillingService(prisma),
         storage,
         ai,
         moderator: {
@@ -553,10 +540,6 @@ it.each([
           await prisma.designAsset.count({
             where: { generationTaskId: taskId },
           }),
-        ).toBe(0);
-        expect(
-          (await prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
-            .generationCount,
         ).toBe(0);
         return;
       }
@@ -642,10 +625,6 @@ it.each([
       expect(edit).toHaveBeenCalledTimes(retrying ? 2 : 1);
       expect(
         await prisma.designAsset.count({ where: { generationTaskId: taskId } }),
-      ).toBe(1);
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
-          .generationCount,
       ).toBe(1);
       expect(await store.get(sourceKey)).toEqual(source);
       expect(await store.get(fabricKey)).toEqual(fabric);

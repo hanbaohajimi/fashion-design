@@ -6,19 +6,9 @@ import {
 import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
 import { Queue, type Job } from "bullmq";
 
-import type { GenerationJobs } from "./generation.service";
+import { queueProducerConnection } from "../../queue-producer-connection";
 
-function redisConnection() {
-  const redisUrl = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-  return {
-    commandTimeout: 5_000,
-    maxRetriesPerRequest: 1,
-    host: redisUrl.hostname,
-    password: redisUrl.password || undefined,
-    port: Number(redisUrl.port || 6379),
-    username: redisUrl.username || undefined,
-  };
-}
+import type { GenerationJobs } from "./generation.service";
 
 @Injectable()
 export class BullGenerationJobs implements GenerationJobs, OnModuleDestroy {
@@ -78,7 +68,7 @@ export class BullGenerationJobs implements GenerationJobs, OnModuleDestroy {
 
   private getQueue(): Queue<GenerationJobData> {
     this.queue ??= new Queue<GenerationJobData>(GENERATION_QUEUE_NAME, {
-      connection: redisConnection(),
+      connection: queueProducerConnection(),
     }).on("error", () => Logger.warn("生成队列连接异常，持久化任务将重试派发", "GenerationQueue"));
     return this.queue;
   }

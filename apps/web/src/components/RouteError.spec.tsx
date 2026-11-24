@@ -13,14 +13,14 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("提供重新载入、返回项目库和错误编号", () => {
+it("提供重新载入、返回主页和错误编号", () => {
   const retry = vi.fn();
   const error = Object.assign(new Error("server detail"), { digest: "digest-123" });
   render(<RouteError error={error} retry={retry} />);
 
   expect(screen.getByRole("heading", { name: "页面暂时无法打开" })).toBeTruthy();
   expect(screen.getByText("错误编号：digest-123")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "返回项目库" })).toHaveProperty("href", "http://localhost:3000/");
+  expect(screen.getByRole("link", { name: "返回主页" })).toHaveProperty("href", "http://localhost:3000/");
   fireEvent.click(screen.getByRole("button", { name: "重新载入" }));
   expect(retry).toHaveBeenCalledOnce();
   expect(captureException).toHaveBeenCalledWith(error);

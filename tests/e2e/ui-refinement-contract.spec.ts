@@ -45,8 +45,8 @@ for (const width of [320, 390, 768, 1280, 1440]) {
     await seedVisualApp(page);
     await page.route(`**/api/projects/${PROJECT}/studio`, (route) => route.fulfill({ json: workspaceFixture() }));
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.goto(`/${PROJECT}/studio?tab=trends`);
-    const field = page.getByLabel("设计任务", { exact: true });
+    await page.goto(`/${PROJECT}/studio?tab=brand`);
+    const field = page.getByLabel("品牌名称", { exact: true });
     await expect(field).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await field.scrollIntoViewIfNeeded();
@@ -72,6 +72,6 @@ for (const width of [320, 390, 768, 1280, 1440]) {
     expect(await field.evaluate((element) => getComputedStyle(element).borderStyle)).toBe("dashed");
     await page.emulateMedia({ forcedColors: "none", reducedMotion: "reduce" });
     await mkdir("output/ui-refinement/screenshots", { recursive: true });
-    await page.screenshot({ path: `output/ui-refinement/screenshots/trends-${browserName}-${width}.png`, fullPage: true });
+    await page.screenshot({ path: `output/ui-refinement/screenshots/brand-${browserName}-${width}.png`, fullPage: true });
   });
 }

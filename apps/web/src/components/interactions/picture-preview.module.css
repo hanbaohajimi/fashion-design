@@ -1,11 +1,11 @@
 .dialog { width: min(1180px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); padding: 16px; color: var(--color-ink); background: transparent; border: 1px solid transparent; border-radius: 12px; isolation: isolate; }
-.surface { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--paper-base, #fffefa); border: 1px solid var(--control-border, #7c8d81); pointer-events: none; }
-.dialog::backdrop { background: rgb(13 24 20 / var(--picture-shade, .9)); }
+.surface { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--paper-base, var(--color-paper)); border: 1px solid var(--control-border, var(--color-control-border)); pointer-events: none; }
+.dialog::backdrop { background: rgb(18 22 28 / var(--picture-shade, .9)); }
 .dialog[data-closing]::backdrop, .dialog[data-closing] .surface { animation: picture-fade-out var(--picture-close, 500ms) var(--ease-exit, ease-in) forwards; }
 .dialog[data-closing] .header, .dialog[data-closing] .tools, .dialog[data-closing] .help { opacity: 0; transition: opacity 150ms ease-in; pointer-events: none; }
 .header, .tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .header h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 16px; }
-.stage { position: relative; height: min(70dvh, 760px); min-height: 180px; margin: 16px 0; overflow: hidden; background: var(--paper-base, #fffefa); touch-action: none; user-select: none; }
+.stage { position: relative; height: min(70dvh, 760px); min-height: 180px; margin: 16px 0; overflow: hidden; background: var(--paper-base, var(--color-paper)); touch-action: none; user-select: none; }
 .track { position: absolute; inset: 0; transform: translate3d(var(--picture-slide, 0px), var(--picture-dismiss, 0px), 0) scale(var(--picture-dismiss-scale, 1)); }
 .slot { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .previous { transform: translateX(-100%); }

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 type WorkspaceIconName = "video" | "image" | "annotate" | "comment" | "remove_background" | "erase" | "resize" | "inpaint" | "variation" | "download" | "share" | "close" | "chevron" | "orient" | "adjust" | "rotate_left" | "flip_horizontal" | "flip_vertical" | "reset" | "text_edit" | "history" | "results" | "new_chat" | "requirements" | "settings" | "review" | "skills" | "delegation";
 
-export type AssistantIconName = "enhance" | WorkspaceIconName | "add" | "send" | "stop" | "dock" | "float" | "more" | "minimize" | "back" | "compare" | "expand" | "arrow_right" | "skill_card" | "mention" | "microphone" | "palette" | "fabric" | "functions" | "connections" | "save" | "frame" | "reference" | "tasks" | "collapse" | "spinner" | "group_objects" | "ungroup_objects";
+export type AssistantIconName = "enhance" | WorkspaceIconName | "add" | "send" | "stop" | "dock" | "float" | "more" | "minimize" | "back" | "compare" | "expand" | "skill_card" | "mention" | "microphone" | "palette" | "fabric" | "functions" | "connections" | "save" | "frame" | "reference" | "tasks" | "collapse" | "spinner" | "group_objects" | "ungroup_objects";
 const paths: Record<AssistantIconName | "check" | "warning", ReactNode> = {
   check: <path d="m5 12 4 4L19 6" />,
   warning: <><path d="m12 3 10 18H2Z" /><path d="M12 9v5m0 3v.01" /></>,
@@ -32,7 +32,6 @@ const paths: Record<AssistantIconName | "check" | "warning", ReactNode> = {
   back: <path d="m11 5-7 7 7 7M4 12h16" />,
   compare: <><rect x="3" y="5" width="7" height="14" rx="1.5" /><rect x="14" y="5" width="7" height="14" rx="1.5" /></>,
   expand: <path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" />,
-  arrow_right: <path d="M4 12h16m-6-6 6 6-6 6" />,
   skill_card: <><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M7 12h6M7 16h9" /><path d="m18 2 1.5 3.5L23 7l-3.5 1.5L18 12l-1.5-3.5L13 7l3.5-1.5Z" /></>,
   history: <><path d="M3 4v5h5M3 9a9 9 0 1 1 0 7" /><path d="M12 7v5l3 2" /></>,
   results: <><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 9h8M8 13h5M8 17h3" /></>,

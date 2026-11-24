@@ -57,7 +57,7 @@ it("真实私有图片经分析请求去重、补读和持久化引用记录，�
     if (!lastNode) throw new Error("补读节点缺失");
     await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 0,
       operations: nodes.map(node => ({ type: "add_node", node })) });
-    const conversation = await prisma.agentConversation.create({ data: { projectId: project.id, createdById: user.id, mode: "workflow", title: "多图参考" } });
+    const conversation = await prisma.agentConversation.create({ data: { projectId: project.id, createdById: user.id, title: "多图参考" } });
     const jobs = { enqueue: vi.fn(async () => undefined) };
     const visual = new VisualContextService(prisma, storage, jobs);
     const calls: Parameters<AmuxClaudeJsonClient["generateJson"]>[0][] = [];

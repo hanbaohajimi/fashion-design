@@ -300,60 +300,6 @@ test("输入尺寸后直接拖动不会覆盖刚输入的范围", async ({ page 
   expect(state.errors).toEqual([]);
 });
 
-test.describe("短屏触控", () => {
-  test.use({ hasTouch: true });
-  test("320×568 的参数可滚动编辑，触控拖动可撤回，生成入口始终可见", async ({
-    page,
-  }) => {
-    const state = await prepareImageEditing(page, 320, 568);
-    await state.open();
-    const workspace = page.getByRole("dialog", { name: "图片工作区" });
-    await openOutpaint(workspace);
-    const handle = workspace.getByRole("button", { name: "拖动扩图边界" });
-    const width = workspace.getByLabel("画布宽度", { exact: true });
-    const initial = await width.inputValue();
-    const box = await handle.boundingBox();
-    if (!box) throw new Error("扩图边界不可见");
-    const cdp = await page.context().newCDPSession(page);
-    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchStart",
-      touchPoints: [{ ...point, id: 0 }],
-    });
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchMove",
-      touchPoints: [{ x: point.x + 12, y: point.y, id: 0 }],
-    });
-    expect(Number(await width.inputValue())).toBeGreaterThan(Number(initial));
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchCancel",
-      touchPoints: [],
-    });
-    await expect(width).toHaveValue(initial);
-    await cdp.detach();
-    await width.fill("1024");
-    await width.press("Enter");
-    await workspace.getByLabel("扩图要求").fill("延伸淡灰背景，保持原图主体");
-    await workspace.screenshot({
-      path: "output/playwright/image-outpaint/short-touch-320.png",
-    });
-    await expect(workspace.getByLabel("扩图要求")).toBeInViewport({ ratio: 1 });
-    await expect(
-      workspace.getByRole("button", { name: "生成扩图版本" }),
-    ).toBeInViewport({ ratio: 1 });
-    await workspace.screenshot({
-      path: "output/playwright/image-outpaint/short-touch-320.png",
-    });
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
-    expect(state.commands).toHaveLength(0);
-    expect(state.errors).toEqual([]);
-  });
-});
-
 test("裁剪复用的拖动在取消后恢复原范围，操作点保持固定大小", async ({
   page,
 }) => {

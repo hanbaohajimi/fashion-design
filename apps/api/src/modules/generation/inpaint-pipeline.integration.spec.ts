@@ -1,4 +1,3 @@
-import { BillingService } from "@fashion/billing";
 import { prisma } from "@fashion/db";
 import {
   privateStorageObjectKey,
@@ -20,12 +19,11 @@ import { GenerationService } from "./generation.service";
 
 afterAll(async () => prisma.$disconnect());
 
-it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上传蒙版，经生成入队、私有保存、终态同步返回同一作品链", async (operation) => {
+it.each(["局部编辑", "上传图局部编辑", "文字修改"])("%s 真实工作流固定原图与上传蒙版，经生成入队、私有保存、终态同步返回同一作品链", async (operation) => {
   const id = crypto.randomUUID();
   const user = await prisma.user.create({
     data: {
       email: `inpaint-pipeline-${id}@example.com`,
-      generationLimit: 100,
       ownedWorkspaces: {
         create: {
           name: "局部编辑验证",
@@ -48,13 +46,7 @@ it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上�
       await store.put(key, bytes, mime);
     },
   };
-  const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-  const connection = {
-    host: redis.hostname,
-    port: Number(redis.port || 6379),
-    username: redis.username || undefined,
-    password: redis.password || undefined,
-  };
+  const connection = { url: process.env.REDIS_URL ?? "redis://127.0.0.1:6379" };
   const queueName = `inpaint-pipeline-${id}`;
   const queue = new Queue<GenerationJobData>(queueName, { connection });
   const events = new QueueEvents(queueName, { connection });
@@ -99,13 +91,6 @@ it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上�
     model: "local/pixel-proof",
     taskType: "inpaint" as const,
     submittedAt: new Date().toISOString(),
-    cost: {
-      rawCost: 0,
-      credits: 0,
-      currency: "USD" as const,
-      billableMegapixels: 1,
-      estimated: true as const,
-    },
     completedResult: {
       images: [
         { url: `data:image/png;base64,${generated.toString("base64")}` },
@@ -139,7 +124,6 @@ it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上�
       },
       cancel: async () => {},
     },
-    new BillingService(prisma),
     {
       compile: async () => ({
         version: 1,
@@ -207,7 +191,7 @@ it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上�
           node: {
             id,
             kind: "asset",
-            type: "candidate",
+            type: operation === "上传图局部编辑" ? "reference_image" : "candidate",
             title: "原始服装",
             payload: { assetId: parent.id },
             x: 0,
@@ -252,6 +236,11 @@ it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上�
       ],
     });
     const mutationId = crypto.randomUUID();
+    if (operation === "文字修改") {
+      await expect(runtime.execute(user.id, project.id, toolId, { mutationId })).rejects.toMatchObject({ status: 410 });
+      expect(submitted).toEqual([]);
+      return;
+    }
     await runtime.execute(user.id, project.id, toolId, { mutationId });
     const taskId = submitted[0];
     if (!taskId) throw new Error("生成未入队");
@@ -271,9 +260,6 @@ it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上�
     expect(attempt.requestSnapshot).toMatchObject({
       request: { maskImageUrl: `s3://${maskKey}` },
     });
-    if (operation === "文字修改") {
-      expect((attempt.requestSnapshot as { request: { prompt: string } }).request.prompt).toContain(JSON.stringify(textEdits));
-    }
     const input = task.input as unknown as AiGenerationRequest;
     await prisma.generationTask.update({
       where: { id: taskId },
@@ -287,7 +273,6 @@ it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上�
     });
     const process = createGenerationProcessor({
       database: prisma,
-      billing: new BillingService(prisma),
       storage,
       ai: {
         submit,
@@ -295,7 +280,6 @@ it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上�
         getResult: async () => ({
           job: result,
           images: result.completedResult.images,
-          cost: result.cost,
         }),
       },
       moderator: {
@@ -351,10 +335,6 @@ it.each(["局部编辑", "文字修改"])("%s 真实工作流固定原图与上�
     expect(submit).toHaveBeenCalledOnce();
     expect(
       await prisma.designAsset.count({ where: { parentAssetId: id } }),
-    ).toBe(1);
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
-        .generationCount,
     ).toBe(1);
   } finally {
     await worker?.close();

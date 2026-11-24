@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ForbiddenException,
-  GoneException,
   Body,
   Controller,
   Get,
@@ -18,9 +17,6 @@ import { RateLimit, RateLimitGuard } from "../../security/rate-limit.guard";
 import {
   workflowExecuteSchema,
   workflowImportAssetSchema,
-  workflowNodeDecisionSchema,
-  workflowProposalDecisionSchema,
-  workflowProposalRequestSchema,
   workflowRejectSchema,
 } from "./workflow-runtime.schemas";
 import { WorkflowRuntimeService } from "./workflow-runtime.service";
@@ -78,30 +74,18 @@ export class WorkflowRuntimeController {
   async propose(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId") projectId: string,
-    @Body() body: unknown,
   ) {
-    if ((await this.canvas.read(user.userId, projectId)).mode === "canvas") throw new ForbiddenException("请通过设计助手发送明确指令，流程图不可编辑");
-    return this.runtime.propose(
-      user.userId,
-      parse(idSchema, projectId),
-      parse(workflowProposalRequestSchema, body),
-    );
+    await this.canvas.read(user.userId, parse(idSchema, projectId));
+    throw new ForbiddenException("请通过设计助手发送明确指令");
   }
 
   @Post("proposals/:proposalId/accept")
   async accept(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId") projectId: string,
-    @Param("proposalId") proposalId: string,
-    @Body() body: unknown,
   ) {
-    if ((await this.canvas.read(user.userId, projectId)).mode === "canvas") throw new ForbiddenException("流程图不可手动加入步骤，请通过设计助手继续创作");
-    return this.runtime.accept(
-      user.userId,
-      parse(idSchema, projectId),
-      parse(idSchema, proposalId),
-      parse(workflowProposalDecisionSchema, body),
-    );
+    await this.canvas.read(user.userId, parse(idSchema, projectId));
+    throw new ForbiddenException("请通过设计助手或白板工具继续创作");
   }
 
   @Post("proposals/:proposalId/reject")
@@ -134,11 +118,6 @@ export class WorkflowRuntimeController {
     );
   }
 
-  @Post("nodes/:nodeId/infer-role")
-  inferRole() {
-    throw new GoneException("素材用途标签已停用，请在创作框中描述本次要求");
-  }
-
   @Get("nodes/:nodeId/history")
   @Header("Cache-Control", "private, no-store")
   history(
@@ -160,20 +139,5 @@ export class WorkflowRuntimeController {
     @Body() body: unknown,
   ) {
     return this.runtime.importAsset(user.userId, parse(idSchema, projectId), parse(workflowImportAssetSchema, body));
-  }
-
-  @Post("nodes/:nodeId/decisions")
-  decide(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param("projectId") projectId: string,
-    @Param("nodeId") nodeId: string,
-    @Body() body: unknown,
-  ) {
-    return this.runtime.decide(
-      user.userId,
-      parse(idSchema, projectId),
-      parse(idSchema, nodeId),
-      parse(workflowNodeDecisionSchema, body),
-    );
   }
 }

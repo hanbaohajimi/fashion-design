@@ -14,7 +14,7 @@ export class AssistantCancellationService {
   async cancel(userId: string, conversationId: string, requestId: string) {
     const conversation = await this.database.agentConversation.findUnique({ where: { id: conversationId } });
     if (!conversation) throw new NotFoundException("对话不存在");
-    await this.access.require(userId, conversation.projectId, "edit");
+    await this.access.require(userId, conversation.projectId);
     const partial = await this.streams.partialText(conversationId, requestId);
     const result = await this.database.$transaction(async tx => {
       // Same first lock as a workflow final commit; cancellation and completion serialize.

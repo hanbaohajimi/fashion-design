@@ -65,9 +65,9 @@ export function captureWorkerException(
       | "export"
       | "generation"
       | "thumbnail"
-      | "trend-digest"
       | "vlm-inference"
       | "visual-summary"
+      | "fitting-room-orbit"
       | "worker";
   },
 ): void {

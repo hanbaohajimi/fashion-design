@@ -83,7 +83,7 @@ export function CollectionWorkbench({
             onDirty={onDirty}
             onPlanningSaved={onSaved}
             onClose={() => void switchCollection()}
-            onRecord={() => onRecord?.(collectionId)}
+            onRecord={onRecord ? () => onRecord(collectionId) : undefined}
           />
         ) : (
           <WorkflowProjectPanels

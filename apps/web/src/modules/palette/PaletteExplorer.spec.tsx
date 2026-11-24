@@ -109,7 +109,8 @@ it("切换策略和数量更新候选，空白名称禁止应用，近似原色�
       "listitem",
     ),
   ).toHaveLength(1);
-  expect(screen.getByText(/颜色接近：/)).toBeTruthy();
+  expect(screen.getByText("相近颜色")).toBeTruthy();
+  expect(screen.getByText("雾蓝 与 近似蓝")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("建议色 1 名称"), {
     target: { value: "   " },
   });

@@ -5,6 +5,10 @@ import { useAnimatedPresence } from "./use-animated-presence";
 import { motionEase, motionTime } from "./motion-policy";
 import styles from "../ui.module.css";
 
+function availableControl(element: HTMLElement) {
+  return element.tabIndex >= 0 && !element.matches(":disabled") && !element.closest('[inert],[hidden],[aria-hidden="true"]');
+}
+
 export function MotionDialog({ open = true, label, children, onClose, onAfterClose,
   returnFocusSelector, describedBy, busy = false, keepMounted = false, className = "", variant = "dialog" }: {
   readonly open?: boolean;
@@ -62,7 +66,8 @@ export function MotionDialog({ open = true, label, children, onClose, onAfterClo
         previous.current = document.activeElement;
         pathname.current = location.pathname;
         dialog.showModal();
-        (dialog.querySelector<HTMLElement>("[autofocus], [data-autofocus]") ?? dialog.querySelector<HTMLElement>("input:not(:disabled):not([type=hidden]),textarea:not(:disabled),select:not(:disabled)") ?? dialog.querySelector<HTMLElement>("button:not(:disabled)") ?? dialog).focus();
+        const first = (selector: string) => [...dialog.querySelectorAll<HTMLElement>(selector)].find(availableControl);
+        (first("[autofocus],[data-autofocus]") ?? first('input:not([type="hidden"]),textarea,select') ?? first("button") ?? dialog).focus();
       }
     },
     onClosing() {
@@ -176,7 +181,7 @@ export function MotionDialog({ open = true, label, children, onClose, onAfterClo
       if (event.key !== "Tab") return;
       event.stopPropagation();
       const items = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled):not([type="hidden"]),textarea:not(:disabled),select:not(:disabled),summary,[tabindex]:not([tabindex="-1"])')]
-        .filter(item => item.getClientRects().length > 0 && !item.closest("[inert],[hidden]"));
+        .filter(item => item.getClientRects().length > 0 && availableControl(item));
       const first = items[0], last = items.at(-1);
       if (!first || !last) { event.preventDefault(); event.currentTarget.focus(); }
       else if (!event.currentTarget.contains(document.activeElement) || document.activeElement === event.currentTarget || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }

@@ -67,6 +67,31 @@ describe("图片编辑结果", () => {
     await expect(finishImageEdit(generated, edit, source)).rejects.toThrow("缺少原图或蒙版");
   });
 
+  it.each(["edit", "erase"] as const)("硬边蒙版在选区内平滑过渡并保留中心结果：%s", async (intent) => {
+    const width = 256;
+    const height = 256;
+    const region = { left: 64, top: 64, width: 128, height: 128 };
+    const source = await sharp({ create: { width, height, channels: 4, background: "white" } }).png().toBuffer();
+    const generated = await sharp({ create: { width, height, channels: 4, background: "blue" } }).png().toBuffer();
+    const mask = await sharp({ create: { width, height, channels: 4, background: "black" } }).composite([{
+      input: { create: { width: region.width, height: region.height, channels: 4, background: "black" } },
+      left: region.left, top: region.top, blend: "dest-out",
+    }]).png().toBuffer();
+    const edit: AiGenerationRequest = {
+      taskType: "inpaint", prompt: "局部编辑", referenceImageUrl: request.referenceImageUrl,
+      maskImageUrl: "https://example.com/mask.png", width, height, imageEdit: { intent },
+    };
+    const result = await finishImageEdit(generated, edit, source, mask);
+    const pixels = await sharp(result).raw().toBuffer();
+    const red = (x: number) => pixels.readUInt8((128 * width + x) * 4);
+    expect(red(63)).toBe(255);
+    expect(red(64)).toBeGreaterThan(175);
+    expect(red(64)).toBeGreaterThan(red(67));
+    expect(red(128)).toBe(0);
+    expect(await sharp(result).extract({ left: 0, top: 0, width: 64, height }).raw().toBuffer())
+      .toEqual(await sharp(source).extract({ left: 0, top: 0, width: 64, height }).raw().toBuffer());
+  });
+
   it("原图按EXIF正向对齐蒙版，小尺寸供应商结果只回填选区", async () => {
     const source = await sharp({ create: { width: 20, height: 10, channels: 3, background: "red" } }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
     const mask = await sharp({ create: { width: 10, height: 20, channels: 4, background: "black" } })
@@ -121,6 +146,28 @@ describe("图片编辑结果", () => {
       .toBuffer();
     expect([...expandedPixel]).toEqual([0, 0, 255, 255]);
   });
+
+  it("扩图接缝仅在外圈过渡，透明边缘不扩散原图颜色", async () => {
+    const width = 256;
+    const height = 256;
+    const frame = { width: 1024, height: 1024, left: 256, top: 256 };
+    const source = await sharp({ create: { width, height, channels: 4, background: "red" } }).composite([{
+      input: { create: { width: 32, height: 32, channels: 4, background: "black" } },
+      left: 100, top: 0, blend: "dest-out",
+    }]).png().toBuffer();
+    const generated = await sharp({
+      create: { width: frame.width, height: frame.height, channels: 4, background: "blue" },
+    }).png().toBuffer();
+    const result = await finishImageEdit(generated, { ...request, imageEdit: { intent: "outpaint", outpaint: frame } }, source);
+    const pixels = await sharp(result).raw().toBuffer();
+    const pixel = (x: number, y: number) => [...pixels.subarray((y * frame.width + x) * 4, (y * frame.width + x) * 4 + 4)];
+    expect(pixel(300, 255)).toEqual([255, 0, 0, 255]);
+    expect(pixel(300, 252)[0]).toBeGreaterThan(0);
+    expect(pixel(300, 200)).toEqual([0, 0, 255, 255]);
+    expect(pixel(366, 255)).toEqual([0, 0, 255, 255]);
+    expect(await sharp(result).extract({ left: frame.left, top: frame.top, width, height }).raw().toBuffer())
+      .toEqual(await sharp(source).raw().toBuffer());
+  });
   it("扩图缺失原图或范围无效时拒绝产出，不把未保护结果当成成功", async () => {
     const source = await sharp({
       create: { width: 16, height: 16, channels: 4, background: "red" },
@@ -138,6 +185,17 @@ describe("图片编辑结果", () => {
       "完整包含原图",
     );
     await expect(finishImageEdit(source, edit)).rejects.toThrow("缺少原图");
+  });
+
+  it("扩图模型照搬原图和透明留白时不会保存为空扩展", async () => {
+    const frame = { width: 1024, height: 1024, left: 128, top: 128 };
+    const source = await sharp({ create: { width: 256, height: 256, channels: 4, background: "red" } }).png().toBuffer();
+    const unchanged = await sharp({
+      create: { width: frame.width, height: frame.height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+    }).composite([{ input: source, left: frame.left, top: frame.top }]).png().toBuffer();
+    await expect(finishImageEdit(unchanged, {
+      ...request, imageEdit: { intent: "outpaint", outpaint: frame },
+    }, source)).rejects.toMatchObject({ code: "IMAGE_EDIT_INVALID_RESULT" });
   });
   it("扩图按EXIF正向尺寸保护原图并去除旋转元数据", async () => {
     const source = await sharp({
@@ -235,6 +293,10 @@ describe("图片编辑结果", () => {
       downloadUrl: async (key) => `https://example.com/${key}`,
     });
     expect(prepared.taskType).toBe("inpaint");
+    const expanded = stored.get("image-edit/task/input.png");
+    if (!expanded) throw new Error("扩图输入图未生成");
+    const margin = await sharp(expanded).extract({ left: 0, top: 0, width: 1, height: 1 }).raw().toBuffer();
+    expect(margin[3]).toBe(0);
     const mask = stored.get("image-edit/task/mask.png");
     expect(mask).toBeDefined();
     const sample = await sharp(mask)

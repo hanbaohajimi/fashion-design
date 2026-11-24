@@ -73,8 +73,7 @@ export class WorkflowAssistantService {
       id, createdById: userId, project: { deletedAt: null },
     } });
     if (!conversation) throw new NotFoundException("设计会话不存在");
-    await this.access.require(userId, conversation.projectId, write ? "edit" : "read");
-    if (conversation.mode !== "workflow") throw new BadRequestException("历史会话仅供查看，请新建设计协作会话");
+    await this.access.require(userId, conversation.projectId);
     if (write && conversation.archivedAt) throw new BadRequestException("已归档会话不能继续修改");
     if (write) {
       const project = await this.database.project.findUnique({ where: { id: conversation.projectId }, select: { archived: true } });
@@ -151,7 +150,7 @@ export class WorkflowAssistantService {
 
   async messages(userId: string, conversationId: string, input: { cursor?: string | undefined; limit: number }) {
     const conversation = await this.conversation(userId, conversationId);
-    const { capabilities, archived } = await this.access.require(userId, conversation.projectId, "read");
+    const { capabilities, archived } = await this.access.require(userId, conversation.projectId);
     if (capabilities.edit) await this.database.agentMessage.updateMany({ where: { conversationId, status: "PENDING", OR: [{ kind: null }, { kind: { not: "executing" } }], updatedAt: { lt: new Date(Date.now() - TURN_TIMEOUT_MS) } },
       data: { status: "FAILED", errorCode: "WORKFLOW_TURN_TIMEOUT", errorMessage: "本轮处理超时，可以重试", content: "本轮处理超时，请重试。" } });
     const rows = await this.database.agentMessage.findMany({ where: { conversationId }, include: { proposal: true },
@@ -175,10 +174,11 @@ export class WorkflowAssistantService {
       const progress = row.executionId ? observation.progress.get(row.executionId) : undefined;
       const view = messageView(result && row.origin === "execution_result" ? { ...row, context: { ...object(row.context), executionResult: result } } : row);
       const context: Record<string, unknown> & { fileAssetIds: string[]; shapeIds: string[] } = { ...view.context, ...(progress ? { executionProgress: progress } : {}), ...(result ? { executionResult: result } : {}) };
+      if (!progress) delete context.executionProgress;
       const activity = creationActivitySchema.safeParse(context.creationActivity);
       const domain = activity.success && activity.data.runId ? domainViews.get(activity.data.runId) : null;
       if (activity.success && domain) context.creationActivity = { ...activity.data, ...domain };
-      else if (activity.success && progress) context.creationActivity = { ...activity.data, status: progress.status === "processing" ? "running" : progress.status === "moderation_failed" ? "failed" : progress.status, updatedAt: progress.updatedAt };
+      else if (activity.success && progress) context.creationActivity = { ...activity.data, status: progress.status === "active" ? "running" : progress.status === "moderation_failed" ? "failed" : progress.status, updatedAt: progress.updatedAt };
       else if (activity.success && activityRuns.some(run => run.id === activity.data.runId && run.error)) context.creationActivity = { ...activity.data, status: "unconfirmed" };
       return { ...view, context, ...(view.proposal && row.proposal ? { proposal: { ...view.proposal, execution: observation.proposalExecutions.get(row.proposal.id) } } : {}) };
     }), nextCursor: rows.length > input.limit ? page[0]?.id ?? null : null };
@@ -307,7 +307,7 @@ export class WorkflowAssistantService {
     const conversation = await this.database.agentConversation.findFirst({ where: { id: conversationId, projectId: execution.projectId, createdById: execution.userId,
       project: { deletedAt: null } } });
     if (!conversation) return "completed";
-    try { await this.access.require(execution.userId, execution.projectId, "edit"); } catch (error) { if (error instanceof ForbiddenException || error instanceof NotFoundException) return "superseded"; throw error; }
+    try { await this.access.require(execution.userId, execution.projectId); } catch (error) { if (error instanceof ForbiddenException || error instanceof NotFoundException) return "superseded"; throw error; }
     const result = (await buildWorkflowExecutionResults(this.database, execution.projectId, [execution])).get(execution.id);
     const creationRun = await this.database.canvasCreationRun.findFirst({ where: { projectId: execution.projectId, toolNodeId: execution.toolNodeId }, include: { creation: true } });
     const creationDraft = creationRun ? canvasCreationDraftSchema.parse(creationRun.draftSnapshot) : null;
@@ -391,12 +391,16 @@ export class WorkflowAssistantService {
       if (!this.canvasActions || !turn.assistantMessage?.id) throw new BadRequestException("画布操作服务尚未连接。");
       return this.canvasActions.prepare(userId, projectId, conversationId, turn.assistantMessage.id, turn.lease, turn.epoch, selectedCanvasAction, input.canvasObservation);
     })() : null;
-    const canvasMode = (await this.database.project.findUnique({ where: { id: projectId }, select: { canvasInteractionMode: true } }))?.canvasInteractionMode === "canvas";
-    const preparation = !observation && canvasMode && Boolean(this.canvasCreations) && allowsCanvasPreparation(input.content, decision);
-    const direct = preparation || !observation && canvasMode && Boolean(this.canvasCommands) && allowsDirectExecution(input.content, decision);
+    const preparation = !observation && Boolean(this.canvasCreations) && allowsCanvasPreparation(input.content, decision);
+    const direct = preparation || !observation && Boolean(this.canvasCommands) && allowsDirectExecution(input.content, decision);
     if (decision.kind === "read") throw new Error("补读尚未形成最终回复");
     const memoryOperations: PatchProjectDesignContextInput["operations"] = [];
     if (!observation && decision.objectiveUpdate) memoryOperations.push({ type: "set_objective", ...decision.objectiveUpdate, origin: "explicit" });
+    // Discussion can be saved against the snapshot it read. Changes and proposals
+    // still require a current graph so they cannot target stale inputs.
+    const discussionOnly = !observation && (decision.kind === "reply" || decision.kind === "clarify") &&
+      !decision.action && !canvasAction && !direct && !decision.plan &&
+      memoryOperations.length === 0 && !decision.understanding.changesTask;
     // Hidden intent is mined independently from durable changes, never fabricated by the planner.
     const saved = await this.database.$transaction(async (tx) => {
       const claim = await tx.agentConversation.updateMany({ where: { id: conversationId, intentEpoch: turn.epoch, activeTurnId: turn.lease,
@@ -409,9 +413,11 @@ export class WorkflowAssistantService {
       if (!summary.count) throw new ConflictException("会话焦点已变化，请重新讨论");
       const state = await tx.projectDesignContext.updateMany({ where: { projectId, revision: built.context.contextRevision }, data: { updatedAt: new Date() } });
       if (!state.count) throw new ConflictException("项目上下文已变化，请重新讨论");
-      await tx.workflowGraph.upsert({ where: { projectId }, create: { projectId }, update: {} });
-      const graph = await tx.workflowGraph.updateMany({ where: { projectId, revision: built.graph.revision }, data: { updatedAt: new Date() } });
-      if (!graph.count) throw new ConflictException("画布设计内容已更新，请重新讨论");
+      if (!discussionOnly) {
+        await tx.workflowGraph.upsert({ where: { projectId }, create: { projectId }, update: {} });
+        const graph = await tx.workflowGraph.updateMany({ where: { projectId, revision: built.graph.revision }, data: { updatedAt: new Date() } });
+        if (!graph.count) throw new ConflictException("画布设计内容已更新，请重新讨论");
+      }
       const latest = await tx.agentPlanRevision.findFirst({ where: { conversationId }, orderBy: { revision: "desc" } });
       if ((latest?.revision ?? 0) !== (previousPlan?.revision ?? 0)) throw new ConflictException("协作计划已更新");
       let contextRevision = built.context.contextRevision;
@@ -428,7 +434,7 @@ export class WorkflowAssistantService {
       if (!observation && decision.understanding.changesTask && decision.understanding.currentStepGoal)
         await tx.agentContextSummary.update({ where: { conversationId }, data: { currentTask: decision.understanding.currentStepGoal } });
       if (!observation) await tx.agentConversation.updateMany({ where: { id: conversationId, title: "新的设计对话" }, data: { title: input.content.slice(0, 24) } });
-      const proposal = decision.action && !preparation && (!canvasMode || direct) ? await this.runtime.prepareAction(userId, projectId, {
+      const proposal = decision.action && !preparation && direct ? await this.runtime.prepareAction(userId, projectId, {
         content: input.content, referencedNodeIds: [...new Set([...input.referencedNodeIds, ...built.context.focusNodeIds])],
         mutationId: turn.lease, conversationId, graphRevision: built.graph.revision, contextRevision,
         ...(planRevision === undefined ? {} : { planRevision }), action: decision.action,
@@ -441,7 +447,7 @@ export class WorkflowAssistantService {
         }
       }
       const inputVersions = Object.fromEntries((decision.action?.inputs ?? []).flatMap((binding) => { const version = result.eligibility[binding.nodeId]; return version ? [[binding.nodeId, version.nodeVersionId]] : []; }));
-      const data = { status: direct ? "PENDING" as const : "COMPLETED" as const, role: "ASSISTANT" as const, kind: direct ? "executing" : canvasMode && decision.kind === "propose" ? "reply" : decision.kind, content: canvasAction ? "正在应用画布操作，完成后会核对保存结果。" : decision.message,
+      const data = { status: direct ? "PENDING" as const : "COMPLETED" as const, role: "ASSISTANT" as const, kind: direct ? "executing" : decision.kind === "propose" ? "reply" : decision.kind, content: canvasAction ? "正在应用画布操作，完成后会核对保存结果。" : decision.message,
         turnId: turn.turnId, origin: observation ? "background_analysis" : "user", sourceEventId: observation?.eventId ?? null,
         executionId: observation?.executionId ?? null, proposalId: proposal?.id ?? null,
         context: json({ version: "workflow-message-context/2", graphRevision: built.graph.revision, contextRevision, planRevision,
@@ -514,13 +520,13 @@ export class WorkflowAssistantService {
       await this.canvasCommands.execute(userId, projectId, { type: "execute_tool", nodeId: executionNodeId, mutationId: commandId, conversationId }, guard);
       const attempts = await this.database.workflowAttempt.findMany({ where: { projectId, toolNodeId: executionNodeId }, orderBy: { ordinal: "desc" }, select: { id: true, executionId: true, generationTaskId: true, status: true } });
       return await this.finishDirectMessage(message.id, conversationId, message.turnId, String(execution.lease), {
-        content: "本次操作已提交，可在白板和任务中心查看进度与结果。", kind: "reply", executionId: attempts[0]?.executionId ?? null,
+        content: "本次操作已提交，可在当前设计对话的任务消息中查看进度和结果。", kind: "reply", executionId: attempts[0]?.executionId ?? null,
         context: json({ ...stored, executionReceipt: { status: "submitted", nodeId: executionNodeId, attempts }, directExecution: { ...execution, status: "submitted" } }),
       });
     } catch (error) {
       // Never replan a partially dispatched request. Its immutable attempts remain retryable in task history.
       return this.finishDirectMessage(message.id, conversationId, message.turnId, String(execution.lease), {
-        content: error instanceof Error ? `本次操作未能继续：${error.message}。已产生的任务与历史仍可在任务中心查看。` : "本次操作未能继续，请查看任务记录。", kind: "clarify",
+        content: error instanceof Error ? `本次操作未能继续：${error.message}。可在当前设计对话中核对已提交的操作，或打开创作节点的历史查看结果。` : "本次操作未能继续，请在当前设计对话中核对执行记录。", kind: "clarify",
         context: json({ ...stored, executionReceipt: { status: "stopped", nodeId: executionNodeId }, directExecution: { ...execution, status: "stopped" } }),
       });
     } finally { this.dispatching.delete(messageId); }

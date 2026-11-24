@@ -1,4 +1,4 @@
-import { AccountPlan, type User } from "@fashion/db";
+import type { User } from "@fashion/db";
 import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import cookieParser from "cookie-parser";
@@ -14,8 +14,8 @@ import {
 } from "vitest";
 
 import { AppModule } from "../../app.module";
-import { BillingService } from "../billing/billing.service";
 import { AuthService } from "./auth.service";
+import { AuthFlowError } from "./auth.errors";
 import { AUDIT_DB } from "../../security/audit.interceptor";
 import { RATE_LIMIT_STORE } from "../../security/rate-limit.guard";
 
@@ -26,10 +26,7 @@ const user: User = {
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   deletedAt: null,
   email: "designer@example.com",
-  generationCount: 12,
-  generationLimit: 100,
   name: "Designer",
-  plan: AccountPlan.FREE,
 };
 
 describe("authentication HTTP contract", () => {
@@ -40,11 +37,10 @@ describe("authentication HTTP contract", () => {
     getUser: vi.fn(),
     getInitialProjectId: vi.fn(),
     refreshSession: vi.fn(),
-    sendMagicLink: vi.fn(),
-    verifyMagicLink: vi.fn(),
-  };
-  const billingService = {
-    canGenerate: vi.fn(),
+    revokeSession: vi.fn(),
+    sendPasswordLink: vi.fn(),
+    setPasswordFromLink: vi.fn(),
+    signInWithPassword: vi.fn(),
   };
 
   beforeAll(async () => {
@@ -56,8 +52,6 @@ describe("authentication HTTP contract", () => {
     })
       .overrideProvider(AuthService)
       .useValue(authService)
-      .overrideProvider(BillingService)
-      .useValue(billingService)
       .overrideProvider(RATE_LIMIT_STORE)
       .useValue({
         consume: vi.fn().mockResolvedValue({
@@ -79,12 +73,6 @@ describe("authentication HTTP contract", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authService.assertAllowedOrigin.mockImplementation(() => undefined);
-    billingService.canGenerate.mockResolvedValue({
-      allowed: true,
-      limit: 100,
-      remaining: 88,
-      used: 12,
-    });
   });
 
   afterAll(async () => {
@@ -99,7 +87,7 @@ describe("authentication HTTP contract", () => {
     });
   });
 
-  it("returns the local user and credits after authentication", async () => {
+  it("returns the local user after authentication", async () => {
     authService.authenticate.mockResolvedValue({
       authUserId: "supabase-user-id",
       email: user.email,
@@ -112,21 +100,13 @@ describe("authentication HTTP contract", () => {
       .set("Cookie", "fashion_access_token=valid-token")
       .expect(200);
 
-    expect(response.body).toMatchObject({
-      credits: {
-        limit: 100,
-        remaining: 88,
-        used: 12,
-      },
-      user: {
-        email: user.email,
-        id: user.id,
-      },
+    expect(response.body).toEqual({
+      user: { ...user, createdAt: user.createdAt.toISOString() },
     });
   });
 
-  it("verifies a magic link and writes both tokens as HttpOnly cookies", async () => {
-    authService.verifyMagicLink.mockResolvedValue({
+  it("signs in with a password and writes both tokens as HttpOnly cookies", async () => {
+    authService.signInWithPassword.mockResolvedValue({
       accessToken: "access-token-value",
       expiresAt: Math.floor(Date.now() / 1000) + 3600,
       refreshToken: "refresh-token-value",
@@ -138,8 +118,9 @@ describe("authentication HTTP contract", () => {
       .post("/auth/login")
       .set("Origin", "http://localhost:3000")
       .send({
-        action: "verify",
-        tokenHash: "a".repeat(64),
+        action: "password",
+        email: " Designer@Example.com ",
+        password: " 示例密码-13 ",
       })
       .expect(200);
 
@@ -155,6 +136,42 @@ describe("authentication HTTP contract", () => {
     expect(response.body).not.toHaveProperty("refreshToken");
     expect(response.body.projectId).toBe("project-first");
     expect(response.headers["cache-control"]).toBe("private, no-store");
+    expect(authService.signInWithPassword).toHaveBeenCalledWith(user.email, " 示例密码-13 ");
+    expect(authService.sendPasswordLink).not.toHaveBeenCalled();
+  });
+
+  it("responds to invalid credentials without issuing cookies", async () => {
+    authService.signInWithPassword.mockRejectedValueOnce(
+      new AuthFlowError("INVALID_CREDENTIALS", "邮箱或密码不正确。"),
+    );
+    const response = await request(app.getHttpServer()).post("/auth/login")
+      .set("Origin", "http://localhost:3000")
+      .send({ action: "password", email: user.email, password: "wrong-password" })
+      .expect(401);
+    expect(response.body).toMatchObject({ code: "INVALID_CREDENTIALS" });
+    expect(response.headers["set-cookie"]).toBeUndefined();
+  });
+
+  it.each(["register", "recover"] as const)("requests a %s email without establishing a session", async (action) => {
+    const response = await request(app.getHttpServer()).post("/auth/login")
+      .set("Origin", "http://localhost:3000")
+      .send({ action, email: user.email })
+      .expect(200);
+    expect(authService.sendPasswordLink).toHaveBeenCalledWith(action, user.email);
+    expect(response.body).toEqual({ ok: true });
+    expect(response.headers["set-cookie"]).toBeUndefined();
+  });
+
+  it("validates the password before consuming a link and returns no session after setup", async () => {
+    const post = () => request(app.getHttpServer()).post("/auth/login").set("Origin", "http://localhost:3000");
+    const link = { action: "set-password", purpose: "recovery", tokenHash: "b".repeat(64) };
+    await post().send({ ...link, password: "short" }).expect(400);
+    await post().send({ ...link, password: "服".repeat(25) }).expect(400);
+    await post().send({ action: "verify", tokenHash: link.tokenHash }).expect(400);
+    expect(authService.setPasswordFromLink).not.toHaveBeenCalled();
+    const response = await post().send({ ...link, password: "New-password-01" }).expect(200);
+    expect(authService.setPasswordFromLink).toHaveBeenCalledWith(link.purpose, link.tokenHash, "New-password-01");
+    expect(response.headers["set-cookie"]).toBeUndefined();
   });
 
   it("clears both session cookies when logging out", async () => {
@@ -167,6 +184,7 @@ describe("authentication HTTP contract", () => {
       )
       .expect(204);
 
+    expect(authService.revokeSession).toHaveBeenCalledWith("access-token", "refresh-token");
     const cookies = response.headers["set-cookie"] as unknown as string[];
     expect(cookies).toHaveLength(2);
     const accessCookie = cookies.find((cookie) =>

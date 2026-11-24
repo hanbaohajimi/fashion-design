@@ -20,7 +20,6 @@ import { RunwayStorage } from "./runway-storage.service";
 describe.skipIf(process.env.RUNWAY_PIPELINE_INTEGRATION !== "1")("服装秀 HTTP 与 Python 真实链路", () => {
   const suffix = randomUUID();
   const ownerId = `runway-owner-${suffix}`;
-  const viewerId = `runway-viewer-${suffix}`;
   const outsiderId = `runway-outsider-${suffix}`;
   const projectId = `runway-project-${suffix}`;
   const workspaceId = `runway-workspace-${suffix}`;
@@ -65,11 +64,11 @@ describe.skipIf(process.env.RUNWAY_PIPELINE_INTEGRATION !== "1")("服装秀 HTTP
 
   beforeAll(async () => {
     await prisma.user.createMany({ data: [
-      { id: ownerId, email: `${ownerId}@example.com` }, { id: viewerId, email: `${viewerId}@example.com` },
+      { id: ownerId, email: `${ownerId}@example.com` },
       { id: outsiderId, email: `${outsiderId}@example.com` },
     ] });
     await prisma.workspace.create({ data: { id: workspaceId, name: "Runway isolated pipeline", ownerId,
-      members: { create: { userId: viewerId, role: "VIEWER" } }, projects: { create: { id: projectId, name: "Runway acceptance" } } } });
+      projects: { create: { id: projectId, name: "Runway acceptance" } } } });
     const body = await sharp({ create: { width: 384, height: 512, channels: 3, background: "#709580" } }).png().toBuffer();
     await s3.send(new PutObjectCommand({ Bucket: bucket, Key: sourceKey, Body: body, ContentType: "image/png" }));
     assetId = randomUUID();
@@ -93,17 +92,16 @@ describe.skipIf(process.env.RUNWAY_PIPELINE_INTEGRATION !== "1")("服装秀 HTTP
     for (const item of media) await storage.delete(item.objectKey);
     await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: sourceKey }));
     await prisma.workspace.deleteMany({ where: { id: workspaceId } });
-    await prisma.user.deleteMany({ where: { id: { in: [ownerId, viewerId, outsiderId] } } });
+    await prisma.user.deleteMany({ where: { id: { in: [ownerId, outsiderId] } } });
     s3.destroy();
   }, 30_000);
 
   it("复用项目图片，人工修改和配对，输出可拖动私有成片并从历史分支重跑", async () => {
-    const originalQuota = await prisma.user.findUniqueOrThrow({ where: { id: ownerId }, select: { generationCount: true } });
-    const createBody = { title: "中文服装秀", requestKey: randomUUID(), draft: { prompt: "自然光秀场，保留衣服轮廓和面料，两位模特依次走秀", modelCount: 2, withMusic: true, inputs: [{ kind: "cloth", sourceType: "asset", sourceId: assetId }] } };
+    const createBody = { title: "中文服装秀", requestKey: randomUUID(), draft: { prompt: "自然光秀场，保留衣服轮廓和面料，两位模特依次走秀", modelCount: 2, withMusic: false, inputs: [{ kind: "cloth", sourceType: "asset", sourceId: assetId }] } };
     const created = (await http().post(`${base}/shows`).send(createBody).expect(201)).body as RunwayShowView;
     const duplicate = (await http().post(`${base}/shows`).send(createBody).expect(201)).body as RunwayShowView;
     expect(duplicate.id).toBe(created.id);
-    await http().post(`${base}/shows`).set("x-runway-test-user", viewerId).send({ ...createBody, requestKey: randomUUID() }).expect(403);
+    await http().post(`${base}/shows`).set("x-runway-test-user", outsiderId).send({ ...createBody, requestKey: randomUUID() }).expect(403);
     await http().get(`${base}/shows`).set("x-runway-test-user", outsiderId).expect(403);
     const startBody = { requestKey: randomUUID(), expectedVersion: created.version };
     const started = (await http().post(`${base}/shows/${created.id}/runs`).send(startBody).expect(201)).body as RunwayRunView;
@@ -119,8 +117,8 @@ describe.skipIf(process.env.RUNWAY_PIPELINE_INTEGRATION !== "1")("服装秀 HTTP
     }
     await http().post(`${base}/runs/${started.id}/actions`).send({ kind: "confirm", requestKey: randomUUID(), expectedVersion: 0, interruptId: "expired" }).expect(400);
     const complete = await finish(started.id);
-    const final = complete.media.find((media) => media.kind === "final_video");
-    if (!final) throw new Error("已完成运行缺少配乐成片");
+    const final = complete.media.find((media) => media.kind === "silent_video");
+    if (!final) throw new Error("已完成运行缺少走秀成片");
     expect(final.durationMs).toBeGreaterThan(0);
     expect(final.mimeType).toBe("video/mp4");
     const contentPath = `${base}/media/${final.id}/content`;
@@ -129,7 +127,7 @@ describe.skipIf(process.env.RUNWAY_PIPELINE_INTEGRATION !== "1")("服装秀 HTTP
     expect(range.headers["content-length"]).toBe("64");
     await http().get(contentPath).set("Range", "bytes=999999999999-").expect(416);
     await http().get(contentPath).set("x-runway-test-user", outsiderId).expect(403);
-    await http().get(contentPath).set("x-runway-test-user", viewerId).set("Range", "bytes=0-15").expect(206);
+    await http().get(contentPath).set("x-runway-test-user", outsiderId).set("Range", "bytes=0-15").expect(403);
     const selectedStoryboard = complete.media.find((media) => media.kind === "storyboard");
     if (!selectedStoryboard) throw new Error("已完成运行缺少分镜");
     const fork = (await http().post(`${base}/runs/${complete.id}/forks`).send({ requestKey: randomUUID(), expectedVersion: complete.version, stage: "storyboard", mediaId: selectedStoryboard.id }).expect(201)).body as RunwayRunView;
@@ -139,7 +137,21 @@ describe.skipIf(process.env.RUNWAY_PIPELINE_INTEGRATION !== "1")("服装秀 HTTP
     expect(await prisma.runwayStepAttempt.count({ where: { runId: fork.id, stage: "video" } })).toBe(1);
     expect(forkComplete.media.filter((media) => media.kind === "video" && typeof media.source.parentMediaId === "string")).toHaveLength(1);
     expect((await getRun(complete.id)).media.some((media) => media.id === final.id)).toBe(true);
-    const latest = await prisma.user.findUniqueOrThrow({ where: { id: ownerId }, select: { generationCount: true } });
-    expect(latest.generationCount).toBe(originalQuota.generationCount);
+
+    const musicFork = (await http().post(`${base}/runs/${complete.id}/forks`).send({
+      requestKey: randomUUID(), expectedVersion: complete.version, stage: "music",
+    }).expect(201)).body as RunwayRunView;
+    const scored = await finish(musicFork.id);
+    const mixed = scored.media.find((media) => media.kind === "final_video");
+    if (!mixed) throw new Error("配乐分支缺少混音成片");
+    expect(scored.media).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "silent_video", source: expect.objectContaining({ parentMediaId: final.id }) }),
+      expect.objectContaining({ kind: "music", mimeType: "audio/mpeg" }),
+    ]));
+    expect(await prisma.runwayStepAttempt.count({ where: { runId: musicFork.id, stage: "video" } })).toBe(0);
+    expect(Math.abs((mixed.durationMs ?? 0) - (final.durationMs ?? 0))).toBeLessThan(50);
+    const mixedPath = `${base}/media/${mixed.id}/content`;
+    await http().get(mixedPath).set("Range", "bytes=0-63").expect(206);
+    await http().get(`${mixedPath}?download=1`).expect("Content-Disposition", /^attachment/u).expect(200);
   }, 240_000);
 });

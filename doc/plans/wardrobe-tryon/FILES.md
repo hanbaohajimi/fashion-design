@@ -29,7 +29,7 @@
 | `scripts/manual/compare-wardrobe-video.mjs` | 保持原速的双视频对照输出 |
 | `scripts/manual/verify-wardrobe-provider.mjs`、`wardrobe-provider-runner.ts`、`wardrobe-provider-journal.mjs` 及测试 | 真实供应商调用、单次意图锁定、独立重试、来源和审核门禁、处理中间态及生产派生留证 |
 | `scripts/manual/audit-wardrobe-provider-state.mjs` | 只读核对29个当前修订、58张正侧图片的本地/canonical/私有SHA、保存元数据、真实成功祖先任务和队列；输出累计请求及失败，不打印环境密钥，不写数据库/存储或调用供应商，显式待确认状态不能标为最终通过 |
-| `scripts/manual/wardrobe-provider-cases.json`、`wardrobe-provider.md` | 29 款代表性设计输入与真实验证工具说明，有限矩阵不等于所有自由设计均可靠 |
+| 原 `scripts/manual/wardrobe-provider-cases.json`、[归档的供应商验收手册](PROVIDER-LEGACY-RUNBOOK.md) | 29 款代表性设计输入与真实验证工具说明，有限矩阵不等于所有自由设计均可靠 |
 | `scripts/manual/wardrobe-correction-guide-preview.ts` | 用生产同一函数预览选区位置参考，输出尚未登记资产的明确标记及来源摘要，不调用供应商 |
 | `tests/e2e/wardrobe-provider-realism.spec.ts`、`wardrobe-preview-background.spec.ts` | 真实 PNG 在生产组件内的桌面／手机、挂点、三底与透明修复流程验证；界面 fixture 不替代真实任务和保存证据 |
 | `tests/e2e/wardrobe-provider-groups.spec.ts` | 三组全部 29 款真实保存版本的混排，逐页逐件邻接／边缘、反向、聚焦导航与返回，以及正常动效录屏；显式开关启用，视觉结论另行审核 |

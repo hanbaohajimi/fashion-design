@@ -12,13 +12,6 @@ function createHarness(imageCount = 1) {
     model: "mock/image-generator",
     taskType: "t2i" as const,
     submittedAt: "2026-01-01T00:00:00.000Z",
-    cost: {
-      rawCost: 0.04,
-      credits: 4,
-      currency: "USD" as const,
-      billableMegapixels: 1,
-      estimated: true as const,
-    },
   };
   const task = {
     id: "task-a",
@@ -125,7 +118,6 @@ function createHarness(imageCount = 1) {
     async (operation: (transaction: typeof database) => Promise<unknown>) =>
       operation(database),
   );
-  const billing = { incrementCount: vi.fn().mockResolvedValue({}) };
   const similarityJobs = { enqueue: vi.fn().mockResolvedValue(undefined) };
   const visualSummaryJobs = { enqueue: vi.fn().mockResolvedValue(undefined) };
   const job = {
@@ -136,7 +128,6 @@ function createHarness(imageCount = 1) {
   } as unknown as Job<GenerationJobData>;
   const ai = {
     getResult: vi.fn().mockResolvedValue({
-      cost: providerJob.cost,
       images: Array.from({ length: imageCount }, (_, index) => ({
         url: `https://cdn.test/generated-${index}.png`,
       })),
@@ -148,7 +139,6 @@ function createHarness(imageCount = 1) {
   const process = createGenerationProcessor({
     database: database as never,
     ai,
-    billing,
     moderator: {
       moderate: vi
         .fn()
@@ -160,7 +150,6 @@ function createHarness(imageCount = 1) {
   return {
     assets,
     ai,
-    billing,
     database,
     job,
     looks,
@@ -173,7 +162,7 @@ function createHarness(imageCount = 1) {
 
 describe("generation postprocessing", () => {
   it.each(["资产查询", "队列投递", "失败状态回写"])(
-    "%s 失败不改变已经提交的生成成功结果，重复投递不重复计费",
+    "%s 失败不改变已经提交的生成成功结果，重复投递不会再次持久化结果",
     async (failure) => {
       const h = createHarness();
       if (failure === "资产查询") {
@@ -198,7 +187,6 @@ describe("generation postprocessing", () => {
 
       expect(h.task.status).toBe(GenerationTaskStatus.SUCCEEDED);
       expect(h.assets).toHaveLength(1);
-      expect(h.billing.incrementCount).toHaveBeenCalledOnce();
       expect(h.visualSummaryJobs.enqueue).toHaveBeenCalledWith({
         kind: "asset",
         id: h.assets[0]?.id,
@@ -219,7 +207,6 @@ describe("generation postprocessing", () => {
         status: "succeeded",
         taskId: h.task.id,
       });
-      expect(h.billing.incrementCount).toHaveBeenCalledOnce();
       expect(h.ai.getResult).toHaveBeenCalledOnce();
       expect(h.assets).toHaveLength(1);
     },
@@ -286,7 +273,6 @@ describe("generation postprocessing", () => {
       h.looks.find((look) => look.designAssetId === h.assets[1]?.id)
         ?.analysisStatus,
     ).toBe(SimilarityAnalysisStatus.FAILED);
-    expect(h.billing.incrementCount).toHaveBeenCalledOnce();
   });
 
   it("成功投递相似度分析后保留待分析状态", async () => {

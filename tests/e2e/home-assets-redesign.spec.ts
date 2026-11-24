@@ -4,6 +4,7 @@ import type { LibraryAsset } from "@fashion/shared";
 import { seedVisualApp, settleImages, PROJECT, NOW } from "../visual/fixtures";
 import { workspaceFixture } from "../visual/workspace-fixture";
 import { openCanvasFunction, returnCanvasHome } from "./canvas-function-navigation";
+import { seedCollectionWorkbench } from "./collection-workbench-fixture";
 
 const output = "output/home-assets-redesign";
 test("第二页评级保留已加载分页、滚动和请求期间键盘焦点", async ({ page }) => {
@@ -286,7 +287,7 @@ test("首页一键创建的失败重试复用编号，画布独立", async ({
   });
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "首页", exact: true }),
+    page.getByRole("heading", { name: "创作首页", exact: true }),
   ).toBeVisible();
   expect(keys).toHaveLength(0);
   await page
@@ -307,16 +308,37 @@ test("首页一键创建的失败重试复用编号，画布独立", async ({
   ).toHaveCount(0);
   await returnCanvasHome(page);
   await expect(
-    page.getByRole("heading", { name: "首页", exact: true }),
+    page.getByRole("heading", { name: "创作首页", exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "查看全部" }).click();
+  await page.getByRole("link", { name: "全部项目", exact: true }).click();
   await expect(page).toHaveURL(/\/projects$/);
   await expect(
     page.getByRole("heading", { name: "项目", exact: true }),
   ).toBeVisible();
 });
 
-test("完整功能可达，发现归入资料，选择项目进入指定工作区", async ({ page }) => {
+test("项目库身份读取失败可重试，封面和名称共用一个入口", async ({ page }) => {
+  await seedVisualApp(page);
+  let failed = true;
+  await page.route("**/api/me", route => failed
+    ? route.fulfill({ status: 503, json: { message: "暂时无法确认身份" } })
+    : route.fallback());
+  await page.goto("/projects");
+  await expect(page.getByRole("heading", { name: "暂时无法打开项目库" })).toBeVisible();
+  await expect(page.locator("[data-public-landing]")).toHaveCount(0);
+  failed = false;
+  await page.getByRole("button", { name: "重新加载" }).click();
+
+  const card = page.locator(`[data-project-id="${PROJECT}"]`);
+  await expect(card.getByRole("link")).toHaveCount(1);
+  await expect(card.getByRole("link")).toHaveAccessibleName("打开项目 秋冬通勤服装设计");
+  const cover = await card.locator("img").boundingBox();
+  if (!cover) throw new Error("项目封面应可见");
+  await page.mouse.click(cover.x + cover.width / 2, cover.y + cover.height / 2);
+  await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
+});
+
+test("侧栏显示三个全局入口，选择项目进入指定工作区", async ({ page }) => {
   await seed(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
@@ -327,19 +349,16 @@ test("完整功能可达，发现归入资料，选择项目进入指定工作�
   await expect(
     nav.getByRole("link", { name: "项目", exact: true }),
   ).toHaveAttribute("href", "/projects");
-  const discoverGroup = nav
-    .locator("div")
-    .filter({ has: page.getByRole("link", { name: "发现", exact: true }) })
-    .last();
-  await expect(discoverGroup).toContainText("灵感与资料");
-  await expect(nav.getByRole("link", { name: "衣橱", exact: true })).toHaveAttribute("href", "/wardrobe");
+  await expect(nav.getByRole("link")).toHaveText(["首页", "项目", "资产库"]);
   await expect(nav.getByRole("button")).toHaveCount(0);
   await seedCanvas(page);
+  await seedCollectionWorkbench(page, PROJECT, workspaceFixture());
   await page.getByRole("link", { name: /秋冬通勤服装设计/ }).click();
-  await openCanvasFunction(page, "技术包");
+  await openCanvasFunction(page, "系列工作台");
   await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
-  await expect(page.getByRole("dialog", { name: "技术包", exact: true })).toBeVisible();
-  await expect(page.getByLabel("技术包名称", { exact: true })).toBeVisible();
+  const workbench = page.getByRole("dialog", { name: "系列工作台", exact: true });
+  await expect(workbench).toBeVisible();
+  await expect(workbench.getByRole("tab", { name: "设计方向", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "返回画布", exact: true })).toBeVisible();
 });
 
@@ -401,7 +420,14 @@ for (const width of [1920, 1440, 1366, 390])
     await mkdir(output, { recursive: true });
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "最近项目" })).toBeVisible();
+    const create = page.locator('[data-guide="home-create"]');
+    await expect(create).toHaveAccessibleName(/新建项目创作.*打开空白画布/u);
+    await expect(create.getByText("参考单品", { exact: true })).toBeVisible();
+    await expect(create.locator("img")).toHaveAttribute("src", "/lookbook/look-01-sm.webp");
+    await expect(create).toBeInViewport();
+    await expect(page.getByRole("link", { name: "浏览资产" })).toHaveCount(0);
     await settleImages(page);
+    if (width === 1440) await create.screenshot({ path: `${output}/home-banner-1440.png` });
     await page.screenshot({
       path: `${output}/home-${width}.png`,
       fullPage: true,
@@ -507,7 +533,8 @@ test("旧创建链接、画布重命名与返回项目列表仍可使用", async
   });
   await seedCanvas(page);
   await page.goto(`/${PROJECT}`);
-  await openCanvasFunction(page, "重命名项目");
+  await page.getByRole("button", { name: "项目菜单", exact: true }).click();
+  await page.getByRole("button", { name: "重命名项目", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "重命名项目", exact: true });
   await dialog
     .getByRole("textbox", { name: "项目名称", exact: true })

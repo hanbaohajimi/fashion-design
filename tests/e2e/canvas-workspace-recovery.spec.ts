@@ -1,6 +1,7 @@
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { canvasAction } from "./canvas-workspace-controls";
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { seedVisualApp, PROJECT, NOW } from "../visual/fixtures";
 import type {
   CanvasCommand,
@@ -61,13 +62,13 @@ async function canvasFixture(
     projectId: PROJECT,
     revision: 1,
     layoutRevision: 0,
-    legacyAvailable: false,
+
     nodes,
     edges: [],
   };
   let document: CanvasDocumentView = {
     projectId: PROJECT,
-    mode: "canvas",
+
     revision: 0,
     formatVersion: 1,
     initializedFrom: options.legacyRecords ? "legacy" : "workflow",
@@ -92,6 +93,7 @@ async function canvasFixture(
   let failMaterial = false;
   let failLayout = false;
   let materialDelay: Promise<void> | null = null;
+  let afterLayoutCommit: (() => void) | undefined;
   const inconsistentLayouts: string[] = [];
   let graphWrites = 0;
   await page.route(`**/api/projects/${PROJECT}/workflow**`, (route) => {
@@ -101,6 +103,7 @@ async function canvasFixture(
     return route.fulfill({ json: graph });
   });
   await page.route(`**/api/projects/${PROJECT}/canvas**`, async (route) => {
+    if (route.request().url().endsWith("/canvas/creations")) return route.fallback();
     if (route.request().url().endsWith("/initialize")) {
       // Strict Mode can replay effects. Fail the actual layer until the retry,
       // rather than depending on a particular network request number.
@@ -218,6 +221,8 @@ async function canvasFixture(
         })),
       };
       saveReplies.set(save.mutationId, structuredClone(document));
+      afterLayoutCommit?.();
+      afterLayoutCommit = undefined;
       if (failLayout) {
         failLayout = false;
         return route.fulfill({
@@ -233,6 +238,13 @@ async function canvasFixture(
     saves,
     graph: () => graph,
     document: () => document,
+    afterNextLayoutCommit: (work: () => void) => { afterLayoutCommit = work; },
+    updateRemoteShape: (shapeId: string, fields: Record<string, unknown>) => {
+      const snapshot = structuredClone(document.snapshot);
+      const layout = snapshot.document as { store: Record<string, Record<string, unknown>> };
+      Object.assign(present(layout.store[shapeId]), fields);
+      document = { ...document, snapshot, revision: document.revision + 1 };
+    },
     graphWrites: () => graphWrites,
     inconsistentLayouts,
     allowInitialization: () => {
@@ -308,8 +320,8 @@ test("白板工具栏与功能目录承接现行素材入口", async ({ page }) 
   const functions = rail.getByRole("button", { name: "全部功能模块", exact: true });
   await functions.click();
   const catalog = page.getByRole("dialog", { name: "全部功能模块", exact: true });
-  for (const name of ["图片", "实验", "工作台", "研究", "画布管理"]) await expect(catalog.getByRole("heading", { name, exact: true })).toBeAttached();
-  for (const name of ["图片创作", "时尚趋势", "系列工作台", "画布对象", "导出画布 PNG"]) await expect(catalog.getByRole("button", { name, exact: true })).toBeAttached();
+  for (const name of ["图片", "工作台", "项目资料", "画布管理"]) await expect(catalog.getByRole("heading", { name, exact: true })).toBeAttached();
+  for (const name of ["图片创作", "系列工作台", "画布对象", "生成文件", "导出画布 PNG"]) await expect(catalog.getByRole("button", { name, exact: true })).toBeAttached();
   await page.keyboard.press("Escape");
   await expect(functions).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -379,6 +391,145 @@ test("新增色卡回执重试使用原编号，后续颜色更新同步到后�
   await expect(page.getByRole("button", { name: "重命名颜色 秋日燕麦", exact: true })).toBeVisible();
   expect(fixture.graph().nodes).toHaveLength(1);
   expect(fixture.graph().edges).toHaveLength(0);
+});
+
+async function openSavedImage(page: Page, fixture: Awaited<ReturnType<typeof canvasFixture>>) {
+  await page.goto(`/${PROJECT}`);
+  const image = page.locator('.tl-shape[data-shape-id="shape:canvas-candidate"]');
+  await expect(image).toBeVisible();
+  const bounds = present(await image.boundingBox());
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await expect.poll(() => fixture.records().some(row => row.id === "shape:canvas-candidate")).toBe(true);
+  return image;
+}
+
+test("添加色卡保留另一窗口已经保存的图片坐标", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  const image = await openSavedImage(page, fixture);
+  fixture.updateRemoteShape("shape:canvas-candidate", { x: 450 });
+  await page.getByRole("button", { name: "添加色卡", exact: true }).click();
+  await expect.poll(() => fixture.records().some(row => row.type === "fashion-swatch")).toBe(true);
+  expect(fixture.records().find(row => row.type === "fashion-image")?.x).toBe(450);
+  await expect.poll(() => image.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).e)).toBe(450);
+  await expect(page.getByRole("button", { name: "导出草稿并载入最新" })).toHaveCount(0);
+});
+
+test("两个窗口移动同一素材时保留本机草稿和服务端位置", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  const image = await openSavedImage(page, fixture);
+  const xOnCanvas = () => image.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).e);
+  const initialX = await xOnCanvas();
+  let entered!: () => void, resume!: () => void;
+  const waiting = new Promise<void>(resolve => { entered = resolve; });
+  const release = new Promise<void>(resolve => { resume = resolve; });
+  await page.route(`**/api/projects/${PROJECT}/canvas`, async route => {
+    if (route.request().method() === "PATCH") {
+      const save = route.request().postDataJSON() as CanvasSave;
+      const layout = save.snapshot.document as { store: Record<string, { x: number }> };
+      if (layout.store["shape:canvas-candidate"]?.x !== initialX) { entered(); await release; }
+    }
+    return route.fallback();
+  });
+  const recover = page.getByRole("button", { name: "导出草稿并载入最新" });
+  let localX = initialX;
+  try {
+    const bounds = present(await image.boundingBox());
+    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 70, y + 12, { steps: 5 });
+    await page.mouse.up();
+    await waiting;
+    localX = await xOnCanvas();
+    expect(localX).not.toBe(initialX);
+    fixture.updateRemoteShape("shape:canvas-candidate", { x: 450 });
+    await page.evaluate(() => window.dispatchEvent(new Event("fashion-workflow:refresh")));
+    await expect(recover).toBeVisible();
+    expect(await xOnCanvas()).toBe(localX);
+    expect(fixture.records().find(row => row.type === "fashion-image")?.x).toBe(450);
+  } finally { resume(); }
+  const download = page.waitForEvent("download");
+  await recover.click();
+  const exported = await download;
+  expect(exported.suggestedFilename()).toContain("白板草稿");
+  const draft = JSON.parse(await readFile(present(await exported.path()), "utf8")) as { document: { store: Record<string, { x: number }> } };
+  expect(draft.document.store["shape:canvas-candidate"]?.x).toBe(localX);
+  await expect.poll(xOnCanvas).toBe(450);
+});
+
+test("布局回执已经包含其他窗口随后的保存时采用最新位置", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  const image = await openSavedImage(page, fixture);
+  fixture.afterNextLayoutCommit(() => fixture.updateRemoteShape("shape:canvas-candidate", { x: 510 }));
+  await page.getByRole("button", { name: "添加色卡", exact: true }).click();
+  await expect.poll(() => fixture.records().some(row => row.type === "fashion-swatch")).toBe(true);
+  await expect.poll(() => image.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).e)).toBe(510);
+  expect(fixture.records().find(row => row.type === "fashion-image")?.x).toBe(510);
+  await expect(page.getByRole("button", { name: "导出草稿并载入最新" })).toHaveCount(0);
+});
+
+test("保存后到达的旧布局读取不会回退位置和版本", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  const image = await openSavedImage(page, fixture);
+  let entered!: () => void, resume!: () => void;
+  const waiting = new Promise<void>(resolve => { entered = resolve; });
+  const release = new Promise<void>(resolve => { resume = resolve; });
+  const path = `**/api/projects/${PROJECT}/canvas`;
+  let held = false;
+  await page.route(path, async route => {
+    if (route.request().method() !== "GET" || held) return route.fallback();
+    held = true;
+    const snapshot = structuredClone(fixture.document());
+    entered();
+    await release;
+    await route.fulfill({ json: snapshot, headers: { "X-Audit-Read": "delayed" } });
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("fashion-workflow:refresh")));
+  await waiting;
+  const delayedResponse = page.waitForResponse(response => response.headers()["x-audit-read"] === "delayed");
+  try {
+    const bounds = present(await image.boundingBox());
+    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 85, y + 24, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => fixture.records().find(row => row.type === "fashion-image")?.x).toBeGreaterThan(60);
+  } finally { resume(); }
+  await (await delayedResponse).finished();
+  const savedX = present(fixture.records().find(row => row.type === "fashion-image")).x;
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect.poll(() => image.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).e)).toBe(savedX);
+  await expect(page.getByRole("button", { name: "导出草稿并载入最新" })).toHaveCount(0);
+});
+
+test("布局超限后删除副本会用新编号保存缩小的快照", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  await openSavedImage(page, fixture);
+  fixture.updateRemoteShape("shape:canvas-candidate", { meta: { canvasNodeId: "candidate", sample: "a".repeat(2_100_000) } });
+  await page.reload();
+  const image = page.locator('.tl-shape[data-shape-id="shape:canvas-candidate"]');
+  await expect(image).toBeVisible();
+  const bounds = present(await image.boundingBox());
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  const rejected = new Set<string>();
+  await page.route(`**/api/projects/${PROJECT}/canvas`, async route => {
+    if (route.request().method() === "PATCH" && (route.request().postDataBuffer()?.length ?? 0) > 4_000_000) {
+      rejected.add((route.request().postDataJSON() as CanvasSave).mutationId);
+      return route.fulfill({ status: 400, json: { message: "白板超过 4MB" } });
+    }
+    return route.fallback();
+  });
+  await canvasAction(page, "复制所选对象");
+  await expect(page.getByRole("button", { name: "重试保存", exact: true })).toBeVisible();
+  expect(rejected.size).toBeGreaterThan(0);
+  const count = fixture.saves.length;
+  await canvasAction(page, "移除所选摆放");
+  await expect.poll(() => fixture.saves.length).toBeGreaterThan(count);
+  const saved = present(fixture.saves.at(-1));
+  expect(rejected.has(saved.mutationId)).toBe(false);
+  expect(Buffer.byteLength(JSON.stringify(saved))).toBeLessThan(4_000_000);
+  await expect(page.getByLabel("画布保存状态", { exact: true })).toBeHidden();
 });
 
 test("旧布局回执恢复后继续保存较新的移动，不显示虚假的已保存", async ({
@@ -480,7 +631,7 @@ test("累计引用记住具体素材副本，刷新后编辑新版本先同步�
   await page.getByRole("button", { name: "引用到助手", exact: true }).click();
   await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("第一版领口");
   await selectCanvasObject(page, "shape:canvas-candidate");
-  await page.getByRole("button", { name: "引用到助手", exact: true }).click();
+  await page.getByRole("button", { name: "引用选中对象「藏蓝通勤外套」", exact: true }).click();
   const input = page.getByRole("textbox", { name: "描述设计需求", exact: true });
   await input.fill("比较色卡要求与外套");
   await page.waitForTimeout(500);
@@ -785,14 +936,10 @@ test("多色色卡可以添加和键盘重命名，手机工具菜单可用", as
   ).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "返回画布", exact: true }).click();
-  await page.getByRole("button", { name: "更多白板操作", exact: true }).click();
-  await page.getByRole("button", { name: "白板操作提示", exact: true }).click();
-  await expect(
-    page.getByRole("region", { name: "白板操作提示", exact: true }),
-  ).toBeInViewport();
-  await page
-    .getByRole("button", { name: "关闭白板操作提示", exact: true })
-    .click();
+  await openCanvasFunction(page, "画布操作说明");
+  const help = page.getByRole("dialog", { name: "工作室使用帮助" });
+  await expect(help.getByText("移动与选择")).toBeInViewport();
+  await help.getByRole("button", { name: "关闭画布操作说明" }).click();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -807,20 +954,22 @@ test("多色色卡可以添加和键盘重命名，手机工具菜单可用", as
   });
 });
 
-test("首次恢复旧自由白板保留图片原尺寸和位置", async ({ page }) => {
+test("旧快照记录不会进入新版白板", async ({ page }) => {
   const fixture = await canvasFixture(page, {
-    nodes: [candidate],
-    legacyRecords: [{ id: "shape:canvas-candidate", type: "fashion-image", x: 120, y: 80,
-      props: { w: 260, h: 210, url: "/visual-garment.svg", title: "藏蓝通勤外套", role: "reference" } }],
+    nodes: [],
+    legacyRecords: [{
+      id: "shape:obsolete-image",
+      type: "fashion-image",
+      x: 120,
+      y: 80,
+      props: { w: 260, h: 210, url: "/visual-garment.svg", title: "旧画布图片" },
+    }],
   });
   await page.goto(`/${PROJECT}`);
-  await expect(page.getByRole("group", { name: "藏蓝通勤外套", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "选择工具", exact: true }).click();
-  await page.keyboard.press("Control+a");
-  await expect.poll(() => fixture.records().find(record => record.type === "fashion-image")?.x).toBe(120);
-  expect(fixture.records().find(record => record.type === "fashion-image")).toMatchObject({ y: 80, props: { w: 260, h: 210 } });
+  await expect(page.getByRole("region", { name: "开始创作", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "旧画布图片", exact: true })).toHaveCount(0);
   expect(fixture.commands).toHaveLength(0);
-  expect(fixture.graph().edges).toHaveLength(0);
+  expect(fixture.saves).toHaveLength(0);
 });
 
 test("只读项目不恢复退役便签，多色色卡显示原内容且不提供编辑控件", async ({ page }) => {

@@ -12,6 +12,7 @@ from .config import Settings
 
 def doctor(settings, config_only=False):
     checks = {"enabled": settings.enabled, "mode": settings.mode, "configured": settings.capabilities(),
+              "musicProvider": settings.music_provider, "musicCredentialsConfigured": settings.music_configured(),
               "databaseConfigured": bool(settings.database_url),
               "ffmpeg": bool(shutil.which(settings.ffmpeg)), "ffprobe": bool(shutil.which(settings.ffprobe))}
     if not config_only:
@@ -74,9 +75,18 @@ def _smoke(settings, provider, output_dir=None):
             result = tools.probe(output)
         else:
             output = directory / "output.mp3"
-            adapter.music("Calm instrumental fashion runway", output, 6)
-            result = tools.probe(output)
-        evidence = {"provider": provider, "mode": settings.mode, "models": settings.model_snapshot(), "elapsedSeconds": round(time.monotonic() - started, 3), "status": "succeeded", "result": result}
+            metadata = {}
+            if settings.mode == "live" and settings.music_provider == "volcengine":
+                task = adapter.submit_music("服装秀纯音乐。轻电子四拍，低音温暖，清脆打击乐，结尾自然淡出。", 30)
+                (directory / "provider-job.json").write_text(json.dumps({
+                    "providerJobId": task, "provider": settings.music_provider, "model": settings.music_model,
+                }), encoding="utf-8")
+                print(json.dumps({"providerJobId": task}), flush=True)
+                adapter.wait_music(task, output)
+            else:
+                metadata = adapter.music("Calm instrumental fashion runway", output, 6) or {}
+            result = {**tools.probe(output), **metadata}
+        evidence = {"provider": provider, "mode": settings.mode, "models": settings.model_snapshot(include_music=provider == "music"), "elapsedSeconds": round(time.monotonic() - started, 3), "status": "succeeded", "result": result}
         (directory / "manifest.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(evidence))
     return 0
@@ -92,7 +102,7 @@ def smoke(settings, provider, output_dir=None):
             directory.mkdir(parents=True, exist_ok=True)
             code = getattr(error, "code", type(error).__name__)
             (directory / "manifest.json").write_text(json.dumps({"provider": provider, "mode": settings.mode,
-                "models": settings.model_snapshot(), "elapsedSeconds": round(time.monotonic() - started, 3),
+                "models": settings.model_snapshot(include_music=provider == "music"), "elapsedSeconds": round(time.monotonic() - started, 3),
                 "status": "failed", "error": code, "details": getattr(error, "details", {})}, ensure_ascii=False, indent=2), encoding="utf-8")
         raise
 

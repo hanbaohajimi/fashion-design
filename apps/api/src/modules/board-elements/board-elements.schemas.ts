@@ -1,11 +1,7 @@
-import { BOARD_ELEMENT_ROLES } from "@fashion/shared";
 import { z } from "zod";
 
 export const projectIdSchema = z.string().min(1).max(100);
 export const shapeIdSchema = z.string().min(1).max(200);
-export const inferRoleSchema = z.object({
-  fileId: z.string().min(1).max(100),
-});
 const jsonObjectSchema = z.record(z.string(), z.unknown());
 export const bindSketchReferenceSchema = z
   .object({
@@ -33,10 +29,6 @@ export const bindSketchReferenceSchema = z
       sketchMeta.sketchDirty !== false ||
       sketchMeta.sketchFingerprint !== value.fingerprint ||
       sketchProps?.fileId !== value.fileId ||
-      sketchProps.role !== "silhouette_ref" ||
-      sketchProps.roleSource !== "manual" ||
-      sketchProps.roleInferenceState !== "ready" ||
-      sketchProps.roleLabel !== "fashion_sketch" ||
       typeof sketchProps.url !== "string" ||
       sketchProps.url.length === 0
     ) {
@@ -54,12 +46,6 @@ export const bindSketchReferenceSchema = z
       });
     }
   });
-export const setElementRolesSchema = z.object({
-  role: z.enum(BOARD_ELEMENT_ROLES),
-  shapeIds: z.array(shapeIdSchema).min(1).max(100),
-});
-
-export type SetElementRolesInput = z.infer<typeof setElementRolesSchema>;
 export type BindSketchReferenceInput = z.infer<
   typeof bindSketchReferenceSchema
 >;

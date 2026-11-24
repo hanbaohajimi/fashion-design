@@ -21,7 +21,7 @@ import { RunwayService } from "../runway/runway.service";
 import { RunwayStorage } from "../runway/runway-storage.service";
 
 const storage = new S3FileStorage(), access = new ProjectAccessPolicy(prisma), workflows = new WorkflowsService(prisma, access);
-const canvas = new CanvasService(prisma, access, workflows), commands = new CanvasCommandService(canvas, workflows, {} as never, storage);
+const canvas = new CanvasService(prisma, access), commands = new CanvasCommandService(canvas, workflows, {} as never, storage);
 const cleanups = new Set<() => Promise<void>>();
 let app: INestApplication;
 beforeAll(async () => {
@@ -44,7 +44,7 @@ async function fixture(kind: "video" | "audio" = "video") {
   const cleanup = async () => { if (storedKey) await storage.delete(storedKey); await prisma.workspace.delete({ where: { id: workspace.id } }); await prisma.user.delete({ where: { id: user.id } }); cleanups.delete(cleanup); };
   cleanups.add(cleanup);
   const show = await prisma.runwayShow.create({ data: { ownerId: user.id, projectId: project.id, title: "秋冬作品", requestKey: randomUUID(), draft: {} } });
-  const run = await prisma.runwayRun.create({ data: { userId: user.id, projectId: project.id, showId: show.id, requestKey: randomUUID(), inputSnapshot: {}, status: "SUCCEEDED" } });
+  const run = await prisma.runwayRun.create({ data: { userId: user.id, projectId: project.id, showId: show.id, requestKey: randomUUID(), inputSnapshot: {}, modelSnapshot: { mode: "live" }, status: "SUCCEEDED" } });
   const key = `integration/generated-media/${randomUUID()}.${kind === "video" ? "mp4" : "wav"}`, mimeType = kind === "video" ? "video/mp4" : "audio/wav";
   storedKey = key;
   const bytes = kind === "video" ? generatedVideoBytes : generatedAudioBytes();
@@ -96,7 +96,6 @@ it("项目外、只读、归档项目及输入媒体禁止放置，拒绝任意�
   const f = await fixture(), other = await fixture();
   const viewer = await prisma.user.create({ data: { email: `media-viewer-${randomUUID()}@example.test` } });
   try {
-    await prisma.workspaceMember.create({ data: { workspaceId: f.workspace, userId: viewer.id, role: "VIEWER" } });
     await f.send(f.command, viewer.id).expect(403);
     await f.send({ ...f.command, mediaId: other.media.id }).expect(400);
     await prisma.runwayMedia.update({ where: { id: f.media.id }, data: { source: { input: true } } });

@@ -2,7 +2,8 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyCanvasCreationDraft, type CanvasCreation } from "@fashion/shared";
+import { CANVAS_CREATION_RUN_NOT_ACCEPTED, emptyCanvasCreationDraft, type CanvasCreation } from "@fashion/shared";
+import { CanvasApiError } from "./canvas-api";
 import { DraftScopeProvider } from "../../../components/drafts/use-persistent-draft";
 import { createCreation, fetchCreations, runCreation, updateCreation } from "./creation-api";
 import { useCanvasCreations } from "./use-canvas-creations";
@@ -10,7 +11,12 @@ import { useCanvasCreations } from "./use-canvas-creations";
 vi.mock("./creation-api", () => ({ createCreation: vi.fn(), fetchCreations: vi.fn(), runCreation: vi.fn(), updateCreation: vi.fn() }));
 const initial: CanvasCreation = { id: "target", projectId: "project", module: "image", title: "图片创作", revision: 0, draft: { ...emptyCanvasCreationDraft(), prompt: "原始要求" }, position: { x: 0, y: 0 }, currentResult: null, currentResultNodeId: null, runs: [], resource: null, removed: false, createdAt: "2026-11-14T00:00:00Z", updatedAt: "2026-11-14T00:00:00Z" };
 const wrapper = ({ children }: { children: ReactNode }) => <DraftScopeProvider scope={{ accountId: "alice", projectId: "project", editor: "canvas" }}>{children}</DraftScopeProvider>;
-function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done; }); return { promise, resolve }; }
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
 beforeEach(() => {
   vi.resetAllMocks(); sessionStorage.clear();
   vi.mocked(fetchCreations).mockResolvedValue({ items: [initial], canEdit: true });
@@ -48,6 +54,35 @@ describe("创作命令回执与作用域", () => {
     expect(hook.result.current.hasPending("target")).toBe(false);
   });
 
+  it("生成在受理前遇到版本冲突，刷新目标并允许用新版本重新提交", async () => {
+    const first = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(first.result.current.loaded).toBe(true));
+    const newer = { ...initial, revision: 2 };
+    vi.mocked(fetchCreations).mockResolvedValue({ items: [newer], canEdit: true });
+    vi.mocked(runCreation).mockRejectedValueOnce(new CanvasApiError("版本已变化", 409, CANVAS_CREATION_RUN_NOT_ACCEPTED)).mockResolvedValue(newer);
+    await act(async () => { await expect(first.result.current.run("target")).rejects.toThrow("版本已变化"); });
+    expect(first.result.current.hasPending("target")).toBe(false);
+    expect(first.result.current.get("target")?.revision).toBe(2);
+    first.unmount();
+    const reopened = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(reopened.result.current.loaded).toBe(true));
+    expect(reopened.result.current.hasPending("target")).toBe(false);
+    await act(async () => { await reopened.result.current.run("target"); });
+    const [oldRequest, retry] = vi.mocked(runCreation).mock.calls.map(call => call[2]);
+    expect(retry?.expectedRevision).toBe(2);
+    expect(retry?.mutationId).not.toBe(oldRequest?.mutationId);
+  });
+
+  it("未标记为受理前拒绝的 409 继续使用原任务编号", async () => {
+    const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    vi.mocked(runCreation).mockRejectedValueOnce(new CanvasApiError("执行待确认", 409)).mockResolvedValue(initial);
+    await act(async () => { await expect(hook.result.current.run("target")).rejects.toThrow(); });
+    expect(hook.result.current.hasPending("target")).toBe(true);
+    await act(async () => { await hook.result.current.run("target"); });
+    expect(vi.mocked(runCreation).mock.calls[1]?.[2]).toEqual(vi.mocked(runCreation).mock.calls[0]?.[2]);
+  });
+
   it("保存未确认时先恢复原请求，后来的输入不会被替换提交", async () => {
     const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
     await waitFor(() => expect(hook.result.current.loaded).toBe(true));
@@ -71,6 +106,34 @@ describe("创作命令回执与作用域", () => {
     await act(async () => { await hook.result.current.update("target", { draft }); });
     await act(async () => { read.resolve({ items: [initial], canEdit: true }); await pending; });
     expect(hook.result.current.items[0]?.draft.prompt).toBe("新的要求");
+  });
+
+  it("迟到的轮询不会回退另一次读取已更新的创作记录和权限", async () => {
+    const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    const older = deferred<{ items: CanvasCreation[]; canEdit: boolean }>();
+    const updated = { ...initial, revision: 2, draft: { ...initial.draft, prompt: "最新要求" } };
+    vi.mocked(fetchCreations).mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce({ items: [updated], canEdit: false });
+    const oldRead = hook.result.current.refresh();
+    await act(async () => { await hook.result.current.refresh(); });
+    await act(async () => { older.resolve({ items: [initial], canEdit: true }); await oldRead; });
+    expect(hook.result.current.get("target")).toEqual(updated);
+    expect(hook.result.current.canEdit).toBe(false);
+  });
+
+  it("最新读取成功后忽略旧请求才返回的网络错误", async () => {
+    const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    const older = deferred<{ items: CanvasCreation[]; canEdit: boolean }>();
+    vi.mocked(fetchCreations).mockReturnValueOnce(older.promise);
+    const oldRead = hook.result.current.refresh();
+    await act(async () => { await hook.result.current.refresh(); });
+    await act(async () => {
+      older.reject(new Error("旧请求网络异常"));
+      await expect(oldRead).resolves.toBeUndefined();
+    });
+    expect(hook.result.current.error).toBeNull();
   });
 
   it("离开工作区后停止后续动作，未知创建在重开后仍复用目标身份", async () => {

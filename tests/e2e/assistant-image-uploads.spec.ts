@@ -4,7 +4,6 @@ import {
   chatImageBytes,
 } from "./assistant-image-upload-fixture";
 import { PROJECT, NOW } from "../visual/fixtures";
-import { seedReturningFeatureGuideUser } from "./feature-guide-fixture";
 import { chooseValue, valueControl } from "./choice-control";
 test.setTimeout(70_000);
 const input = (page: Page) =>
@@ -319,12 +318,10 @@ test("账号切换不显示旧附件与迟到引用，只读项目没有上传�
 }) => {
   const state = await assistantImageUploadFixture(page);
   let account = "visual-designer";
-  await seedReturningFeatureGuideUser(page, ["upload-other"]);
   await page.route("**/api/me", (route) =>
     route.fulfill({
       json: {
         user: { id: account, email: "test@example.test", name: "设计师" },
-        credits: { limit: 600, used: 0, remaining: 600 },
       },
     }),
   );

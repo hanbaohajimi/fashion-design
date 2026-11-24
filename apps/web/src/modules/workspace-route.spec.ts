@@ -4,25 +4,33 @@ import { guideSurfaceForPath } from "../components/feature-guide/guide-model";
 import {
   projectDestinationHref,
   WORKSPACE_TOOL_GROUPS,
-  homeShortcut,
-  canvasShortcutHref,
+  canvasShortcut,
+  homeShortcutHref,
 } from "./projects/workspace-tools";
-import { STUDIO_TABS } from "./studio/studio-navigation";
+import { isStudioTab, STUDIO_TABS } from "./studio/studio-navigation";
 
 describe("工作区路由与功能入口", () => {
-  it.each([null, "", "tech", "删除项目", "javascript:alert(1)", "../studio"])("忽略无效的首页快捷功能 %s", value => {
-    expect(homeShortcut(value)).toBeNull();
+  it.each([null, "", "tech", "realtime", "删除项目", "javascript:alert(1)", "../studio"])("忽略无效的首页快捷功能 %s", value => {
+    expect(canvasShortcut(value)).toBeNull();
   });
-  it("首页快捷入口进入画布，左侧衣橱继续使用独立资料页", () => {
-    expect(canvasShortcutHref("project-a", "wardrobe")).toBe("/project-a?openTool=wardrobe");
-    expect(projectDestinationHref("project-a", "wardrobe")).toBe("/wardrobe?projectId=project-a");
-    expect(homeShortcut("experiments")?.canvasEntry).toBe("color");
+  it("首页服装生成交给画布打开，试衣间直接使用独立页", () => {
+    expect(homeShortcutHref("project-a", "image")).toBe("/project-a?openTool=image");
+    expect(canvasShortcut("image")).toMatchObject({ canvasEntry: "image" });
+    expect(homeShortcutHref("project-a", "fitting-room")).toBe("/fitting-room?projectId=project-a");
+    expect(projectDestinationHref("project-a", "fitting-room")).toBe("/fitting-room?projectId=project-a");
+    expect(canvasShortcut("fitting-room")).toBeNull();
+    expect(canvasShortcut("experiments")).toBeNull();
+    expect(canvasShortcut("patterns")).toBeNull();
+    expect(canvasShortcut("presentation")).toBeNull();
+  });
+  it("历史服装秀快捷链接仍打开画布内的服装秀", () => {
+    expect(canvasShortcut("runway")).toMatchObject({ canvasEntry: "project-runway" });
   });
   it.each([
     "/",
     "/projects",
     "/assets",
-    "/wardrobe",
+    "/fitting-room",
     "/fabrics",
     "/trends",
     "/review/token",
@@ -47,22 +55,15 @@ describe("工作区路由与功能入口", () => {
     expect(guideSurfaceForPath("/assets")).toBe("assets");
     expect(guideSurfaceForPath("/review/token")).toBeNull();
   });
-  it("导航覆盖全部既有工作室功能，商品展示模式保持深链", () => {
+  it("导航仅提供当前工作台，退役的摄像头试穿不再是工作台标签", () => {
     const destinations = WORKSPACE_TOOL_GROUPS.flatMap((group) =>
       group.items.map((item) => item.value),
     );
-    expect(destinations).toEqual([
-      "canvas",
-      ...STUDIO_TABS.map((tab) => tab.value),
-    ]);
-    expect(projectDestinationHref("project-a", "wardrobe")).toBe(
-      "/wardrobe?projectId=project-a",
+    expect(destinations).toEqual(["canvas", "planning", "fitting-room", "runway"]);
+    expect(projectDestinationHref("project-a", "fitting-room")).toBe(
+      "/fitting-room?projectId=project-a",
     );
-    expect(projectDestinationHref("project-a", "realtime")).toBe(
-      "/project-a/studio?tab=presentation&mode=realtime",
-    );
-    expect(projectDestinationHref("project-a", "tech")).toBe(
-      "/project-a/studio?tab=tech",
-    );
+    expect(STUDIO_TABS.map(({ value }) => value)).toEqual(["planning", "runway"]);
+    expect(isStudioTab("realtime")).toBe(false);
   });
 });

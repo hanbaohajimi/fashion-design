@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { compileWorkflowAction, compileWorkflowProposal, parsePlannerDecision, parseWorkflowPlannerResponse, projectPlannerVisualIndex, upstreamConstraintIds, type WorkflowToolPlan, type WorkflowAction } from "./workflow-planner";
+import { compileWorkflowAction, compileWorkflowProposal, parsePlannerDecision, parseWorkflowPlannerResponse, projectPlannerVisualIndex, type WorkflowToolPlan, type WorkflowAction } from "./workflow-planner";
 import { getWorkflowToolCatalog, parseWorkflowToolParameters } from "@fashion/shared";
 import type { WorkflowsService } from "../workflows/workflows.service";
 
 type Graph = Awaited<ReturnType<WorkflowsService["get"]>>;
 const graph = {
-  projectId: "project", revision: 4, layoutRevision: 8, legacyAvailable: false,
+  projectId: "project", revision: 4, layoutRevision: 8,
   nodes: [
-    { id: "brief", kind: "asset", type: "brief", status: "ready", title: "需求", x: 0, y: 0, payload: { text: "保持立领和藏蓝色" } },
-    { id: "c1", kind: "asset", type: "constraint", status: "completed", title: "约束", x: 0, y: 0, payload: {} },
-    { id: "c2", kind: "asset", type: "constraint", status: "completed", title: "约束", x: 0, y: 0, payload: {} },
+    { id: "brief", kind: "asset", type: "reference_text", status: "ready", title: "需求", x: 0, y: 0, payload: { text: "保持立领和藏蓝色" } },
+    { id: "c1", kind: "asset", type: "reference_text", status: "completed", title: "约束", x: 0, y: 0, payload: {} },
+    { id: "c2", kind: "asset", type: "reference_text", status: "completed", title: "约束", x: 0, y: 0, payload: {} },
     { id: "g1", kind: "tool", type: "generate_design", status: "completed", title: "生成", x: 0, y: 0, payload: {} },
     { id: "g2", kind: "tool", type: "generate_design", status: "completed", title: "生成", x: 0, y: 0, payload: {} },
     { id: "a", kind: "asset", type: "candidate", status: "completed", title: "候选", x: 0, y: 0, payload: {} },
@@ -17,13 +17,13 @@ const graph = {
     { id: "unused", kind: "asset", type: "reference_text", status: "ready", title: "其他分支素材", x: 0, y: 0, payload: {} },
   ],
   edges: [
-    { sourceNodeId: "c1", targetNodeId: "g1", targetPort: "constraint" },
+    { sourceNodeId: "c1", targetNodeId: "g1", targetPort: "reference" },
     { sourceNodeId: "g1", targetNodeId: "a", targetPort: "source" },
-    { sourceNodeId: "c2", targetNodeId: "g2", targetPort: "constraint" },
+    { sourceNodeId: "c2", targetNodeId: "g2", targetPort: "reference" },
     { sourceNodeId: "g2", targetNodeId: "b", targetPort: "source" },
   ],
 } as unknown as Graph;
-const edit: WorkflowToolPlan = { tool: "edit_design", title: "收窄袖子", prompt: "保持立领和藏蓝色，只收窄袖子", rationale: "根据候选a的否决反馈", inputs: [{ nodeId: "a", port: "source" }, { nodeId: "c1", port: "constraint" }], newObjective: null };
+const edit: WorkflowToolPlan = { tool: "edit_design", title: "收窄袖子", prompt: "保持立领和藏蓝色，只收窄袖子", rationale: "根据候选a的否决反馈", inputs: [{ nodeId: "a", port: "source" }, { nodeId: "c1", port: "reference" }], newObjective: null };
 const action: WorkflowAction = { type: "create_tool", toolKey: "edit_design", toolVersion: "1", targetNodeId: null, targetNodeVersionId: null, title: edit.title, parameters: { prompt: edit.prompt }, inputs: edit.inputs, newObjective: null, rationale: edit.rationale, preserve: ["立领", "藏蓝色"], evidenceRefs: ["a"] };
 
 describe("Fig8 tool contract and action protocol", () => {
@@ -87,7 +87,7 @@ describe("Fig8 tool contract and action protocol", () => {
     expect(() => compileWorkflowAction(current, configure, ["a"], { draft: { nodeVersionId: "version-1", attemptCount: 1 } })).toThrow("已执行");
   });
   it("forks an executed tool and cannot invent execution, overwrite versions, or change its tool type", () => {
-    const fork: WorkflowAction = { ...action, type: "fork_tool", toolKey: "generate_design", targetNodeId: "g1", targetNodeVersionId: "v1", parameters: { prompt: "保持要求，优化廓形" }, inputs: [{ nodeId: "c1", port: "constraint" }] };
+    const fork: WorkflowAction = { ...action, type: "fork_tool", toolKey: "generate_design", targetNodeId: "g1", targetNodeVersionId: "v1", parameters: { prompt: "保持要求，优化廓形" }, inputs: [{ nodeId: "c1", port: "reference" }] };
     const ops = compileWorkflowAction(graph, fork, [], { g1: { nodeVersionId: "v1", attemptCount: 1 } });
     expect(ops.every((op) => op.type === "add_node" || op.type === "add_edge")).toBe(true);
     expect(ops.find((op) => op.type === "add_node")).toMatchObject({ node: { payload: { forkedFromNodeId: "g1", forkedFromNodeVersionId: "v1" } } });
@@ -95,23 +95,6 @@ describe("Fig8 tool contract and action protocol", () => {
     expect(() => compileWorkflowAction(graph, { ...fork, toolKey: "edit_design" }, [])).toThrow("工具类型");
     expect(() => compileWorkflowAction(graph, fork, [], { g1: { nodeVersionId: "v1", attemptCount: 0 } })).toThrow("真实执行");
     expect(compileWorkflowAction(graph, fork, [], { g1: { nodeVersionId: "v1", attemptCount: 0, copiedSnapshot: true } })).toContainEqual(expect.objectContaining({ type: "add_node" }));
-  });
-  it("retains a target's confirmed constraint for an imported candidate but does not silently authorize a replacement constraint", () => {
-    for (const type of ["configure_tool", "fork_tool"] as const) {
-      const current = { ...graph, nodes: [...graph.nodes,
-        { id: "imported", kind: "asset", type: "candidate", status: "ready", title: "导入候选", x: 0, y: 0, payload: {} },
-        { id: "target", kind: "tool", type: "edit_design", status: type === "configure_tool" ? "ready" : "completed", title: "已确认的修改", x: 300, y: 0, payload: { params: { prompt: "只收窄袖口", width: 768 } } }],
-        edges: [...graph.edges, { id: "confirmed-source", sourceNodeId: "imported", targetNodeId: "target", targetPort: "source" },
-          { id: "confirmed-constraint", sourceNodeId: "c1", targetNodeId: "target", targetPort: "constraint" }] } as Graph;
-      const revise = { ...action, type, targetNodeId: "target", targetNodeVersionId: "target-v1", parameters: { count: 4, width: 1024 },
-        inputs: [{ nodeId: "imported", port: "source" as const }, { nodeId: "c1", port: "constraint" as const }] };
-      const eligibility = { target: { nodeVersionId: "target-v1", attemptCount: type === "configure_tool" ? 0 : 1 } };
-      const operations = compileWorkflowAction(current, revise, ["target"], eligibility);
-      expect(operations.find((operation) => operation.type === "update_node" || operation.type === "add_node")).toMatchObject(
-        type === "configure_tool" ? { type: "update_node", payload: { params: { prompt: "只收窄袖口", count: 4, width: 1024 } } }
-          : { type: "add_node", node: { payload: { params: { prompt: "只收窄袖口", count: 4, width: 1024 } } } });
-      expect(() => compileWorkflowAction(current, { ...revise, inputs: [{ nodeId: "imported", port: "source" }, { nodeId: "c2", port: "constraint" }] }, ["target"], eligibility)).toThrow("分支约束");
-    }
   });
 });
 
@@ -128,10 +111,6 @@ describe("workflow planner action enablement", () => {
     expect(JSON.stringify(result.index).length).toBeLessThanOrEqual(48_000);
     expect(result.coverage.truncatedNodeIds).toHaveLength(300);
   });
-  it("reads each same-name candidate's own upstream constraints", () => {
-    expect(upstreamConstraintIds(graph, "a")).toEqual(["c1"]);
-    expect(upstreamConstraintIds(graph, "b")).toEqual(["c2"]);
-  });
   it("uses only model-selected legal inputs, with no unrelated global material", () => {
     const operations = compileWorkflowProposal(graph, edit, ["a"]);
     expect(operations.filter((op) => op.type === "add_edge").map((op) => op.edge.sourceNodeId)).toEqual(["a", "c1"]);
@@ -146,20 +125,5 @@ describe("workflow planner action enablement", () => {
   });
   it("does not silently switch the explicitly referenced editing parent", () => {
     expect(() => compileWorkflowProposal(graph, edit, ["b"])).toThrow("明确引用");
-  });
-  it("uses this request's instructions without inherited constraints and preserves explicit evaluation candidates", () => {
-    expect(() => compileWorkflowProposal(graph, { ...edit, inputs: [{ nodeId: "a", port: "source" }] }, ["a"])).not.toThrow();
-    expect(() => compileWorkflowProposal(graph, { ...edit, tool: "evaluate_design", inputs: [{ nodeId: "b", port: "candidate" }, { nodeId: "c2", port: "constraint" }] }, ["a"])).toThrow("明确引用");
-  });
-  it("requires explicit constraint selection for a cross-branch comparison", () => {
-    const comparison: WorkflowToolPlan = { ...edit, tool: "evaluate_design", inputs: [{ nodeId: "a", port: "candidate" }, { nodeId: "b", port: "candidate" }, { nodeId: "c1", port: "constraint" }] };
-    expect(() => compileWorkflowProposal(graph, comparison, ["a", "b"])).toThrow("分支约束");
-    expect(compileWorkflowProposal(graph, comparison, ["a", "b", "c1"])).toHaveLength(4);
-    expect(compileWorkflowProposal(graph, comparison, ["a", "b", "c1", "a", "b"])).toHaveLength(4);
-  });
-  it("creates a new objective as a new asset without overwriting the previous brief", () => {
-    const operations = compileWorkflowProposal(graph, { ...edit, tool: "analyze_brief", inputs: [], newObjective: "改为开发银色外套系列" }, []);
-    expect(operations.filter((op) => op.type === "add_node").map((op) => op.node.kind)).toEqual(["asset", "tool"]);
-    expect(operations.some((op) => op.type === "update_node")).toBe(false);
   });
 });

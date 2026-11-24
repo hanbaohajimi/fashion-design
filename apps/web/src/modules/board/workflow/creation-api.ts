@@ -8,8 +8,8 @@ async function request<T>(projectId: string, path: string, method = "GET", body?
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   if (!response.ok) {
-    const error = await response.json().catch(() => ({})) as { message?: string };
-    throw new CanvasApiError(error.message ?? "创作操作未完成，请重试", response.status);
+    const error = await response.json().catch(() => ({})) as { message?: string; code?: string };
+    throw new CanvasApiError(error.message ?? "创作操作未完成，请重试", response.status, error.code);
   }
   return response.json() as Promise<T>;
 }

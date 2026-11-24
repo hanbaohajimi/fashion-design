@@ -1,22 +1,12 @@
 import {
-  createStudioStyleSchema,
-  updateStudioStyleSchema,
   studioDocumentInputSchema,
   type StudioSummary,
-  type StudioStyleInput,
-  type StudioStyleView,
   type StudioDocumentInput,
   type StudioDocumentView,
-  type StudioMemberView,
 } from "@fashion/shared";
 import { privateFetch } from "../auth/private-fetch";
 import { readErrorMessage } from "../auth/auth-api";
-import type { StudioCreativeSummary } from "@fashion/shared";
 import { saveStudioOperation, type StudioSaveContext, type StudioSaveOperation } from "./studio-save-recovery";
-export function fetchCreativeSummary(projectId: string, signal?: AbortSignal) {
-  return request<StudioCreativeSummary>(base(projectId) + "/creative-summary", signal ? { signal } : undefined);
-}
-
 export class StudioApiError extends Error {
   constructor(
     message: string,
@@ -50,29 +40,6 @@ export function fetchStudio(projectId: string, signal?: AbortSignal) {
     signal ? { signal } : undefined,
   );
 }
-export function acknowledgeReview(projectId: string, reviewId: string) {
-  return request<{ ok: true }>(
-    base(projectId) + "/reviews/" + encodeURIComponent(reviewId) + "/acknowledge",
-    { method: "POST" },
-  );
-}
-export function saveStyle(
-  projectId: string,
-  payload: StudioStyleInput,
-  requestKey: string,
-  existing?: StudioStyleView,
-  recovery?: StudioSaveContext,
-) {
-  const body = existing
-    ? updateStudioStyleSchema.parse({
-        ...payload,
-        requestKey,
-        expectedVersion: existing.version,
-      })
-    : createStudioStyleSchema.parse({ ...payload, requestKey });
-  return saveStudioOperation(projectId, { kind: "style", input: body, ...(existing ? { styleId: existing.id } : {}) }, recovery,
-    operation => sendStudioSave(projectId, operation) as Promise<StudioStyleView>);
-}
 export function saveStudioDocument(
   projectId: string,
   input: Omit<StudioDocumentInput, "requestKey">,
@@ -88,82 +55,9 @@ export function saveStudioDocument(
       : {}),
   });
   return saveStudioOperation(projectId, { kind: "document", input: body }, recovery,
-    operation => sendStudioSave(projectId, operation) as Promise<StudioDocumentView>);
+    operation => sendStudioSave(projectId, operation));
 }
 
-export function sendStudioSave(projectId: string, operation: StudioSaveOperation): Promise<StudioStyleView | StudioDocumentView> {
-  if (operation.kind === "style") {
-    const body = (operation.styleId ? updateStudioStyleSchema : createStudioStyleSchema).parse(operation.input);
-    return request<StudioStyleView>(base(projectId) + "/styles" + (operation.styleId ? "/" + encodeURIComponent(operation.styleId) : ""), {
-      method: operation.styleId ? "PATCH" : "POST", body: JSON.stringify(body),
-    });
-  }
+export function sendStudioSave(projectId: string, operation: StudioSaveOperation): Promise<StudioDocumentView> {
   return request<StudioDocumentView>(base(projectId) + "/documents", { method: "POST", body: JSON.stringify(studioDocumentInputSchema.parse(operation.input)) });
-}
-export function saveMember(
-  projectId: string,
-  email: string,
-  role: "EDITOR" | "REVIEWER" | "VIEWER",
-  requestKey: string,
-) {
-  return request<StudioMemberView>(base(projectId) + "/members", {
-    method: "POST",
-    body: JSON.stringify({ email, role, requestKey }),
-  });
-}
-export function updateMember(
-  projectId: string,
-  member: StudioMemberView,
-  role: "EDITOR" | "REVIEWER" | "VIEWER",
-  requestKey: string,
-) {
-  return request<StudioMemberView>(
-    base(projectId) + "/members/" + encodeURIComponent(member.id),
-    {
-      method: "PATCH",
-      body: JSON.stringify({
-        role,
-        expectedVersion: member.version,
-        requestKey,
-      }),
-    },
-  );
-}
-export function removeMember(
-  projectId: string,
-  member: StudioMemberView,
-  requestKey: string,
-) {
-  return request<unknown>(
-    base(projectId) + "/members/" + encodeURIComponent(member.id),
-    {
-      method: "DELETE",
-      body: JSON.stringify({ expectedVersion: member.version, requestKey }),
-    },
-  );
-}
-export function techPackExportUrl(projectId: string, revisionId: string) {
-  return (
-    base(projectId) +
-    "/tech-packs/" +
-    encodeURIComponent(revisionId) +
-    "/export"
-  );
-}
-
-export function fetchBrandLibrary(projectId: string, signal?: AbortSignal) {
-  return request<StudioDocumentView[]>(
-    base(projectId) + "/brands/library",
-    signal ? { signal } : undefined,
-  );
-}
-export function importBrand(
-  projectId: string,
-  revisionId: string,
-  requestKey: string,
-) {
-  return request<StudioDocumentView>(base(projectId) + "/brands/import", {
-    method: "POST",
-    body: JSON.stringify({ revisionId, requestKey }),
-  });
 }

@@ -1,16 +1,28 @@
 import { mkdir } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { PROJECT, NOW } from "../visual/fixtures";
-import { seedWardrobe } from "./wardrobe-fixture";
-import { seedReturningFeatureGuideUser } from "./feature-guide-fixture";
+import { seedFittingRoom } from "./fitting-room-fixture";
 import { workspaceFixture } from "../visual/workspace-fixture";
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { seedCollectionWorkbench } from "./collection-workbench-fixture";
-import { elementBox, emptyActivity, hit, loadZhiya, openZhiya, prepareZhiya, zhiya } from "./zhiya-fixture";
+import { assistantTool, elementBox, loadZhiya, openZhiya, prepareZhiya, zhiya } from "./zhiya-fixture";
 
 test.setTimeout(90_000);
 test.use({ video: { mode: "on", size: { width: 1440, height: 900 } } });
 test.beforeEach(async () => { await mkdir("output/playwright/workspace-chrome", { recursive: true }); });
+
+async function expectDirectoryBesideTitle(page: Page) {
+  const header = page.locator("main header").filter({ has: page.getByRole("heading", { level: 1 }) });
+  const toggle = header.getByRole("button", { name: "展开工作区目录", exact: true });
+  await expect(toggle).toBeVisible();
+  const [button, title] = await Promise.all([elementBox(toggle), elementBox(header.getByRole("heading", { level: 1 }))]);
+  expect(button.width).toBe(44);
+  expect(button.height).toBe(44);
+  expect(Math.abs(button.y + button.height / 2 - (title.y + title.height / 2))).toBeLessThan(1);
+  const gap = title.x - (button.x + button.width);
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThanOrEqual(12);
+}
 
 test("画布完全释放导航占位，开合保留视野与聊天草稿，菜单操作可达", async ({ page }) => {
   const state = await prepareZhiya(page);
@@ -33,8 +45,8 @@ test("画布完全释放导航占位，开合保留视野与聊天草稿，菜�
   expect((await elementBox(workspace)).x).toBeLessThan(2);
   expect((await elementBox(workspace)).y).toBeLessThan(2);
   await expect(page.getByLabel("画布保存状态", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "展开设计助手", exact: true })).toHaveCount(0);
-  await expect(zhiya(page).locator(".pp-label")).toBeHidden();
+  await expect(assistantTool(page)).toBeVisible();
+  await expect(zhiya(page)).toHaveCount(0);
   await page.screenshot({ path: "output/playwright/workspace-chrome/canvas-collapsed.png" });
   const baseline = await relative();
   await expect(page.getByRole("button", { name: "展开工作区目录", exact: true })).toHaveCount(0);
@@ -62,54 +74,32 @@ test("画布完全释放导航占位，开合保留视野与聊天草稿，菜�
   expect(state.errors).toEqual([]);
 });
 
-test("项目任务抽屉展示运行概览与最近活动", async ({ page }) => {
-  const state = await prepareZhiya(page, {
-    realClock: true,
-    activity: {
-      ...emptyActivity(),
-      preparing: 2,
-      queued: 1,
-      executing: 1,
-      awaitingUser: 2,
-      waiting: { input: 1, confirmation: 1, resume: 0 },
-      recent: [{ id: "agent:recent", domain: "agent", outcome: "completed", updatedAt: "2026-11-08T12:00:00Z" }],
-    },
-  });
-  await loadZhiya(page);
-  await openCanvasFunction(page, "项目任务");
-  const dialog = page.getByRole("dialog", { name: "项目任务", exact: true });
-  const overview = dialog.getByRole("region", { name: "项目运行概览", exact: true });
-  await expect(overview).toContainText("5 项工作正在推进或等待你的决定");
-  await expect(overview).toContainText("准备中");
-  await expect(overview).toContainText("补充输入 1");
-  await overview.locator("summary").click();
-  await expect(overview).toContainText("设计运行");
-  await expect(overview).toContainText("已完成");
-  expect(state.mutations).toEqual([]);
-  expect(state.errors).toEqual([]);
-});
 
 test("资料和画布分别记忆，表单草稿、离开保护、图片聚焦和断网提示保留", async ({ page }) => {
   await prepareZhiya(page);
-  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: workspaceFixture() }));
-  await page.goto(`/${PROJECT}/studio?tab=tech`);
+  const data = workspaceFixture();
+  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
+  await seedCollectionWorkbench(page, PROJECT, data);
+  await page.goto(`/${PROJECT}/studio?tab=planning`);
   const rail = page.getByRole("complementary", { name: "工作区目录", exact: true });
   await expect(rail).toBeVisible();
-  const input = page.getByLabel("技术包名称", { exact: true });
-  await expect(input).toHaveValue("褶线夹克技术资料");
-  await input.fill("待继续完善的技术包");
+  await page.getByRole("button", { name: /轻薄外套主推款/ }).click();
+  const input = page.getByLabel("位置名称", { exact: true });
+  await expect(input).toHaveValue("轻薄外套主推款");
+  await input.fill("待继续完善的款式位置");
   await page.getByRole("button", { name: "收起工作区目录", exact: true }).click();
-  await expect(input).toHaveValue("待继续完善的技术包");
+  await expect(input).toHaveValue("待继续完善的款式位置");
   await expect(page.locator("[data-archive-navigation]")).toHaveCSS("visibility", "hidden");
+  await expectDirectoryBesideTitle(page);
   await page.screenshot({ path: "output/playwright/workspace-chrome/studio-collapsed.png" });
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));
   await expect(page.getByRole("status", { name: "网络已断开，已加载的内容仍可查看" })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.getByRole("button", { name: "展开工作区目录", exact: true }).click();
-  await rail.getByRole("link", { name: "面料库", exact: true }).click();
+  await rail.getByRole("link", { name: "项目", exact: true }).click();
   const guard = page.getByRole("dialog", { name: "保留未保存的修改" });
   await guard.getByRole("button", { name: "继续编辑", exact: true }).click();
-  await expect(input).toHaveValue("待继续完善的技术包");
+  await expect(input).toHaveValue("待继续完善的款式位置");
   await page.getByRole("button", { name: "返回画布", exact: true }).click();
   await guard.getByRole("button", { name: "丢弃并离开", exact: true }).click();
   await expect(workspaceCanvas(page)).toBeVisible();
@@ -125,46 +115,108 @@ test("资料和画布分别记忆，表单草稿、离开保护、图片聚焦�
   await expect(rail).toBeHidden();
 });
 
-function workspaceCanvas(page: import("@playwright/test").Page) { return page.getByLabel("无限白板", { exact: true }); }
+function workspaceCanvas(page: Page) { return page.getByLabel("无限白板", { exact: true }); }
+
+test("缩放桌面窗口时目录与工作区并排，收起后释放宽度", async ({ page }) => {
+  await prepareZhiya(page, { realClock: true, viewport: { width: 1106, height: 887 } });
+  await page.goto("/");
+
+  const rail = page.getByRole("complementary", { name: "工作区目录", exact: true });
+  const close = rail.getByRole("button", { name: "收起工作区目录", exact: true });
+  const reopen = page.getByRole("button", { name: "展开工作区目录", exact: true });
+  const main = page.getByRole("main");
+  const create = main.getByRole("button", { name: /^新建项目创作/ });
+  const expectDocked = async () => {
+    await expect(rail).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "工作区目录", exact: true })).toHaveCount(0);
+    const sidebar = await elementBox(rail);
+    const workspace = await elementBox(main);
+    expect(workspace.x).toBeCloseTo(sidebar.x + sidebar.width, 0);
+    await create.click({ trial: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    return sidebar.width;
+  };
+
+  const sidebarWidth = await expectDocked();
+  const originalWidth = (await elementBox(main)).width;
+  await page.screenshot({ path: "output/playwright/workspace-chrome/home-sidebar-expanded-1106.png" });
+  await close.click();
+  await expect(rail).toBeHidden();
+  await expect(reopen).toBeFocused();
+  await expectDirectoryBesideTitle(page);
+  await expect(reopen.locator("img")).toHaveAttribute("src", /logo-original-transparent/);
+  expect((await elementBox(main)).width).toBeCloseTo(originalWidth + sidebarWidth, 0);
+  await page.screenshot({ path: "output/playwright/workspace-chrome/home-sidebar-collapsed-1106.png" });
+  await page.screenshot({ path: "output/playwright/workspace-chrome/home-title-collapsed.png", clip: { x: 0, y: 0, width: 248, height: 88 } });
+  await expect(reopen).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(reopen).toHaveCSS("box-shadow", "none");
+  await reopen.hover();
+  await expect(reopen).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await reopen.click();
+  await expect(close).toBeFocused();
+  await close.click();
+
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await expectDirectoryBesideTitle(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await reopen.press("Enter");
+  await expect(close).toBeFocused();
+  await expectDocked();
+
+  await page.setViewportSize({ width: 720, height: 887 });
+  await expectDocked();
+  await page.setViewportSize({ width: 500, height: 420 });
+  expect(await expectDocked()).toBeLessThan(sidebarWidth);
+  await page.evaluate(() => window.scrollTo(0, 200));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(200);
+  await close.click();
+  await expect(reopen).toBeFocused();
+  await expect(reopen).not.toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(200);
+  await reopen.scrollIntoViewIfNeeded();
+  await expectDirectoryBesideTitle(page);
+  await reopen.press("Enter");
+  await close.press("Escape");
+  await expect(reopen).toBeFocused();
+  await page.reload();
+  await expect(reopen).toBeVisible();
+  await expect(rail).toBeHidden();
+});
 
 test("资料目录偏好跨页面沿用并按账号隔离", async ({ page }) => {
   await prepareZhiya(page);
-  await seedReturningFeatureGuideUser(page, ["another-designer"]);
   let account = "visual-designer";
-  await page.route("**/api/me", route => route.fulfill({ json: { user: { id: account, email: "designer@example.com", name: "设计师" }, credits: { limit: 600, used: 0, remaining: 600 } } }));
+  await page.route("**/api/assets?**", route => route.fulfill({
+    json: { items: [], counts: { all: 0, image: 0, video: 0, audio: 0, document: 0 }, nextCursor: null },
+  }));
+  await page.route("**/api/me", route => route.fulfill({ json: { user: { id: account, email: "designer@example.com", name: "设计师" } } }));
   await page.route("**/api/projects/second", route => route.fulfill({ json: { id: "second", name: "针织系列探索", archived: false, assetCount: 3, coverAssetId: null, coverUrl: null, createdAt: NOW, updatedAt: NOW } }));
   await page.goto("/projects");
   const rail = page.getByRole("complementary", { name: "工作区目录", exact: true });
   await expect(rail).toBeVisible();
   await page.getByRole("button", { name: "收起工作区目录", exact: true }).click();
-  await page.goto("/fabrics");
-  await expect(rail).toBeHidden();
+  await expectDirectoryBesideTitle(page);
+  for (const path of ["/assets", "/fabrics"]) {
+    await page.goto(path);
+    await expectDirectoryBesideTitle(page);
+    await expect(rail).toBeHidden();
+  }
   account = "another-designer";
   await page.reload();
   await expect(rail).toBeVisible();
 });
 
-for (const width of [320, 1440]) test(`商品展示三种模式与长项目名在 ${width}px 保持主操作可达`, async ({ page }) => {
-  await seedWardrobe(page);
-  await page.setViewportSize({ width, height: 900 });
+for (const width of [960, 1440]) test(`试衣间与长项目名在 ${width}px 保持主操作可达`, async ({ page }) => {
+  await prepareZhiya(page, { realClock: true, viewport: { width, height: 900 } });
+  await seedFittingRoom(page);
   await page.route(`**/api/projects/${PROJECT}`, route => route.fulfill({ json: { id: PROJECT, name: "秋冬通勤服装设计与可持续针织系列的长项目名称", archived: false, assetCount: 3, coverAssetId: null, coverUrl: null, createdAt: NOW, updatedAt: NOW } }));
-  for (const [mode, title] of [["sets", "夹克商品展示"], ["wardrobe", "衣橱"], ["realtime", "实时试穿"]]) {
-    await page.goto(`/${PROJECT}/studio?tab=presentation&mode=${mode}`);
-    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-    const modes = page.getByRole("group", { name: "商品展示模式", exact: true });
-    await expect(modes).toBeVisible();
-    if (width === 320) {
-      const directory = await elementBox(page.getByRole("button", { name: "展开工作区目录", exact: true }));
-      const options = await elementBox(modes);
-      expect(options.x >= directory.x + directory.width || options.y >= directory.y + directory.height).toBe(true);
-    }
-    await page.getByRole("button", { name: "项目菜单", exact: true }).click();
-    await expect(page.getByRole("button", { name: "创作进展", exact: true })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: /^项目任务/ })).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: `output/playwright/workspace-chrome/presentation-${mode}-${width}.png` });
-  }
+  await page.goto(`/fitting-room?projectId=${PROJECT}`);
+  await expect(page.getByRole("heading", { name: "试衣间", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "模特", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "从项目中添加单品", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "返回画布", exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: `output/playwright/workspace-chrome/fitting-room-${width}.png` });
 });
 
 test("画布帮助可重播指引并正确介绍助手入口", async ({ page }) => {
@@ -179,145 +231,53 @@ test("画布帮助可重播指引并正确介绍助手入口", async ({ page }) 
     if (await guide.getByRole("heading", { name: "和设计助手一起创作", exact: true }).isVisible()) break;
     await guide.getByRole("button", { name: "下一步", exact: true }).click();
   }
-  await expect(guide).toContainText("点击画布中的织芽");
+  await expect(guide).toContainText("点击底部工具栏右侧的“设计助手”");
   const highlight = await elementBox(guide.locator("[data-feature-guide-highlight]"));
-  const target = await elementBox(hit(page));
+  const target = await elementBox(assistantTool(page));
   expect(Math.abs(highlight.x + highlight.width / 2 - target.x - target.width / 2)).toBeLessThan(2);
   await guide.getByRole("button", { name: "跳过", exact: true }).click();
   expect(state.mutations).toEqual([]);
   expect(state.errors).toEqual([]);
 });
 
-test("320 px 的目录抽屉、功能切换、账号菜单与助手返回画布", async ({ page }) => {
-  await prepareZhiya(page, { viewport: { width: 320, height: 760 } });
-  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: workspaceFixture() }));
-  await page.goto("/projects");
-  await page.getByRole("button", { name: "展开工作区目录", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: "工作区目录", exact: true });
-  await expect(drawer).toBeVisible();
-  await drawer.getByRole("link", { name: "面料库", exact: true }).click();
-  await expect(drawer).toBeHidden();
-  await expect(page).toHaveURL(/\/fabrics/);
-  await page.goto(`/${PROJECT}/studio?tab=tech`);
-  await expect(page.getByLabel("技术包名称", { exact: true })).toHaveValue("褶线夹克技术资料");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: "output/playwright/workspace-chrome/studio-mobile.png" });
-  await page.getByRole("button", { name: "展开工作区目录", exact: true }).click();
-  await drawer.getByRole("button", { name: "designer@example.com", exact: true }).click();
-  await expect(page.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
-  // A repeated Escape during the inner sheet's exit must not close its parent.
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "designer@example.com", exact: true })).toBeHidden();
-  await expect(drawer).toBeVisible();
-  await expect(drawer.getByRole("button", { name: "designer@example.com", exact: true })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(drawer).toBeHidden();
-  await expect(page.getByRole("button", { name: "展开工作区目录", exact: true })).toBeFocused();
-  await loadZhiya(page);
-  await hit(page).click({ position: { x: 36, y: 58 } });
-  const close = page.getByRole("button", { name: "返回画布", exact: true });
-  await close.click();
-  await expect(workspaceCanvas(page)).toBeVisible();
-});
+test.describe("既有触屏目录", () => {
+  test.use({ hasTouch: true });
 
-test("织芽关键话语、悬停暂停、等待优先及新结果去重", async ({ page }) => {
-  test.setTimeout(120_000);
-  const state = await prepareZhiya(page, { realClock: true });
-  await loadZhiya(page);
-  const speech = zhiya(page).locator(".pp-speech");
-  await expect(speech).toBeHidden();
-  state.activity = { ...emptyActivity(), preparing: 1 };
-  await expect(speech).toHaveText("让我理一理思路。", { timeout: 25_000 });
-  await expect(speech).toBeVisible();
-  await zhiya(page).locator(".pp-label").hover();
-  await page.screenshot({ path: "output/playwright/workspace-chrome/zhiya-thinking.png" });
-  await page.waitForTimeout(4300);
-  await expect(speech).toBeVisible();
-  await page.mouse.move(500, 250);
-  await expect(speech).toBeHidden({ timeout: 5500 });
-  await expect(zhiya(page).locator(".pp-caption")).toHaveText("思考中");
-  state.activity = { ...emptyActivity(), awaitingUser: 1, waiting: { confirmation: 1, input: 0, resume: 0 } };
-  await expect(speech).toHaveText("这一步，想听听你的选择。");
-  await page.screenshot({ path: "output/playwright/workspace-chrome/zhiya-waiting.png" });
-  state.activity = { ...state.activity, recent: [{ id: "generation:other", domain: "generation", outcome: "completed", updatedAt: "2026-11-09T00:01:00Z" }] };
-  const queries = state.queries.length;
-  await expect.poll(() => state.queries.length, { timeout: 25_000 }).toBeGreaterThan(queries);
-  await expect(zhiya(page)).toHaveAttribute("data-scene", "needs_attention");
-  await expect(speech).toHaveText("这一步，想听听你的选择。");
-  state.activity = { ...emptyActivity(), recent: [{ id: "generation:finished", domain: "generation", outcome: "completed", updatedAt: "2026-11-09T00:02:00Z" }] };
-  await expect(speech).toHaveText("做好啦，来看看这一版。", { timeout: 25_000 });
-  await page.screenshot({ path: "output/playwright/workspace-chrome/zhiya-complete.png" });
-  await expect(speech).toBeHidden({ timeout: 7500 });
-  const next = state.queries.length;
-  await expect.poll(() => state.queries.length, { timeout: 25_000 }).toBeGreaterThan(next);
-  await expect(speech).toBeHidden();
-  expect(state.mutations).toEqual([]);
-  expect(state.errors).toEqual([]);
-});
-
-test("320 px 顶部角色的气泡自动换边，键盘聚焦保留话语，点击仍打开同一聊天", async ({ page }) => {
-  const state = await prepareZhiya(page, { realClock: true, viewport: { width: 320, height: 760 }, activity: { ...emptyActivity(), executing: 1 } });
-  await page.addInitScript(() => {
-    localStorage.setItem("fashion:zhiya:visual-designer:atelier-visual", JSON.stringify({ x: .95, y: .08 }));
+  test("320 px 的目录抽屉、功能切换、账号菜单与助手返回画布", async ({ page }) => {
+    await prepareZhiya(page, { viewport: { width: 320, height: 760 } });
+    const data = workspaceFixture();
+    await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
+    await seedCollectionWorkbench(page, PROJECT, data);
+    await page.route("**/api/assets?**", route => route.fulfill({
+      json: { items: [], counts: { all: 0, image: 0, video: 0, audio: 0, document: 0 }, nextCursor: null },
+    }));
+    await page.goto("/projects");
+    await page.getByRole("button", { name: "展开工作区目录", exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: "工作区目录", exact: true });
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole("link", { name: "资产库", exact: true }).click();
+    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(/\/assets/);
+    await page.goto(`/${PROJECT}/studio?tab=planning`);
+    await expect(page.getByRole("region", { name: "系列工作台" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: "output/playwright/workspace-chrome/studio-mobile.png" });
+    await page.getByRole("button", { name: "展开工作区目录", exact: true }).click();
+    await drawer.getByRole("button", { name: "designer@example.com", exact: true }).click();
+    await expect(page.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    // A repeated Escape during the inner sheet's exit must not close its parent.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "designer@example.com", exact: true })).toBeHidden();
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "designer@example.com", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(page.getByRole("button", { name: "展开工作区目录", exact: true })).toBeFocused();
+    await loadZhiya(page);
+    await assistantTool(page).click();
+    const close = page.getByRole("button", { name: "返回画布", exact: true });
+    await close.click();
+    await expect(workspaceCanvas(page)).toBeVisible();
   });
-  await loadZhiya(page);
-  await expect(zhiya(page)).toHaveAttribute("data-scene", "working");
-  state.activity = { ...emptyActivity(), awaitingUser: 1, waiting: { input: 1, confirmation: 0, resume: 0 } };
-  const speech = zhiya(page).locator(".pp-speech");
-  const label = zhiya(page).locator(".pp-label");
-  await expect(speech).toHaveText("还差一点资料，想请你补充。");
-  await expect(zhiya(page).locator(".pp-label-anchor")).toHaveAttribute("data-side", "below");
-  const b = await elementBox(label);
-  expect(b.x).toBeGreaterThanOrEqual(0);
-  expect(b.x + b.width).toBeLessThanOrEqual(320);
-  expect(b.width).toBeLessThanOrEqual(224);
-  expect(b.y + b.height).toBeLessThan((await elementBox(page.getByRole("complementary", { name: "工具条", exact: true }))).y - 8);
-  await label.focus();
-  await page.waitForTimeout(6300);
-  await expect(speech).toBeVisible();
-  await page.screenshot({ path: "output/playwright/workspace-chrome/zhiya-edge-mobile.png" });
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("textbox", { name: "描述设计需求", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "返回画布", exact: true }).click();
-  await expect(speech).toBeHidden();
-  await expect(hit(page)).toBeFocused();
-  expect(state.mutations).toEqual([]);
-  expect(state.errors).toEqual([]);
-});
-
-for (const interaction of ["悬停", "键盘聚焦"]) test(`话语退出期间${interaction}仍保留内容，新状态打断旧话语且继续按时收起`, async ({ page }) => {
-  const state = await prepareZhiya(page, { realClock: true, activity: { ...emptyActivity(), executing: 1 } });
-  await loadZhiya(page);
-  const speech = zhiya(page).locator(".pp-speech");
-  const label = zhiya(page).locator(".pp-label");
-  // Hold the native exit animation mid-flight to exercise the race deterministically.
-  await speech.evaluate(node => {
-    const animate = node.animate.bind(node);
-    node.animate = (keyframes, options) => {
-      const animation = animate(keyframes, options);
-      if (typeof options === "object" && options.duration === 120) {
-        animation.pause();
-        animation.currentTime = 60;
-        node.animate = animate;
-      }
-      return animation;
-    };
-  });
-  state.activity = { ...emptyActivity(), preparing: 1 };
-  await expect(speech).toHaveText("让我理一理思路。");
-  await expect.poll(() => speech.evaluate(node => node.getAnimations().some(animation => animation.playState === "paused"))).toBe(true);
-  if (interaction === "悬停") await label.hover();
-  else await label.focus();
-  await expect.poll(() => speech.evaluate(node => node.getAnimations().length)).toBe(0);
-  await expect(speech).toBeVisible();
-  await expect(speech).toHaveCSS("opacity", "1");
-  state.activity = { ...emptyActivity(), awaitingUser: 1, waiting: { input: 0, confirmation: 1, resume: 0 } };
-  await expect(speech).toHaveText("这一步，想听听你的选择。");
-  await label.evaluate(node => node.blur());
-  await page.mouse.move(500, 250);
-  await expect(speech).toBeHidden({ timeout: 7500 });
-  await expect(zhiya(page).locator(".pp-caption")).toHaveText("等你确认");
-  expect(state.errors).toEqual([]);
-  expect(state.mutations).toEqual([]);
 });

@@ -15,7 +15,7 @@ const env = { ...process.env, ...parse(await readFile(resolve(root, ".env.exampl
   REDIS_URL: "redis://127.0.0.1:26379", S3_ENDPOINT: "http://127.0.0.1:29000", ASSET_CDN_ORIGIN: "http://127.0.0.1:29000/fashion-assets",
   APP_ORIGIN: "http://localhost:4300", API_INTERNAL_URL: "http://127.0.0.1:4301", API_PORT: "4301",
   AI_PRIMARY_PROVIDER: "amux", AI_FALLBACK_PROVIDER: "", AMUX_BASE_URL: "http://127.0.0.1:4302/v1", AMUX_API_KEY: "trial-local-only",
-  TREND_DIGEST_ENABLED: "false", SENTRY_DSN: "", NEXT_PUBLIC_SENTRY_DSN: "", NEXT_PUBLIC_POSTHOG_KEY: "",
+  SENTRY_DSN: "", NEXT_PUBLIC_SENTRY_DSN: "", NEXT_PUBLIC_POSTHOG_KEY: "",
   EXPORT_PDF_FONT_PATH: process.env.EXPORT_PDF_FONT_PATH ?? "", EXPORT_PDF_FONT_FAMILY: process.env.EXPORT_PDF_FONT_FAMILY ?? "",
   PNPM_VERIFY_DEPS_BEFORE_RUN: "false", TRIAL_E2E: "1", NODE_ENV: "development" };
 const compose = ["compose", "--project-name", "fashion-trial", "--env-file", ".env.example", "-f", "docker-compose.yml", "-f", "docker-compose.trial.yml"];
@@ -85,7 +85,9 @@ try {
   config = config.replace('project_id = "new-fashion-design"', 'project_id = "fashion-trial"').replaceAll("543", "553")
     .replaceAll("http://localhost:3000", "http://localhost:4300").replace('sql_paths = ["./seed.sql"]', "sql_paths = []");
   await writeFile(resolve(runtime, "supabase/config.toml"), config, "utf8");
-  await copyFile(resolve(root, "supabase/templates/magic_link.html"), resolve(runtime, "supabase/templates/magic_link.html"));
+  for (const template of ["confirmation.html", "recovery.html"]) {
+    await copyFile(resolve(root, "supabase/templates", template), resolve(runtime, "supabase/templates", template));
+  }
   authStarted = true;
   await retryImagePull(() => pm(["exec", "supabase", "start", "--workdir", runtime], {
     capture: true, logFile: resolve(runtime, "supabase-start.log"),

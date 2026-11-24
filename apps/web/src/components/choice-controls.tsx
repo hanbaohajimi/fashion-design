@@ -55,6 +55,7 @@ export interface ChoiceSelectProps extends Pick<
   readonly compact?: boolean | undefined;
   readonly error?: string | undefined;
   readonly motionVariant?: "default" | "glide";
+  readonly surface?: "paper" | "glass";
   /** Prevent another change while preserving the focused trigger during a save. */
   readonly pending?: boolean;
   readonly onNativeChange?:
@@ -184,6 +185,7 @@ export function ChoiceSelect({
   error,
   onNativeChange,
   motionVariant = "default",
+  surface = "paper",
   pending = false,
   ...props
 }: ChoiceSelectProps) {
@@ -337,6 +339,7 @@ export function ChoiceSelect({
       className={`${styles.control} ${props.className ?? ""}`}
       ref={root}
       data-choice-control
+      data-choice-surface={surface}
       data-motion-variant={motionVariant}
     >
       {inline ? (
@@ -448,7 +451,7 @@ export function ChoiceSelect({
         onClose={close}
         id={`${id}-popup`}
         motionVariant={motionVariant === "glide" && instantPopup ? "instant" : motionVariant}
-        className={motionVariant === "glide" ? styles.glidePopup ?? "" : ""}
+        className={[motionVariant === "glide" && styles.glidePopup, surface === "glass" && styles.glassPopup].filter(Boolean).join(" ")}
       >
         <div
           className={styles.panelBody}
@@ -553,7 +556,7 @@ export function ChoiceSelect({
                   }}
                 >
                   <span>{option.label}{option.decoration}</span>
-                  {motionVariant === "glide" ? <svg className={styles.glideCheck} data-selected={option.value === value} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg> : null}
+                  <svg className={styles.glideCheck} data-selected={option.value === value} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
                   {option.description ? (
                     <span className={styles.description}>
                       {option.description}

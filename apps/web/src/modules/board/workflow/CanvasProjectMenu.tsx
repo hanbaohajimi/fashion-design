@@ -3,7 +3,17 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Dialog, Input, Menu, Notice } from "../../../components/ui";
+import {
+  Button,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeading,
+  Field,
+  Input,
+  Menu,
+  Notice,
+} from "../../../components/ui";
 import { MotionReceipt } from "../../../components/motion/MotionReceipt";
 import { useGuardedRouter } from "../../use-guarded-router";
 import {
@@ -13,26 +23,25 @@ import {
 import { useProjectEntry } from "../../projects/ProjectEntryProvider";
 import { validateProjectName } from "../../projects/project-name";
 import { navigateAfterSave } from "../../navigation";
-import { fetchStudio } from "../../studio/studio-api";
+import { fetchProject } from "../../projects/projects-api";
 import { useAuth } from "../../auth/AuthProvider";
-import {
-  clearActiveBoardId,
-  readActiveBoardId,
-} from "../../trends/active-board";
 import styles from "./workflow-canvas.module.css";
 
 export function CanvasProjectMenu({
   projectId,
   projectName,
   canEdit,
+  onRename,
 }: {
   projectId: string;
   projectName: string;
   canEdit: boolean;
+  onRename: (name: string) => void;
 }) {
   const router = useGuardedRouter();
   const entry = useProjectEntry();
   const [deleting, setDeleting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   return (
     <>
       <Menu
@@ -74,11 +83,26 @@ export function CanvasProjectMenu({
         <button
           type="button"
           disabled={!canEdit || entry.creating}
+          onClick={() => setRenaming(true)}
+        >
+          重命名项目
+        </button>
+        <button
+          type="button"
+          disabled={!canEdit || entry.creating}
           onClick={() => setDeleting(true)}
         >
           删除项目
         </button>
       </Menu>
+      {renaming ? (
+        <RenameProjectDialog
+          projectId={projectId}
+          projectName={projectName}
+          onRename={onRename}
+          onClose={() => setRenaming(false)}
+        />
+      ) : null}
       {deleting ? (
         <DeleteProjectDialog
           projectId={projectId}
@@ -104,81 +128,86 @@ function DeleteProjectDialog({
   const mutation = useDeleteProject();
   const permission = useQuery({
     queryKey: ["project-delete-permission", session?.user.id, projectId],
-    queryFn: ({ signal }) => fetchStudio(projectId, signal),
+    queryFn: ({ signal }) => fetchProject(projectId, signal),
     enabled: Boolean(session),
+    retry: false,
     staleTime: 0,
   });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const lock = useRef(false);
-  const canDelete =
-    permission.isSuccess &&
-    !permission.isFetching &&
-    permission.data.role === "OWNER";
+  const canDelete = permission.isSuccess && !permission.isFetching;
   return (
     <Dialog
       label="删除项目"
+      className={styles.projectNameDialog}
+      busy={pending}
       onClose={() => {
         if (!lock.current) onClose();
       }}
       returnFocusSelector="[data-canvas-chrome] summary"
     >
-      <div className={styles.projectNameForm}>
-        <h2>删除「{projectName}」？</h2>
-        <p>项目及其设计资料将从工作区移除，此操作无法撤销。</p>
-        {permission.isPending ? (
-          <p role="status">正在确认项目权限…</p>
-        ) : permission.isError ? (
-          <Notice tone="error">
-            无法确认删除权限。
-            <Button onClick={() => void permission.refetch()}>重新读取</Button>
-          </Notice>
-        ) : !canDelete ? (
-          <Notice>只有项目所有者可以删除项目。</Notice>
-        ) : null}
-        {error ? <Notice tone="error">{error}</Notice> : null}
-        <div>
-          <Button disabled={pending} onClick={onClose}>
-            保留项目
-          </Button>
-          <Button
-            variant="danger"
-            disabled={!canDelete || pending}
-            loading={pending}
-            onClick={() => {
-              if (lock.current || !canDelete) return;
-              lock.current = true;
-              setPending(true);
-              setError(null);
-              void (async () => {
-                try {
-                  if (!(await navigateAfterSave(() => undefined)))
-                    throw new Error("画布尚未保存，请处理保存问题后重试删除。");
-                  await mutation.mutateAsync(projectId);
-                  if (readActiveBoardId() === projectId) clearActiveBoardId();
-                  // Saving happened before deletion; do not save the removed project again.
-                  router.replace("/");
-                } catch (cause) {
-                  setError(
-                    cause instanceof Error
-                      ? cause.message
-                      : "删除项目失败，请重试。",
-                  );
-                  lock.current = false;
-                  setPending(false);
-                }
-              })();
-            }}
-          >
-            确认删除
-          </Button>
-        </div>
-      </div>
+      <DialogHeading
+        title={"删除「" + projectName + "」？"}
+        description="项目及其设计资料将从工作区移除，此操作无法撤销。"
+        onClose={onClose}
+        busy={pending}
+      />
+      {(permission.isPending || !canDelete || error) && (
+        <DialogBody>
+          {permission.isPending || permission.isFetching ? (
+            <p role="status">正在确认项目权限…</p>
+          ) : permission.isError ? (
+            <Notice tone="error">
+              无法确认删除权限。
+              <Button onClick={() => void permission.refetch()}>
+                重新读取
+              </Button>
+            </Notice>
+          ) : null}
+          {error ? <Notice tone="error">{error}</Notice> : null}
+        </DialogBody>
+      )}
+      <DialogFooter>
+        <Button data-autofocus disabled={pending} onClick={onClose}>
+          保留项目
+        </Button>
+        <Button
+          variant="danger"
+          disabled={!canDelete || pending}
+          loading={pending}
+          onClick={() => {
+            if (lock.current || !canDelete) return;
+            lock.current = true;
+            setPending(true);
+            setError(null);
+            void (async () => {
+              try {
+                if (!(await navigateAfterSave(() => undefined)))
+                  throw new Error("画布尚未保存，请处理保存问题后重试删除。");
+                await mutation.mutateAsync(projectId);
+                // Saving happened before deletion; do not save the removed project again.
+                router.replace("/");
+              } catch (cause) {
+                setError(
+                  cause instanceof Error
+                    ? cause.message
+                    : "删除项目失败，请重试。",
+                );
+                lock.current = false;
+                setPending(false);
+              }
+            })();
+          }}
+        >
+          确认删除
+        </Button>
+      </DialogFooter>
     </Dialog>
   );
 }
 
-export function RenameProjectDialog({
+function RenameProjectDialog({
   projectId,
   projectName,
   onRename,
@@ -196,13 +225,14 @@ export function RenameProjectDialog({
   return (
     <Dialog
       label="重命名项目"
+      className={styles.projectNameDialog}
+      busy={mutation.isPending}
       onClose={() => {
         if (!lock.current) onClose();
       }}
-      returnFocusSelector='[data-guide="workspace-functions"]'
+      returnFocusSelector='summary[aria-label="项目菜单"]'
     >
       <form
-        className={styles.projectNameForm}
         onSubmit={(event) => {
           event.preventDefault();
           if (lock.current) return;
@@ -229,18 +259,25 @@ export function RenameProjectDialog({
             });
         }}
       >
-        <h2>重命名项目</h2>
-        <label htmlFor="canvas-project-name">项目名称</label>
-        <Input
-          id="canvas-project-name"
-          value={name}
-          maxLength={80}
-          onChange={(event) => setName(event.target.value)}
-          autoFocus
-          disabled={mutation.isPending}
+        <DialogHeading
+          title="重命名项目"
+          onClose={onClose}
+          busy={mutation.isPending}
         />
-        {error ? <Notice tone="error">{error}</Notice> : null}
-        <div>
+        <DialogBody>
+          <Field label="项目名称">
+            <Input
+              id="canvas-project-name"
+              value={name}
+              maxLength={80}
+              onChange={(event) => setName(event.target.value)}
+              autoFocus
+              disabled={mutation.isPending}
+            />
+          </Field>
+          {error ? <Notice tone="error">{error}</Notice> : null}
+        </DialogBody>
+        <DialogFooter>
           <Button disabled={mutation.isPending} onClick={onClose}>
             取消
           </Button>
@@ -252,7 +289,7 @@ export function RenameProjectDialog({
           >
             保存名称
           </Button>
-        </div>
+        </DialogFooter>
       </form>
     </Dialog>
   );

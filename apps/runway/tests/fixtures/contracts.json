@@ -1,5 +1,5 @@
 [
-  {"name":"draft defaults","schema":"draft","valid":true,"input":{"prompt":"春夏服装秀"},"expected":{"prompt":"春夏服装秀","modelCount":6,"withMusic":true,"inputs":[]}},
+  {"name":"draft defaults","schema":"draft","valid":true,"input":{"prompt":"春夏服装秀"},"expected":{"prompt":"春夏服装秀","modelCount":6,"withMusic":false,"inputs":[]}},
   {"name":"draft trim and source","schema":"draft","valid":true,"input":{"prompt":"  自然光秀场  ","modelCount":2,"withMusic":false,"inputs":[{"kind":"cloth","sourceType":"style_revision","sourceId":"revision-1"}]},"expected":{"prompt":"自然光秀场","modelCount":2,"withMusic":false,"inputs":[{"kind":"cloth","sourceType":"style_revision","sourceId":"revision-1"}]}},
   {"name":"blank prompt","schema":"draft","valid":false,"input":{"prompt":"   "}},
   {"name":"zero model count","schema":"draft","valid":false,"input":{"prompt":"秀场","modelCount":0}},

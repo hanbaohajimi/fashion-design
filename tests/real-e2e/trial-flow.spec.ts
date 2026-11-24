@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { chooseValue, valueControl } from "../e2e/choice-control";
-import { seedReturningFeatureGuideUser } from "../e2e/feature-guide-fixture";
 import { canvasAction } from "../e2e/canvas-workspace-controls";
 import { openCanvasFunction } from "../e2e/canvas-function-navigation";
+import type { CanvasCreation, CanvasCreationDraft } from "../../packages/shared/src/canvas-creations";
 
 type Node = { id: string; kind: string; type: string; title: string; status: string; payload: Record<string, unknown>; x: number; y: number };
 type Graph = { revision: number; layoutRevision: number; nodes: Node[]; edges: { sourceNodeId: string; targetNodeId: string }[] };
@@ -14,9 +14,11 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
   test.skip(process.env.TRIAL_E2E !== "1", "只能通过隔离验收启动器运行");
   // Exercise the new canvas against real auth, DB, queue and private storage.
   const email = `trial-${randomUUID()}@example.com`;
+  const password = `Trial-${randomUUID()}`;
   await page.goto("/login");
+  await page.getByRole("button", { name: "创建账号", exact: true }).click();
   await page.getByLabel("邮箱地址").fill(email);
-  await page.getByRole("button", { name: "发送登录链接" }).click();
+  await page.getByRole("button", { name: "发送注册邮件" }).click();
   const mailOrigin = process.env.TRIAL_MAIL_URL;
   if (!mailOrigin) throw new Error("缺少隔离邮件服务地址");
   let messageId = "";
@@ -27,15 +29,20 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
     return messageId;
   }).not.toBe("");
   const message = await (await page.request.get(`${mailOrigin}/api/v1/message/${messageId}`)).json() as { HTML: string; Text: string };
-  const link = (message.HTML + message.Text).match(/http:\/\/localhost:4300\/auth\/confirm\?[^\s"<>]+/u)?.[0]?.replaceAll("&amp;", "&");
+  const link = (message.HTML + message.Text).match(/http:\/\/localhost:4300\/auth\/confirm#[^\s"<>]+/u)?.[0]?.replaceAll("&amp;", "&");
   expect(link).toBeTruthy();
-  if (!link) throw new Error("登录邮件缺少确认链接");
+  if (!link) throw new Error("注册邮件缺少设密链接");
   await page.goto(link);
-  await expect(page).not.toHaveURL(/\/auth\/confirm/u);
+  await page.getByLabel("新密码", { exact: true }).fill(password);
+  await page.getByLabel("确认新密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "保存密码" }).click();
+  await page.getByRole("link", { name: "去登录" }).click();
+  await page.getByLabel("邮箱地址").fill(email);
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).not.toHaveURL(/\/login/u, { timeout: 30_000 });
   const sessionResponse = await page.request.get("/api/me");
   expect(sessionResponse.ok()).toBe(true);
-  const session = await sessionResponse.json() as { user: { id: string } };
-  await seedReturningFeatureGuideUser(page, [session.user.id]);
   await page.goto("/");
   const [created] = await Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/api/projects") && response.request().method() === "POST"),
@@ -51,7 +58,26 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
     return response.json();
   };
   const graph = async (id: string): Promise<Graph> => json(`/projects/${id}/workflow/sync`, undefined, "GET") as Promise<Graph>;
-  const command = async (id: string, data: unknown) => json(`/projects/${id}/canvas/commands`, data) as Promise<{ nodeId: string; graph: Graph }>;
+  const creationsPath = (id: string) => `/projects/${id}/canvas/creations`;
+  const generateImage = async (projectId: string, title: string, draft: Partial<CanvasCreationDraft>, x: number) => {
+    const creations = creationsPath(projectId);
+    const creation = await json(creations, { id: randomUUID(), mutationId: randomUUID(), module: "image", title, draft, position: { x, y: 180 } }) as CanvasCreation;
+    const path = `${creations}/${creation.id}`;
+    const request = { mutationId: randomUUID(), expectedRevision: creation.revision };
+    await json(`${path}/runs`, request);
+    await expect.poll(async () => {
+      await graph(projectId);
+      const current = await json(path, undefined, "GET") as CanvasCreation;
+      return { status: current.runs[0]?.status, error: current.runs[0]?.error, hasAsset: Boolean(current.currentResult?.assetId) };
+    }, { timeout: 90_000 }).toEqual({ status: "completed", error: null, hasAsset: true });
+    const completed = await json(path, undefined, "GET") as CanvasCreation;
+    const replay = await json(`${path}/runs`, request) as CanvasCreation;
+    expect(replay.runs.map((run) => run.id)).toEqual(completed.runs.map((run) => run.id));
+    expect(replay.runs).toHaveLength(1);
+    const result = completed.currentResult;
+    if (!result?.assetId) throw new Error(`${title}缺少图片结果`);
+    return { creation: completed, nodeId: result.nodeId, assetId: result.assetId };
+  };
   // Real signed upload from the browser; no platform route interception.
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
   await page.getByRole("button", { name: "添加节点", exact: true }).click();
@@ -81,31 +107,33 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
   await json(`/projects/${project.id}/canvas`, layoutRequest, "PATCH");
   expect((await canvas()).revision).toBe(saved.revision + 1);
   expect((await graph(project.id)).revision).toBe(beforeLayout.revision);
-  const forbidden = await page.request.patch(`/api/projects/${project.id}/workflow`, { data: { mode: "layout", baseLayoutRevision: 0, mutationId: randomUUID(), positions: [{ nodeId: reference.id, x: 160, y: 220 }] }, headers: { Origin: origin } });
-  expect(forbidden.status()).toBe(403);
-  const goal = await command(project.id, { type: "create_material", mutationId: randomUUID(), materialType: "brief", title: "设计目标", payload: { text: "藏蓝通勤外套" } });
-  const generation = { type: "run_tool", mutationId: randomUUID(), toolKey: "generate_design", title: "试用生成", parameters: { prompt: "藏蓝通勤外套", count: 1 }, inputs: [{ nodeId: goal.nodeId, port: "goal" }, { nodeId: reference.id, port: "reference" }] };
-  const first = await command(project.id, generation);
-  expect((await command(project.id, generation)).nodeId).toBe(first.nodeId);
-  await expect.poll(async () => (await graph(project.id)).nodes.filter((item) => item.type === "candidate").length, { timeout: 90000 }).toBe(1);
+  const first = await generateImage(project.id, "试用生成", {
+    prompt: "藏蓝通勤外套",
+    inputs: [{ id: randomUUID(), nodeId: reference.id }],
+  }, 520);
   await page.goto(`/${project.id}`);
   await page.reload();
-  const firstCandidate = (await graph(project.id)).nodes.find(node => node.type === "candidate");
-  if (!firstCandidate) throw new Error("首次生成缺少图片结果");
-  await expect(page.locator(`[data-canvas-node-id="${firstCandidate.id}"]`)).toBeVisible();
+  await expect(page.locator(`[data-creation-id="${first.creation.id}"]`)).toBeVisible();
   const before = await graph(project.id);
   const copy = await json(`/projects/${project.id}/duplicate`, {}) as { id: string };
   const copied = await graph(copy.id);
   expect(copied.nodes).toHaveLength(before.nodes.length);
   expect(copied.edges).toHaveLength(before.edges.length);
   expect(copied.nodes.every((item) => !before.nodes.some((old) => old.id === item.id))).toBe(true);
-  const copiedGoal = copied.nodes.find((item) => item.type === "brief" && item.title === "设计目标");
-  if (!copiedGoal) throw new Error("副本缺少原始设计目标");
-  const { nodeId: next } = await command(copy.id, { type: "run_tool", mutationId: randomUUID(), toolKey: "generate_design", title: "副本继续生成", parameters: { prompt: "藏蓝通勤外套新分支", count: 1 }, inputs: [{ nodeId: copiedGoal.id, port: "goal" }] });
-  await expect.poll(async () => (await graph(copy.id)).nodes.filter((item) => item.type === "candidate").length, { timeout: 90000 }).toBe(2);
-  const finished = await graph(copy.id);
-  const recoveryOutput = finished.edges.find((item) => item.sourceNodeId === next)?.targetNodeId;
-  const recoveryAsset = finished.nodes.find((item) => item.id === recoveryOutput)?.payload.assetId;
+  const copiedCreations = await json(creationsPath(copy.id), undefined, "GET") as { items: CanvasCreation[] };
+  const primaryCreation = copiedCreations.items.find((item) => item.title === first.creation.title);
+  if (!primaryCreation?.currentResult?.assetId) throw new Error("副本缺少原候选");
+  expect(primaryCreation.id).not.toBe(first.creation.id);
+  expect(primaryCreation.currentResult.nodeId).not.toBe(first.nodeId);
+  expect(primaryCreation.currentResult.assetId).not.toBe(first.assetId);
+  const referenceInput = randomUUID();
+  const edited = await generateImage(copy.id, "副本继续生成", {
+    prompt: "使用这件藏蓝外套的版型，改为浅米色",
+    inputs: [{ id: referenceInput, creationId: primaryCreation.id }],
+    basedOnInputId: referenceInput,
+  }, 1050);
+  expect(edited.creation.runs[0]?.inputSnapshot[0]?.assetId).toBe(primaryCreation.currentResult.assetId);
+  const recoveryAsset = edited.assetId;
   const exportBody = { sourceType: "asset", assetId: recoveryAsset, format: "png", quality: "standard" };
   const recoveryKey = randomUUID();
   const recoveryHeaders = { Origin: origin, "Idempotency-Key": recoveryKey };
@@ -128,9 +156,7 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
   await expect.poll(async () => (await json(`/exports/${queuedExport.id}`, undefined, "GET") as { status: string }).status).toBe("succeeded");
   await page.goto(`/${copy.id}`);
   await canvasAction(page, "查看全图");
-  const primaryCandidate = copied.nodes.find((item) => item.type === "candidate");
-  if (!primaryCandidate) throw new Error("副本缺少原候选");
-  const primaryCard = page.locator(`[data-canvas-node-id="${primaryCandidate.id}"]`);
+  const primaryCard = page.locator(`[data-creation-id="${primaryCreation.id}"]`);
   const openCandidate = async () => {
     await expect(primaryCard).toBeVisible();
     const shapeId = await primaryCard.evaluate(element => element.closest(".tl-shape")?.getAttribute("data-shape-id"));
@@ -159,7 +185,7 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
   await testInfo.attach("export", { path, contentType: "image/png" });
   await workspace.getByRole("button", { name: "关闭图片工作区", exact: true }).click();
   // Create through the real domain API; the retired image metadata menu is no longer an entry.
-  const collection = await json("/collections", { heroAssetId: primaryCandidate.payload.assetId }) as { id: string; name: string };
+  const collection = await json("/collections", { heroAssetId: primaryCreation.currentResult.assetId }) as { id: string; name: string };
   await page.goto(`/${copy.id}?collectionId=${collection.id}`);
   const series = page.getByRole("dialog", { name: "系列工作台", exact: true });
   await expect(series).toBeVisible();

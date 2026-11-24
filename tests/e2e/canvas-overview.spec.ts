@@ -1,8 +1,8 @@
 import { openCanvasFunction, returnCanvasHome } from "./canvas-function-navigation";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { canvasAction } from "./canvas-workspace-controls";
-import { loadZhiya, openZhiya, prepareZhiya, zhiya } from "./zhiya-fixture";
+import { assistantTool, loadZhiya, openZhiya, prepareZhiya } from "./zhiya-fixture";
 
 test.setTimeout(60_000);
 const panel = (page: Page) => page.getByRole("region", { name: "画布总览", exact: true });
@@ -71,7 +71,7 @@ test("点击总览跳转作品区域，拖动视野框保持缩放并可Escape�
   await expect.poll(async () => (await view(page)).x).toBeLessThan(start.x);
   await close(page);
   const final = await shape(page).boundingBox();
-  await page.reload(); await expect(zhiya(page)).toHaveAttribute("data-active", "true"); await expect.poll(() => shape(page).boundingBox()).toEqual(final);
+  await page.reload(); await expect(assistantTool(page)).toBeVisible(); await expect.poll(() => shape(page).boundingBox()).toEqual(final);
   expect(state.mutations).toEqual([]); expect(state.saves).toEqual([]); expect(state.errors).toEqual([]);
 });
 
@@ -105,8 +105,8 @@ test("总览保留已有选择，双击不会打开详情且绘图工具不会�
   await open(page); await map(page).dblclick({ position: { x: 120, y: 60 } });
   await expect(page.getByRole("button", { name: "关闭图片工作区", exact: true })).toHaveCount(0);
   await close(page);
-  await expect(page.getByRole("toolbar", { name: "常用图片工具", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "取消选择", exact: true }).click();
+  await expect(page.getByRole("region", { name: "图片创作框" })).toBeVisible();
+  await expect(page.getByRole("toolbar", { name: "常用图片工具", exact: true })).toHaveCount(0);
   await canvasAction(page, "自由手绘"); await open(page);
   const point = await centerPoint(page);
   await page.mouse.move(point.x, point.y); await page.mouse.down(); await page.mouse.move(point.x + 30, point.y + 10, { steps: 5 }); await page.mouse.up();
@@ -215,29 +215,4 @@ for (const count of [0, 3]) test(`只读${count ? "有对象" : "空白"}画布�
   await panel(page).getByRole("button", { name: "总览放大画布", exact: true }).click();
   expect(Object.values(await view(page)).every(Number.isFinite)).toBe(true);
   expect(state.mutations).toEqual([]); expect(state.saves).toEqual([]); expect(state.errors).toEqual([]);
-});
-
-test.describe("触控总览", () => {
-  test.use({ hasTouch: true });
-  for (const height of [568, 400]) test(`320×${height}触控拖动与取消，关闭后织芽恢复`, async ({ page, context }) => {
-    const state = await prepareZhiya(page, { realClock: true, count: 100, viewport: { width: 320, height } });
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await loadZhiya(page); await open(page);
-    await expect(panel(page)).toBeInViewport({ ratio: 1 });
-    await expect(zhiya(page)).toHaveAttribute("data-active", "false");
-    const closeButton = panel(page).getByRole("button", { name: "关闭画布总览", exact: true });
-    expect((await closeButton.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-    const initial = await view(page), point = await centerPoint(page);
-    const cdp = await context.newCDPSession(page);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: point.x, y: point.y, id: 1 }] });
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: point.x + 24, y: point.y - 18, id: 1 }] });
-    await expect.poll(async () => (await view(page)).x).not.toBe(initial.x);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
-    await expect.poll(() => view(page)).toEqual(initial);
-    await mkdir("output/playwright/canvas-overview", { recursive: true });
-    await page.screenshot({ path: `output/playwright/canvas-overview/touch-${height}.png` });
-    await closeButton.tap(); await expect(zhiya(page)).toHaveAttribute("data-active", "true");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
-  });
 });

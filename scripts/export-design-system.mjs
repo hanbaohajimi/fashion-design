@@ -74,6 +74,9 @@ for (const surface of ["canvas", "paper", "surface"]) {
 }
 for (const action of ["action", "action-hover", "action-active"])
   pair(action, "--color-action-on", `--color-${action}`);
+for (const fill of ["primary-fill", "primary-fill-hover", "primary-fill-active"])
+  pair(fill, "--color-on-primary-fill", `--color-${fill}`);
+pair("素材引用", "--assistant-reference-ink", "--assistant-reference-surface");
 pair("选中文字", "--color-selection-ink", "--color-selection-bg");
 pair("选中轮廓", "--color-selection-border", "--color-selection-bg", 3);
 for (const state of ["success", "warning", "error", "info", "running"]) {

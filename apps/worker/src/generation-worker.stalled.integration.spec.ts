@@ -1,15 +1,10 @@
 import type { GenerationJobData } from "@fashion/shared";
 import { Queue, Worker } from "bullmq";
 import { afterEach, describe, expect, it } from "vitest";
+import { createWorkerShutdown } from "./worker-shutdown";
 
 function redisConnection() {
-  const redisUrl = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-  return {
-    host: redisUrl.hostname,
-    password: redisUrl.password || undefined,
-    port: Number(redisUrl.port || 6379),
-    username: redisUrl.username || undefined,
-  };
+  return { url: process.env.REDIS_URL ?? "redis://127.0.0.1:6379" };
 }
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
@@ -122,5 +117,38 @@ describe("BullMQ stalled generation recovery", () => {
 
     expect(consumptionCount).toBe(1);
     await queue.obliterate({ force: true });
+  });
+
+  it("停机时已领取的任务仍可把后续工作提交到真实队列", async () => {
+    const name = `drain-generation-${crypto.randomUUID()}`;
+    const connection = redisConnection();
+    const queue = new Queue(name, { connection });
+    const producer = new Queue(`${name}-follow-up`, { connection });
+    const observer = new Queue(producer.name, { connection });
+    let started!: () => void;
+    let release!: () => void;
+    const active = new Promise<void>(resolve => { started = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const worker = new Worker(name, async () => {
+      started();
+      await gate;
+      await producer.add("analyze", {}, { jobId: "result" });
+    }, { connection });
+    resources.push(worker, queue, producer, observer);
+    try {
+      await queue.add("generate", {}, { jobId: "source" });
+      await active;
+      const close = createWorkerShutdown([worker], [producer], async () => {});
+      const closed = close();
+      release();
+      await closed;
+      expect(await queue.getJobState("source")).toBe("completed");
+      expect(await observer.getJobState("result")).toBe("waiting");
+    } finally {
+      release();
+      await worker.close();
+      await queue.obliterate({ force: true });
+      await observer.obliterate({ force: true });
+    }
   });
 });

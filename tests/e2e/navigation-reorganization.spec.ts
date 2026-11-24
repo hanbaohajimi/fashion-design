@@ -1,9 +1,9 @@
+import { fittingRoomFixture, seedFittingRoom } from "./fitting-room-fixture";
 import { mkdir } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 import { prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { PROJECT, NOW } from "../visual/fixtures";
 import { workspaceFixture } from "../visual/workspace-fixture";
-import { studioFixture } from "../../apps/web/src/modules/studio/studio-test-fixtures";
 import {
   openCanvasFunction,
   returnCanvasHome,
@@ -47,45 +47,33 @@ async function setup(page: Page, width = 1440) {
   await page.route(/\/api\/projects\/[^/]+\/studio$/, (route) =>
     route.fulfill({ json: workspaceFixture() }),
   );
-  await page.route(/\/api\/projects\/[^/]+\/wardrobe$/, (route) =>
-    route.fulfill({
-      json: {
-        projectId: new URL(route.request().url()).pathname.split("/")[3],
-        canEdit: true,
-        items: [],
-        outfits: [],
-        preparations: [],
-        tryOns: [],
-        capabilities: {
-          enabled: true,
-          preparationEnabled: true,
-          staticTryOnEnabled: true,
-          realtimeOutfitEnabled: true,
-          realtimeMultiItemVerified: true,
-          realtimeCategories: ["top"],
-        },
-      },
-    }),
-  );
+  await seedFittingRoom(page);
   return state;
 }
 
+test("退役的实时试穿链接返回原项目画布", async ({ page }) => {
+  await setup(page);
+  for (const query of ["tab=realtime", "tab=presentation&mode=realtime"]) {
+    await page.goto(`/${PROJECT}/studio?${query}`);
+    await expect(page).toHaveURL(`/${PROJECT}`);
+    await expect(page.getByLabel("无限白板", { exact: true })).toBeVisible();
+  }
+});
+
 for (const width of [1440, 390]) {
-  test(`${width}px首页保留六个快捷入口，目录精简且没有新建按钮`, async ({
+  test(`${width}px首页提供服装生成和试衣间快捷入口`, async ({
     page,
   }) => {
     await setup(page, width);
     await page.goto("/");
     const shortcuts = page.getByRole("region", { name: "创作快捷入口" });
-    await expect(shortcuts.getByRole("button")).toHaveCount(6);
+    await expect(shortcuts.getByRole("button")).toHaveText(["服装生成", "试衣间"]);
     await expect(
-      shortcuts.getByRole("button", { name: "衣橱", exact: true }),
+      shortcuts.getByRole("button", { name: "服装生成", exact: true }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: /新建项目创作/ }).first(),
     ).toBeVisible();
-    if (width < 1200)
-      await page.getByRole("button", { name: "展开工作区目录" }).click();
     const nav = page.getByRole("navigation", {
       name: "工作区导航",
       exact: true,
@@ -94,9 +82,6 @@ for (const width of [1440, 390]) {
       "首页",
       "项目",
       "资产库",
-      "衣橱",
-      "面料库",
-      "发现",
     ]);
     await expect(
       page.getByRole("button", { name: "快速新建项目" }),
@@ -106,7 +91,7 @@ for (const width of [1440, 390]) {
     await page.screenshot({
       path: `output/navigation-reorganization/navigation-${width}.png`,
     });
-    if (width < 1200) await page.keyboard.press("Escape");
+    if (width < 768) await nav.getByRole("link", { name: "首页", exact: true }).press("Escape");
     await page.screenshot({
       path: `output/navigation-reorganization/home-${width}.png`,
       fullPage: true,
@@ -118,8 +103,18 @@ for (const width of [1440, 390]) {
     ).toBe(true);
   });
 
-  test(`${width}px画布标题四项菜单、工具迁移与返回主页`, async ({ page }) => {
+  test(`${width}px画布标题可重命名，独立试衣间切换项目后仍返回来源画布`, async ({ page }) => {
     const state = await setup(page, width);
+    let name = project(PROJECT).name;
+    let attempts = 0;
+    await page.route(`**/api/projects/${PROJECT}`, (route) => {
+      if (route.request().method() === "PATCH") {
+        attempts += 1;
+        if (attempts === 1) return route.fulfill({ status: 422, json: { message: "名称暂时无法保存" } });
+        name = route.request().postDataJSON().name as string;
+      }
+      return route.fulfill({ json: { ...project(PROJECT), name } });
+    });
     await loadZhiya(page);
     await expect(page.locator("[data-canvas-chrome] > *")).toHaveCount(1);
     await expect(page.locator("[data-project-tasks]")).toHaveCount(0);
@@ -131,12 +126,22 @@ for (const width of [1440, 390]) {
       page
         .getByRole("group", { name: "项目菜单选项", exact: true })
         .getByRole("button"),
-    ).toHaveText(["回到主页", "全部项目", "创建新项目", "删除项目"]);
+    ).toHaveText(["回到主页", "全部项目", "创建新项目", "重命名项目", "删除项目"]);
     await mkdir("output/navigation-reorganization", { recursive: true });
     await page.screenshot({
       path: `output/navigation-reorganization/canvas-menu-${width}.png`,
     });
-    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "重命名项目", exact: true }).click();
+    const rename = page.getByRole("dialog", { name: "重命名项目" });
+    await rename.getByRole("textbox", { name: "项目名称" }).fill("我的设计项目");
+    await rename.getByRole("button", { name: "保存名称" }).click();
+    await expect(rename.getByRole("alert")).toContainText("名称暂时无法保存");
+    await expect(rename.getByRole("textbox", { name: "项目名称" })).toHaveValue("我的设计项目");
+    await rename.getByRole("button", { name: "保存名称" }).click();
+    await expect(rename).toBeHidden();
+    const title = page.getByRole("button", { name: "项目菜单", exact: true });
+    await expect(title).toContainText("我的设计项目");
+    await expect(title).toBeFocused();
     await page
       .getByRole("button", { name: "全部功能模块", exact: true })
       .click();
@@ -145,16 +150,10 @@ for (const width of [1440, 390]) {
       exact: true,
     });
     for (const name of [
-      "衣橱",
-      "实时试穿",
+      "试衣间",
+      "面料库",
       "服装秀",
-      "技术包",
-      "样衣反馈",
-      "团队评审",
-      "品牌资料",
       "生成文件",
-      "重命名项目",
-      "项目任务",
       "导出画布 PNG",
       "画布操作说明",
     ]) {
@@ -162,32 +161,34 @@ for (const width of [1440, 390]) {
         catalog.getByRole("button", { name, exact: true }),
       ).toHaveCount(1);
     }
-    await catalog.getByRole("searchbox").fill("项目");
+    await expect(catalog.getByRole("button", { name: "实时试穿", exact: true })).toHaveCount(0);
     await page.screenshot({
       path: `output/navigation-reorganization/functions-${width}.png`,
     });
+    await catalog.getByRole("searchbox").fill("项目");
     await catalog
       .getByRole("button", { name: "关闭全部功能", exact: true })
       .click();
-    await openCanvasFunction(page, "技术包");
-    await expect(page.getByLabel("技术包名称", { exact: true })).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
+    await openCanvasFunction(page, "试衣间");
+    await expect(page.getByRole("region", { name: "试衣间", exact: true })).toBeVisible();
+    await expect(page).toHaveURL(`/fitting-room?projectId=${PROJECT}&fromProjectId=${PROJECT}`);
+    const choice = page.getByRole("button", { name: "试衣间项目", exact: true });
+    await choice.click();
+    await page.getByRole("option", { name: "春夏轻盈系列", exact: true }).click();
+    await expect(page).toHaveURL(`/fitting-room?projectId=${SECOND}&fromProjectId=${PROJECT}`);
+    await page.reload();
+    await expect(choice).toContainText("春夏轻盈系列");
     await page.getByRole("button", { name: "返回画布", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "技术包", exact: true })).toBeHidden();
+    await expect(page).toHaveURL(`/${PROJECT}`);
     await expect(
       page.getByRole("button", { name: "全部功能模块", exact: true }),
     ).toBeVisible();
-    await openCanvasFunction(page, "项目任务");
-    await expect(
-      page.getByRole("dialog", { name: "项目任务", exact: true }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
     await returnCanvasHome(page);
     await expect(page).toHaveURL(/\/$/);
     expect(state.errors).toEqual([]);
   });
 
-  test(`${width}px衣橱默认最近项目、完整项目选择和刷新恢复`, async ({
+  test(`${width}px试衣间默认最近项目、完整项目选择和刷新恢复`, async ({
     page,
   }) => {
     await setup(page, width);
@@ -199,9 +200,9 @@ for (const width of [1440, 390]) {
         ),
       { id: SECOND, now: NOW },
     );
-    await page.goto("/wardrobe");
+    await page.goto("/fitting-room");
     const selector = page.getByRole("button", {
-      name: "衣橱项目",
+      name: "试衣间项目",
       exact: true,
     });
     await expect(selector).toContainText("春夏轻盈系列");
@@ -211,19 +212,19 @@ for (const width of [1440, 390]) {
     ).toBeVisible();
     await mkdir("output/navigation-reorganization", { recursive: true });
     await page.screenshot({
-      path: `output/navigation-reorganization/wardrobe-selector-${width}.png`,
+      path: `output/navigation-reorganization/fitting-room-selector-${width}.png`,
     });
     await page
       .getByRole("option", { name: "秋冬通勤服装设计", exact: true })
       .click();
     await expect(page).toHaveURL(
-      new RegExp(`/wardrobe\\?projectId=${PROJECT}$`),
+      new RegExp(`/fitting-room\\?projectId=${PROJECT}$`),
     );
     await expect(selector).toContainText("秋冬通勤服装设计");
     await page.reload();
     await expect(selector).toContainText("秋冬通勤服装设计");
     await page.screenshot({
-      path: `output/navigation-reorganization/wardrobe-${width}.png`,
+      path: `output/navigation-reorganization/fitting-room-${width}.png`,
       fullPage: true,
     });
     expect(
@@ -234,33 +235,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-test("衣橱切换项目保护未保存搭配，取消后保持原项目与输入", async ({ page }) => {
-  await setup(page);
-  await page.goto(`/wardrobe?projectId=${PROJECT}`);
-  await page
-    .getByRole("textbox", { name: "搭配名称", exact: true })
-    .fill("尚未保存的冬季搭配");
-  await page.getByRole("button", { name: "衣橱项目", exact: true }).click();
-  await page.getByRole("option", { name: "春夏轻盈系列", exact: true }).click();
-  const guard = page.getByRole("dialog", {
-    name: "保留未保存的修改",
-    exact: true,
-  });
-  await guard.getByRole("button", { name: "继续编辑", exact: true }).click();
-  await expect(
-    page.getByRole("textbox", { name: "搭配名称", exact: true }),
-  ).toHaveValue("尚未保存的冬季搭配");
-  await expect(page).toHaveURL(new RegExp(`projectId=${PROJECT}$`));
-  await page.getByRole("button", { name: "衣橱项目", exact: true }).click();
-  await page.getByRole("option", { name: "春夏轻盈系列", exact: true }).click();
-  await guard.getByRole("button", { name: "丢弃并离开", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`projectId=${SECOND}$`));
-  await expect(
-    page.getByRole("textbox", { name: "搭配名称", exact: true }),
-  ).not.toHaveValue("尚未保存的冬季搭配");
-});
-
-test("衣橱读取失败不显示其他项目内容；失效最近项目回退", async ({ page }) => {
+test("试衣间读取失败不显示其他项目内容；失效最近项目回退", async ({ page }) => {
   await setup(page);
   let fail = true;
   await page.route(`**/api/projects/${SECOND}`, (route) =>
@@ -276,21 +251,21 @@ test("衣橱读取失败不显示其他项目内容；失效最近项目回退",
       ),
     { id: SECOND, now: NOW },
   );
-  await page.goto("/wardrobe");
+  await page.goto("/fitting-room");
   await expect(
-    page.getByRole("button", { name: "衣橱项目", exact: true }),
+    page.getByRole("button", { name: "试衣间项目", exact: true }),
   ).toContainText("秋冬通勤服装设计");
-  await page.goto(`/wardrobe?projectId=${SECOND}`);
+  await page.goto(`/fitting-room?projectId=${SECOND}`);
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
-    "衣橱未能打开",
+    "无法打开所选项目",
   );
   await expect(
-    page.getByRole("textbox", { name: "搭配名称", exact: true }),
+    page.getByRole("tab", { name: "当前搭配", exact: true }),
   ).toHaveCount(0);
   fail = false;
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(
-    page.getByRole("textbox", { name: "搭配名称", exact: true }),
+    page.getByRole("tab", { name: "当前搭配", exact: true }),
   ).toBeVisible();
 });
 
@@ -324,15 +299,14 @@ test("标题菜单删除必须确认，失败留在原画布，成功回到首�
 
 test("非所有者不能从标题菜单删除项目", async ({ page }) => {
   await setup(page);
-  await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-    route.fulfill({ json: studioFixture({ role: "EDITOR" }) }),
-  );
   await loadZhiya(page);
+  await page.route(`**/api/projects/${PROJECT}`, (route) =>
+    route.fulfill({ status: 403, json: { message: "无权访问该项目" } }),
+  );
   await page.getByRole("button", { name: "项目菜单", exact: true }).click();
   await page.getByRole("button", { name: "删除项目", exact: true }).click();
-  await expect(
-    page.getByText("只有项目所有者可以删除项目。", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "删除项目" }).getByRole("alert"))
+    .toContainText("无法确认删除权限。");
   await expect(page.getByRole("button", { name: "确认删除" })).toBeDisabled();
 });
 
@@ -360,7 +334,7 @@ test("标题菜单创建失败可重试，复用请求编号后进入新画布",
   expect(keys[0]).toBe(keys[1]);
 });
 
-test("衣橱无项目显示创建入口，只读项目禁止准备与编辑搭配", async ({ page }) => {
+test("试衣间无项目显示创建入口，只读项目禁止准备与编辑搭配", async ({ page }) => {
   await setup(page);
   await page.route("**/api/projects?**", (route) =>
     route.fulfill({
@@ -374,28 +348,20 @@ test("衣橱无项目显示创建入口，只读项目禁止准备与编辑搭�
       },
     }),
   );
-  await page.goto("/wardrobe");
+  await page.goto("/fitting-room");
   await expect(
-    page.getByRole("heading", { name: "从第一个项目开始整理衣橱" }),
+    page.getByRole("heading", { name: "在项目中开始试穿" }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "新建项目", exact: true }),
   ).toBeVisible();
-  await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-    route.fulfill({
-      json: studioFixture({
-        role: "VIEWER",
-        capabilities: { edit: false, review: false, manageMembers: false },
-      }),
-    }),
-  );
-  await page.goto(`/wardrobe?projectId=${PROJECT}`);
+  await page.route(`**/api/projects/${PROJECT}/fitting-room`, route =>
+    route.fulfill({ json: fittingRoomFixture(PROJECT, false) }));
+  await page.goto(`/fitting-room?projectId=${PROJECT}`);
   await expect(
-    page.getByRole("button", { name: "准备单品", exact: true }),
+    page.getByRole("button", { name: "从项目中添加单品", exact: true }),
   ).toBeDisabled();
-  await expect(
-    page.getByRole("textbox", { name: "搭配名称", exact: true }),
-  ).toBeDisabled();
+  await expect(page.getByRole("tab", { name: "当前搭配", exact: true })).toBeEnabled();
   await expect(
     page.getByRole("button", { name: "返回画布", exact: true }),
   ).toBeEnabled();

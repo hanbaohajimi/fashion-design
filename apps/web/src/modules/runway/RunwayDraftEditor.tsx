@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef } from "react";
 import {
-  runwayDraftSchema,
+  runwayEditableDraftSchema,
   type RunwayDraft,
   type RunwayShowView,
   type StudioSummary,
@@ -13,49 +13,40 @@ import {
   ImagePreview,
   Input,
   Notice,
-  RadioGroup,
-  Select,
   Textarea,
-  UploadInput,
 } from "../../components/ui";
 import {
   useStudioForm,
   type StudioPanelProps,
 } from "../studio/use-studio-form";
 import { useStudioAssetName } from "../studio/studio-object-context";
-import { AssetSelect } from "../studio/studio-ui";
-import {
-  completeUpload,
-  putOriginal,
-  signImageUpload,
-  validateImage,
-  waitForThumbnail,
-} from "../board/file-upload-api";
 import { saveRunwayShow } from "./runway-api";
-import { importDesignAsset } from "../board/generation/collection-api";
+import {
+  RUNWAY_REFERENCE_LABELS,
+  type RunwayReferenceKind,
+  type RunwayReferencePicker,
+} from "./runway-ui";
 import styles from "./runway.module.css";
-
-type InputKind = RunwayDraft["inputs"][number]["kind"];
-const KIND_LABELS: Record<InputKind, string> = {
-  model: "模特",
-  cloth: "服装",
-  background: "背景",
-};
 
 export function RunwayDraftEditor({
   projectId,
   data,
   canEdit,
   onDirty,
-  onSaved,
   existing,
-  initialStyleRevisionId,
+  onPickReference,
+  requestedReference,
+  onReferenceRequested,
   onSavedShow,
+  musicAvailable = false,
 }: StudioPanelProps & {
   readonly data: StudioSummary;
   readonly existing?: RunwayShowView | undefined;
-  readonly initialStyleRevisionId?: string | undefined;
+  readonly onPickReference?: RunwayReferencePicker | undefined;
+  readonly requestedReference?: RunwayReferenceKind | undefined;
+  readonly onReferenceRequested?: (() => void) | undefined;
   readonly onSavedShow: (show: RunwayShowView) => void;
+  readonly musicAvailable?: boolean;
 }) {
   const mounted = useRef(true);
   useEffect(() => {
@@ -76,67 +67,54 @@ export function RunwayDraftEditor({
       draft: existing?.draft ?? {
         prompt: "",
         modelCount: 6,
-        withMusic: true,
-        inputs: initialStyleRevisionId
-          ? [
-              {
-                kind: "cloth" as const,
-                sourceType: "style_revision" as const,
-                sourceId: initialStyleRevisionId,
-              },
-            ]
-          : [],
+        withMusic: false,
+        inputs: [],
       },
     },
     reportDirty,
     { draftKey: existing?.id ?? "new" },
   );
   const { draft, setDraft } = form;
-  const [kind, setKind] = useState<InputKind>("cloth");
-  const [source, setSource] = useState("");
-  const [sourceMode, setSourceMode] = useState<"asset" | "style_revision">("asset");
-  const [uploading, setUploading] = useState(false);
-  const [uploaded, setUploaded] = useState<
-    Record<string, { name: string; url: string | null }>
-  >({});
   const assetName = useStudioAssetName();
-  const sources = data.styles.flatMap((style) => {
-    const revisions = [
-      style.currentRevision,
-      ...style.revisions.filter(
-        (revision) => revision.id !== style.currentRevision.id,
-      ),
-    ];
-    return revisions.map((revision) => ({
-      id: revision.id,
-      label: `${style.name} r${revision.revision}`,
-      url:
-        data.assets.find((asset) => asset.id === revision.payload.sourceAssetId)
-          ?.url ?? null,
-    }));
-  });
-  const addInput = (input: RunwayDraft["inputs"][number]) => {
-    setDraft((current) => ({
-      ...current,
-      draft: {
-        ...current.draft,
-        inputs: [
-          ...current.draft.inputs.filter(
-            (item) =>
-              !(input.kind === "background" && item.kind === "background") &&
-              !(
-                item.kind === input.kind &&
-                item.sourceType === input.sourceType &&
-                item.sourceId === input.sourceId
+  const pickReference = async (kind: RunwayReferenceKind) => {
+    form.setError(null);
+    try {
+      await onPickReference?.(kind, (assetIds) => {
+        if (!mounted.current || !assetIds.length) return;
+        const distinct = [...new Set(kind === "background" ? assetIds.slice(0, 1) : assetIds)];
+        const inputs: RunwayDraft["inputs"] = distinct.map((sourceId) => ({
+          kind, sourceType: "asset", sourceId,
+        }));
+        setDraft((current) => ({
+          ...current,
+          draft: {
+            ...current.draft,
+            inputs: [
+              ...current.draft.inputs.filter((input) =>
+                input.kind !== kind ||
+                (kind !== "background" && (input.sourceType !== "asset" || !distinct.includes(input.sourceId))),
               ),
-          ),
-          input,
-        ],
-      },
-    }));
+              ...inputs,
+            ],
+          },
+        }));
+      });
+    } catch (cause) {
+      if (mounted.current)
+        form.setError(cause instanceof Error ? cause.message : "画布暂时无法打开，请重试。");
+    }
   };
+  const pickRequestedReference = useEffectEvent((kind: RunwayReferenceKind) => {
+    onReferenceRequested?.();
+    void pickReference(kind);
+  });
+  useEffect(() => {
+    if (requestedReference && canEdit && onPickReference && form.recovery.ready)
+      pickRequestedReference(requestedReference);
+  }, [requestedReference, canEdit, onPickReference, form.recovery.ready]);
+
   const save = async () => {
-    const parsed = runwayDraftSchema.safeParse(draft.draft);
+    const parsed = runwayEditableDraftSchema.safeParse(draft.draft);
     if (!draft.title.trim() || !parsed.success) {
       form.setError(
         !draft.title.trim()
@@ -155,42 +133,6 @@ export function RunwayDraftEditor({
       if (mounted.current) onSavedShow(saved);
     });
   };
-  const upload = async (file: File) => {
-    const issue = validateImage(file);
-    if (issue) {
-      form.setError(issue);
-      return;
-    }
-    setUploading(true);
-    form.setError(null);
-    try {
-      const signed = await signImageUpload(projectId, file);
-      const processing = signed.upload
-        ? await putOriginal(signed.upload, file).then(() =>
-            completeUpload(signed.file.id),
-          )
-        : signed.file;
-      const ready = await waitForThumbnail(signed.file.id, processing);
-      const asset = await importDesignAsset(projectId, ready.id);
-      setUploaded((current) => ({
-        ...current,
-        [asset.id]: {
-          name: ready.name,
-          url:
-            ready.thumbnail256Url ??
-            `/api/design-assets/${encodeURIComponent(asset.id)}/content`,
-        },
-      }));
-      addInput({ kind, sourceType: "asset", sourceId: asset.id });
-      await onSaved();
-    } catch (error) {
-      form.setError(
-        error instanceof Error ? error.message : "图片上传失败，请重试",
-      );
-    } finally {
-      setUploading(false);
-    }
-  };
   return (
     <form
       className={styles.draft}
@@ -200,177 +142,110 @@ export function RunwayDraftEditor({
         void save();
       }}
     >
-      <div className={styles.formHeader}>
-        <div>
-          <h3>需求与素材</h3>
-          <p>保存需求后开始制作。已有素材会保留为本次运行的独立快照。</p>
+      <div className={styles.specification}>
+        <div className={styles.formGrid}>
+          <Field label="服装秀名称">
+            <Input
+              aria-label="服装秀名称"
+              required
+              maxLength={200}
+              value={draft.title}
+              disabled={!canEdit || form.busy}
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  title: event.target.value,
+                }))
+              }
+            />
+          </Field>
+          <Field label="出场人数">
+            <Input
+              aria-label="出场人数"
+              type="number"
+              required
+              min={1}
+              step={1}
+              value={draft.draft.modelCount}
+              disabled={!canEdit || form.busy}
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  draft: {
+                    ...current.draft,
+                    modelCount: Number(event.target.value),
+                  },
+                }))
+              }
+            />
+          </Field>
         </div>
-        {existing ? (
-          <span className={styles.muted}>草稿版本 {existing.version}</span>
-        ) : (
-          <span className={styles.muted}>尚未保存</span>
-        )}
-      </div>
-      <div className={styles.formGrid}>
-        <Field label="服装秀名称">
-          <Input
-            aria-label="服装秀名称"
+        <Field label="秀场需求">
+          <Textarea
+            aria-label="秀场需求"
+            placeholder="描述服装、场景或走秀动作"
             required
-            maxLength={200}
-            value={draft.title}
-            disabled={!canEdit || form.busy}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, title: event.target.value }))
-            }
-          />
-        </Field>
-        <Field label="出场人数" hint="每个人物对应一个视频镜头。">
-          <Input
-            aria-label="出场人数"
-            type="number"
-            required
-            min={1}
-            step={1}
-            value={draft.draft.modelCount}
+            maxLength={8000}
+            rows={5}
+            value={draft.draft.prompt}
             disabled={!canEdit || form.busy}
             onChange={(event) =>
               setDraft((current) => ({
                 ...current,
-                draft: {
-                  ...current.draft,
-                  modelCount: Number(event.target.value),
-                },
+                draft: { ...current.draft, prompt: event.target.value },
               }))
             }
           />
         </Field>
+        <label className={styles.checkbox}>
+          <input
+            type="checkbox"
+            checked={draft.draft.withMusic}
+            disabled={(!musicAvailable && !draft.draft.withMusic) || !canEdit || form.busy}
+            onChange={(event) =>
+              setDraft((current) => ({
+                ...current,
+                draft: { ...current.draft, withMusic: event.target.checked },
+              }))
+            }
+          />
+          生成背景音乐{musicAvailable ? "" : "（暂不可用）"}
+        </label>
       </div>
-      <Field
-        label="秀场需求"
-        hint="描述服装、人物、场景、走秀动作和整体氛围；已有素材的用途可在下方指定。"
-      >
-        <Textarea
-          aria-label="秀场需求"
-          required
-          maxLength={8000}
-          rows={5}
-          value={draft.draft.prompt}
-          disabled={!canEdit || form.busy}
-          onChange={(event) =>
-            setDraft((current) => ({
-              ...current,
-              draft: { ...current.draft, prompt: event.target.value },
-            }))
-          }
-        />
-      </Field>
-      <label className={styles.checkbox}>
-        <input
-          type="checkbox"
-          checked={draft.draft.withMusic}
-          disabled={!canEdit || form.busy}
-          onChange={(event) =>
-            setDraft((current) => ({
-              ...current,
-              draft: { ...current.draft, withMusic: event.target.checked },
-            }))
-          }
-        />
-        为成片生成背景音乐
-      </label>
       <fieldset
         className={styles.sourcePicker}
-        disabled={!canEdit || form.busy || uploading}
+        disabled={!canEdit || form.busy || !form.recovery.ready}
       >
-        <legend>参考素材</legend>
-        <div className={styles.sourceControls}>
-          <Field label="素材用途">
-            <Select
-              value={kind}
-              onChange={(event) => setKind(event.target.value as InputKind)}
-            >
-              {Object.entries(KIND_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {value === "background" ? "秀场背景（单张）" : label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <RadioGroup aria-label="素材来源类型" value={sourceMode} options={[{ value: "asset", label: "设计图片" }, { value: "style_revision", label: "款式修订" }]}
-            onValueChange={(value) => { setSourceMode(value as typeof sourceMode); setSource(""); }} />
-          {sourceMode === "asset" ? <AssetSelect label="选择项目素材" value={source} onValueChange={setSource}
-            assets={data.assets.map(asset => ({ ...asset, id: `asset:${asset.id}`, name: assetName(asset.id) }))} /> : <Field label="选择项目素材">
-            <Select searchable
-              value={source}
-              onChange={(event) => setSource(event.target.value)}
-            >
-              <option value="">选择款式修订或设计图片</option>
-              <optgroup label="款式修订">
-                {sources.map((item) => (
-                  <option key={item.id} value={`style_revision:${item.id}`}>
-                    {item.label}
-                  </option>
-                ))}
-              </optgroup>
-            </Select>
-          </Field>}
-          <Button
-            disabled={!source}
-            onClick={() => {
-              const [sourceType, sourceId] = source.split(":");
-              if (
-                sourceId &&
-                (sourceType === "asset" || sourceType === "style_revision")
-              ) {
-                addInput({ kind, sourceType, sourceId });
-                setSource("");
-              }
-            }}
-          >
-            加入素材
-          </Button>
-          <UploadInput
-            label={uploading ? "正在上传…" : "上传参考图"}
-            accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
-            disabled={!canEdit || form.busy || uploading}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void upload(file);
-              event.target.value = "";
-            }}
-          />
-        </div>
-        {!draft.draft.inputs.length ? (
-          <p className={styles.muted}>
-            可以不添加参考图，由需求生成模特、服装和背景。
-          </p>
+        <legend>{canEdit ? "画布参考图（选填）" : "参考图"}</legend>
+        {canEdit ? (
+          <div className={styles.sourceActions}>
+            {Object.entries(RUNWAY_REFERENCE_LABELS).map(([kind, label]) => (
+              <Button
+                key={kind}
+                type="button"
+                data-runway-reference={kind}
+                disabled={!onPickReference}
+                onClick={() => void pickReference(kind as RunwayReferenceKind)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
         ) : null}
-        {kind === "background" ? (
-          <p className={styles.muted}>
-            秀场共用一张背景，再次添加会替换当前背景。
-          </p>
+        {!canEdit && !draft.draft.inputs.length ? (
+          <p className={styles.muted}>未添加参考图</p>
         ) : null}
         <ul className={styles.sourceList}>
           {draft.draft.inputs.map((input, index) => {
-            const style = sources.find(
-              (item) =>
-                input.sourceType === "style_revision" &&
-                item.id === input.sourceId,
-            );
             const asset = data.assets.find(
-              (item) =>
-                input.sourceType === "asset" && item.id === input.sourceId,
+              (item) => input.sourceType === "asset" && item.id === input.sourceId,
             );
-            const upload = uploaded[input.sourceId];
-            const label =
-              style?.label ??
-              (asset ? assetName(asset.id) : (upload?.name ?? "已上传参考图"));
-            const url =
-              style?.url ??
-              asset?.thumbnailUrl ??
-              asset?.url ??
-              upload?.url ??
-              undefined;
+            const label = input.sourceType === "style_revision"
+              ? "历史参考图，请从画布重新选择"
+              : asset ? assetName(asset.id) : RUNWAY_REFERENCE_LABELS[input.kind];
+            const url = input.sourceType === "asset"
+              ? asset?.thumbnailUrl ?? asset?.url ?? `/api/design-assets/${encodeURIComponent(input.sourceId)}/content`
+              : input.sourceType === "file" ? `/api/files/${encodeURIComponent(input.sourceId)}/content` : undefined;
             return (
               <li key={`${input.kind}:${input.sourceType}:${input.sourceId}`}>
                 <span className={styles.sourceImage}>
@@ -378,12 +253,7 @@ export function RunwayDraftEditor({
                 </span>
                 <span>
                   <strong>{label}</strong>
-                  <small>
-                    {KIND_LABELS[input.kind]}参考 {" "}
-                    {input.sourceType === "style_revision"
-                      ? "绑定款式修订"
-                      : "图片"}
-                  </small>
+                  {label !== RUNWAY_REFERENCE_LABELS[input.kind] ? <small>{RUNWAY_REFERENCE_LABELS[input.kind]}</small> : null}
                 </span>
                 {canEdit ? (
                   <Button
@@ -410,26 +280,26 @@ export function RunwayDraftEditor({
           })}
         </ul>
       </fieldset>
-      {form.error ? <Notice tone="error">{form.error}</Notice> : null}
-      <div className={styles.toolbar} data-guide={canEdit ? "studio-actions" : undefined}>
-        {canEdit ? (
+      {form.error ? (
+        <div className={styles.formError}>
+          <Notice tone="error">{form.error}</Notice>
+        </div>
+      ) : null}
+      {canEdit ? (
+        <footer className={styles.draftActions} data-guide="studio-actions">
+          <span role="status">
+            {form.dirty ? "修改未保存" : existing ? "需求已保存" : null}
+          </span>
           <Button
             type="submit"
-            variant="primary"
+            variant={form.dirty || !existing ? "primary" : "secondary"}
             loading={form.busy}
-            disabled={uploading || existing?.archived}
+            disabled={!form.recovery.ready || existing?.archived}
           >
             保存需求
           </Button>
-        ) : null}
-        <span className={styles.muted}>
-          {form.dirty
-            ? "有未保存修改"
-            : existing
-              ? "需求已保存"
-              : "保存后可开始制作"}
-        </span>
-      </div>
+        </footer>
+      ) : null}
     </form>
   );
 }

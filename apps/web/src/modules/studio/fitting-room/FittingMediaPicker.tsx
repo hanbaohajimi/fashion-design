@@ -1,0 +1,559 @@
+"use client";
+
+import {
+  skipToken,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import type {
+  FittingImageView,
+  FittingProjectImage,
+  WardrobeCategory,
+} from "@fashion/shared";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import {
+  Button,
+  ChoiceSelect,
+  Dialog,
+  DialogFooter,
+  DialogHeading,
+  Field,
+  ImagePreview,
+  Input,
+  Notice,
+  SegmentedControl,
+  Skeleton,
+} from "../../../components/ui";
+import { userFacingError } from "../../../components/user-facing-error";
+import { FittingIcon } from "./FittingIcon";
+import { fittingRoomApi, uploadFittingReference } from "./fitting-room-api";
+import {
+  fittingCategories,
+  type FittingRoomSource,
+} from "./fitting-room-state";
+import picker from "./fitting-picker.module.css";
+
+const sources = [
+  {
+    value: "asset",
+    label: "设计图片",
+    icon: <FittingIcon name="photo" size={17} />,
+  },
+  {
+    value: "file",
+    label: "已上传图片",
+    icon: <FittingIcon name="upload" size={17} />,
+  },
+  {
+    value: "runway",
+    label: "服装秀",
+    icon: <FittingIcon name="runway" size={17} />,
+  },
+] as const;
+const emptySources = {
+  asset: "项目里还没有设计图片",
+  file: "项目里还没有上传图片",
+  runway: "暂无可选的服装秀图片",
+} as const;
+const categoryOptions = Object.entries(fittingCategories).map(
+  ([value, label]) => ({ value, label }),
+);
+const initialRegion = { x: 0, y: 0, width: 1, height: 1 };
+export type CropRegion = typeof initialRegion;
+
+export function FittingMediaPicker({
+  accountId,
+  projectId,
+  usage,
+  initial,
+  busy,
+  onClose,
+  onGarment,
+  onModel,
+}: {
+  accountId: string;
+  projectId: string;
+  usage: "garment" | "model";
+  initial?: FittingRoomSource | undefined;
+  busy: boolean;
+  onClose: () => void;
+  onGarment: (
+    source: FittingProjectImage,
+    name: string,
+    category: WardrobeCategory,
+    region?: CropRegion,
+  ) => Promise<void>;
+  onModel: (source: FittingProjectImage) => Promise<void>;
+}) {
+  const [kind, setKind] = useState<FittingProjectImage["kind"]>(
+    initial?.kind ?? "asset",
+  );
+  const [picked, setPicked] = useState<FittingImageView | null>(null);
+  const [ignored, setIgnored] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const upload = useRef<AbortController | null>(null);
+  const sourceBar = useRef<HTMLDivElement>(null);
+  const returningToSources = useRef(false);
+  const client = useQueryClient();
+  useEffect(() => () => upload.current?.abort(), []);
+  const preselected = useQuery({
+    queryKey: ["fitting-source", accountId, projectId, initial],
+    enabled: Boolean(initial) && !ignored,
+    queryFn: initial
+      ? ({ signal }) => fittingRoomApi.image(projectId, initial, signal)
+      : skipToken,
+  });
+  const selected = picked ?? (ignored ? null : preselected.data);
+  useLayoutEffect(() => {
+    if (!selected && returningToSources.current) {
+      returningToSources.current = false;
+      sourceBar.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+    }
+  }, [selected]);
+  const images = useInfiniteQuery({
+    queryKey: ["fitting-materials", accountId, projectId, kind, usage],
+    enabled: !selected,
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) =>
+      fittingRoomApi.images(
+        projectId,
+        kind,
+        usage,
+        signal,
+        pageParam || undefined,
+      ),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+  const entries = images.data?.pages.flatMap((entry) => entry.items) ?? [];
+  const heading = usage === "model" ? "从项目选模特图" : "加入试衣间";
+  async function pickFile(file: File) {
+    if (upload.current || busy) return;
+    const controller = new AbortController();
+    upload.current = controller;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const source = await uploadFittingReference(
+        projectId,
+        file,
+        "file",
+        controller.signal,
+      );
+      void client.invalidateQueries({
+        queryKey: ["fitting-materials", accountId, projectId],
+      });
+      const image = await fittingRoomApi.image(
+        projectId,
+        source,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setKind("file");
+        setPicked(image);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setUploadError(userFacingError(error, "上传失败，可以重新选择图片。"));
+    } finally {
+      if (!controller.signal.aborted) setUploading(false);
+      upload.current = null;
+    }
+  }
+  const empty = images.isSuccess && !entries.length;
+  const uploadButton = (
+    <Button
+      size={empty ? "default" : "small"}
+      variant={empty ? "primary" : "secondary"}
+      disabled={uploading || busy}
+      loading={uploading}
+      onClick={() => input.current?.click()}
+    >
+      <FittingIcon name="upload" size={16} />
+      {uploading ? "正在上传" : "上传图片"}
+    </Button>
+  );
+  return (
+    <Dialog
+      label={heading}
+      busy={busy}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      className={picker.dialog}
+    >
+      {selected ? (
+        <ImageSelection
+          key={selected.kind + selected.id}
+          image={selected}
+          usage={usage}
+          busy={busy}
+          onClose={onClose}
+          onBack={() => {
+            returningToSources.current = true;
+            setPicked(null);
+            setIgnored(true);
+          }}
+          onGarment={onGarment}
+          onModel={onModel}
+        />
+      ) : (
+        <>
+          <DialogHeading
+            title={heading}
+            icon={
+              <FittingIcon
+                name={usage === "model" ? "photo" : "hanger"}
+                size={26}
+              />
+            }
+            onClose={onClose}
+          />
+          <div className={picker.browser}>
+            <div ref={sourceBar} className={picker.sources}>
+              <SegmentedControl
+                value={kind}
+                options={sources}
+                disabled={uploading}
+                onChange={(next) => {
+                  setKind(next);
+                  setIgnored(true);
+                  setUploadError(null);
+                }}
+                label="项目图片来源"
+              />
+            </div>
+            <input
+              ref={input}
+              hidden
+              aria-label="上传项目参考图文件"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void pickFile(file);
+              }}
+            />
+            {initial && !ignored && preselected.isPending && (
+              <Skeleton label="正在读取所选图片" />
+            )}
+            {preselected.isError && !ignored && (
+              <Notice tone="warning">原选图暂不可用，请从项目重新选择。</Notice>
+            )}
+            {uploadError && <Notice tone="error">{uploadError}</Notice>}
+            {images.isPending && (
+              <div className={picker.gallery} aria-busy="true">
+                {[0, 1, 2].map((n) => (
+                  <Skeleton key={n} label="正在读取项目图片" />
+                ))}
+              </div>
+            )}
+            {images.isError && (
+              <Notice
+                tone="error"
+                action={
+                  <Button onClick={() => void images.refetch()}>重试</Button>
+                }
+              >
+                {userFacingError(images.error, "项目图片读取失败")}
+              </Notice>
+            )}
+            {empty && (
+              <div className={picker.empty}>
+                <span className={picker.emptyIcon}>
+                  <FittingIcon
+                    name={kind === "runway" ? "runway" : "photo"}
+                    size={30}
+                  />
+                </span>
+                <h3>{emptySources[kind]}</h3>
+                <p>JPEG、PNG 或 WebP，单张上限 10 MB。</p>
+                {uploadButton}
+              </div>
+            )}
+            {entries.length > 0 && (
+              <>
+                <div className={picker.libraryTools}>
+                  {uploadButton}
+                </div>
+                <div className={picker.gallery}>
+                  {entries.map((image) => (
+                    <button
+                      type="button"
+                      key={image.kind + image.id}
+                      className={picker.card}
+                      disabled={uploading}
+                      onClick={() => setPicked(image)}
+                    >
+                      <span className={picker.thumb}>
+                        <ImagePreview
+                          src={image.thumbnailUrl}
+                          alt=""
+                          revealOnLoad={false}
+                        />
+                      </span>
+                      <span>{image.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {images.hasNextPage && (
+              <Button
+                loading={images.isFetchingNextPage}
+                onClick={() => void images.fetchNextPage()}
+              >
+                加载更多图片
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+function ImageSelection({
+  image,
+  usage,
+  busy,
+  onBack,
+  onClose,
+  onGarment,
+  onModel,
+}: {
+  image: FittingImageView;
+  usage: "garment" | "model";
+  busy: boolean;
+  onBack: () => void;
+  onClose: () => void;
+  onGarment: (
+    source: FittingProjectImage,
+    name: string,
+    category: WardrobeCategory,
+    region?: CropRegion,
+  ) => Promise<void>;
+  onModel: (source: FittingProjectImage) => Promise<void>;
+}) {
+  const [name, setName] = useState(
+    usage === "garment" && image.name === "项目图片"
+      ? ""
+      : image.name.slice(0, 120),
+  );
+  const [category, setCategory] = useState<WardrobeCategory>("top");
+  const [cropping, setCropping] = useState(false);
+  const [region, setRegion] = useState<CropRegion>(initialRegion);
+  const [error, setError] = useState<string | null>(null);
+  const firstField = useRef<HTMLInputElement>(null);
+  const modelName = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    (firstField.current ?? modelName.current)?.focus({ preventScroll: true });
+  }, []);
+  const validRegion = region.width > 0 && region.height > 0;
+  const source = { kind: image.kind, id: image.id };
+  async function confirm() {
+    setError(null);
+    try {
+      if (usage === "model") await onModel(source);
+      else
+        await onGarment(
+          source,
+          name.trim(),
+          category,
+          cropping ? region : undefined,
+        );
+    } catch (cause) {
+      setError(userFacingError(cause, "图片未能加入试衣间，请重试。"));
+    }
+  }
+  return (
+    <>
+      <DialogHeading
+        title={usage === "model" ? "确认试衣模特" : "确认单品"}
+        onClose={onClose}
+        busy={busy}
+        icon={
+          <FittingIcon
+            name={usage === "model" ? "photo" : "hanger"}
+            size={26}
+          />
+        }
+      />
+      <div className={picker.selection}>
+        <div className={picker.previewColumn}>
+          {cropping ? (
+            <CropImage image={image.url} region={region} onChange={setRegion} />
+          ) : (
+            <div className={picker.preview}>
+              <ImagePreview
+                src={image.url}
+                alt={image.name}
+                revealOnLoad={false}
+              />
+            </div>
+          )}
+        </div>
+        <div className={picker.properties}>
+          {usage === "garment" ? (
+            <>
+              <Field label="单品名称">
+                <Input
+                  ref={firstField}
+                  value={name}
+                  maxLength={120}
+                  onChange={(event) => setName(event.target.value)}
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="品类">
+                <ChoiceSelect
+                  compact
+                  value={category}
+                  options={categoryOptions}
+                  onValueChange={(value) =>
+                    setCategory(value as WardrobeCategory)
+                  }
+                  disabled={busy}
+                />
+              </Field>
+              <div className={picker.cropAction}>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabled={busy}
+                  aria-pressed={cropping}
+                  onClick={() => {
+                    setCropping(!cropping);
+                    setRegion(initialRegion);
+                  }}
+                >
+                  <FittingIcon name="crop" size={16} />
+                  {cropping ? "使用整张图片" : "框选图中单品"}
+                </Button>
+                {cropping && <p>拖动或输入百分比调整选区。</p>}
+              </div>
+            </>
+          ) : (
+            <h3 ref={modelName} tabIndex={-1}>{image.name}</h3>
+          )}
+          {error && <Notice tone="error">{error}</Notice>}
+        </div>
+      </div>
+      <DialogFooter>
+        <Button onClick={onBack} disabled={busy}>
+          重新选图
+        </Button>
+        <Button
+          loading={busy}
+          disabled={
+            busy ||
+            (usage === "garment" &&
+              (!name.trim() || (cropping && !validRegion)))
+          }
+          variant="primary"
+          onClick={() => void confirm()}
+        >
+          {usage === "model" ? "使用这张模特图" : "加入试衣间"}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+function CropImage({
+  image,
+  region,
+  onChange,
+}: {
+  image: string;
+  region: CropRegion;
+  onChange: (region: CropRegion) => void;
+}) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const point = (event: PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const clamp = (value: number) => Math.max(0, Math.min(1, value));
+    return {
+      x: clamp((event.clientX - rect.left) / rect.width),
+      y: clamp((event.clientY - rect.top) / rect.height),
+    };
+  };
+  const move = (event: PointerEvent<HTMLDivElement>) => {
+    if (!start.current) return;
+    const end = point(event);
+    onChange({
+      x: Math.min(start.current.x, end.x),
+      y: Math.min(start.current.y, end.y),
+      width: Math.abs(start.current.x - end.x),
+      height: Math.abs(start.current.y - end.y),
+    });
+  };
+  return (
+    <>
+      <div className={picker.cropWrap}>
+        <div
+          className={picker.cropImage}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            start.current = point(event);
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={move}
+          onPointerCancel={() => {
+            start.current = null;
+          }}
+          onPointerUp={(event) => {
+            move(event);
+            start.current = null;
+          }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={image} alt="框选单品来源图片" draggable={false} />
+          <span
+            aria-hidden="true"
+            style={{
+              left: region.x * 100 + "%",
+              top: region.y * 100 + "%",
+              width: region.width * 100 + "%",
+              height: region.height * 100 + "%",
+            }}
+          />
+        </div>
+      </div>
+      <div className={picker.cropFields}>
+        {(
+          [
+            ["x", "左侧 %"],
+            ["y", "顶部 %"],
+            ["width", "宽度 %"],
+            ["height", "高度 %"],
+          ] as const
+        ).map(([key, label]) => (
+          <Field key={key} label={label}>
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              value={Math.round(region[key] * 100)}
+              onChange={(event) => {
+                const next = {
+                  ...region,
+                  [key]: Math.min(
+                    1,
+                    Math.max(0, Number(event.target.value) / 100),
+                  ),
+                };
+                next.width = Math.min(next.width, 1 - next.x);
+                next.height = Math.min(next.height, 1 - next.y);
+                onChange(next);
+              }}
+            />
+          </Field>
+        ))}
+      </div>
+    </>
+  );
+}

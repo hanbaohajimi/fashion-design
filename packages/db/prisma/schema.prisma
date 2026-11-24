@@ -7,7 +7,7 @@ datasource db {
   provider = "postgresql"
 }
 
-// Audit references deliberately survive project/asset deletion; never store client tokens.
+// Historical audit tables from retired camera try-on. The application no longer queries them.
 model RealtimeTryOnSession {
   outfitSnapshotId String? @map("outfit_snapshot_id")
   id String @id @default(uuid())
@@ -19,9 +19,6 @@ model RealtimeTryOnSession {
   consentVersion String @map("consent_version")
   modelId String @map("model_id")
   sdkVersion String @map("sdk_version")
-  usdPerSecond Decimal @db.Decimal(16, 6) @map("usd_per_second")
-  reservedUsd Decimal @db.Decimal(16, 6) @map("reserved_usd")
-  priceVerifiedAt String @map("price_verified_at")
   maxSessionSeconds Int @map("max_session_seconds")
   status String @default("reserved")
   riskUntil DateTime @map("risk_until")
@@ -40,6 +37,7 @@ model RealtimeTryOnSession {
   @@index([userId, riskUntil])
   @@index([createdAt])
   @@map("realtime_tryon_sessions")
+  @@ignore
 }
 
 model RealtimeTryOnCapture {
@@ -54,9 +52,12 @@ model RealtimeTryOnCapture {
   session RealtimeTryOnSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
   @@unique([sessionId, requestKey])
   @@map("realtime_tryon_captures")
+  @@ignore
 }
 
 model User {
+  fittingModels FittingModel[]
+  fittingOrbits FittingOrbit[]
   runwayShows RunwayShow[]
   runwayRuns RunwayRun[]
   id                 String                @id @default(cuid(2))
@@ -64,9 +65,6 @@ model User {
   email              String                @unique
   name               String?
   avatar             String?
-  plan               AccountPlan           @default(FREE)
-  generationCount    Int                   @default(0) @map("generation_count")
-  generationLimit    Int                   @default(100) @map("generation_limit")
   deletedAt          DateTime?             @map("deleted_at")
   createdAt          DateTime              @default(now()) @map("created_at")
   exportJobs         ExportJob[]
@@ -75,28 +73,18 @@ model User {
   fabrics            Fabric[]
   generationTasks    GenerationTask[]
   agentConversations AgentConversation[]
-  agentRuns          AgentRun[]
   assistantDelegations AssistantDelegation[]
   workflowProposals  WorkflowProposal[]
   auditLogs          AuditLog[]
-  designDecisions    DesignAssetDecision[]
+  designDecisions    DesignAssetDecision[] @ignore
   ownedWorkspaces    Workspace[]
-  workspaceMemberships WorkspaceMember[]
-  styleRevisions StyleRevision[]
+  styleRevisions StyleRevision[] @ignore
   studioDocuments StudioDocument[] @relation("StudioDocumentOwner")
   createdStudioDocuments StudioDocument[] @relation("StudioDocumentAuthor")
-  studioShareLinks StudioShareLink[]
-  studioReviewReads StudioReviewRead[]
   assistantSkills AssistantSkill[]
   studioMutations StudioMutation[]
-  studioExperiments StudioExperiment[]
 
   @@map("users")
-}
-
-enum AccountPlan {
-  FREE
-  PRO
 }
 
 model AssetRating {
@@ -201,6 +189,20 @@ enum AgentMessageStatus {
   CANCELED
 }
 
+// Kept independently of tasks and projects so an interrupted write can be
+// reclaimed even after the originating task or project is deleted.
+model GenerationOutputBatch {
+  taskId       String   @map("task_id")
+  attemptCount Int      @map("attempt_count")
+  userId       String   @map("user_id")
+  imageCount   Int      @map("image_count")
+  nextCheckAt  DateTime @default(dbgenerated("(CURRENT_TIMESTAMP + '00:01:00'::interval)")) @map("next_check_at")
+
+  @@id([taskId, attemptCount])
+  @@index([nextCheckAt, taskId, attemptCount], map: "generation_output_batches_due_idx")
+  @@map("generation_output_batches")
+}
+
 model GenerationTask {
   id                   String                   @id @default(cuid(2))
   userId               String                   @map("user_id")
@@ -224,7 +226,6 @@ model GenerationTask {
   moderationCheckedAt  DateTime?                @map("moderation_checked_at")
   manualReviewRequired Boolean                  @default(false) @map("manual_review_required")
   attemptCount         Int                      @default(0) @map("attempt_count")
-  countedAt            DateTime?                @map("counted_at")
   startedAt            DateTime?                @map("started_at")
   completedAt          DateTime?                @map("completed_at")
   canceledAt           DateTime?                @map("canceled_at")
@@ -238,7 +239,6 @@ model GenerationTask {
   generationInputs     GenerationInput[]
   agentMessage         AgentMessage?
   designStep           DesignStep?
-  agentRunAttempt      AgentRunStepAttempt?
   workflowAttempts     WorkflowAttempt[]
 
   @@index([userId, createdAt])
@@ -255,8 +255,6 @@ model GenerationInput {
   inputType        String         @default("fabric") @map("input_type")
   fabricId         String         @map("fabric_id")
   boardElementId   String         @map("board_element_id")
-  role             String?
-  weight           Float?
   tagsSnapshot     String[]       @map("tags_snapshot")
   createdAt        DateTime       @default(now()) @map("created_at")
   generationTask   GenerationTask @relation(fields: [generationTaskId], references: [id], onDelete: Cascade)
@@ -289,7 +287,6 @@ model DesignAsset {
   wardrobeSources WardrobeRevision[] @relation("WardrobeSource")
   wardrobeDisplays WardrobeRevision[] @relation("WardrobeDisplay")
   feedback ImageAssetFeedback?
-  shares ImageAssetShare[]
   id                  String                     @id @default(cuid(2))
   projectId           String                     @map("project_id")
   generationTaskId    String?                    @map("generation_task_id")
@@ -319,11 +316,10 @@ model DesignAsset {
   similarityRight     CollectionLookSimilarity[] @relation("SimilarityRightAsset")
   exportJobs          ExportJob[]
 
-  styleRevisions StyleRevision[]
-  studioExperiments StudioExperiment[]
+  styleRevisions StyleRevision[] @ignore
 
   designStep DesignStep?           @relation("StepOutputAsset")
-  decisions  DesignAssetDecision[]
+  decisions  DesignAssetDecision[] @ignore
 
   @@unique([projectId, sourceFileId])
   @@index([projectId, createdAt])
@@ -342,18 +338,6 @@ model ImageAssetFeedback {
   updatedAt DateTime @updatedAt @map("updated_at")
   asset DesignAsset @relation(fields: [assetId], references: [id], onDelete: Cascade, onUpdate: Cascade)
   @@map("image_asset_feedback")
-}
-
-model ImageAssetShare {
-  id String @id @default(uuid())
-  assetId String @map("asset_id")
-  tokenHash String @unique @map("token_hash")
-  createdAt DateTime @default(now()) @map("created_at")
-  expiresAt DateTime @map("expires_at")
-  revokedAt DateTime? @map("revoked_at")
-  asset DesignAsset @relation(fields: [assetId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  @@index([assetId])
-  @@map("image_asset_shares")
 }
 
 model ImageTransformResult {
@@ -396,7 +380,6 @@ model FileAsset {
   boardElements    BoardElement[]
   designAssets     DesignAsset[]
   fabricMainImages Fabric[]       @relation("FabricMainFile")
-  trendCovers      TrendItem[]    @relation("TrendCoverFile")
 
   @@unique([ownerId, sha256])
   @@index([ownerId, status])
@@ -422,54 +405,6 @@ model Fabric {
   @@map("fabrics")
 }
 
-model TrendItem {
-  id          String     @id @default(cuid(2))
-  title       String
-  summary     String
-  platform    String
-  sourceUrl   String     @unique @map("source_url")
-  publishedAt DateTime?  @map("published_at")
-  coverFileId String?    @map("cover_file_id")
-  category    String
-  tags        String[]   @default([])
-  extracted   Json?
-  curatedAt   DateTime   @default(now()) @map("curated_at")
-  status      String     @default("published")
-  coverFile   FileAsset? @relation("TrendCoverFile", fields: [coverFileId], references: [id], onDelete: SetNull)
-
-  @@index([publishedAt])
-  @@index([category])
-  @@index([platform])
-  @@index([status])
-  @@map("trend_items")
-}
-
-model TrendDigest {
-  id        String   @id @default(cuid(2))
-  period    String   @unique
-  theme     String
-  itemIds   String[] @default([]) @map("item_ids")
-  overview  String
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  @@index([period])
-  @@map("trend_digests")
-}
-
-enum RoleSource {
-  DEFAULT
-  INFERRED
-  MANUAL
-}
-
-enum RoleInferenceState {
-  NONE
-  PENDING
-  READY
-  FAILED
-}
-
 model Workspace {
   id        String    @id @default(cuid(2))
   name      String
@@ -477,14 +412,13 @@ model Workspace {
   createdAt DateTime  @default(now()) @map("created_at")
   owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   projects  Project[]
-  members WorkspaceMember[]
-  assistantSkills AssistantSkill[]
 
   @@index([ownerId])
   @@map("workspaces")
 }
 
 model Project {
+  fittingOrbits FittingOrbit[]
   wardrobeItems WardrobeItem[]
   wardrobePreparations WardrobePreparation[]
   wardrobeOutfits WardrobeOutfit[]
@@ -500,12 +434,11 @@ model Project {
   idempotencyKey     String?             @map("idempotency_key")
   archived           Boolean             @default(false)
   workflowAgentVersion Int                @default(2) @map("workflow_agent_version")
-  canvasInteractionMode String           @default("node") @map("canvas_interaction_mode")
+  lastEditedAt       DateTime            @default(now()) @map("last_edited_at")
   deletedAt          DateTime?           @map("deleted_at")
   createdAt          DateTime            @default(now()) @map("created_at")
   updatedAt          DateTime            @updatedAt @map("updated_at")
   workspace          Workspace           @relation(fields: [wsId], references: [id], onDelete: Cascade)
-  boardSnapshot      BoardSnapshot?
   boardElements      BoardElement[]
   canvasDocument     CanvasDocument?
   canvasBindings     CanvasObjectBinding[]
@@ -518,7 +451,6 @@ model Project {
   agentConversations AgentConversation[]
   exportJobs         ExportJob[]
   designSteps        DesignStep[]
-  agentRuns          AgentRun[]
   workflowGraph      WorkflowGraph?
   workflowProposals  WorkflowProposal[]
   workflowAttempts   WorkflowAttempt[]
@@ -530,14 +462,12 @@ model Project {
   agentTurns AgentTurn[]
   agentPlanRevisions AgentPlanRevision[]
   assistantDelegations AssistantDelegation[]
-  styles Style[]
+  styles Style[] @ignore
   studioDocuments StudioDocument[]
-  studioShareLinks StudioShareLink[]
-  studioReviewReads StudioReviewRead[]
   studioMutations StudioMutation[]
-  studioExperiments StudioExperiment[]
 
   @@unique([wsId, idempotencyKey])
+  @@index([wsId, lastEditedAt(sort: Desc), id(sort: Desc)])
   @@index([wsId])
   @@map("projects")
 }
@@ -703,13 +633,11 @@ model ExportJob {
   id            String        @id @default(cuid(2))
   userId        String        @map("user_id")
   projectId     String        @map("project_id")
-  studioRevisionId String? @map("studio_revision_id")
   designAssetId String?       @map("design_asset_id")
   collectionId  String?       @map("collection_id")
   format        ExportFormat
   quality       ExportQuality
   aspect        ExportAspect  @default(ORIGINAL)
-  brandRevisionId String?      @map("brand_revision_id")
   status        ExportStatus  @default(QUEUED)
   watermark     Boolean
   maxEdge       Int?          @map("max_edge")
@@ -802,19 +730,10 @@ model CollectionDna {
   @@map("collection_dna")
 }
 
-model BoardSnapshot {
-  projectId String   @id @map("project_id")
-  snapshot  Json
-  revision  Int      @default(0)
-  updatedAt DateTime @updatedAt @map("updated_at")
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-
-  @@map("board_snapshots")
-}
-
 model CanvasDocument {
   projectId String @id @map("project_id")
   snapshot Json
+  objectCount Int @default(0) @map("object_count")
   revision Int @default(0)
   formatVersion Int @default(1) @map("format_version")
   initializedFrom String @map("initialized_from")
@@ -1150,11 +1069,6 @@ model BoardElement {
   projectId          String             @map("project_id")
   shapeId            String             @map("shape_id")
   shapeType          String             @map("shape_type")
-  role               String
-  roleSource         RoleSource         @default(DEFAULT) @map("role_source")
-  roleConfidence     Float?             @map("role_confidence")
-  roleLabel          String?            @map("role_label")
-  roleInferenceState RoleInferenceState @default(NONE) @map("role_inference_state")
   fileAssetId        String?            @map("file_asset_id")
   record             Json?
   deletedAt          DateTime?          @map("deleted_at")
@@ -1186,6 +1100,7 @@ model DesignStep {
   @@map("design_steps")
 }
 
+// Historical designer decisions. This table is kept outside the Prisma Client.
 model DesignAssetDecision {
   id              String      @id @default(cuid(2))
   assetId         String      @map("asset_id")
@@ -1199,6 +1114,7 @@ model DesignAssetDecision {
 
   @@unique([assetId, clientRequestId])
   @@index([assetId, createdAt])
+  @@ignore
   @@map("design_asset_decisions")
 }
 
@@ -1207,7 +1123,6 @@ model AgentConversation {
   projectId   String         @map("project_id")
   createdById String         @map("created_by_id")
   title       String
-  mode        String         @default("legacy")
   intentEpoch Int            @default(0) @map("intent_epoch")
   activeTurnId String?       @map("active_turn_id")
   activeTurnStartedAt DateTime? @map("active_turn_started_at")
@@ -1217,7 +1132,6 @@ model AgentConversation {
   project     Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
   createdBy   User           @relation(fields: [createdById], references: [id], onDelete: Cascade)
   messages    AgentMessage[]
-  runs        AgentRun[]
   proposals   WorkflowProposal[]
   contextSummary AgentContextSummary?
   assistantDelegations AssistantDelegation[]
@@ -1225,78 +1139,6 @@ model AgentConversation {
   @@index([projectId, updatedAt])
   @@index([createdById, updatedAt])
   @@map("agent_conversations")
-}
-
-model AgentRun {
-  id              String            @id @default(cuid(2))
-  projectId       String            @map("project_id")
-  conversationId  String            @map("conversation_id")
-  userId          String            @map("user_id")
-  clientRequestId String            @map("client_request_id")
-  intent          String            @db.Text
-  contextSnapshot Json              @map("context_snapshot")
-  status          String            @default("planning")
-  revision        Int               @default(0)
-  error           String?           @db.Text
-  createdAt       DateTime          @default(now()) @map("created_at")
-  updatedAt       DateTime          @updatedAt @map("updated_at")
-  project         Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  conversation    AgentConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  steps           AgentRunStep[]
-
-  @@unique([conversationId, clientRequestId])
-  @@index([projectId, createdAt])
-  @@index([conversationId, createdAt])
-  @@map("agent_runs")
-}
-
-model AgentRunStep {
-  id               String                @id @default(cuid(2))
-  runId            String                @map("run_id")
-  key              String
-  ordinal          Int
-  tool             String
-  title            String
-  instruction      String                @db.Text
-  prompt           String                @db.Text
-  negativePrompt   String                @db.Text @map("negative_prompt")
-  sourceAssetId    String?               @map("source_asset_id")
-  sourceStepKey    String?               @map("source_step_key")
-  status           String                @default("pending")
-  attempt          Int                   @default(0)
-  generationTaskId String?               @map("generation_task_id")
-  selectedAssetId  String?               @map("selected_asset_id")
-  error            String?               @db.Text
-  createdAt        DateTime              @default(now()) @map("created_at")
-  updatedAt        DateTime              @updatedAt @map("updated_at")
-  run              AgentRun              @relation(fields: [runId], references: [id], onDelete: Cascade)
-  attempts         AgentRunStepAttempt[]
-
-  @@unique([runId, key])
-  @@unique([runId, ordinal])
-  @@map("agent_run_steps")
-}
-
-model AgentRunStepAttempt {
-  id               String          @id @default(cuid(2))
-  stepId           String          @map("step_id")
-  ordinal          Int
-  executionKey     String          @unique @map("execution_key")
-  requestSnapshot  Json            @map("request_snapshot")
-  compiledSnapshot Json?           @map("compiled_snapshot")
-  status           String
-  leaseToken       String          @map("lease_token")
-  leaseExpiresAt   DateTime        @map("lease_expires_at")
-  generationTaskId String?         @unique @map("generation_task_id")
-  error            String?         @db.Text
-  createdAt        DateTime        @default(now()) @map("created_at")
-  updatedAt        DateTime        @updatedAt @map("updated_at")
-  step             AgentRunStep    @relation(fields: [stepId], references: [id], onDelete: Cascade)
-  generationTask   GenerationTask? @relation(fields: [generationTaskId], references: [id], onDelete: SetNull)
-
-  @@unique([stepId, ordinal])
-  @@map("agent_run_step_attempts")
 }
 
 model AgentMessage {
@@ -1393,18 +1235,6 @@ model ImageVisualSummary {
 }
 
 
-enum WorkspaceRole {
-  OWNER
-  EDITOR
-  REVIEWER
-  VIEWER
-}
-
-enum AssistantSkillScope {
-  PERSONAL
-  WORKSPACE
-}
-
 enum AssistantDelegationCadence {
   ONCE
   DAILY
@@ -1429,35 +1259,13 @@ enum StyleStatus {
 }
 
 enum StudioDocumentType {
-  PRESENTATION_SET
-  BRAND_PROFILE
   COLLECTION_SLOT
-  TECH_PACK
   SAMPLE_ROUND
   PRINT_PATTERN
   COMMENT
-  REVIEW
 }
 
-enum StudioShareTarget {
-  STYLE
-  TECH_PACK
-}
-
-model WorkspaceMember {
-  id String @id @default(cuid(2))
-  workspaceId String @map("workspace_id")
-  userId String @map("user_id")
-  role WorkspaceRole
-  version Int @default(1)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  @@unique([workspaceId, userId])
-  @@map("workspace_members")
-}
-
+/// Former standalone style records retained for historical data.
 model Style {
   id String @id @default(cuid(2))
   projectId String @map("project_id")
@@ -1474,6 +1282,7 @@ model Style {
   @@unique([projectId, code])
   @@index([projectId, updatedAt])
   @@map("styles")
+  @@ignore
 }
 
 model StyleRevision {
@@ -1489,15 +1298,16 @@ model StyleRevision {
   sourceAsset DesignAsset @relation(fields: [sourceAssetId], references: [id], onDelete: Restrict)
   author User @relation(fields: [createdBy], references: [id], onDelete: Restrict)
   documents StudioDocument[]
-  shareLinks StudioShareLink[]
   @@unique([styleId, revision])
   @@map("style_revisions")
+  @@ignore
 }
 
 model WardrobeItem {
   id String @id @default(uuid())
   projectId String @map("project_id")
   name String
+  origin String @default("legacy")
   archived Boolean @default(false)
   version Int @default(1)
   createdAt DateTime @default(now()) @map("created_at")
@@ -1514,13 +1324,13 @@ model WardrobeRevision {
   version Int
   sourceAssetId String @map("source_asset_id")
   assetId String @map("asset_id")
-  styleRevisionId String? @map("style_revision_id")
+  styleRevisionId String? @map("style_revision_id") @ignore
   payload Json
   createdAt DateTime @default(now()) @map("created_at")
   item WardrobeItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   sourceAsset DesignAsset @relation("WardrobeSource", fields: [sourceAssetId], references: [id], onDelete: Restrict)
   asset DesignAsset @relation("WardrobeDisplay", fields: [assetId], references: [id], onDelete: Restrict)
-  styleRevision StyleRevision? @relation(fields: [styleRevisionId], references: [id], onDelete: Restrict)
+  styleRevision StyleRevision? @relation(fields: [styleRevisionId], references: [id], onDelete: Restrict) @ignore
   @@unique([itemId, version])
   @@map("wardrobe_revisions")
 }
@@ -1546,12 +1356,15 @@ model WardrobeOutfit {
   id String @id @default(uuid())
   projectId String @map("project_id")
   name String
+  origin String @default("legacy")
+  fittingSignature String? @map("fitting_signature")
   isTrial Boolean @default(false) @map("is_trial")
   version Int @default(1)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   snapshots WardrobeOutfitSnapshot[]
+  @@unique([projectId, fittingSignature])
   @@index([projectId, updatedAt])
   @@map("wardrobe_outfits")
 }
@@ -1577,14 +1390,62 @@ model WardrobeTryOn {
   fingerprint String
   snapshotId String @map("snapshot_id")
   modelAssetId String @map("model_asset_id")
+  fittingHotspots Json? @map("fitting_hotspots")
   taskId String? @map("task_id")
   error String?
   createdAt DateTime @default(now()) @map("created_at")
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   snapshot WardrobeOutfitSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Restrict)
+  fittingOrbits FittingOrbit[]
   @@unique([projectId, userId, requestKey])
   @@index([projectId, createdAt])
   @@map("wardrobe_tryons")
+}
+
+model FittingModel {
+  id String @id
+  ownerId String @map("owner_id")
+  name String
+  objectKey String @map("object_key")
+  thumbnailKey String @map("thumbnail_key")
+  sourceKind String @map("source_kind")
+  sourceId String @map("source_id")
+  archivedAt DateTime? @map("archived_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  @@unique([ownerId, sourceKind, sourceId])
+  @@index([ownerId, createdAt])
+  @@map("fitting_models")
+}
+
+model FittingOrbit {
+  id String @id @default(uuid())
+  projectId String @map("project_id")
+  userId String @map("user_id")
+  tryOnId String @map("try_on_id")
+  frontAssetId String @map("front_asset_id")
+  frontObjectKey String @map("front_object_key")
+  version String
+  requestKey String @map("request_key")
+  retryOf String? @map("retry_of")
+  status String @default("queued")
+  prompt String
+  providerTaskId String? @map("provider_task_id")
+  submittedAt DateTime? @map("submitted_at")
+  pollAfter DateTime? @map("poll_after")
+  videoKey String? @map("video_key")
+  errorCode String? @map("error_code")
+  manifest Json?
+  error String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tryOn WardrobeTryOn @relation(fields: [tryOnId], references: [id], onDelete: Cascade)
+  @@unique([projectId, userId, requestKey])
+  @@index([projectId, frontAssetId, version, createdAt])
+  @@index([status, updatedAt])
+  @@map("fitting_orbits")
 }
 
 model WardrobeMutation {
@@ -1610,61 +1471,21 @@ model StudioDocument {
   revision Int
   payload Json
   collectionId String? @map("collection_id")
-  styleRevisionId String? @map("style_revision_id")
+  styleRevisionId String? @map("style_revision_id") @ignore
   createdAt DateTime @default(now()) @map("created_at")
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   owner User @relation("StudioDocumentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   author User? @relation("StudioDocumentAuthor", fields: [createdById], references: [id], onDelete: SetNull)
   collection Collection? @relation(fields: [collectionId], references: [id], onDelete: Restrict)
-  styleRevision StyleRevision? @relation(fields: [styleRevisionId], references: [id], onDelete: Restrict)
-  shareLinks StudioShareLink[]
-  reviewReads StudioReviewRead[]
+  styleRevision StyleRevision? @relation(fields: [styleRevisionId], references: [id], onDelete: Restrict) @ignore
   @@unique([documentId, revision])
   @@index([projectId, type, createdAt])
   @@map("studio_documents")
 }
 
-model StudioReviewRead {
-  id              String         @id @default(uuid())
-  projectId       String         @map("project_id")
-  userId          String         @map("user_id")
-  studioDocumentId String        @map("studio_document_id")
-  acknowledgedAt  DateTime       @default(now()) @map("acknowledged_at")
-  project         Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  studioDocument StudioDocument  @relation(fields: [studioDocumentId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, studioDocumentId])
-  @@index([projectId, userId, acknowledgedAt])
-  @@map("studio_review_reads")
-}
-
-model StudioShareLink {
-  id               String            @id @default(uuid())
-  projectId        String            @map("project_id")
-  ownerId          String            @map("owner_id")
-  targetType       StudioShareTarget @map("target_type")
-  styleRevisionId  String?           @map("style_revision_id")
-  studioDocumentId String?           @map("studio_document_id")
-  tokenHash        String            @unique @map("token_hash")
-  createdAt        DateTime          @default(now()) @map("created_at")
-  expiresAt        DateTime          @map("expires_at")
-  revokedAt        DateTime?         @map("revoked_at")
-  project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  owner            User              @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  styleRevision    StyleRevision?    @relation(fields: [styleRevisionId], references: [id], onDelete: Cascade)
-  studioDocument   StudioDocument?   @relation(fields: [studioDocumentId], references: [id], onDelete: Cascade)
-
-  @@index([projectId, createdAt])
-  @@index([expiresAt])
-  @@map("studio_share_links")
-}
-
 model AssistantSkill {
   id          String             @id @default(cuid(2))
   ownerId     String             @map("owner_id")
-  workspaceId String?            @map("workspace_id")
-  scope       AssistantSkillScope @default(PERSONAL)
   requestKey  String             @map("request_key")
   fingerprint String
   name        String             @db.VarChar(80)
@@ -1673,11 +1494,9 @@ model AssistantSkill {
   createdAt   DateTime           @default(now()) @map("created_at")
   updatedAt   DateTime           @updatedAt @map("updated_at")
   owner       User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  workspace   Workspace?         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@unique([ownerId, requestKey])
   @@index([ownerId, updatedAt])
-  @@index([workspaceId, scope, updatedAt])
   @@map("assistant_skills")
 }
 
@@ -1728,23 +1547,4 @@ model StudioMutation {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([projectId, userId, requestKey])
   @@map("studio_mutations")
-}
-
-model StudioExperiment {
-  id String @id @default(cuid(2))
-  projectId String @map("project_id")
-  userId String @map("user_id")
-  sourceAssetId String @map("source_asset_id")
-  requestKey String @map("request_key")
-  fingerprint String
-  version Int @default(1)
-  items Json
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  sourceAsset DesignAsset @relation(fields: [sourceAssetId], references: [id], onDelete: Restrict)
-  @@unique([userId, requestKey])
-  @@index([projectId, createdAt])
-  @@map("studio_experiments")
 }

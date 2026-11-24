@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import NumberFlow from "@number-flow/react";
 import type {
   WorkflowExecutionResult,
   WorkflowResultImage,
@@ -90,7 +89,6 @@ export function AssistantResultGallery({
   onContinue,
   onCompare,
   onLocate,
-  showHeader = true,
 }: {
   result: WorkflowExecutionResult;
   graph: WorkflowGraph;
@@ -99,16 +97,7 @@ export function AssistantResultGallery({
   onContinue: (image: WorkflowResultImage) => void;
   onCompare: (images: readonly WorkflowResultImage[]) => void;
   onLocate?: ((image: WorkflowResultImage) => void) | undefined;
-  showHeader?: boolean;
 }) {
-  const status =
-    result.status === "completed"
-      ? "本次结果"
-      : result.status === "partial_failed"
-        ? "已完成的部分结果"
-        : result.status === "canceled"
-          ? "执行已取消"
-          : "执行未完成";
   if (!result.images.length) return null;
 
   const single = result.images.length === 1;
@@ -120,21 +109,10 @@ export function AssistantResultGallery({
       aria-label="本次图片结果"
       data-execution-results={result.executionId}
     >
-      {showHeader ? <header className={styles.header}>
-        <strong>{status}</strong>
-        <span className={styles.count}><NumberFlow value={result.images.length} /> 张图片</span>
-        {result.images.length > 1 ? <AssistantIconButton label="比较本次结果" icon="compare" onClick={() => onCompare(result.images)} /> : null}
-      </header> : result.images.length > 1 ? <div className={styles.header}><AssistantIconButton label="比较本次结果" icon="compare" onClick={() => onCompare(result.images)} /></div> : null}
-      {showHeader && (result.attempts.failed || result.attempts.canceled) ? (
-        <p className={styles.outcome}>
-          {result.attempts.failed
-            ? `${result.attempts.failed} 项操作未完成`
-            : ""}
-          {result.attempts.failed && result.attempts.canceled ? "，" : ""}
-          {result.attempts.canceled
-            ? `${result.attempts.canceled} 项已取消`
-            : ""}
-        </p>
+      {result.images.length > 1 ? (
+        <div className={styles.header}>
+          <AssistantIconButton label="比较本次结果" icon="compare" onClick={() => onCompare(result.images)} />
+        </div>
       ) : null}
       <div
         className={filmstrip ? styles.filmstrip : styles.grid}

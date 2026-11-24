@@ -4,7 +4,7 @@
  * A real offcut is not a rectangle: the sides slant, the cut edges undulate
  * unevenly, corners are blunted or bitten away, and the raw edge sheds threads.
  * Everything here is derived from the shape seed, so a swatch keeps the exact
- * same silhouette across re-renders, reloads and collaborators.
+ * same silhouette across re-renders and reloads.
  *
  * All geometry is generated *inside* a margin so the cloth never leaves the
  * shape's own w×h box — that keeps the clipped photo covering the whole body.

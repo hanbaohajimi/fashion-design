@@ -1,8 +1,8 @@
 "use client";
 
 import * as Sentry from "@sentry/nextjs";
-import Link from "next/link";
 import { useEffect } from "react";
+import { PageStatus } from "./PageStatus";
 import styles from "./feedback.module.css";
 
 export function RouteError({
@@ -11,7 +11,7 @@ export function RouteError({
   title = "页面暂时无法打开",
   description = "项目数据仍会保留，可以重新载入继续工作。",
   returnHref = "/",
-  returnLabel = "返回项目库",
+  returnLabel = "返回主页",
 }: {
   readonly error: Error & { digest?: string };
   readonly retry: () => void;
@@ -25,17 +25,13 @@ export function RouteError({
   }, [error]);
 
   return (
-    <main className={styles.page}>
-      <section className={styles.card} role="alert" aria-labelledby="route-error-title">
-        <span className={styles.brand}>森织 设计工作室</span>
-        <h1 id="route-error-title">{title}</h1>
-        <p>{description}</p>
-        {error.digest ? <small className={styles.errorMeta}>错误编号：{error.digest}</small> : null}
-        <button onClick={retry} type="button">
-          重新载入
-        </button>
-        <Link href={returnHref}>{returnLabel}</Link>
-      </section>
-    </main>
+    <PageStatus
+      title={title}
+      description={description}
+      role="alert"
+      details={error.digest ? <small className={styles.errorMeta}>错误编号：{error.digest}</small> : null}
+      action={<button onClick={retry} type="button">重新载入</button>}
+      returnLink={{ href: returnHref, label: returnLabel }}
+    />
   );
 }

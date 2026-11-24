@@ -374,7 +374,7 @@
 .resultIndexItem:focus-visible {
   background: var(--color-selection-bg);
 }
-.resultIndexItem > span:first-child {
+.resultIndexItem > span {
   display: grid;
   min-width: 0;
   gap: 2px;
@@ -382,11 +382,6 @@
 .resultIndexItem strong,
 .resultIndexItem small {
   overflow-wrap: anywhere;
-}
-.resultIndexItem > span:last-child {
-  flex: none;
-  color: var(--color-action-hover);
-  font-size: var(--text-sm);
 }
 .skillsPanel {
   display: grid;

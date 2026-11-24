@@ -72,7 +72,7 @@ export async function prepareImageComparison(
     projectId: PROJECT,
     revision: 1,
     layoutRevision: 0,
-    legacyAvailable: false,
+
     nodes: [
       candidate("look-a", "藏蓝通勤外套", 0, "batch"),
       candidate("look-b", "袖口细节方案", 300, "batch"),
@@ -89,7 +89,7 @@ export async function prepareImageComparison(
     };
   let document: CanvasDocumentView = {
     projectId: PROJECT,
-    mode: "canvas",
+
     revision: 0,
     formatVersion: 1,
     initializedFrom: "workflow",

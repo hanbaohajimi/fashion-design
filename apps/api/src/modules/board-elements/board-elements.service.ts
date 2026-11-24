@@ -1,166 +1,18 @@
-import {
-  Prisma,
-  RoleInferenceState,
-  RoleSource,
-  type PrismaClient,
-} from "@fashion/db";
-import {
-  BadRequestException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from "@nestjs/common";
-
-import type {
-  BindSketchReferenceInput,
-  SetElementRolesInput,
-} from "./board-elements.schemas";
-import type { VlmInferenceJobs } from "./vlm-inference-queue.service";
-import { ProjectAccessPolicy, type ProjectAction } from "../studio/project-access.policy";
+import type { Prisma, PrismaClient } from "@fashion/db";
+import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import { requireProjectFile } from "../files/project-file-access";
+import { ProjectAccessPolicy } from "../studio/project-access.policy";
+import type { BindSketchReferenceInput } from "./board-elements.schemas";
 
 export const BOARD_ELEMENTS_DB = Symbol("BOARD_ELEMENTS_DB");
-export const VLM_INFERENCE_JOBS = Symbol("VLM_INFERENCE_JOBS");
-
-type BoardElementsDatabase = Pick<
-  PrismaClient,
-  "boardElement" | "fileAsset" | "project" | "workspaceMember"
->;
-type ElementRecord = NonNullable<
-  Awaited<ReturnType<BoardElementsDatabase["boardElement"]["findUnique"]>>
->;
+type BoardElementsDatabase = Pick<PrismaClient, "boardElement" | "fileAsset" | "project">;
 
 @Injectable()
 export class BoardElementsService {
   constructor(
-    @Inject(BOARD_ELEMENTS_DB)
-    private readonly database: BoardElementsDatabase,
-    @Inject(VLM_INFERENCE_JOBS)
-    private readonly inferenceJobs: VlmInferenceJobs,
-    @Inject(ProjectAccessPolicy) private readonly access: ProjectAccessPolicy = new ProjectAccessPolicy(database),
+    @Inject(BOARD_ELEMENTS_DB) private readonly database: BoardElementsDatabase,
+    @Inject(ProjectAccessPolicy) private readonly access: ProjectAccessPolicy,
   ) {}
-
-  async registerInference(
-    userId: string,
-    projectId: string,
-    shapeId: string,
-    fileId: string,
-  ) {
-    await this.assertProjectOwnership(userId, projectId);
-    await requireProjectFile(this.database, this.access, userId, fileId, projectId);
-    const current = await this.database.boardElement.findUnique({
-      where: { projectId_shapeId: { projectId, shapeId } },
-    });
-    if (current?.roleSource === RoleSource.MANUAL) {
-      return this.toRoleResponse(current);
-    }
-    if (
-      current?.fileAssetId === fileId &&
-      (current.roleInferenceState === RoleInferenceState.READY ||
-        current.roleInferenceState === RoleInferenceState.FAILED)
-    ) {
-      return this.toRoleResponse(current);
-    }
-
-    const ensured = await this.database.boardElement.upsert({
-      where: { projectId_shapeId: { projectId, shapeId } },
-      create: {
-        fileAssetId: fileId,
-        projectId,
-        record: Prisma.JsonNull,
-        role: "style_ref",
-        roleInferenceState: RoleInferenceState.PENDING,
-        roleSource: RoleSource.DEFAULT,
-        shapeId,
-        shapeType: "fashion-image",
-      },
-      update: {},
-    });
-    if (ensured.roleSource === RoleSource.MANUAL) {
-      return this.toRoleResponse(ensured);
-    }
-
-    const registered = await this.database.boardElement.updateMany({
-      where: {
-        ...(current?.fileAssetId === fileId &&
-        current.roleInferenceState === RoleInferenceState.PENDING
-          ? {
-              fileAssetId: fileId,
-              roleInferenceState: RoleInferenceState.PENDING,
-            }
-          : {}),
-        projectId,
-        roleSource: { not: RoleSource.MANUAL },
-        shapeId,
-      },
-      data: {
-        deletedAt: null,
-        fileAssetId: fileId,
-        role: "style_ref",
-        roleConfidence: null,
-        roleInferenceState: RoleInferenceState.PENDING,
-        roleLabel: null,
-        roleSource: RoleSource.DEFAULT,
-        shapeType: "fashion-image",
-      },
-    });
-    const element = await this.database.boardElement.findUnique({
-      where: { projectId_shapeId: { projectId, shapeId } },
-    });
-    if (!element) {
-      throw new NotFoundException({
-        code: "BOARD_ELEMENT_NOT_FOUND",
-        message: "画布元素不存在",
-      });
-    }
-    if (registered.count !== 1 || element.roleSource === RoleSource.MANUAL) {
-      return this.toRoleResponse(element);
-    }
-
-    try {
-      await this.inferenceJobs.enqueue({ fileId, projectId, shapeId });
-      const current = await this.database.boardElement.findUnique({
-        where: { projectId_shapeId: { projectId, shapeId } },
-      });
-      return this.toRoleResponse(current ?? element);
-    } catch {
-      await this.database.boardElement.updateMany({
-        where: {
-          deletedAt: null,
-          fileAssetId: fileId,
-          projectId,
-          roleInferenceState: RoleInferenceState.PENDING,
-          roleSource: { not: RoleSource.MANUAL },
-          shapeId,
-        },
-        data: {
-          role: "style_ref",
-          roleConfidence: null,
-          roleInferenceState: RoleInferenceState.FAILED,
-          roleLabel: null,
-          roleSource: RoleSource.DEFAULT,
-        },
-      });
-      const fallback = await this.database.boardElement.findUnique({
-        where: { projectId_shapeId: { projectId, shapeId } },
-      });
-      return this.toRoleResponse(fallback ?? element);
-    }
-  }
-
-  async getRole(userId: string, projectId: string, shapeId: string) {
-    await this.assertProjectOwnership(userId, projectId, "read");
-    const element = await this.database.boardElement.findUnique({
-      where: { projectId_shapeId: { projectId, shapeId } },
-    });
-    if (!element || element.deletedAt) {
-      throw new NotFoundException({
-        code: "BOARD_ELEMENT_NOT_FOUND",
-        message: "画布元素不存在",
-      });
-    }
-    return this.toRoleResponse(element);
-  }
 
   async bindSketchReference(
     userId: string,
@@ -168,7 +20,7 @@ export class BoardElementsService {
     shapeId: string,
     input: BindSketchReferenceInput,
   ) {
-    await this.assertProjectOwnership(userId, projectId);
+    await this.access.require(userId, projectId);
     await requireProjectFile(this.database, this.access, userId, input.fileId, projectId);
     const meta = input.record.meta;
     const sketchMeta =
@@ -199,14 +51,12 @@ export class BoardElementsService {
       });
     }
     const record = input.record as Prisma.InputJsonObject;
-    const element = await this.database.boardElement.upsert({
+    await this.database.boardElement.upsert({
       where: { projectId_shapeId: { projectId, shapeId } },
       create: {
         fileAssetId: input.fileId,
         projectId,
         record,
-        role: "reference",
-        roleInferenceState: RoleInferenceState.NONE,
         shapeId,
         shapeType: "fashion-image",
       },
@@ -214,70 +64,9 @@ export class BoardElementsService {
         deletedAt: null,
         fileAssetId: input.fileId,
         record,
-        role: "reference",
-        roleConfidence: null,
-        roleInferenceState: RoleInferenceState.NONE,
-        roleLabel: null,
-        roleSource: RoleSource.DEFAULT,
         shapeType: "fashion-image",
       },
     });
-    return this.toRoleResponse(element);
-  }
-
-  async setRoles(
-    userId: string,
-    projectId: string,
-    input: SetElementRolesInput,
-  ) {
-    await this.assertProjectOwnership(userId, projectId);
-    const uniqueShapeIds = [...new Set(input.shapeIds)];
-    const elements = await Promise.all(
-      uniqueShapeIds.map((shapeId) =>
-        this.database.boardElement.upsert({
-          where: { projectId_shapeId: { projectId, shapeId } },
-          create: {
-            projectId,
-            record: Prisma.JsonNull,
-            role: input.role,
-            roleInferenceState: RoleInferenceState.READY,
-            roleSource: RoleSource.MANUAL,
-            shapeId,
-            shapeType: "unknown",
-          },
-          update: {
-            deletedAt: null,
-            role: input.role,
-            roleConfidence: null,
-            roleInferenceState: RoleInferenceState.READY,
-            roleLabel: null,
-            roleSource: RoleSource.MANUAL,
-          },
-        }),
-      ),
-    );
-    return {
-      count: elements.length,
-      elements: elements.map((element) => this.toRoleResponse(element)),
-    };
-  }
-
-  private async assertProjectOwnership(
-    userId: string,
-    projectId: string,
-    action: ProjectAction = "edit",
-  ): Promise<void> {
-    await this.access.require(userId, projectId, action);
-  }
-
-  private toRoleResponse(element: ElementRecord) {
-    return {
-      confidence: element.roleConfidence,
-      label: element.roleLabel,
-      role: element.role,
-      shapeId: element.shapeId,
-      source: element.roleSource.toLowerCase(),
-      state: element.roleInferenceState.toLowerCase(),
-    };
+    return { shapeId };
   }
 }

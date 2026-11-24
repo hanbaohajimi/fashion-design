@@ -60,3 +60,13 @@ it("读取委托列表并把立即运行反馈为执行中", async () => {
   await waitFor(() => expect(mocks.run).toHaveBeenCalledWith("delegation-a"));
   expect(screen.getByText(/执行中/)).toBeTruthy();
 });
+
+it("旧失败回执可打开所属设计对话", async () => {
+  mocks.fetch.mockResolvedValue([{ ...item, lastError: "本次执行关联尚未核实，请回到设计对话或任务中心确认。" }]);
+  const open = vi.fn();
+  render(<AssistantDelegationsPanel canEdit={false} conversationId="other" projectId="project-a" onClose={() => {}} onOpenConversation={open} />);
+  await screen.findByRole("alert");
+  expect(screen.getByRole("alert").textContent).not.toContain("任务中心");
+  fireEvent.click(screen.getByRole("button", { name: "打开设计对话" }));
+  expect(open).toHaveBeenCalledWith("conversation-a");
+});

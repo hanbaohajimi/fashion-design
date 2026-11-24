@@ -12,10 +12,12 @@ import {
   ASSISTANT_WINDOW,
   constrainAssistantBounds,
   initialAssistantBounds,
+  keepAssistantLauncherClear,
   resizeAssistantBounds,
   type AssistantBounds,
   type AssistantPresentation,
   type AssistantResizeEdge,
+  type WorkspaceSize,
 } from "./assistant-window-geometry";
 import {
   readWorkspacePreference,
@@ -63,6 +65,7 @@ export function useFloatingAssistant(
   key: string,
   active: boolean,
   enabled = true,
+  launcher?: HTMLButtonElement | null,
 ) {
   const rect = useRef<AssistantBounds>({
     x: ASSISTANT_WINDOW.gap,
@@ -71,6 +74,7 @@ export function useFloatingAssistant(
     height: ASSISTANT_WINDOW.height,
   });
   const restored = useRef(false);
+  const launcherSpace = useRef<{ bounds: AssistantBounds; size: WorkspaceSize } | null>(null);
   const gesture = useRef<{
     pointerId: number;
     x: number;
@@ -83,7 +87,28 @@ export function useFloatingAssistant(
     width: host.current?.clientWidth ?? window.innerWidth,
     height: host.current?.clientHeight ?? window.innerHeight,
   });
-  const paint = (next: AssistantBounds) => {
+  // Cache the fixed launcher geometry outside the pointer-move paint loop.
+  const measureLauncher = () => {
+    const hostElement = host.current;
+    const button = active ? launcher?.getBoundingClientRect() : undefined;
+    if (!hostElement || !button || button.width <= 0 || button.height <= 0) {
+      launcherSpace.current = null;
+      return;
+    }
+    const frame = hostElement.getBoundingClientRect();
+    launcherSpace.current = {
+      bounds: {
+        x: button.x - frame.x,
+        y: button.y - frame.y,
+        width: button.width,
+        height: button.height,
+      },
+      size: size(),
+    };
+  };
+  const paint = (bounds: AssistantBounds) => {
+    const clearance = launcherSpace.current;
+    const next = clearance ? keepAssistantLauncherClear(bounds, clearance.size, clearance.bounds) : bounds;
     rect.current = next;
     const element = surface.current;
     if (!element) return;
@@ -113,18 +138,20 @@ export function useFloatingAssistant(
     if (previous) paint(constrainAssistantBounds(previous, size()));
     surface.current?.removeAttribute("data-adjusting");
   };
-  const latest = useRef({ size, paint, save, cancel });
+  const latest = useRef({ size, paint, save, cancel, measureLauncher });
   useLayoutEffect(() => {
-    latest.current = { size, paint, save, cancel };
+    latest.current = { size, paint, save, cancel, measureLauncher };
   });
   useLayoutEffect(() => {
     if (!enabled) return;
     restored.current = false;
+    latest.current.measureLauncher();
     const saved = readWorkspacePreference(key).floatingBounds;
     const next = saved ?? initialAssistantBounds(latest.current.size());
     latest.current.paint(constrainAssistantBounds(next, latest.current.size()));
     restored.current = true;
     const resize = () => {
+      latest.current.measureLauncher();
       latest.current.cancel();
       latest.current.paint(
         constrainAssistantBounds(rect.current, latest.current.size()),
@@ -142,6 +169,7 @@ export function useFloatingAssistant(
     };
   }, [key, host, enabled]);
   useLayoutEffect(() => {
+    latest.current.measureLauncher();
     if (!active) {
       latest.current.cancel();
       return;
@@ -217,7 +245,7 @@ export function useFloatingAssistant(
       window.removeEventListener("blur", abort);
       window.removeEventListener("keydown", escape, true);
     };
-  }, [active, surface]);
+  }, [active, launcher, surface]);
   const gestureProps = (
     edge?: AssistantResizeEdge,
   ): HTMLAttributes<HTMLElement> => ({

@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient, type WorkflowOutbox } from "@fashion/db";
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { Queue, Worker } from "bullmq";
 import { randomUUID } from "node:crypto";
+import { queueConnection } from "../../queue-producer-connection";
 import { HiddenIntentMiner } from "../design-context/hidden-intent-miner.service";
 import { WorkflowAssistantService } from "./workflow-assistant.service";
 import { WorkflowRuntimeService } from "./workflow-runtime.service";
@@ -35,9 +36,7 @@ export class WorkflowOutboxConsumer implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     if (process.env.NODE_ENV === "test") return;
-    const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-    const connection = { host: redis.hostname, port: Number(redis.port || 6379),
-      ...(redis.password ? { password: redis.password } : {}), ...(redis.username ? { username: redis.username } : {}) };
+    const connection = queueConnection();
     this.queue = new Queue(OBSERVATION_QUEUE, { connection });
     this.worker = new Worker(OBSERVATION_QUEUE, () => this.drainObservations(), { connection, concurrency: 1 });
     this.queue.on("error", () => undefined);

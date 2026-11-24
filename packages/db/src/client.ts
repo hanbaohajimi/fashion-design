@@ -1,11 +1,8 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 
 import {
-  AccountPlan,
   AssistantDelegationCadence,
   AssistantDelegationStatus,
-  AssistantSkillScope,
-  StudioShareTarget,
   AgentMessageRole,
   AgentMessageStatus,
   CollectionVariationAxis,
@@ -21,17 +18,11 @@ import {
   GenerationTaskStatus,
   Prisma,
   PrismaClient,
-  RoleInferenceState,
-  RoleSource,
   SimilarityAnalysisStatus,
   type DesignAsset,
-  type DesignAssetDecision,
   type DesignStep,
   type AgentConversation,
   type AgentMessage,
-  type AgentRun,
-  type AgentRunStep,
-  type AgentRunStepAttempt,
   type Collection,
   type CollectionDna,
   type FileAsset,
@@ -40,8 +31,6 @@ import {
   type GenerationTask,
   type GenerationInput,
   type Project,
-  type TrendDigest,
-  type TrendItem,
   type User,
   type Workspace,
   type WorkflowGraph,
@@ -87,11 +76,8 @@ if (process.env.NODE_ENV !== "production") {
 }
 
 export {
-  AccountPlan,
   AssistantDelegationCadence,
   AssistantDelegationStatus,
-  AssistantSkillScope,
-  StudioShareTarget,
   AgentMessageRole,
   AgentMessageStatus,
   CollectionVariationAxis,
@@ -107,23 +93,17 @@ export {
   GenerationTaskStatus,
   Prisma,
   PrismaClient,
-  RoleInferenceState,
-  RoleSource,
   SimilarityAnalysisStatus,
 };
 export type {
   RunwayShow,
   RunwayRun,
   RunwayMedia,
-  AgentRun,
-  AgentRunStep,
-  AgentRunStepAttempt,
   AgentConversation,
   AgentMessage,
   Collection,
   CollectionDna,
   DesignAsset,
-  DesignAssetDecision,
   DesignStep,
   ExportJob,
   FileAsset,
@@ -131,8 +111,6 @@ export type {
   GenerationTask,
   GenerationInput,
   Project,
-  TrendDigest,
-  TrendItem,
   User,
   Workspace,
   WorkflowGraph,
@@ -150,8 +128,6 @@ export type {
 export { appendWorkflowOutbox, appendGenerationTerminalOutbox, ensureWorkflowNodeVersions, recordWorkflowSemanticChange, workflowVersionSnapshot } from "./workflow-events.js";
 export type { WorkflowVersionNode, WorkflowVersionEdge, WorkflowVersionBinding, WorkflowVersionSnapshot } from "./workflow-events.js";
 
-export type { Style, StyleRevision, StudioDocument, StudioExperiment, AssistantSkill, StudioShareLink, WorkspaceMember, StudioMutation } from "../generated/prisma/client.js";
-export type { RealtimeTryOnSession, RealtimeTryOnCapture } from "../generated/prisma/client.js";
-export type { WardrobeItem, WardrobeRevision, WardrobePreparation, WardrobeOutfit, WardrobeOutfitSnapshot, WardrobeTryOn } from "../generated/prisma/client.js";
+export type { StudioDocument, AssistantSkill, StudioMutation } from "../generated/prisma/client.js";
+export type { WardrobeItem, WardrobeRevision, WardrobeOutfit, WardrobeOutfitSnapshot, WardrobeTryOn, FittingModel, FittingOrbit } from "../generated/prisma/client.js";
 export type { CanvasDocument, CanvasObjectBinding, CanvasMutation } from "../generated/prisma/client.js";
-export { readAuthorizedStudioBrand } from "./studio-brand-access.js";

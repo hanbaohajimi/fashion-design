@@ -14,6 +14,6 @@ it("shows a delayed buffering overlay only after a frame, then clears on pause w
   const play = vi.spyOn(video, "play");
   fireEvent.waiting(video); await act(() => vi.advanceTimersByTimeAsync(500)); expect(screen.queryByRole("status")).toBeNull();
   fireEvent.loadedData(video); fireEvent.waiting(video); await act(() => vi.advanceTimersByTimeAsync(249)); expect(screen.queryByRole("status")).toBeNull();
-  await act(() => vi.advanceTimersByTimeAsync(1)); expect(screen.getByRole("status").textContent).toContain("保留当前画面");
+  await act(() => vi.advanceTimersByTimeAsync(1)); expect(screen.getByRole("status").textContent).toBe("视频正在缓冲");
   fireEvent.pause(video); expect(screen.queryByRole("status")).toBeNull(); expect(play).not.toHaveBeenCalled();
 });

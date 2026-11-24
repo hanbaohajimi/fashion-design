@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { AiProviderError, normalizeProviderError } from "./ai.errors";
 import {
   aiGenerationRequestSchema,
@@ -19,7 +21,6 @@ export interface AiServiceOptions {
 
 export class AiRuntimeService {
   private readonly providers: Map<string, AiProvider>;
-  private readonly sleep: (milliseconds: number) => Promise<void>;
 
   constructor(
     providerRegistry: AiProvider[],
@@ -31,10 +32,6 @@ export class AiRuntimeService {
     if (this.providers.size !== providerRegistry.length) {
       throw new Error("AI Provider 名称必须唯一");
     }
-    this.sleep =
-      options.sleep ??
-      ((milliseconds) =>
-        new Promise((resolve) => setTimeout(resolve, milliseconds)));
   }
 
   async submit(
@@ -61,6 +58,7 @@ export class AiRuntimeService {
         externalSignal,
       );
     } catch (error) {
+      externalSignal?.throwIfAborted();
       const normalized = normalizeProviderError(primary.name, error);
       if (!shouldFallback(normalized) || !this.options.fallbackProvider) {
         throw normalized;
@@ -151,13 +149,17 @@ export class AiRuntimeService {
       try {
         return await this.withTimeout(provider.name, operation, externalSignal);
       } catch (error) {
+        externalSignal?.throwIfAborted();
         const normalized = normalizeProviderError(provider.name, error);
         const canRetry =
           normalized.retryable && retry < this.options.maxRetries;
         if (!canRetry) {
           throw normalized;
         }
-        await this.sleep(this.options.retryBaseMs * 2 ** retry);
+        const milliseconds = this.options.retryBaseMs * 2 ** retry;
+        await runWithSignal(externalSignal, () =>
+          this.options.sleep?.(milliseconds) ?? delay(milliseconds, undefined, { signal: externalSignal }),
+        );
       }
     }
 
@@ -174,37 +176,44 @@ export class AiRuntimeService {
     externalSignal?: AbortSignal,
   ): Promise<T> {
     const controller = new AbortController();
-    let timer: NodeJS.Timeout | undefined;
-    const abortFromExternal = () => controller.abort(externalSignal?.reason);
-    externalSignal?.addEventListener("abort", abortFromExternal, {
-      once: true,
-    });
-    if (externalSignal?.aborted) {
-      abortFromExternal();
-    }
-
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(
-          new AiProviderError({
-            code: "TIMEOUT",
-            provider,
-            message: "AI Provider 请求超时",
-          }),
-        );
-      }, this.options.timeoutMs);
-    });
+    const signal = externalSignal
+      ? AbortSignal.any([externalSignal, controller.signal])
+      : controller.signal;
+    const timer = setTimeout(() => controller.abort(new AiProviderError({
+      code: "TIMEOUT",
+      provider,
+      message: "AI Provider 请求超时",
+    })), this.options.timeoutMs);
 
     try {
-      return await Promise.race([operation(controller.signal), timeout]);
+      return await runWithSignal(signal, () => operation(signal));
     } finally {
-      if (timer) {
-        clearTimeout(timer);
-      }
-      externalSignal?.removeEventListener("abort", abortFromExternal);
+      clearTimeout(timer);
     }
   }
+}
+
+async function runWithSignal<T>(
+  signal: AbortSignal | undefined,
+  operation: () => Promise<T>,
+): Promise<T> {
+  if (!signal) return operation();
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    // The adapter may finish after cancellation or throw before returning a promise.
+    const run = async () => {
+      try {
+        resolve(await operation());
+      } catch (error) {
+        reject(error);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+    void run();
+  });
 }
 
 function shouldFallback(error: AiProviderError): boolean {

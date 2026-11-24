@@ -53,10 +53,10 @@ for (const width of [1440, 390]) {
     ).toHaveCount(0);
     await expect(
       catalog.getByRole("button", { name: "款式档案", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(
       catalog.getByRole("button", { name: "商品展示", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await catalog.getByRole("searchbox", { name: "搜索功能" }).fill("系列规划");
     await catalog
       .getByRole("button", { name: "系列工作台", exact: true })
@@ -169,7 +169,7 @@ test("切换系列只显示对应位置，切回原系列恢复未保存内容",
   expect(state.errors).toEqual([]);
 });
 
-test("规划保存失败可重试，原文档身份与款式修订保持且旧列表不撤回保存结果", async ({
+test("规划保存失败可重试，原文档身份与关联图片保持且旧列表不撤回保存结果", async ({
   page,
 }) => {
   const state = await setup(page);
@@ -217,7 +217,7 @@ test("规划保存失败可重试，原文档身份与款式修订保持且旧�
     payload: {
       name: "已确认的主推款",
       collectionId: "collection-1",
-      styleRevisionId: "style-r1",
+      assetId: "asset-front",
     },
   });
   await dialog.getByRole("tab", { name: "设计方向", exact: true }).click();

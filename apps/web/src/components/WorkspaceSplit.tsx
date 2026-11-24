@@ -10,7 +10,7 @@ import { AssistantWindowContext, useFloatingAssistant } from "./AssistantWindow"
 
 export function WorkspaceSplit({ children, docked, open, onOpenChange, projectId, panelLabel = "设计助手面板", manageOpenPreference = true, focusInputOnOpen = true, assistantWindow, embedded = false, ...props }: ComponentProps<"div"> & {
   children: ReactNode; docked: boolean; open: boolean; onOpenChange: (open: boolean) => void; projectId: string; panelLabel?: string; manageOpenPreference?: boolean; focusInputOnOpen?: boolean;
-  assistantWindow?: { mode: "floating" | "docked" | "mobile"; canDock: boolean; onPresentationChange: (value: AssistantPresentation) => void; onClose: () => void };
+  assistantWindow?: { mode: "floating" | "docked" | "mobile"; canDock: boolean; onPresentationChange: (value: AssistantPresentation) => void; onClose: () => void; launcher?: HTMLButtonElement | null };
   embedded?: boolean;
 }) {
   const { session } = useAuth();
@@ -28,7 +28,7 @@ export function WorkspaceSplit({ children, docked, open, onOpenChange, projectId
   const storageKey = session ? workspacePreferenceKey(session.user.id, projectId) : "";
   const floating = assistantWindow?.mode === "floating";
   const hasAssistantWindow = Boolean(assistantWindow);
-  const floatingWindow = useFloatingAssistant(host, overlay, storageKey, floating && open, hasAssistantWindow);
+  const floatingWindow = useFloatingAssistant(host, overlay, storageKey, floating && open, hasAssistantWindow, assistantWindow?.launcher);
   const defaultWidth = assistantWindow ? ASSISTANT_WINDOW.width : 420;
   const minWidth = assistantWindow ? ASSISTANT_WINDOW.minWidth : 360;
   const maxWidth = assistantWindow ? ASSISTANT_WINDOW.maxWidth : 640;

@@ -1,4 +1,4 @@
-import { Prisma, ensureWorkflowNodeVersions, type PrismaClient } from "@fashion/db";
+import { ensureWorkflowNodeVersions, type Prisma, type PrismaClient } from "@fashion/db";
 import { ASSISTANT_CANVAS_TOOL_CATALOG, canvasCreationDraftSchema, getWorkflowToolCatalog, type AssistantCanvasObservation } from "@fashion/shared";
 import type { AssistantStreamObserver } from "@fashion/shared";
 import type { AmuxClaudeJsonClient } from "@fashion/ai";
@@ -67,32 +67,32 @@ export class WorkflowCoordinator {
       const nodeId = binding.nodeId ?? upstream.find(item => item.id === binding.creationId)?.currentResultNodeId;
       return nodeId ? [nodeId] : [];
     }) ?? [];
-    const canvasMode = (await this.database.project.findUnique({ where: { id: input.projectId }, select: { canvasInteractionMode: true } }))?.canvasInteractionMode === "canvas";
     const built = await this.contexts.build(input.userId, input.projectId, {
       ...(input.conversationId ? { conversationId: input.conversationId } : {}), referencedNodeIds: input.referencedNodeIds,
       ...(focused ? { focusNodeIds: input.referencedNodeIds.length ? input.referencedNodeIds : focusedInputs } : input.focusNodeIds ? { focusNodeIds: input.focusNodeIds } : {}),
     });
-    await this.database.$transaction(async (tx) => {
-      const graph = await tx.workflowGraph.upsert({ where: { projectId: input.projectId }, create: { projectId: input.projectId }, update: {} });
+    const versions = await this.database.$transaction(async (tx) => {
+      await tx.workflowGraph.createMany({ data: { projectId: input.projectId }, skipDuplicates: true });
+      const current = await ensureWorkflowNodeVersions(tx, input.projectId, built.graph.revision, built.graph.nodes, built.graph.edges);
+      // Version creation locks the graph until commit. Check the revision under that same lock.
+      const graph = await tx.workflowGraph.findUniqueOrThrow({ where: { projectId: input.projectId }, select: { revision: true } });
       if (graph.revision !== built.graph.revision) throw new Error("画布已更新，请重新读取后再规划");
-      await ensureWorkflowNodeVersions(tx, input.projectId, built.graph.revision, built.graph.nodes, built.graph.edges);
+      return Array.from(current.values(), ({ id, nodeId, origin, baseline }) => ({ id, nodeId, origin, baseline }));
     });
-    const [visual, profile, versions, attempts, declined] = await Promise.all([
+    const [visual, profile, attempts, declined] = await Promise.all([
       this.visual.enrich(input.userId, input.projectId, built.graph.nodes, [...input.referencedNodeIds, ...focusedInputs, ...built.context.focusNodeIds]),
       this.contexts.get(input.userId, input.projectId),
-      built.graph.nodes.length ? this.database.$queryRaw<{ id: string; nodeId: string; origin: string; baseline: boolean }[]>(Prisma.sql`
-        SELECT DISTINCT ON (node_id) id, node_id AS "nodeId", origin, baseline FROM workflow_node_versions
-        WHERE project_id = ${input.projectId} AND node_id IN (${Prisma.join(built.graph.nodes.map((node) => node.id))})
-        ORDER BY node_id, version DESC`) : Promise.resolve([]),
       this.database.workflowAttempt.groupBy({ by: ["toolNodeId"], where: { projectId: input.projectId }, _count: true }),
       this.database.workflowProposal.findMany({ where: { projectId: input.projectId, status: "rejected", ...(input.conversationId ? { conversationId: input.conversationId } : {}) },
         orderBy: { createdAt: "desc" }, take: 30, select: { id: true, actionFingerprint: true, rejectionReason: true, evidence: true } }),
     ]);
-    const eligibility: Record<string, { nodeVersionId: string; attemptCount: number; copiedSnapshot: boolean }> = {};
-    for (const version of versions) if (!eligibility[version.nodeId]) eligibility[version.nodeId] = { nodeVersionId: version.id, copiedSnapshot: version.origin === "project_copy" && version.baseline,
-      attemptCount: attempts.find((attempt) => attempt.toolNodeId === version.nodeId)?._count ?? 0 };
+    const attemptCounts = new Map(attempts.map((attempt) => [attempt.toolNodeId, attempt._count]));
+    const eligibility: Record<string, { nodeVersionId: string; attemptCount: number; copiedSnapshot: boolean }> = Object.fromEntries(
+      versions.map((version) => [version.nodeId, { nodeVersionId: version.id, copiedSnapshot: version.origin === "project_copy" && version.baseline,
+        attemptCount: attemptCounts.get(version.nodeId) ?? 0 }]),
+    );
     const tools = getWorkflowToolCatalog();
-    const canvas = canvasMode ? await readAssistantCanvasContext(this.database, input.userId, input.projectId, input.canvasObservation) : null;
+    const canvas = await readAssistantCanvasContext(this.database, input.userId, input.projectId, input.canvasObservation);
     const integrated = this.integration ? await this.integration.integrate(input.userId, input.projectId, {
       built, ...(input.conversationId ? { conversationId: input.conversationId } : {}), visual, tools, currentStep: input.previousPlan,
       ...(input.focusCreationId ? { focusCreationId: input.focusCreationId } : {}),
@@ -151,7 +151,7 @@ export class WorkflowCoordinator {
         }
         decision = parsePlannerDecision(await generate({ schemaName: "fashion_workflow_collaboration",
           signal, timeoutMs,
-          instructions: `${canvasMode ? WORKFLOW_PLANNER_INSTRUCTIONS.replace("不执行工具、不采用/否决候选，不声称生成已经发生。建议需用户确认加入画布，生图需再主动执行。", CANVAS_EXECUTION_INSTRUCTIONS) : WORKFLOW_PLANNER_INSTRUCTIONS}\n画布操作使用kind=canvas、canvasAction和逐字完整canvasQuote，action=null、execution.requested=false。只可操作context.canvas中有实际id的对象及已有目标。名称不唯一先澄清；selectedIds是真实选择，bounds/viewport为画布坐标。创建色卡、添加面料、排版、打开面板和连接输入均不生成图片。组合只选同级对象，取消组合只选group；缩放是显示尺寸而非原图像素。连接通过targetCreationId及sourceShapeIds追加，移除使用目标的实际inputIds。一次给出一个明确动作，不能假称已经完成；系统收到画布成功回执后才报告完成。缺少canvas时说明画布未连接，不捏造操作。\n遵守workflow-planner/2回复协议。后台observation只分析实际结果和提出下一步，不修改项目目标、焦点、已确认要求或偏好，execution.requested=false。`,
+          instructions: `${WORKFLOW_PLANNER_INSTRUCTIONS.replace("不执行工具、不采用/否决候选，不声称生成已经发生。建议需用户确认加入画布，生图需再主动执行。", CANVAS_EXECUTION_INSTRUCTIONS)}\n画布操作使用kind=canvas、canvasAction和逐字完整canvasQuote，action=null、execution.requested=false。只可操作context.canvas中有实际id的对象及已有目标。名称不唯一先澄清；selectedIds是真实选择，bounds/viewport为画布坐标。创建色卡、添加面料、排版、打开面板和连接输入均不生成图片。组合只选同级对象，取消组合只选group；缩放是显示尺寸而非原图像素。连接通过targetCreationId及sourceShapeIds追加，移除使用目标的实际inputIds。一次给出一个明确动作，不能假称已经完成；系统收到画布成功回执后才报告完成。缺少canvas时说明画布未连接，不捏造操作。\n遵守workflow-planner/2回复协议。后台observation只分析实际结果和提出下一步，不修改项目目标、焦点、已确认要求或偏好，execution.requested=false。`,
           jsonSchema: z.toJSONSchema(activePlannerDecisionSchema), maxTokens: 6_000, images: attached.images,
           prompt: JSON.stringify({ request: input.request, trigger: input.trigger ?? "user", context: { ...projectedContext.context, imageBindings: attached.imageBindings, visualCoverage: attached.coverage },
             contextSlots: projectedContext.slots, tools, canvasTools: canvas ? ASSISTANT_CANVAS_TOOL_CATALOG : [], previousPlan: projectedContext.previousPlan ?? null, readResults,
@@ -187,7 +187,7 @@ export class WorkflowCoordinator {
         await input.stream?.phase("validating");
         if ((decision.kind === "propose") !== Boolean(decision.action)) throw new Error("只有propose可以包含action，且propose必须提供action");
         if (decision.action) {
-          if (decision.prepareOnly && (input.trigger === "observation" || !canvasMode || !allowsCanvasPreparation(input.request, decision))) throw new Error("只有用户明确要求准备画布时才能创建或修改目标");
+          if (decision.prepareOnly && (input.trigger === "observation" || !allowsCanvasPreparation(input.request, decision))) throw new Error("只有用户明确要求准备画布时才能创建或修改目标");
           const operations = decision.prepareOnly ? [] : compileWorkflowAction(built.graph, decision.action, [...new Set([...input.referencedNodeIds, ...built.context.focusNodeIds])], eligibility);
           const operation = operations.find((item) => item.type === "update_node" || item.type === "add_node" && item.node.kind === "tool");
           const parameters = operation?.type === "update_node" ? object(operation.payload).params

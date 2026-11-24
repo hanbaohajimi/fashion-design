@@ -2,7 +2,6 @@ import { amuxClaudeClientConfigFromEnv, visualSummaryFingerprint } from "@fashio
 import { VISUAL_SUMMARY_SCHEMA_VERSION } from "@fashion/shared";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { VisualContextService } from "./visual-context.service";
 
 const bytes = Buffer.from("RIFF0000WEBPvisible-image");
@@ -18,7 +17,6 @@ function setup() {
     fileAsset: { findUnique: vi.fn(async ({ where }: { where: { id: string } }) => files.get(where.id) ?? null) },
     designAsset: { findUnique: vi.fn().mockResolvedValue(null) },
     fabric: { findUnique: vi.fn().mockResolvedValue(null) },
-    trendItem: { findUnique: vi.fn().mockResolvedValue(null) },
     boardElement: { findUnique: vi.fn().mockResolvedValue(null) },
     imageVisualSummary: {
       findFirst: vi.fn(async ({ where }: { where: { sourceKey: string; model: string; schemaVersion: string } }) =>
@@ -222,20 +220,13 @@ describe("VisualContextService", () => {
 });
 
 
-describe("read-only visual context", () => {
-  it("can read existing images without admitting or retrying visual model work", async () => {
-    const h = setup();
-    h.addFile("a");
-    const access = { require: vi.fn().mockResolvedValue({ capabilities: { edit: false } }) };
-    const service = new VisualContextService(h.database as never, h.storage, h.jobs, access as unknown as ProjectAccessPolicy);
-    const node = { id: "reference", type: "reference_image", payload: { fileAssetId: "a" } };
-    expect((await service.enrich("user", "project", [node])).index[0]?.status).toBe("pending");
-    expect(h.database.imageVisualSummary.upsert).not.toHaveBeenCalled();
-    const model = amuxClaudeClientConfigFromEnv().model;
-    const fingerprint = visualSummaryFingerprint(bytes, model);
-    h.rows.set(fingerprint, { fingerprint, sourceKey: "thumbnails/a/1024.webp", status: "FAILED", summary: null, model, schemaVersion: VISUAL_SUMMARY_SCHEMA_VERSION, updatedAt: new Date(0) });
-    expect((await service.enrich("user", "project", [node])).index[0]?.status).toBe("failed");
-    expect(h.database.imageVisualSummary.updateMany).not.toHaveBeenCalled();
-    expect(h.jobs.enqueue).not.toHaveBeenCalled();
-  });
+it("拒绝其他账号读取参考图或触发视觉分析", async () => {
+  const { service, addFile, database, storage, jobs } = setup();
+  addFile("a");
+  await expect(service.enrich("other-user", "project", [
+    { id: "reference", type: "reference_image", payload: { fileAssetId: "a" } },
+  ])).rejects.toMatchObject({ response: { code: "PROJECT_FORBIDDEN" } });
+  expect(database.imageVisualSummary.findFirst).not.toHaveBeenCalled();
+  expect(storage.readPrefix).not.toHaveBeenCalled();
+  expect(jobs.enqueue).not.toHaveBeenCalled();
 });

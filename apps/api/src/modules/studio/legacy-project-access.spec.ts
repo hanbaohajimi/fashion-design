@@ -18,15 +18,15 @@ function policy() {
   return {
     require: vi
       .fn()
-      .mockImplementation((_user: string, _project: string, action: string) =>
-        action === "read"
-          ? Promise.resolve({ role: "VIEWER" })
-          : Promise.reject(new ForbiddenException("只读")),
+      .mockImplementation((user: string) =>
+        user === "owner-a"
+          ? Promise.resolve({})
+          : Promise.reject(new ForbiddenException("无权访问该项目")),
       ),
   };
 }
 describe("legacy project and asset entry points use workspace policy", () => {
-  it("includes workspace memberships when listing projects and statistics", async () => {
+  it("lists projects and statistics by workspace ownership", async () => {
     const database = {
       project: {
         findMany: vi.fn().mockResolvedValue([project]),
@@ -41,27 +41,13 @@ describe("legacy project and asset entry points use workspace policy", () => {
       search: "",
     });
     expect(database.project.findMany.mock.calls[0]?.[0]).toMatchObject({
-      where: {
-        workspace: {
-          OR: [
-            { ownerId: "viewer-a" },
-            { members: { some: { userId: "viewer-a" } } },
-          ],
-        },
-      },
+      where: { workspace: { ownerId: "viewer-a" } },
     });
     expect(database.project.count.mock.calls[0]?.[0]).toMatchObject({
-      where: {
-        workspace: {
-          OR: [
-            { ownerId: "viewer-a" },
-            { members: { some: { userId: "viewer-a" } } },
-          ],
-        },
-      },
+      where: { workspace: { ownerId: "viewer-a" } },
     });
   });
-  it("allows a viewer to read project details and refuses modifying them", async () => {
+  it("allows the owner to read project details and rejects a former viewer", async () => {
     const database = {
       project: {
         findUnique: vi.fn().mockResolvedValue(project),
@@ -70,9 +56,10 @@ describe("legacy project and asset entry points use workspace policy", () => {
     };
     const access = policy();
     const service = new ProjectsService(database as never, access as never);
-    await expect(service.get("viewer-a", "project-a")).resolves.toMatchObject({
+    await expect(service.get("owner-a", "project-a")).resolves.toMatchObject({
       id: "project-a",
     });
+    await expect(service.get("viewer-a", "project-a")).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
       service.update("viewer-a", "project-a", { name: "非法更改" }),
     ).rejects.toBeInstanceOf(ForbiddenException);
@@ -80,10 +67,9 @@ describe("legacy project and asset entry points use workspace policy", () => {
     expect(access.require).toHaveBeenCalledWith(
       "viewer-a",
       "project-a",
-      "edit",
     );
   });
-  it("requires owner management permission for project deletion", async () => {
+  it("requires project ownership for deletion", async () => {
     const database = {
       project: {
         findUnique: vi.fn().mockResolvedValue(project),
@@ -100,10 +86,9 @@ describe("legacy project and asset entry points use workspace policy", () => {
     expect(access.require).toHaveBeenCalledWith(
       "editor-a",
       "project-a",
-      "manage",
     );
   });
-  it("allows member image downloads but refuses read-only restores and selections", async () => {
+  it("only signs the private image for its project owner", async () => {
     const asset = {
       id: "asset-a",
       projectId: "project-a",
@@ -118,7 +103,6 @@ describe("legacy project and asset entry points use workspace policy", () => {
         findUnique: vi.fn().mockResolvedValue(asset),
         create: vi.fn(),
       },
-      designAssetDecision: { upsert: vi.fn() },
     };
     const storage = {
       createDownloadUrl: vi
@@ -132,25 +116,18 @@ describe("legacy project and asset entry points use workspace policy", () => {
       access as never,
     );
     await expect(
-      service.downloadUrl("viewer-a", "asset-a", "content"),
+      service.downloadUrl("owner-a", "asset-a", "content"),
     ).resolves.toBe("https://private.example/signed");
     await expect(
-      service.downloadUrl("viewer-a", "asset-a", "thumbnail"),
+      service.downloadUrl("owner-a", "asset-a", "thumbnail"),
     ).resolves.toBe("https://private.example/signed");
+    await expect(service.downloadUrl("viewer-a", "asset-a", "content")).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
       service.restore("viewer-a", "asset-a", "asset-a"),
     ).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(
-      service.decide("viewer-a", "asset-a", {
-        clientRequestId: "request-1",
-        kind: "selected",
-        reason: "选择",
-      } as never),
-    ).rejects.toBeInstanceOf(ForbiddenException);
     expect(database.designAsset.create).not.toHaveBeenCalled();
-    expect(database.designAssetDecision.upsert).not.toHaveBeenCalled();
   });
-  it("checks fresh membership before each signed download", async () => {
+  it("checks project ownership before each signed download", async () => {
     const database = {
       designAsset: {
         findUnique: vi.fn().mockResolvedValue({
@@ -163,7 +140,7 @@ describe("legacy project and asset entry points use workspace policy", () => {
     };
     const storage = { createDownloadUrl: vi.fn() };
     const access = {
-      require: vi.fn().mockRejectedValue(new ForbiddenException("成员已移除")),
+      require: vi.fn().mockRejectedValue(new ForbiddenException("无权访问该项目")),
     };
     await expect(
       new DesignAssetsService(

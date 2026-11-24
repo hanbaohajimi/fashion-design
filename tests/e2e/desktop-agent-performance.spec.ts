@@ -4,7 +4,7 @@ import { seedVisualApp, PROJECT, NOW } from "../visual/fixtures";
 
 test("压力资料：500条历史、100个节点及1000条面料", async ({ page }) => {
   test.setTimeout(120_000);
-  await seedVisualApp(page);
+  await seedVisualApp(page, { realClock: true });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
     sessionStorage.setItem("fashion:profile-workspace", "1");
@@ -17,10 +17,20 @@ test("压力资料：500条历史、100个节点及1000条面料", async ({ page
     x: (index % 10) * 300, y: Math.floor(index / 10) * 400, status: "completed", canDelete: false,
     createdAt: NOW, updatedAt: NOW, payload: { imageUrl: "/visual-garment.svg", imageWidth: 600, imageHeight: 800 },
   }));
-  await page.route(new RegExp(`/api/projects/${PROJECT}/workflow(?:/sync)?$`), route => route.fulfill({ json: { projectId: PROJECT, revision: 1, layoutRevision: 0, legacyAvailable: false, nodes, edges: [], proposals: [] } }));
+  await page.route(new RegExp(`/api/projects/${PROJECT}/workflow(?:/sync)?$`), route => route.fulfill({ json: { projectId: PROJECT, revision: 1, layoutRevision: 0, nodes, edges: [], proposals: [] } }));
   await page.route("**/api/agent-conversations/visual-chat/messages*", route => route.fulfill({ json: {
     items: Array.from({ length: 500 }, (_, index) => ({ id: `history-${index}`, role: index % 2 ? "assistant" : "user", status: "completed", content: `第 ${index + 1} 条设计讨论。保留立领与宽松廓形。`, context: null, clientRequestId: null, replyToId: null, generationTaskId: null, error: null, createdAt: NOW, updatedAt: NOW })), nextCursor: null,
   } }));
+  const canvas = {
+    projectId: PROJECT,
+    revision: 0,
+    formatVersion: 1,
+    snapshot: {},
+    initializedFrom: "workflow",
+    canEdit: true,
+    bindings: nodes.map(node => ({ shapeId: `shape:canvas-${node.id}`, nodeId: node.id, removed: false })),
+  };
+  await page.route(`**/api/projects/${PROJECT}/canvas{,/initialize}`, route => route.fulfill({ json: canvas }));
   await page.goto(`/${PROJECT}`);
   await expect(page.locator('[data-message-id="history-499"]')).toBeVisible();
   const input = page.getByRole("textbox", { name: "描述设计需求" });
@@ -45,8 +55,7 @@ test("压力资料：500条历史、100个节点及1000条面料", async ({ page
   const percentile = (values: number[]) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * .95) - 1] ?? 0;
   const inputP95 = percentile(inputSamples);
   const updateP95 = percentile(profile.filter(row => row.phase !== "mount").map(row => row.actualDuration));
-  await page.getByRole("button", { name: "流程画布", exact: true }).click();
-  await expect(page.locator('[data-node-id="stress-0"]').first()).toBeAttached();
+  await expect(page.getByRole("group", { name: "参考素材 1", exact: true })).toBeAttached();
   await page.route("**/api/fabrics?*", route => route.fulfill({ json: {
     items: Array.from({ length: 1000 }, (_, index) => ({ id: `fabric-${index}`, scope: "preset", canManage: false, mainFileId: `file-${index}`, mainImageUrl: "/visual-garment.svg", tags: ["棉麻", `面料 ${index + 1}`], createdAt: NOW, updatedAt: NOW })),
     total: 1000, totalPages: 1, page: 1, limit: 1000,

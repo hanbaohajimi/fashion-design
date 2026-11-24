@@ -4,11 +4,11 @@ import { z } from "zod";
 import { AiProviderError } from "../ai.errors";
 import {
   generationImageInputLimitError,
+  imageGenerationPrompt as promptFor,
   resolveGenerationImageInputs,
   type GenerationImageInputs,
 } from "../generation-image-inputs";
 import type {
-  AiGenerationCost,
   AiGenerationRequest,
   AiGeneratedImage,
   AiProvider,
@@ -21,6 +21,7 @@ import {
   type LoadedReferenceImage,
   type ReferenceImageLoader,
 } from "../reference-image.loader";
+import { parseJsonResponse, safeBodyText } from "./provider-http-response";
 
 const amuxResponseSchema = z
   .object({
@@ -42,9 +43,6 @@ export interface AmuxAdapterConfig {
   readonly baseUrl: string;
   readonly imageModel: string;
   readonly quality: "auto" | "high" | "low" | "medium";
-  readonly imageCostUsd: number;
-  readonly editCostUsd: number;
-  readonly creditsPerUsd: number;
 }
 
 export interface AmuxTransport {
@@ -152,7 +150,6 @@ export class AmuxAdapter implements AiProvider {
         model: this.config.imageModel,
         taskType: request.taskType,
         submittedAt: new Date().toISOString(),
-        cost: this.calculateCost(request, usesEdit),
         completedResult: {
           images,
         },
@@ -172,7 +169,6 @@ export class AmuxAdapter implements AiProvider {
     return {
       job: jobWithoutCompletedResult(job),
       images: job.completedResult?.images ?? [],
-      cost: job.cost,
     };
   }
 
@@ -267,26 +263,6 @@ export class AmuxAdapter implements AiProvider {
       });
     }
     return images;
-  }
-
-  private calculateCost(
-    request: AiGenerationRequest,
-    usesEdit: boolean,
-  ): AiGenerationCost {
-    const billableMegapixels = Math.max(
-      1,
-      Math.ceil((request.width * request.height) / 1_000_000),
-    );
-    const rawCost = usesEdit
-      ? this.config.editCostUsd
-      : this.config.imageCostUsd;
-    return {
-      rawCost,
-      credits: Math.ceil(rawCost * this.config.creditsPerUsd),
-      currency: "USD",
-      billableMegapixels,
-      estimated: true,
-    };
   }
 
   private assertCredentials(): void {
@@ -394,7 +370,6 @@ function jobWithoutCompletedResult(job: AiProviderJob): AiProviderJob {
     model: job.model,
     taskType: job.taskType,
     submittedAt: job.submittedAt,
-    cost: job.cost,
   };
 }
 
@@ -402,71 +377,6 @@ function blobFrom(image: LoadedReferenceImage): Blob {
   return new Blob([Uint8Array.from(image.bytes).buffer], {
     type: image.contentType,
   });
-}
-
-function promptFor(
-  request: AiGenerationRequest,
-  includeReferenceGuidance = true,
-  images = resolveGenerationImageInputs(request),
-): string {
-  const sections = [request.prompt];
-  if (includeReferenceGuidance && images.urls.length && request.referencePolicy !== "instruction") {
-    sections.push(referenceGuidance(request.taskType));
-  }
-  const referenceInstructions = images.references
-    .map(
-      (reference) =>
-        request.referencePolicy !== "instruction" && reference.role && reference.weight !== undefined
-          ? `Reference ${reference.order + 1}: ${referenceRoleGuidance(reference.role)}; influence ${Math.round(reference.weight * 100)}%; image ${reference.imageNumber}`
-          : `Reference ${reference.order + 1} corresponds to image ${reference.imageNumber}. Use it only as described in the user's instructions.`,
-    )
-    .join("\n");
-  if (includeReferenceGuidance && referenceInstructions && request.referencePolicy !== "instruction") {
-    sections.push(referenceInstructions);
-  }
-  if (request.negativePrompt) {
-    sections.push(`Avoid the following elements: ${request.negativePrompt}`);
-  }
-  return sections.join("\n\n");
-}
-
-function referenceRoleGuidance(
-  role:
-    | "detail_ref"
-    | "fabric_texture"
-    | "palette_ref"
-    | "silhouette_ref"
-    | "style_ref",
-): string {
-  switch (role) {
-    case "fabric_texture":
-      return "fabric texture and material behavior";
-    case "palette_ref":
-      return "color palette only";
-    case "silhouette_ref":
-      return "garment silhouette and proportion only";
-    case "detail_ref":
-      return "garment construction detail only";
-    case "style_ref":
-      return "style and visual language";
-  }
-}
-
-function referenceGuidance(taskType: AiGenerationRequest["taskType"]): string {
-  if (taskType === "t2i") {
-    return "Create a new design from the request. The numbered uploaded images are references; follow the user's instructions about what to use from each image.";
-  }
-  if (taskType === "inpaint") {
-    return (
-      "Edit only the masked area and change only what the request explicitly asks for. " +
-      "Keep everything outside the masked area unchanged, including subject identity, " +
-      "garment silhouette, composition, camera angle, lighting, texture, and color."
-    );
-  }
-  return (
-    "Image 1 is the source to edit. Preserve its " +
-    "identity and composition except where the request explicitly asks for changes."
-  );
 }
 
 const GPT_IMAGE_2_DIMENSION_MULTIPLE = 16;
@@ -580,16 +490,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function safeBodyText(body: unknown): string {
-  try {
-    return (
-      typeof body === "string" ? body : JSON.stringify(body)
-    ).toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
 function providerError(
   code: ConstructorParameters<typeof AiProviderError>[0]["code"],
   message: string,
@@ -604,14 +504,4 @@ function providerError(
     status: error.status,
     cause: error,
   });
-}
-
-async function parseJsonResponse(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return { raw: text.slice(0, 2_000) };
-  }
 }

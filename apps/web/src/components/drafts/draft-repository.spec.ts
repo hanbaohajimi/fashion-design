@@ -3,6 +3,13 @@ import { describe, expect, it } from "vitest";
 import { draftRepository, DraftConflict, serializeDraft, sameDraftBaseline } from "./draft-repository";
 
 describe("本机草稿事务", () => {
+  it("创作草稿按素材身份比较引用编号，数据库的对象键顺序不影响恢复", () => {
+    const local = { prompt: "图2使用素材2", inputs: [{ id: "a" }, { id: "b" }], basedOnInputId: null, promptReferences: { 素材2: "b", 图2: "a" } };
+    const returned = { promptReferences: { 图2: "a", 素材2: "b" }, basedOnInputId: null, inputs: local.inputs, prompt: local.prompt };
+    expect(serializeDraft(local)).toBe(serializeDraft(returned));
+    expect(sameDraftBaseline(JSON.stringify(local), JSON.stringify(returned))).toBe(true);
+    expect(sameDraftBaseline(JSON.stringify(local), JSON.stringify({ ...returned, inputs: [...local.inputs].reverse() }))).toBe(false);
+  });
   it("白板记录顺序和视野不构成内容差异，存储仍保留视野与真实改动", async () => {
     const first = {
       document: {

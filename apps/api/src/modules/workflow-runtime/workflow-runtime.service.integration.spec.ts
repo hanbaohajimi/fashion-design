@@ -2,7 +2,7 @@ import { prisma, type Prisma } from "@fashion/db";
 import { describe, expect, it, vi } from "vitest";
 
 import { WorkflowsService } from "../workflows/workflows.service";
-import { projectCandidateEvaluationContext, WorkflowRuntimeService } from "./workflow-runtime.service";
+import { WorkflowRuntimeService } from "./workflow-runtime.service";
 import { DesignAssetsService } from "../design-assets/design-assets.service";
 import { DesignContextService } from "../design-context/design-context.service";
 import { WorkflowCoordinator } from "./workflow-coordinator";
@@ -11,34 +11,55 @@ const workflows = new WorkflowsService(prisma);
 const visual = { enrich: async () => ({ index: [], images: [], imageBindings: [], coverage: { total: 0, ready: 0, pending: 0, failed: 0, attachedNodeIds: [], unreadNodeIds: [] } }) };
 
 describe("WorkflowRuntimeService integration", () => {
-  it("评价认知保留同分支真实历史和偏好，排除兄弟候选和全局目标", () => {
-    const nodes = [
-      { id: "constraint", type: "constraint", payload: {} },
-      { id: "tool-a", type: "generate_design", payload: {} },
-      { id: "tool-b", type: "generate_design", payload: {} },
-      { id: "a", type: "candidate", payload: { assetId: "asset-a" } },
-      { id: "b", type: "candidate", payload: { assetId: "asset-b" } },
-    ];
-    const built = { graph: { nodes, edges: [
-      { sourceNodeId: "constraint", targetNodeId: "tool-a" }, { sourceNodeId: "tool-a", targetNodeId: "a" },
-      { sourceNodeId: "constraint", targetNodeId: "tool-b" }, { sourceNodeId: "tool-b", targetNodeId: "b" },
-    ] }, context: { graphRevision: 9, contextRevision: 2, currentObjective: "其他项目目标不能成为检查条件",
-      attempts: [{ id: "attempt-a", toolNodeId: "tool-a" }, { id: "attempt-b", toolNodeId: "tool-b" }],
-      decisions: [{ id: "decision-a", assetId: "asset-a", reason: "袖子太宽" }, { id: "decision-b", assetId: "asset-b" }],
-      preferences: [
-        { id: "pref-a", status: "active", scope: "branch", branchNodeIds: ["a"] },
-        { id: "pref-b", status: "active", scope: "branch", branchNodeIds: ["b"] },
-        { id: "project", status: "active", scope: "project", branchNodeIds: [] },
-        { id: "disabled", status: "inactive", scope: "branch", branchNodeIds: ["a"] },
-      ], coverage: { attempts: {}, decisions: {}, memory: {} },
-    } } as unknown as Parameters<typeof projectCandidateEvaluationContext>[0];
-    const projected = projectCandidateEvaluationContext(built, nodes[3] as Parameters<typeof projectCandidateEvaluationContext>[1], nodes[0] as Parameters<typeof projectCandidateEvaluationContext>[2]);
-    expect(projected).toMatchObject({ graphRevision: 9, contextRevision: 2, candidateNodeId: "a", constraintNodeId: "constraint" });
-    expect(projected.history.map((entry) => entry.id)).toEqual(["attempt-a"]);
-    expect(projected.decisions.map((entry) => entry.id)).toEqual(["decision-a"]);
-    expect(projected.preferences.map((entry) => entry.id)).toEqual(["pref-a"]);
-    expect(projected).not.toHaveProperty("currentObjective");
+  it("passes the text prompt as written and adds only the body of explicitly connected text", async () => {
+    const user = await prisma.user.create({
+      data: {
+        email: `plain-text-${crypto.randomUUID()}@example.com`,
+        ownedWorkspaces: { create: { name: "Text", projects: { create: { name: "Plain prompt" } } } },
+      },
+      include: { ownedWorkspaces: { include: { projects: true } } },
+    });
+    const project = user.ownedWorkspaces[0]?.projects[0];
+    if (!project) throw new Error("test project missing");
+    const legacyId = crypto.randomUUID();
+    const plainTool = crypto.randomUUID();
+    const referencedTool = crypto.randomUUID();
+    const prompt = "用两句话介绍一件夹克。\n配色由你决定。";
+    const body = "肩线可放宽，面料可尝试有光泽的织物。";
+    const model = {
+      generateJson: vi.fn(async (request: { prompt: string; parse: (value: unknown) => unknown }) =>
+        request.parse({ text: "测试文本结果" })),
+    };
+    const runtime = new WorkflowRuntimeService(prisma, workflows, {} as never, model as never, {} as never, {} as never);
+    try {
+      await prisma.workflowGraph.create({ data: { projectId: project.id, nodes: { create: {
+        id: legacyId, kind: "asset", type: "reference_text", title: "旧标题",
+        payload: { text: body, brief: { constraints: [{ requirement: "旧分析里的颜色限制" }] } }, x: 0, y: 0,
+      } } } });
+      await workflows.patch(user.id, project.id, {
+        mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 0,
+        operations: [
+          ...[plainTool, referencedTool].map((id) => ({
+            type: "add_node" as const, node: {
+              id, kind: "tool" as const, type: "generate_text" as const, title: "文本",
+              payload: { toolKey: "generate_text", toolVersion: "1", params: { prompt } }, x: 350, y: 0,
+            },
+          })),
+          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: legacyId, targetNodeId: referencedTool, sourcePort: "out", targetPort: "reference" } },
+        ],
+      });
+      await runtime.execute(user.id, project.id, plainTool, { mutationId: crypto.randomUUID() });
+      await runtime.execute(user.id, project.id, referencedTool, { mutationId: crypto.randomUUID() });
+      expect(model.generateJson.mock.calls[0]?.[0].prompt).toBe(prompt);
+      expect(JSON.parse(model.generateJson.mock.calls[1]?.[0].prompt ?? "{}")).toEqual({
+        request: prompt, references: [{ number: 1, id: legacyId, text: body }],
+      });
+    } finally {
+      await prisma.workflowAttempt.deleteMany({ where: { projectId: project.id } });
+      await prisma.user.delete({ where: { id: user.id } });
+    }
   });
+
   it("reads historical multiple-source inputs but rejects execution before creating an attempt", async () => {
     const user = await prisma.user.create({ data: { email: `workflow-historical-${crypto.randomUUID()}@example.com`, ownedWorkspaces: { create: { name: "Historical inputs", projects: { create: { name: "Historical graph" } } } } }, include: { ownedWorkspaces: { include: { projects: true } } } });
     const project = user.ownedWorkspaces[0]?.projects[0];
@@ -50,246 +71,15 @@ describe("WorkflowRuntimeService integration", () => {
         { type: "add_node", node: { id: a, kind: "asset", type: "candidate", title: "A", payload: {}, x: 0, y: 0 } },
         { type: "add_node", node: { id: b, kind: "asset", type: "candidate", title: "B", payload: {}, x: 0, y: 300 } },
         { type: "add_node", node: { id: tool, kind: "tool", type: "generate_design", title: "旧工具", payload: { toolKey: "generate_design", toolVersion: "1", params: {} }, x: 400, y: 0 } },
-        ...[a, b].map((id) => ({ type: "add_edge" as const, edge: { id: crypto.randomUUID(), sourceNodeId: id, targetNodeId: tool, sourcePort: "out" as const, targetPort: "source" as const } })),
       ] });
+      await prisma.workflowEdge.createMany({ data: [a, b].map(sourceNodeId => ({ id: crypto.randomUUID(), projectId: project.id, sourceNodeId, targetNodeId: tool, sourcePort: "out", targetPort: "source" })) });
       expect((await workflows.get(user.id, project.id)).edges).toHaveLength(2);
       await expect(runtime.execute(user.id, project.id, tool, { mutationId: crypto.randomUUID() })).rejects.toThrow("整理连接");
       expect(await prisma.workflowAttempt.count({ where: { projectId: project.id } })).toBe(0);
       expect((await workflows.get(user.id, project.id)).nodes.find((node) => node.id === tool)?.status).toBe("ready");
     } finally { await prisma.user.delete({ where: { id: user.id } }); }
   });
-  it("rejects retired evaluation proposals and keeps edit constraints on their own branch", async () => {
-    const user = await prisma.user.create({
-      data: {
-        email: `workflow-proposal-${crypto.randomUUID()}@example.com`,
-        ownedWorkspaces: { create: { name: "Proposal branches", projects: { create: { name: "Two design branches" } } } },
-      },
-      include: { ownedWorkspaces: { include: { projects: true } } },
-    });
-    const project = user.ownedWorkspaces[0]?.projects[0];
-    if (!project) throw new Error("test project missing");
-    const constraintA = crypto.randomUUID();
-    const constraintB = crypto.randomUUID();
-    const generatorA = crypto.randomUUID();
-    const generatorB = crypto.randomUUID();
-    const candidateA = crypto.randomUUID();
-    const candidateB = crypto.randomUUID();
-    const model = { generateJson: vi.fn(async (request: { prompt: string; parse: (value: unknown) => unknown }) => {
-      const input = JSON.parse(request.prompt);
-      const cases: Record<string, { tool: string; inputs: { nodeId: string; port: string }[] }> = {
-        "请评估这个生成节点的候选": { tool: "evaluate_design", inputs: [{ nodeId: candidateA, port: "candidate" }, { nodeId: constraintA, port: "constraint" }] },
-        "请修改这件通勤风衣的袖口": { tool: "edit_design", inputs: [{ nodeId: candidateA, port: "source" }, { nodeId: constraintA, port: "constraint" }] },
-        "请按通勤约束比较两个候选": { tool: "evaluate_design", inputs: [{ nodeId: candidateA, port: "candidate" }, { nodeId: candidateB, port: "candidate" }, { nodeId: constraintA, port: "constraint" }] },
-        "请按运动约束修改这件通勤风衣": { tool: "edit_design", inputs: [{ nodeId: candidateA, port: "source" }, { nodeId: constraintB, port: "constraint" }] },
-      };
-      const selected = cases[input.request];
-      return request.parse({ kind: selected ? "propose" : "clarify", message: selected ? "已按明确分支准备建议" : "请选择实际候选和本次比较约束", preferences: [], objectiveUpdate: null,
-        plan: selected ? { ...selected, title: "下一步建议", prompt: "按指定分支继续设计", rationale: "遵循已引用的设计路径", newObjective: null } : null });
-    }) };
-    const contexts = new DesignContextService(prisma, workflows);
-    const coordinator = new WorkflowCoordinator(prisma, workflows, contexts, visual as never, model as never);
-    const runtime = new WorkflowRuntimeService(prisma, workflows, {} as never, model as never, {} as never, {} as never, contexts, coordinator);
-    const proposedEdges = (proposal: Awaited<ReturnType<typeof runtime.propose>>) =>
-      (proposal.operations as Array<{ type: string; edge?: { sourceNodeId: string; targetPort: string } }>)
-        .filter((operation) => operation.type === "add_edge")
-        .map((operation) => operation.edge);
 
-    try {
-      await workflows.patch(user.id, project.id, {
-        mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 0,
-        operations: [
-          { type: "add_node", node: { id: constraintA, kind: "asset", type: "constraint", title: "通勤约束", payload: { text: "利落肩线" }, x: 100, y: 100 } },
-          { type: "add_node", node: { id: constraintB, kind: "asset", type: "constraint", title: "运动约束", payload: { text: "宽松肩线" }, x: 100, y: 600 } },
-          { type: "add_node", node: { id: generatorA, kind: "tool", type: "generate_design", title: "生成通勤方案", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "生成通勤风衣" } }, x: 430, y: 100 } },
-          { type: "add_node", node: { id: generatorB, kind: "tool", type: "generate_design", title: "生成运动方案", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "生成运动风衣" } }, x: 430, y: 600 } },
-          { type: "add_node", node: { id: candidateA, kind: "asset", type: "candidate", title: "通勤候选", payload: { text: "候选 A" }, x: 760, y: 100 } },
-          { type: "add_node", node: { id: candidateB, kind: "asset", type: "candidate", title: "运动候选", payload: { text: "候选 B" }, x: 760, y: 600 } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraintA, targetNodeId: generatorA, sourcePort: "out", targetPort: "constraint" } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: generatorA, targetNodeId: candidateA, sourcePort: "out", targetPort: "source" } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraintB, targetNodeId: generatorB, sourcePort: "out", targetPort: "constraint" } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: generatorB, targetNodeId: candidateB, sourcePort: "out", targetPort: "source" } },
-        ],
-      });
-
-      await expect(runtime.propose(user.id, project.id, {
-        content: "请评估这个生成节点的候选", referencedNodeIds: [generatorA], mutationId: crypto.randomUUID(),
-      })).rejects.toThrow();
-      expect(JSON.parse(model.generateJson.mock.calls[0]?.[0].prompt ?? "{}")).toMatchObject({
-        context: expect.objectContaining({ nodes: expect.arrayContaining([expect.objectContaining({ id: generatorA, type: "generate_design" })]) }),
-      });
-
-      await expect(runtime.propose(user.id, project.id, {
-        content: "请评估这个约束节点", referencedNodeIds: [constraintA], mutationId: crypto.randomUUID(),
-      })).rejects.toMatchObject({ status: 400 });
-
-      const editA = await runtime.propose(user.id, project.id, {
-        content: "请修改这件通勤风衣的袖口", referencedNodeIds: [candidateA], mutationId: crypto.randomUUID(),
-      });
-      expect(proposedEdges(editA)).toEqual(expect.arrayContaining([
-        expect.objectContaining({ sourceNodeId: candidateA, targetPort: "source" }),
-        expect.objectContaining({ sourceNodeId: constraintA, targetPort: "constraint" }),
-      ]));
-      expect(proposedEdges(editA).some((edge) => edge?.sourceNodeId === constraintB)).toBe(false);
-      const proposedEditTool = (editA.operations as Array<{ type: string; node?: { type: string; x: number; y: number } }>).find((operation) => operation.node?.type === "edit_design")?.node;
-      expect(proposedEditTool?.x).toBeGreaterThan(0);
-      expect(proposedEditTool?.y).toBeGreaterThanOrEqual(0);
-      expect((await workflows.get(user.id, project.id)).nodes.find((node) => node.id === generatorB)).toMatchObject({ x: 430, y: 600 });
-
-      await expect(runtime.propose(user.id, project.id, {
-        content: "请比较两个分支的候选", referencedNodeIds: [candidateA, candidateB], mutationId: crypto.randomUUID(),
-      })).rejects.toMatchObject({ status: 400 });
-
-      await expect(runtime.propose(user.id, project.id, {
-        content: "请按通勤约束比较两个候选", referencedNodeIds: [candidateA, candidateB, constraintA], mutationId: crypto.randomUUID(),
-      })).rejects.toThrow();
-      const overrideConstraint = await runtime.propose(user.id, project.id, {
-        content: "请按运动约束修改这件通勤风衣", referencedNodeIds: [candidateA, constraintB], mutationId: crypto.randomUUID(),
-      });
-      expect(proposedEdges(overrideConstraint)).toEqual(expect.arrayContaining([
-        expect.objectContaining({ sourceNodeId: candidateA, targetPort: "source" }),
-        expect.objectContaining({ sourceNodeId: constraintB, targetPort: "constraint" }),
-      ]));
-    } finally {
-      await prisma.user.delete({ where: { id: user.id } });
-    }
-  });
-
-  it("infers uploaded reference roles once and preserves a designer override during classification", async () => {
-    const user = await prisma.user.create({
-      data: {
-        email: `workflow-role-${crypto.randomUUID()}@example.com`,
-        ownedWorkspaces: { create: { name: "Role inference", projects: { create: { name: "Role workflow" } } } },
-      },
-      include: { ownedWorkspaces: { include: { projects: true } } },
-    });
-    const project = user.ownedWorkspaces[0]?.projects[0];
-    if (!project) throw new Error("test project missing");
-    const file = await prisma.fileAsset.create({ data: {
-      ownerId: user.id, originalName: "reference.png", mimeType: "image/png", sizeBytes: 12,
-      sha256: crypto.randomUUID(), objectKey: `workflow-role/${crypto.randomUUID()}.png`,
-      thumbnail1024Key: `workflow-role/${crypto.randomUUID()}.webp`, status: "READY",
-    } });
-    const imageId = crypto.randomUUID();
-    const sketchId = crypto.randomUUID();
-    let releaseModel: (() => void) | undefined;
-    const modelGate = new Promise<void>((resolve) => { releaseModel = resolve; });
-    const model = { generateJson: vi.fn(async (request: { parse: (value: unknown) => unknown }) => {
-      await modelGate;
-      return request.parse({ label: "garment_detail", confidence: 0.91, isFashion: true });
-    }) };
-    const storage = { readPrefix: vi.fn(async () => Buffer.from("thumbnail-image")) };
-    const runtime = new WorkflowRuntimeService(prisma, workflows, {} as never, model as never, storage as never, {} as never);
-
-    try {
-      await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 0, operations: [
-        { type: "add_node", node: { id: imageId, kind: "asset", type: "reference_image", title: "参考图", payload: { fileAssetId: file.id, role: "style_ref", roleSource: "default", roleInferenceState: "pending" }, x: 100, y: 100 } },
-        { type: "add_node", node: { id: sketchId, kind: "asset", type: "sketch", title: "草图", payload: { fileAssetId: file.id, role: "silhouette_ref", roleSource: "default" }, x: 100, y: 500 } },
-      ] });
-
-      const mutationId = crypto.randomUUID();
-      const first = runtime.inferRole(user.id, project.id, imageId, { mutationId });
-      await vi.waitFor(() => expect(model.generateJson).toHaveBeenCalledTimes(1));
-      const duplicate = await runtime.inferRole(user.id, project.id, imageId, { mutationId });
-      const concurrent = await runtime.inferRole(user.id, project.id, imageId, { mutationId: crypto.randomUUID() });
-      expect((duplicate.nodes.find((node) => node.id === imageId)?.payload as { roleInferenceState?: string } | undefined)?.roleInferenceState).toBe("pending");
-      expect((concurrent.nodes.find((node) => node.id === imageId)?.payload as { roleInferenceState?: string } | undefined)?.roleInferenceState).toBe("pending");
-      expect(model.generateJson).toHaveBeenCalledTimes(1);
-      expect((await runtime.sync(user.id, project.id)).proposals).toHaveLength(0);
-
-      let graph = await workflows.get(user.id, project.id);
-      await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: graph.revision, operations: [
-        { type: "update_node", nodeId: imageId, payload: { fileAssetId: file.id, role: "palette_ref", roleSource: "manual", roleInferenceState: "ready" } },
-      ] });
-      releaseModel?.();
-      graph = await first;
-      expect(graph.nodes.find((node) => node.id === imageId)?.payload).toMatchObject({ role: "palette_ref", roleSource: "manual" });
-      await runtime.inferRole(user.id, project.id, imageId, { mutationId });
-      expect(model.generateJson).toHaveBeenCalledTimes(1);
-
-      const sketchMutationId = crypto.randomUUID();
-      graph = await runtime.inferRole(user.id, project.id, sketchId, { mutationId: sketchMutationId });
-      expect(graph.nodes.find((node) => node.id === sketchId)?.payload).toMatchObject({
-        role: "detail_ref", roleSource: "inferred", roleLabel: "garment_detail", roleConfidence: 0.91, roleInferenceState: "ready",
-      });
-      await runtime.inferRole(user.id, project.id, sketchId, { mutationId: crypto.randomUUID() });
-      await expect(runtime.inferRole(user.id, project.id, imageId, { mutationId: sketchMutationId })).rejects.toMatchObject({ status: 409 });
-      await expect(runtime.inferRole(user.id, project.id, sketchId, { mutationId })).rejects.toMatchObject({ status: 409 });
-      expect(model.generateJson).toHaveBeenCalledTimes(2);
-      expect(storage.readPrefix).toHaveBeenCalledTimes(2);
-
-      const emptyId = crypto.randomUUID();
-      const oversizedId = crypto.randomUUID();
-      graph = await workflows.get(user.id, project.id);
-      await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: graph.revision, operations: [
-        { type: "add_node", node: { id: emptyId, kind: "asset", type: "reference_image", title: "空缩略图", payload: { fileAssetId: file.id }, x: 100, y: 700 } },
-        { type: "add_node", node: { id: oversizedId, kind: "asset", type: "reference_image", title: "超限缩略图", payload: { fileAssetId: file.id }, x: 100, y: 900 } },
-      ] });
-      storage.readPrefix.mockResolvedValueOnce(Buffer.alloc(0)).mockResolvedValueOnce(Buffer.alloc(8 * 1024 * 1024 + 1));
-      await expect(runtime.inferRole(user.id, project.id, emptyId, { mutationId: crypto.randomUUID() })).rejects.toMatchObject({ status: 400 });
-      await expect(runtime.inferRole(user.id, project.id, oversizedId, { mutationId: crypto.randomUUID() })).rejects.toMatchObject({ status: 400 });
-      expect(model.generateJson).toHaveBeenCalledTimes(2);
-    } finally {
-      releaseModel?.();
-      await prisma.user.delete({ where: { id: user.id } });
-    }
-  });
-
-  it("discards an expired classifier response after a newer inference completes", async () => {
-    const user = await prisma.user.create({
-      data: {
-        email: `workflow-role-lease-${crypto.randomUUID()}@example.com`,
-        ownedWorkspaces: { create: { name: "Role lease", projects: { create: { name: "Role lease workflow" } } } },
-      },
-      include: { ownedWorkspaces: { include: { projects: true } } },
-    });
-    const project = user.ownedWorkspaces[0]?.projects[0];
-    if (!project) throw new Error("test project missing");
-    const file = await prisma.fileAsset.create({ data: {
-      ownerId: user.id, originalName: "reference.png", mimeType: "image/png", sizeBytes: 12,
-      sha256: crypto.randomUUID(), objectKey: `workflow-role/${crypto.randomUUID()}.png`,
-      thumbnail1024Key: `workflow-role/${crypto.randomUUID()}.webp`, status: "READY",
-    } });
-    const nodeId = crypto.randomUUID();
-    let releaseOld: () => void = () => undefined;
-    let releaseNew: () => void = () => undefined;
-    const oldGate = new Promise<void>((resolve) => { releaseOld = resolve; });
-    const newGate = new Promise<void>((resolve) => { releaseNew = resolve; });
-    let callCount = 0;
-    const model = { generateJson: vi.fn(async (request: { parse: (value: unknown) => unknown }) => {
-      const call = ++callCount;
-      await (call === 1 ? oldGate : newGate);
-      return request.parse({ label: call === 1 ? "garment_detail" : "color_palette", confidence: 0.92, isFashion: true });
-    }) };
-    const storage = { readPrefix: vi.fn(async () => Buffer.from("thumbnail-image")) };
-    const runtime = new WorkflowRuntimeService(prisma, workflows, {} as never, model as never, storage as never, {} as never);
-
-    try {
-      await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 0, operations: [
-        { type: "add_node", node: { id: nodeId, kind: "asset", type: "reference_image", title: "参考图", payload: { fileAssetId: file.id, role: "style_ref", roleSource: "default", roleInferenceState: "pending" }, x: 100, y: 100 } },
-      ] });
-      const oldMutationId = crypto.randomUUID();
-      const oldResponse = runtime.inferRole(user.id, project.id, nodeId, { mutationId: oldMutationId });
-      await vi.waitFor(() => expect(model.generateJson).toHaveBeenCalledTimes(1));
-      await prisma.workflowProposal.update({
-        where: { projectId_mutationId: { projectId: project.id, mutationId: oldMutationId } },
-        data: { updatedAt: new Date(Date.now() - 16 * 60_000) },
-      });
-      const newResponse = runtime.inferRole(user.id, project.id, nodeId, { mutationId: crypto.randomUUID() });
-      await vi.waitFor(() => expect(model.generateJson).toHaveBeenCalledTimes(2));
-      releaseNew();
-      const newerGraph = await newResponse;
-      expect(newerGraph.nodes.find((node) => node.id === nodeId)?.payload).toMatchObject({ role: "palette_ref", roleLabel: "color_palette" });
-      releaseOld();
-      const oldGraph = await oldResponse;
-      expect(oldGraph.nodes.find((node) => node.id === nodeId)?.payload).toMatchObject({ role: "palette_ref", roleLabel: "color_palette" });
-      expect((await prisma.workflowProposal.findUniqueOrThrow({ where: { projectId_mutationId: { projectId: project.id, mutationId: oldMutationId } } })).status).toBe("superseded");
-      expect(model.generateJson).toHaveBeenCalledTimes(2);
-    } finally {
-      releaseOld();
-      releaseNew();
-      await prisma.user.delete({ where: { id: user.id } });
-    }
-  });
 
   it.each(["i2i", "inpaint"] as const)("edits an uploaded reference directly with %s and preserves its imported lineage", async (taskType) => {
     const user = await prisma.user.create({
@@ -428,13 +218,7 @@ describe("WorkflowRuntimeService integration", () => {
       sha256: crypto.randomUUID(), objectKey: `workflow-reference/${crypto.randomUUID()}.png`, status: "READY",
     } });
     const fabric = await prisma.fabric.create({ data: { scope: "USER", ownerId: user.id, mainFileId: file.id, tags: ["wool", "commuter"] } });
-    const trend = await prisma.trendItem.create({ data: {
-      title: "都市通勤", summary: "低饱和都市通勤配色", platform: "test",
-      sourceUrl: `https://example.test/trends/${crypto.randomUUID()}`, publishedAt: new Date(),
-      category: "outerwear", coverFileId: file.id,
-    } });
     const imageId = crypto.randomUUID();
-    const trendId = crypto.randomUUID();
     const fabricId = crypto.randomUUID();
     const toolId = crypto.randomUUID();
     const obstacleId = crypto.randomUUID();
@@ -458,7 +242,6 @@ describe("WorkflowRuntimeService integration", () => {
     try {
       await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 0, operations: [
         { type: "add_node", node: { id: imageId, kind: "asset", type: "reference_image", title: "袖口细节参考", payload: { fileAssetId: file.id, role: "detail_ref", roleSource: "manual", roleInferenceState: "ready" }, x: 100, y: 100 } },
-        { type: "add_node", node: { id: trendId, kind: "asset", type: "trend", title: trend.title, payload: { trendItemId: trend.id, text: trend.summary }, x: 100, y: 350 } },
         { type: "add_node", node: { id: fabricId, kind: "asset", type: "fabric", title: "羊毛混纺", payload: { fabricId: fabric.id, text: "羊毛混纺保暖面料" }, x: 100, y: 600 } },
         { type: "add_node", node: { id: toolId, kind: "tool", type: "generate_design", title: "生成风衣", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "生成秋冬通勤风衣", count: 1 } }, x: 500, y: 350 } },
         { type: "add_node", node: { id: obstacleId, kind: "asset", type: "reference_image", title: "已摆放的参考图", payload: { fileAssetId: file.id }, x: 840, y: 450 } },
@@ -467,7 +250,6 @@ describe("WorkflowRuntimeService integration", () => {
         { type: "add_node", node: { id: disconnectedPaletteId, kind: "asset", type: "swatch", title: "未连接色卡", payload: { color: "#FF00FF", colors: [{ hex: "#FF00FF", name: "不可引用的洋红" }] }, x: 100, y: 1500 } },
         ...[
           { id: imageId, port: "reference" as const },
-          { id: trendId, port: "reference" as const },
           { id: fabricId, port: "reference" as const },
           { id: paletteId, port: "reference" as const },
           { id: legacyPaletteId, port: "reference" as const },
@@ -477,13 +259,12 @@ describe("WorkflowRuntimeService integration", () => {
       await runtime.execute(user.id, project.id, toolId, { mutationId: crypto.randomUUID() });
       expect(createFromAgent).toHaveBeenCalledTimes(1);
       const request = createFromAgent.mock.calls[0]?.[1] as { prompt: string; referenceImages: Array<{ url: string; role?: string; weight?: number }> } | undefined;
-      expect(request?.prompt).not.toContain(trend.summary);
       expect(request?.prompt).not.toContain("羊毛混纺保暖面料");
       expect(request?.prompt).toContain("雾蓝: #40536D\n暖象牙: #E6D8C6\n追加陶土: #A87F65");
       expect(request?.prompt).toContain("旧单色卡: #112233");
       expect(request?.prompt).not.toContain("不可引用的洋红");
       expect(request?.prompt).not.toContain("#FF00FF");
-      expect(request?.referenceImages.map(reference => reference.url)).toEqual(Array(3).fill(`https://storage.example.test/${file.objectKey}`));
+      expect(request?.referenceImages.map(reference => reference.url)).toEqual(Array(2).fill(`https://storage.example.test/${file.objectKey}`));
       expect(request?.referenceImages.every(reference => !("role" in reference) && !("weight" in reference))).toBe(true);
       const attempt = await prisma.workflowAttempt.findFirstOrThrow({ where: { projectId: project.id, toolNodeId: toolId } });
       expect((attempt.requestSnapshot as { request: { referenceImages: Array<{ url: string }> } }).request.referenceImages).toEqual(request?.referenceImages);
@@ -507,13 +288,12 @@ describe("WorkflowRuntimeService integration", () => {
       expect(projected.nodes.find((node) => node.id === obstacleId)).toMatchObject({ x: 840, y: 450 });
     } finally {
       await prisma.workflowAttempt.deleteMany({ where: { projectId: project.id } });
-      await prisma.trendItem.delete({ where: { id: trend.id } });
       await prisma.fabric.delete({ where: { id: fabric.id } });
       await prisma.user.delete({ where: { id: user.id } });
     }
   });
 
-  it("generates two candidates and an edit branch with durable attempts while rejecting retired evaluation", async () => {
+  it("generates two candidates and an edit branch with durable attempts", async () => {
     const user = await prisma.user.create({
       data: {
         email: `workflow-runtime-${crypto.randomUUID()}@example.com`,
@@ -536,10 +316,10 @@ describe("WorkflowRuntimeService integration", () => {
             const input = JSON.parse(request.prompt);
             const nodes = input.context.nodes as { id: string; type: string }[];
             const candidate = nodes.find((node) => node.type === "candidate");
-            const constraint = nodes.find((node) => node.type === "constraint");
+            const constraint = nodes.find((node) => node.type === "reference_text");
             return request.parse({ kind: "propose", message: "依据真实画布准备下一步", preferences: [], objectiveUpdate: null,
               plan: { tool: candidate ? "edit_design" : "generate_design", title: "下一步", prompt: "整理需求与参考", rationale: "依据设计需求提取约束", newObjective: null,
-                inputs: candidate && constraint ? [{ nodeId: candidate.id, port: "source" }, { nodeId: constraint.id, port: "constraint" }] : [{ nodeId: briefId, port: "goal" }] } });
+                inputs: candidate && constraint ? [{ nodeId: candidate.id, port: "source" }, { nodeId: constraint.id, port: "reference" }] : [{ nodeId: briefId, port: "reference" }] } });
           }
           case "fashion_design_brief":
             return request.parse({
@@ -651,7 +431,7 @@ describe("WorkflowRuntimeService integration", () => {
         operations: [{
           type: "add_node",
           node: {
-            id: briefId, kind: "asset", type: "brief", title: "设计需求",
+            id: briefId, kind: "asset", type: "reference_text", title: "设计需求",
             payload: { text: "秋冬通勤风衣，保留肩线" }, x: 40, y: 120,
           },
         }],
@@ -661,7 +441,7 @@ describe("WorkflowRuntimeService integration", () => {
       const constraint = { id: crypto.randomUUID() };
       graph = await workflows.patch(user.id, project.id, {
         mode: "semantic", baseRevision: graph.revision, mutationId: crypto.randomUUID(),
-        operations: [{ type: "add_node", node: { id: constraint.id, kind: "asset", type: "constraint", title: "设计要求", payload: { text: "秋冬通勤风衣，保留肩线" }, x: 400, y: 120 } }],
+        operations: [{ type: "add_node", node: { id: constraint.id, kind: "asset", type: "reference_text", title: "设计要求", payload: { text: "秋冬通勤风衣，保留肩线" }, x: 400, y: 120 } }],
       });
 
       const generateId = crypto.randomUUID();
@@ -669,7 +449,7 @@ describe("WorkflowRuntimeService integration", () => {
         mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: graph.revision,
         operations: [
           { type: "add_node", node: { id: generateId, kind: "tool", type: "generate_design", title: "方案生成", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "秋冬通勤风衣", count: 2 } }, x: 740, y: 120 } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: generateId, sourcePort: "out", targetPort: "constraint" } },
+          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: generateId, sourcePort: "out", targetPort: "reference" } },
         ],
       });
       const generationMutationId = crypto.randomUUID();
@@ -701,27 +481,13 @@ describe("WorkflowRuntimeService integration", () => {
       expect(generatedPath.steps[0]?.sources).toEqual(expect.arrayContaining([expect.objectContaining({ elementId: constraint.id, title: "设计要求" })]));
       expect(generatedPath.steps[0]?.outputs).toHaveLength(2);
 
-      const evaluateId = crypto.randomUUID();
-      await workflows.patch(user.id, project.id, {
-        mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: graph.revision,
-        operations: [
-          { type: "add_node", node: { id: evaluateId, kind: "tool", type: "evaluate_design", title: "候选评估", payload: { toolKey: "evaluate_design", toolVersion: "1", params: { prompt: "逐项检查约束" } }, x: 1300, y: 120 } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: evaluateId, sourcePort: "out", targetPort: "constraint" } },
-          ...candidates.map((candidate) => ({ type: "add_edge" as const, edge: { id: crypto.randomUUID(), sourceNodeId: candidate.id, targetNodeId: evaluateId, sourcePort: "out" as const, targetPort: "candidate" as const } })),
-        ],
-      });
-      await expect(runtime.execute(user.id, project.id, evaluateId, { mutationId: crypto.randomUUID() })).rejects.toThrow();
-      graph = await workflows.get(user.id, project.id);
-      expect(graph.nodes.filter(node => node.type === "evaluation")).toHaveLength(0);
-      expect(await prisma.workflowAttempt.count({ where: { projectId: project.id, toolNodeId: evaluateId } })).toBe(0);
-
       const editId = crypto.randomUUID();
       await workflows.patch(user.id, project.id, {
         mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: graph.revision,
         operations: [
           { type: "add_node", node: { id: editId, kind: "tool", type: "edit_design", title: "收窄袖口", payload: { toolKey: "edit_design", toolVersion: "1", params: { prompt: "收窄袖口，保留肩线" } }, x: 740, y: 520 } },
           { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: firstCandidate.id, targetNodeId: editId, sourcePort: "out", targetPort: "source" } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: editId, sourcePort: "out", targetPort: "constraint" } },
+          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: editId, sourcePort: "out", targetPort: "reference" } },
         ],
       });
       await runtime.execute(user.id, project.id, editId, { mutationId: crypto.randomUUID() });
@@ -847,7 +613,7 @@ describe("WorkflowRuntimeService integration", () => {
         mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: graph.revision,
         operations: [
           { type: "add_node", node: { id: concurrentToolId, kind: "tool", type: "generate_design", title: "并发生成", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "并发测试", count: 2 } }, x: 1550, y: 100 } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: concurrentToolId, sourcePort: "out", targetPort: "constraint" } },
+          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: concurrentToolId, sourcePort: "out", targetPort: "reference" } },
         ],
       });
       const concurrent = await Promise.allSettled([
@@ -867,7 +633,7 @@ describe("WorkflowRuntimeService integration", () => {
         mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: graph.revision,
         operations: [
           { type: "add_node", node: { id: retryToolId, kind: "tool", type: "generate_design", title: "可重试生成", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "重试后保留旧记录", count: 2 } }, x: 1550, y: 500 } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: retryToolId, sourcePort: "out", targetPort: "constraint" } },
+          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: retryToolId, sourcePort: "out", targetPort: "reference" } },
         ],
       });
       const candidatesBeforeRetry = (await workflows.get(user.id, project.id)).nodes.filter((node) => node.type === "candidate").length;
@@ -885,7 +651,7 @@ describe("WorkflowRuntimeService integration", () => {
         mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: graph.revision,
         operations: [
           { type: "add_node", node: { id: recoveryToolId, kind: "tool", type: "generate_design", title: "回填恢复", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "恢复候选", count: 1 } }, x: 1900, y: 500 } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: recoveryToolId, sourcePort: "out", targetPort: "constraint" } },
+          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: recoveryToolId, sourcePort: "out", targetPort: "reference" } },
         ],
       });
       graph = await workflows.get(user.id, project.id);
@@ -927,7 +693,7 @@ describe("WorkflowRuntimeService integration", () => {
         mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: graph.revision,
         operations: [
           { type: "add_node", node: { id: overlappingToolId, kind: "tool", type: "generate_design", title: "输出回填去重", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "候选来源验证" } }, x: 2200, y: 500 } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: overlappingToolId, sourcePort: "out", targetPort: "constraint" } },
+          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: constraint.id, targetNodeId: overlappingToolId, sourcePort: "out", targetPort: "reference" } },
         ],
       });
       graph = await workflows.get(user.id, project.id);

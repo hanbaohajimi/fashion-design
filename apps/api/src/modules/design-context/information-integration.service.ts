@@ -42,11 +42,10 @@ type VersionEpisode = ReturnType<typeof projectVersionEpisodes>[number];
 function compactEpisode(episode: VersionEpisode): VersionEpisode {
   return { ...episode, detailsIncluded: false,
     node: { id: episode.node.id, kind: episode.node.kind, type: episode.node.type, title: episode.node.title, status: episode.node.status, detailIncluded: false },
-    inputs: [], changes: [], attempts: [], decisions: [], executions: [],
+    inputs: [], changes: [], attempts: [], executions: [],
     historyCoverage: { ...episode.historyCoverage,
       inputs: { ...episode.historyCoverage.inputs, included: 0, omitted: episode.historyCoverage.inputs.total },
       attempts: { ...episode.historyCoverage.attempts, included: 0, omittedForBudget: episode.historyCoverage.attempts.loadedMatches },
-      decisions: { ...episode.historyCoverage.decisions, included: 0, omittedForBudget: episode.historyCoverage.decisions.loadedMatches },
       executions: { ...episode.historyCoverage.executions, included: 0, omittedForBudget: episode.historyCoverage.executions.loadedMatches },
     },
     description: `${safeContextText(episode.node.title, 120)} v${episode.version}（预算仅保留版本元数据，输入、参数变化和关联历史详情未包含；不能据此判断没有变化或没有执行）`,
@@ -68,7 +67,7 @@ export class InformationIntegrationService {
 
   async integrate(userId: string, projectId: string, options: IntegrationOptions = {}) {
     // Even a supplied snapshot must pass current project access checks.
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     if (options.conversationId) {
       const conversation = await this.database.agentConversation.findFirst({ where: { id: options.conversationId, projectId, createdById: userId }, select: { id: true } });
       if (!conversation) throw new NotFoundException("会话不存在或不属于当前项目");
@@ -107,11 +106,9 @@ export class InformationIntegrationService {
     const versionIds = new Set(loadedVersions.map((version) => version.id));
     const priority = new Map(loadedVersions.map((version, index) => [version.id, index]));
     const attemptsCoverage = contextObject(built.context.coverage.attempts);
-    const projected = projectVersionEpisodes(allVersions, built.context.attempts, built.context.decisions, {
+    const projected = projectVersionEpisodes(allVersions, built.context.attempts, {
       attemptsComplete: typeof attemptsCoverage.total === "number" && attemptsCoverage.total === attemptsCoverage.included && attemptsCoverage.omitted === 0,
       executions: executions.slice(0, 50), executionsComplete: executions.length <= 50,
-      // Base decisions are scoped to active assets and bounded independently; absence is not proved.
-      decisionsComplete: false,
     }).filter((episode) => versionIds.has(episode.nodeVersionId)).sort((a, b) => (priority.get(a.nodeVersionId) ?? 200) - (priority.get(b.nodeVersionId) ?? 200));
     const episodes = bounded(projected, 48_000, compactEpisode);
     episodes.items.sort((a, b) => a.graphRevision - b.graphRevision || a.createdAt.localeCompare(b.createdAt) || a.version - b.version || a.nodeVersionId.localeCompare(b.nodeVersionId));
@@ -131,7 +128,8 @@ export class InformationIntegrationService {
     const objectiveHistory = objectiveRevisions.slice(0, 50).reverse().map((revision) => {
       const state = contextObject(revision.state);
       return { revision: revision.revision, currentObjective: safeContextText(state.currentObjective, 4_000) || null, sourceMessageId: revision.sourceMessageId, sourceNodeIds: Array.isArray(state.objectiveSourceNodeIds) ? state.objectiveSourceNodeIds.filter((value): value is string => typeof value === "string").slice(0, 16) : [], sourceQuote: safeContextText(state.objectiveSourceQuote, 2_000) || null, createdAt: revision.createdAt.toISOString() };
-    }).filter((revision, index, all) => index === 0 || revision.currentObjective !== all[index - 1]?.currentObjective);
+    }).filter((revision) => !revision.sourceNodeIds.length)
+      .filter((revision, index, all) => index === 0 || revision.currentObjective !== all[index - 1]?.currentObjective);
     const proposalDecisions = proposals.slice(0, 100).map((proposal) => ({ id: proposal.id, status: proposal.status, rejectionReason: safeContextText(proposal.rejectionReason, 1_000) || null, actionFingerprint: proposal.actionFingerprint, createdAt: proposal.createdAt.toISOString(), updatedAt: proposal.updatedAt.toISOString(), preferenceEvidence: proposal.status === "rejected" && Boolean(proposal.rejectionReason) }));
     const executionFacts = executions.slice(0, 50).map((execution) => ({ id: execution.id, toolNodeId: execution.toolNodeId, nodeVersionId: execution.nodeVersionId, conversationId: execution.conversationId, status: execution.status, expectedAttempts: execution.expectedAttempts, completedAt: execution.completedAt?.toISOString() ?? null, createdAt: execution.createdAt.toISOString(), classification: ["failed", "partial_failed", "canceled", "moderation_failed"].includes(execution.status) ? "technical_outcome" : "execution_fact" }));
     const current = contextObject(options.currentStep);
@@ -185,7 +183,7 @@ export class InformationIntegrationService {
       initialGoal: { initialObjective: context.initialObjective, currentObjective: context.currentObjective, objectiveOrigin: context.objectiveOrigin, objectiveHistory, requirements: context.requirements, ambiguities: context.ambiguities },
       currentStepGoal: { currentTask: context.currentTask, focusNodeIds: context.focusNodeIds, referencedNodeIds: context.referencedNodeIds, plan: Object.keys(plan).length ? plan : null, note: "会话任务和当前步骤目标不能替代项目设计目标" },
       creativeCanvas: { creations, coverage: context.creationCoverage, note: "creations 是稳定目标，draft 是未执行要求，runs 是冻结的真实执行。连线不代表执行。重跑复用目标；继续创作引用明确结果并建立新目标。不可把历史用途标签或权重写入新请求。" },
-      designTrajectory: { nodes: context.nodes, edges: context.edges, trajectory: context.trajectory, episodes: episodes.items, semanticChanges: changes.items, mutations: mutationFacts, attempts: context.attempts, executions: executionFacts, decisions: context.decisions, visualIndex: options.visual?.index ?? [], visualCoverage: coverage.visual, historyCoverage: coverage.versionHistory, historyNote: coverage.historyNote },
+      designTrajectory: { nodes: context.nodes, edges: context.edges, trajectory: context.trajectory, episodes: episodes.items, semanticChanges: changes.items, mutations: mutationFacts, attempts: context.attempts, executions: executionFacts, visualIndex: options.visual?.index ?? [], visualCoverage: coverage.visual, historyCoverage: coverage.versionHistory, historyNote: coverage.historyNote },
       dialogue: { messages: context.dialog, summary: context.dialogSummary, proposalDecisions, note: "最新提案状态和拒绝理由是事实；没有理由的跳过不能形成偏好" },
       implicitIntent: { preferences: context.preferences, scopedMemory: context.scopedMemory, note: "推断仅为有来源的分支偏好，不是项目硬约束；停用记录禁止自动恢复" },
       toolInformation: { tools: options.tools ?? [], selection: "complete_catalog", note: "当前四类工具全量提供；参数能力以合法工具契约为准" },

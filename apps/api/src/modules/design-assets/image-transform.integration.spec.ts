@@ -27,13 +27,7 @@ describe("图片尺寸变换真实队列", () => {
     });
     const project = user.ownedWorkspaces[0]?.projects[0];
     if (!project) throw new Error("项目缺失");
-    const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:16379");
-    const connection = {
-      host: redis.hostname,
-      port: Number(redis.port || 6379),
-      password: redis.password || undefined,
-      username: redis.username || undefined,
-    };
+    const connection = { url: process.env.REDIS_URL ?? "redis://127.0.0.1:16379" };
     const queueName = `image-transform-test-${crypto.randomUUID()}`;
     const queue = new Queue<ImageTransformJob>(queueName, { connection });
     const events = new QueueEvents(queueName, { connection });
@@ -176,10 +170,6 @@ describe("图片尺寸变换真实队列", () => {
       expect(
         await prisma.designAsset.count({ where: { parentAssetId: id } }),
       ).toBe(1);
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
-          .generationCount,
-      ).toBe(0);
       await prisma.imageTransformResult.deleteMany({ where: { attemptId } });
     } finally {
       await worker.close();

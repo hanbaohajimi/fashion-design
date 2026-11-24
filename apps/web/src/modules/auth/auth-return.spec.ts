@@ -11,7 +11,7 @@ describe("登录后的站内返回地址", () => {
     expect(safeAuthReturnTo(value)).toBe("/");
   });
 
-  it.each(["/", "/project?conversationId=abc#result", "/trends?from=board&boardId=project", "/project?q=%E9%A3%8E%E8%A1%A3"])("保留站内目标：%s", (value) => {
+  it.each(["/", "/project?conversationId=abc#result", "/fabrics?from=board&boardId=project", "/project?q=%E9%A3%8E%E8%A1%A3"])("保留站内目标：%s", (value) => {
     expect(safeAuthReturnTo(value)).toBe(value);
   });
 

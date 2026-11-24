@@ -7,157 +7,92 @@ import {
   returnCanvasHome,
 } from "./canvas-function-navigation";
 
-const tools = [
-  {
-    value: "experiments",
-    label: "色料实验",
-    title: "换色实验",
-    field: "本轮目标",
-    module: true,
-  },
-  {
-    value: "patterns",
-    label: "印花工作台",
-    title: "印花工作台",
-    field: "方案名称",
-    module: true,
-  },
-  {
-    value: "presentation",
-    label: "商品展示",
-    title: "商品展示",
-    field: "展示包名称",
-    module: true,
-  },
-  {
-    value: "wardrobe",
-    label: "衣橱",
-    title: "衣橱",
-    field: "搭配名称",
-    module: false,
-  },
-  {
-    value: "realtime",
-    label: "实时试穿",
-    title: "实时试穿",
-    field: null,
-    module: false,
-  },
-  {
-    value: "runway",
-    label: "服装秀",
-    title: "服装秀",
-    field: "服装秀名称",
-    module: false,
-  },
-] as const;
 const output = "output/home-shortcut-projects";
 
-for (const width of [1440, 390])
-  for (const tool of tools) {
-    test(`${width}px首页${tool.label}直接创建新项目并展开，关闭后继续原画布与草稿`, async ({
-      page,
-    }) => {
-      const state = await prepareHomeShortcut(page, width);
-      await page.goto("/");
-      await page
-        .getByRole("region", { name: "创作快捷入口", exact: true })
-        .getByRole("button", { name: tool.label, exact: true })
-        .click();
-      const dialog = page.getByRole("dialog", {
-        name: tool.title,
-        exact: true,
-      });
-      await expect(dialog).toBeVisible();
-      await expect(page).toHaveURL(/\/shortcut-project-1$/);
-      await expect(
-        page.getByText(`正在打开${tool.label}…`, { exact: true }),
-      ).toHaveCount(0);
-      expect(state.projects.size).toBe(1);
-      expect(state.projectRequests).toHaveLength(1);
-      await expect(page.getByRole("dialog", { name: /选择项目/ })).toHaveCount(
-        0,
-      );
-      await expect(page.locator("[data-archive-navigation]")).toHaveCount(0);
-      if (tool.value === "wardrobe" && width < 768)
-        await dialog.getByRole("button", { name: "搭配", exact: true }).click();
-      const input = tool.field
-        ? dialog.getByRole("textbox", { name: tool.field, exact: true })
-        : dialog.getByRole("checkbox", { name: /我同意本次/ });
-      if (tool.field) await input.fill(`${tool.label}的起步草稿`);
-      else await input.check();
-      const canvas = await page
-        .getByLabel("无限白板", { exact: true })
-        .elementHandle();
-      const frame = page
-        .locator('.tl-shape[data-shape-id^="shape:creation-"]')
-        .first();
-      const bounds = tool.module ? await frame.boundingBox() : null;
-      await mkdir(output, { recursive: true });
-      await page.screenshot({
-        path: `${output}/${tool.value}-${width}.png`,
-        animations: "disabled",
-      });
-      await dialog
-        .getByRole("button", { name: "返回画布", exact: true })
-        .click();
-      await expect(dialog).toBeHidden();
-      expect(await canvas?.evaluate((element) => element.isConnected)).toBe(
-        true,
-      );
-      if (tool.module) {
-        expect(await frame.boundingBox()).toEqual(bounds);
-        await page
-          .getByRole("button", { name: "打开工作界面", exact: true })
-          .click();
-      } else await openCanvasFunction(page, tool.label);
-      if (tool.field)
-        await expect(input).toHaveValue(`${tool.label}的起步草稿`);
-      else await expect(input).toBeChecked();
-      await expect(page).toHaveURL(/\/shortcut-project-1$/);
-      expect(state.mutations).toEqual(["POST /api/projects"]);
-      expect(state.errors).toEqual([]);
+test("首页试衣间新建项目后直接进入独立页", async ({ page }) => {
+  const state = await prepareHomeShortcut(page);
+  const canvasRequests: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/projects/shortcut-project-1/canvas")) canvasRequests.push(path);
+  });
+
+  await page.goto("/");
+  await page.getByRole("region", { name: "创作快捷入口" }).getByRole("button", { name: "试衣间", exact: true }).click();
+  await expect(page).toHaveURL("/fitting-room?projectId=shortcut-project-1");
+  const room = page.getByRole("region", { name: "试衣间", exact: true });
+  await expect(room.getByRole("tab", { name: "当前搭配", exact: true })).toBeVisible();
+  await expect(page.getByLabel("无限白板", { exact: true })).toHaveCount(0);
+  await expect(page.locator("[data-canvas-project-panel]")).toHaveCount(0);
+  await page.reload();
+  await expect(room).toBeVisible();
+  expect(canvasRequests).toEqual([]);
+  expect(state.projectRequests).toHaveLength(1);
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}/fitting-room-1440.png`, animations: "disabled" });
+
+  await page.getByRole("button", { name: "返回画布", exact: true }).click();
+  await expect(page).toHaveURL("/shortcut-project-1");
+  await expect(page.getByLabel("无限白板", { exact: true })).toBeVisible();
+  expect(state.errors).toEqual([]);
+});
+
+for (const width of [1440, 1024]) {
+  test(`${width}px首页服装生成创建新项目并打开可编辑的图片创作框`, async ({
+    page,
+  }) => {
+    const state = await prepareHomeShortcut(page, width);
+    const runs: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "POST" && /\/canvas\/creations\/[^/]+\/runs$/u.test(path)) runs.push(path);
     });
-  }
+    await page.goto("/");
+    await page
+      .getByRole("region", { name: "创作快捷入口", exact: true })
+      .getByRole("button", { name: "服装生成", exact: true })
+      .click();
+    const composer = page.getByRole("region", { name: "图片创作框", exact: true });
+    const input = composer.getByRole("textbox", { name: "本次创作要求", exact: true });
+    const generate = composer.getByRole("button", { name: "生成", exact: true });
+    await expect(input).toBeEditable();
+    await expect(input).toHaveValue("");
+    await expect(page).toHaveURL("/shortcut-project-1");
+    await expect(generate).toBeDisabled();
+    await input.fill("一件适合秋冬通勤的羊毛外套");
+    await expect(generate).toBeEnabled();
+    expect(state.projects.size).toBe(1);
+    expect(state.projectRequests).toHaveLength(1);
+    expect(state.creationRequests).toHaveLength(1);
+    expect(state.records.get("shortcut-project-1")).toMatchObject([{ module: "image", runs: [] }]);
+    expect(runs).toEqual([]);
+    await mkdir(output, { recursive: true });
+    await page.screenshot({
+      path: `${output}/generation-${width}.png`,
+      animations: "disabled",
+    });
+    expect(state.mutations).toEqual(["POST /api/projects"]);
+    expect(state.errors).toEqual([]);
+  });
+}
 
 test("创建回执中断后按原快捷功能重试，沿用同一个新项目", async ({ page }) => {
   const state = await prepareHomeShortcut(page);
   state.loseCreate();
   await page.goto("/");
-  await page.getByRole("button", { name: "印花工作台", exact: true }).click();
+  await page.getByRole("button", { name: "试衣间", exact: true }).click();
   await expect(
     page.getByRole("alert").filter({ hasText: "模拟项目创建回执中断" }),
   ).toBeVisible();
   await expect(page).toHaveURL(/\/$/);
   await page.getByRole("button", { name: "重试创建", exact: true }).click();
   await expect(
-    page.getByRole("dialog", { name: "印花工作台", exact: true }),
+    page.getByRole("region", { name: "试衣间", exact: true }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/\/shortcut-project-1$/);
+  await expect(page).toHaveURL("/fitting-room?projectId=shortcut-project-1");
   expect(state.projects.size).toBe(1);
   expect(state.projectRequests).toHaveLength(2);
   expect(state.projectRequests[0]).toBe(state.projectRequests[1]);
-});
-
-test("功能准备失败留在刚创建的画布，刷新恢复不重复创建项目或创作目标", async ({
-  page,
-}) => {
-  const state = await prepareHomeShortcut(page);
-  state.loseModule();
-  await page.goto("/");
-  await page.getByRole("button", { name: "色料实验", exact: true }).click();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "色料实验未能打开" }),
-  ).toBeVisible();
-  await expect(page).toHaveURL(/\/shortcut-project-1\?openTool=experiments$/);
-  await page.reload();
-  await expect(
-    page.getByRole("dialog", { name: "换色实验", exact: true }),
-  ).toBeVisible();
-  await expect(page).toHaveURL(/\/shortcut-project-1$/);
-  expect(state.projectRequests).toHaveLength(1);
-  expect(state.creationRequests).toHaveLength(1);
-  expect(state.records.get("shortcut-project-1")).toHaveLength(1);
 });
 
 test("创建期间重复点击只有一次请求；成功后再次点击会新建另一个项目", async ({
@@ -166,26 +101,27 @@ test("创建期间重复点击只有一次请求；成功后再次点击会新�
   const state = await prepareHomeShortcut(page);
   const release = state.holdCreation();
   await page.goto("/");
-  const shortcut = page.getByRole("button", { name: "衣橱", exact: true });
+  const shortcut = page.getByRole("button", { name: "试衣间", exact: true });
   await shortcut.dblclick();
   await expect.poll(() => state.projectRequests.length).toBe(1);
-  for (const tool of tools)
+  for (const label of ["服装生成", "试衣间"])
     await expect(
-      page.getByRole("button", { name: tool.label, exact: true }),
+      page.getByRole("button", { name: label, exact: true }),
     ).toBeDisabled();
   release();
-  const dialog = page.getByRole("dialog", { name: "衣橱", exact: true });
-  await dialog.getByRole("button", { name: "返回画布", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  const room = page.getByRole("region", { name: "试衣间", exact: true });
+  await expect(room).toBeVisible();
+  await page.getByRole("button", { name: "返回画布", exact: true }).click();
+  await expect(room).toBeHidden();
   await returnCanvasHome(page);
   await shortcut.click();
-  await expect(dialog).toBeVisible();
-  await expect(page).toHaveURL(/\/shortcut-project-2$/);
+  await expect(room).toBeVisible();
+  await expect(page).toHaveURL("/fitting-room?projectId=shortcut-project-2");
   expect(state.projects.size).toBe(2);
   expect(state.projectRequests[0]).not.toBe(state.projectRequests[1]);
 });
 
-test("首页项目卡片继续已有项目，左侧衣橱沿用独立页面和项目选择器", async ({
+test("首页项目卡片可继续已有项目，再从全部功能进入独立试衣间", async ({
   page,
 }) => {
   const state = await prepareHomeShortcut(page);
@@ -196,54 +132,35 @@ test("首页项目卡片继续已有项目，左侧衣橱沿用独立页面和�
   await page.getByRole("link", { name: /秋冬通勤服装设计/ }).click();
   await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
   expect(state.projectRequests).toHaveLength(0);
-  await returnCanvasHome(page);
-  await page
-    .getByRole("navigation", { name: "工作区导航", exact: true })
-    .getByRole("link", { name: "衣橱", exact: true })
-    .click();
-  await expect(page).toHaveURL(/\/wardrobe$/);
+  await openCanvasFunction(page, "试衣间");
+  await expect(page).toHaveURL(`/fitting-room?projectId=${PROJECT}&fromProjectId=${PROJECT}`);
   await expect(
-    page.getByRole("button", { name: "衣橱项目", exact: true }),
+    page.getByRole("button", { name: "试衣间项目", exact: true }),
   ).toBeVisible();
   expect(state.projectRequests).toHaveLength(0);
 });
 
-test("打开完成后消费快捷指令，刷新不会重新展开功能", async ({ page }) => {
-  const state = await prepareHomeShortcut(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: "商品展示", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "商品展示", exact: true });
-  await expect(dialog).toBeVisible();
-  await expect(page).toHaveURL(/\/shortcut-project-1$/);
-  await dialog.getByRole("button", { name: "返回画布", exact: true }).click();
-  await expect(dialog).toBeHidden();
-  await page.reload();
-  await expect(page.getByLabel("无限白板", { exact: true })).toBeVisible();
-  await expect(dialog).toBeHidden();
-  expect(state.projects.size).toBe(1);
-  expect(state.records.get("shortcut-project-1")).toHaveLength(1);
-});
-
-test("功能准备失败可以直接重试，保留原项目和操作编号", async ({ page }) => {
+test("服装生成回执中断后用原编号重试，刷新保留同一个创作节点", async ({ page }) => {
   const state = await prepareHomeShortcut(page);
   state.loseModule();
   await page.goto("/");
-  await page.getByRole("button", { name: "印花工作台", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "重试打开功能", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "重试打开功能", exact: true }).click();
-  await expect(
-    page.getByRole("dialog", { name: "印花工作台", exact: true }),
-  ).toBeVisible();
-  await expect(page).toHaveURL(/\/shortcut-project-1$/);
-  expect(state.projectRequests).toHaveLength(1);
-  expect(state.records.get("shortcut-project-1")).toHaveLength(1);
-  expect(new Set(state.creationRequests.map((item) => item.id)).size).toBe(1);
-  expect(state.errors).toEqual([]);
+  await page.getByRole("button", { name: "服装生成", exact: true }).click();
+  await expect(page).toHaveURL("/shortcut-project-1?openTool=image");
+  const alert = page.getByRole("alert").filter({ hasText: "模拟功能准备回执中断" });
+  await expect(alert).toBeVisible();
+  await alert.getByRole("button", { name: "重试打开功能", exact: true }).click();
+  const composer = page.getByRole("region", { name: "图片创作框", exact: true });
+  await expect(composer).toBeVisible();
+  await expect(page).toHaveURL("/shortcut-project-1");
+  expect(state.projects.size).toBe(1);
+  expect(state.creationRequests).toHaveLength(2);
+  expect(state.creationRequests[0]).toEqual(state.creationRequests[1]);
+  await page.reload();
+  await expect(page.getByRole("group", { name: "图片创作", exact: true })).toHaveCount(1);
+  expect(state.creationRequests).toHaveLength(2);
 });
 
-test("左侧独立衣橱的空状态创建仍留在独立衣橱", async ({ page }) => {
+test("独立试衣间的空状态创建仍留在独立试衣间", async ({ page }) => {
   const state = await prepareHomeShortcut(page);
   await page.route("**/api/projects?**", (route) =>
     route.fulfill({
@@ -257,11 +174,11 @@ test("左侧独立衣橱的空状态创建仍留在独立衣橱", async ({ page 
       },
     }),
   );
-  await page.goto("/wardrobe");
+  await page.goto("/fitting-room");
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
-  await expect(page).toHaveURL(/\/wardrobe\?projectId=shortcut-project-1$/);
+  await expect(page).toHaveURL(/\/fitting-room\?projectId=shortcut-project-1$/);
   await expect(
-    page.getByRole("button", { name: "衣橱项目", exact: true }),
+    page.getByRole("button", { name: "试衣间项目", exact: true }),
   ).toBeVisible();
   await expect(page.locator("[data-canvas-project-panel]")).toHaveCount(0);
   expect(state.projectRequests).toHaveLength(1);

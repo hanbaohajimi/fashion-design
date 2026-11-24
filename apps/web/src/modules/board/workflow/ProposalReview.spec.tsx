@@ -194,7 +194,7 @@ it("旧确认没有可核实执行时不借用当前节点成功状态或后来�
       edges: [{ sourceNodeId: "tool", targetNodeId: "new" }],
     } as unknown as WorkflowGraph,
   );
-  expect(card.textContent).toContain("历史执行未核实");
+  expect(card.textContent).toContain("找不到这条确认所对应的结果");
   expect(card.textContent).toContain("原来藏蓝立领");
   expect(card.textContent).not.toContain("后来红色夹克");
   expect(screen.queryByRole("button", { name: /查看大图/ })).toBeNull();
@@ -274,25 +274,6 @@ function motionReview() {
   };
 }
 
-function mockReceiptMotion(reduced = false) {
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn((query: string) => ({
-      matches: reduced && query === "(prefers-reduced-motion: reduce)",
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })),
-  );
-  const cancel = vi.fn();
-  const animate = vi.fn(() => ({ cancel }));
-  Object.defineProperty(Element.prototype, "animate", {
-    configurable: true,
-    value: animate,
-  });
-  return { animate, cancel };
-}
-
 it("确认立即调用业务，提交超过 300ms 后显示匹配该提案的等待装饰", () => {
   vi.useFakeTimers();
   const props = motionReview();
@@ -316,121 +297,4 @@ it("确认立即调用业务，提交超过 300ms 后显示匹配该提案的等
   expect(button.querySelector('[data-phase="pending"]')).not.toBeNull();
   fireEvent.click(button);
   expect(props.onAccept).toHaveBeenCalledTimes(1);
-});
-
-it("本次待确认到受理只描一次 350ms 小勾，立即运行与后续轮询不延迟或重播", () => {
-  vi.useFakeTimers();
-  const { animate, cancel } = mockReceiptMotion();
-  const props = motionReview();
-  const view = render(<ProposalReview {...props} />);
-  const receipt = view.container.querySelector<HTMLSpanElement>(
-    "[data-proposal-accepted]",
-  );
-  if (!receipt) throw new Error("Missing acceptance receipt");
-  expect(receipt.hidden).toBe(true);
-  const accepted = {
-    ...props.proposal,
-    status: "accepted",
-    execution: {
-      version: 1,
-      binding: "linked",
-      nodeVersionId: "version",
-      canExecute: false,
-      result: null,
-      progress: {
-        version: 1,
-        executionId: "execution",
-        toolNodeId: "tool",
-        title: "设计",
-        operation: "image",
-        status: "running",
-        updatedAt: "2026-11-10T10:00:00Z",
-        counts: {
-          total: 2,
-          running: 2,
-          queued: 0,
-          preparing: 0,
-          completed: 0,
-          failed: 0,
-          canceled: 0,
-        },
-        cancelTaskIds: [],
-      },
-    },
-  } as WorkflowProposal;
-  const running = {
-    ...props.graph,
-    nodes: props.graph.nodes.map((node) => ({ ...node, status: "running" })),
-  } as WorkflowGraph;
-  view.rerender(
-    <ProposalReview {...props} proposal={accepted} graph={running} />,
-  );
-  expect(receipt.hidden).toBe(false);
-  expect(receipt.textContent).toContain("已受理");
-  expect(
-    view.container.querySelector('header [role="status"]')?.textContent,
-  ).toBe("处理中");
-  expect(screen.queryByText("已完成")).toBeNull();
-  expect(animate).toHaveBeenCalledTimes(1);
-  expect(animate).toHaveBeenCalledWith(
-    [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }],
-    expect.objectContaining({ duration: 350 }),
-  );
-  view.rerender(
-    <ProposalReview
-      {...props}
-      proposal={{ ...accepted }}
-      graph={{ ...running }}
-    />,
-  );
-  expect(animate).toHaveBeenCalledTimes(1);
-  expect(props.onAccept).not.toHaveBeenCalled();
-  act(() => {
-    vi.advanceTimersByTime(1000);
-  });
-  expect(receipt.hidden).toBe(true);
-  view.unmount();
-  expect(cancel).toHaveBeenCalledTimes(1);
-});
-
-it("历史已受理初载和替换为另一已受理提案均不播放成功确认", () => {
-  const { animate } = mockReceiptMotion();
-  const props = motionReview();
-  const accepted = {
-    ...props.proposal,
-    status: "accepted",
-  } as WorkflowProposal;
-  const view = render(<ProposalReview {...props} proposal={accepted} />);
-  expect(
-    view.container.querySelector<HTMLSpanElement>("[data-proposal-accepted]")
-      ?.hidden,
-  ).toBe(true);
-  expect(screen.getByRole("status").textContent).toBe("已确认，待执行");
-  view.rerender(<ProposalReview {...props} />);
-  view.rerender(
-    <ProposalReview {...props} proposal={{ ...accepted, id: "another" }} />,
-  );
-  expect(
-    view.container.querySelector<HTMLSpanElement>("[data-proposal-accepted]")
-      ?.hidden,
-  ).toBe(true);
-  expect(animate).not.toHaveBeenCalled();
-});
-
-it("减弱动态时受理结果立即可见，不描勾或等待动画", () => {
-  const { animate } = mockReceiptMotion(true);
-  const props = motionReview();
-  const view = render(<ProposalReview {...props} />);
-  view.rerender(
-    <ProposalReview
-      {...props}
-      proposal={{ ...props.proposal, status: "accepted" }}
-    />,
-  );
-  expect(
-    view.container.querySelector<HTMLSpanElement>("[data-proposal-accepted]")
-      ?.hidden,
-  ).toBe(false);
-  expect(screen.getByRole("status").textContent).toBe("已确认，待执行");
-  expect(animate).not.toHaveBeenCalled();
 });

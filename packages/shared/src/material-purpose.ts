@@ -14,9 +14,10 @@ export function withoutMaterialPurpose<T>(value: T): T {
     if (Array.isArray(item)) return item.filter((entry) => !retiredPreference(entry)).map(clean);
     if (!item || typeof item !== "object") return item;
     const record = item as Record<string, unknown>;
-    const retiredRole = typeof record.role === "string" && retiredPurposes.has(record.role);
+    const orderedImage = typeof record.url === "string" && typeof record.order === "number";
+    const retiredRole = orderedImage || (typeof record.role === "string" && retiredPurposes.has(record.role));
     return Object.fromEntries(Object.entries(record).flatMap(([key, entry]) => {
-      if (retiredKeys.has(key) || (key === "role" && retiredRole) || (key === "weight" && retiredRole)) return [];
+      if (retiredKeys.has(key) || (retiredRole && (key === "role" || key === "weight"))) return [];
       return [[key, clean(entry)]];
     }));
   };

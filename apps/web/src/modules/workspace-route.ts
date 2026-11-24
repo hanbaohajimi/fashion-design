@@ -2,7 +2,7 @@
 const STATIC_ROUTES = new Set([
   "projects",
   "assets",
-  "wardrobe",
+  "fitting-room",
   "fabrics",
   "trends",
   "login",

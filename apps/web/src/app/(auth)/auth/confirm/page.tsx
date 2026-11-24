@@ -1,12 +1,13 @@
-import { Suspense } from "react";
+import type { Metadata } from "next";
 
 import { ConfirmClient } from "./ConfirmClient";
-import styles from "../../../../components/feedback.module.css";
+
+export const metadata: Metadata = {
+  title: "设置密码",
+  referrer: "no-referrer",
+  robots: { index: false, follow: false },
+};
 
 export default function ConfirmPage() {
-  return (
-    <Suspense fallback={<main className={styles.page}>正在准备验证…</main>}>
-      <ConfirmClient />
-    </Suspense>
-  );
+  return <ConfirmClient />;
 }

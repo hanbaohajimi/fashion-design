@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StudioSummary } from "@fashion/shared";
-import { Button, Notice } from "../../components/ui";
+import { Button, Notice, Skeleton } from "../../components/ui";
+import { useDraftSwitchDialog } from "../../components/drafts/use-draft-switch-dialog";
 import { DraftScopeProvider } from "../../components/drafts/use-persistent-draft";
 import { flushWorkspaceDrafts } from "../../components/drafts/draft-repository";
 import { useAuth } from "../auth/AuthProvider";
@@ -30,6 +31,7 @@ export function CollectionPlanning({
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const dirty = useRef(false);
+  const recordChange = useDraftSwitchDialog();
   const scope = useMemo(
     () =>
       session
@@ -82,25 +84,21 @@ export function CollectionPlanning({
       setError("草稿暂未写入本机，请稍后重试切换资料。");
       return false;
     }
-    return (
-      !dirty.current ||
-      window.confirm("当前修改已保留为本机草稿，切换到其他款式位置？")
-    );
+    return !dirty.current || recordChange.confirm();
   };
   const editable = canEdit && Boolean(data?.capabilities.edit);
   return (
     <>
       {error ? (
-        <Notice tone="error">
+        <Notice tone="error" action={<Button onClick={() => void reload()}>重新读取规划</Button>}>
           {error}
-          <Button onClick={() => void reload()}>重新读取规划</Button>
         </Notice>
       ) : null}
-      {!data && !error ? <p role="status">正在读取款式规划…</p> : null}
+      {!data && !error ? <Skeleton label="正在读取款式规划" /> : null}
       {data ? (
         <DraftScopeProvider scope={scope}>
           <StudioHeaderContext
-            value={{ actions: null, readOnly: !editable, embedded: true }}
+            value={{ readOnly: !editable, embedded: true }}
           >
             <StudioAssetNames data={data}>
               <PlanningBoard
@@ -110,13 +108,14 @@ export function CollectionPlanning({
                 collectionId={collectionId}
                 canEdit={editable}
                 onDirty={reportDirty}
-              onSaved={async () => { await reload(); await onSaved?.(); }}
+                onSaved={async () => { await reload(); await onSaved?.(); }}
                 beforeChange={beforeChange}
               />
             </StudioAssetNames>
           </StudioHeaderContext>
         </DraftScopeProvider>
       ) : null}
+      {recordChange.dialog}
     </>
   );
 }

@@ -1,8 +1,12 @@
 import {
   canvasCreationDraftSchema,
+  numberCreationDraft,
+  type CreationInputBinding,
+  type ReferenceNumbers,
   type CanvasCreation,
   type CanvasCreationDraft,
 } from "@fashion/shared";
+import { serializeDraft } from "../../../components/drafts/draft-repository";
 
 export interface AssistantCreationContext {
   canvasObservation?: import("@fashion/shared").AssistantCanvasObservation;
@@ -15,6 +19,7 @@ export function mergeAssistantConnectionDraft(
   local: CanvasCreationDraft,
   baseline: CanvasCreationDraft,
   saved: CanvasCreationDraft,
+  numbersFor?: (inputs: readonly CreationInputBinding[]) => ReferenceNumbers,
 ): CanvasCreationDraft {
   const baseIds = new Set(baseline.inputs.map((input) => input.id));
   const removed = new Set(
@@ -58,12 +63,14 @@ export function mergeAssistantConnectionDraft(
       : local.basedOnInputId;
   const basedOnInputId =
     basedOn && inputs.some((input) => input.id === basedOn) ? basedOn : null;
-  return canvasCreationDraftSchema.parse({
+  const merged = canvasCreationDraftSchema.parse({
     ...saved,
     ...changes,
     inputs,
     basedOnInputId,
   });
+  const source = local.prompt !== baseline.prompt ? local : saved;
+  return numbersFor ? numberCreationDraft(merged, numbersFor(inputs), source.promptReferences ?? numbersFor(source.inputs)) : merged;
 }
 
 /** Save the clicked snapshot only. Later edits stay in the composer; no run/creation operation is available here. */
@@ -83,8 +90,8 @@ export async function syncAssistantCreationDraft(input: {
   input.assertCurrent();
   const draft = canvasCreationDraftSchema.parse(input.draft);
   const dirty =
-    JSON.stringify(draft) !==
-    JSON.stringify(canvasCreationDraftSchema.parse(input.target.draft));
+    serializeDraft(draft) !==
+    serializeDraft(canvasCreationDraftSchema.parse(input.target.draft));
   if (dirty && !input.canEdit)
     throw new Error("当前创作要求尚未保存且没有编辑权限，未发送给助手。");
   await input.flush();
@@ -97,8 +104,8 @@ export async function syncAssistantCreationDraft(input: {
     saved.removed ||
     saved.id !== input.target.id ||
     saved.projectId !== input.target.projectId ||
-    JSON.stringify(canvasCreationDraftSchema.parse(saved.draft)) !==
-      JSON.stringify(draft)
+    serializeDraft(canvasCreationDraftSchema.parse(saved.draft)) !==
+      serializeDraft(draft)
   )
     throw new Error("创作要求或引用已变化，请核对当前草稿后再发送。");
   if (dirty) await input.accepted(saved);

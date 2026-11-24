@@ -19,7 +19,7 @@ export function runwayMediaFixture(
     width: 720,
     height: 1080,
     durationMs: null,
-    source: { mode: "mock" },
+    source: { fixture: true },
     createdAt: RUNWAY_TEST_NOW,
     contentUrl: `/api/projects/project-1/runway/media/${id}/content`,
   };
@@ -46,7 +46,8 @@ export function runwayRunFixture(
       withMusic: true,
       inputs: [],
     },
-    modelSnapshot: { mode: "mock" },
+    // Isolated UI response matching the live API contract.
+    modelSnapshot: { mode: "live" },
     state: {
       mediaByStage: {
         model: ["model-a", "model-b"],

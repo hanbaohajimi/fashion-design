@@ -56,9 +56,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sessionCheck, setSessionCheck] = useState(0);
-  const isPrototypePath = process.env.NODE_ENV !== "production" && pathname === "/prototypes/impeccable";
   const isMarketingPath = pathname === "/";
-  const isPublicPath = isPrototypePath || PUBLIC_AUTH_PATHS.has(pathname) || /^\/(?:share|review)\/[\w-]+$/u.test(pathname);
+  const isPublicPath = PUBLIC_AUTH_PATHS.has(pathname);
   const draftOwner = useRef<string | null>(null);
   const clearOwnedDrafts = useCallback(() => {
     const owner = draftOwner.current;

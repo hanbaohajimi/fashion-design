@@ -7,9 +7,8 @@ export interface AssistantSkill {
   readonly name: string;
   readonly prompt: string;
   readonly updatedAt: string;
-  readonly scope?: "PERSONAL" | "WORKSPACE";
+  readonly scope?: "PERSONAL";
   readonly serverId?: string;
-  readonly workspaceId?: string | null;
 }
 
 export interface AssistantSkillStorage {
@@ -57,7 +56,7 @@ export const BUILT_IN_ASSISTANT_SKILLS: readonly AssistantSkill[] = [
     name: "准备交付核对",
     description: "核对品牌、修订、视图和交付资料是否完整。",
     prompt:
-      "请根据当前项目目标和已选方案，列出交付前需要核对的款式修订、品牌规则、视图、图片说明、人工评审和导出资料；不要把未知信息补写成事实，也不要直接发布或导出。",
+      "请根据当前项目目标和已选方案，列出交付前需要核对的设计图片、视图、图片说明和导出资料；不要把未知信息补写成事实，也不要直接发布或导出。",
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   },
@@ -69,7 +68,7 @@ function validSkill(value: unknown): value is AssistantSkill {
   const required = ["id", "name", "prompt", "createdAt", "updatedAt"];
   return required.every(
     (key) => typeof record[key] === "string" && Boolean(record[key]),
-  ) && typeof record.description === "string";
+  ) && typeof record.description === "string" && (record.scope === undefined || record.scope === "PERSONAL");
 }
 
 export function readAssistantSkills(
@@ -87,9 +86,7 @@ export function readAssistantSkills(
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    // Older versions mixed workspace records into this account-wide cache.
-    // Workspace access must be re-established by the current project's server.
-    return parsed.filter(validSkill).filter(skill => skill.scope !== "WORKSPACE").slice(0, MAX_ASSISTANT_SKILLS);
+    return parsed.filter(validSkill).slice(0, MAX_ASSISTANT_SKILLS);
   } catch {
     return [];
   }
@@ -104,7 +101,7 @@ export function writeAssistantSkills(
   try {
     storage.setItem(
       keyFor(accountId),
-      JSON.stringify(skills.filter(skill => skill.scope !== "WORKSPACE").slice(0, MAX_ASSISTANT_SKILLS)),
+      JSON.stringify(skills.filter(validSkill).slice(0, MAX_ASSISTANT_SKILLS)),
     );
   } catch {
     // Browser storage is optional; the current session still keeps its in-memory copy.
@@ -115,9 +112,9 @@ export function mergeAssistantSkills(
   remote: readonly AssistantSkillView[],
   local: readonly AssistantSkill[],
 ): AssistantSkill[] {
-  const mapped = remote.map(item => ({ ...item, serverId: item.id }));
-  const keys = new Set(mapped.filter(item => item.scope === "PERSONAL").map(item => `${item.name}\0${item.prompt}`));
-  return [...mapped, ...local.filter(item => item.scope !== "WORKSPACE" && !item.serverId && !keys.has(`${item.name}\0${item.prompt}`))];
+  const mapped = remote.filter(validSkill).map(item => ({ ...item, serverId: item.id }));
+  const keys = new Set(mapped.map(item => `${item.name}\0${item.prompt}`));
+  return [...mapped, ...local.filter(item => validSkill(item) && !item.serverId && !keys.has(`${item.name}\0${item.prompt}`))];
 }
 
 export function createAssistantSkill(input: {
@@ -126,7 +123,7 @@ export function createAssistantSkill(input: {
   readonly name: string;
   readonly prompt: string;
   readonly now: string;
-  readonly scope?: "PERSONAL" | "WORKSPACE";
+  readonly scope?: "PERSONAL";
 }): AssistantSkill | null {
   const name = input.name.trim().slice(0, MAX_NAME_LENGTH);
   const prompt = input.prompt.trim().slice(0, MAX_PROMPT_LENGTH);
@@ -144,4 +141,3 @@ export function createAssistantSkill(input: {
     updatedAt: input.now,
   };
 }
-

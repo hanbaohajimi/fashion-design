@@ -7,6 +7,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   Res,
   UseGuards,
 } from "@nestjs/common";
@@ -77,24 +78,38 @@ export class FilesController {
     @CurrentUser() user: AuthenticatedUser,
     @Param("id") fileId: string,
     @Param("size") rawSize: string,
+    @Query("inline") inline: string | undefined,
     @Res() response: Response,
   ): Promise<void> {
     const size = parseOrThrow(z.enum(["256", "1024"]), rawSize);
+    const id = parseOrThrow(fileIdSchema, fileId);
     response.setHeader("Cache-Control", PRIVATE_NO_STORE);
+    if (inline === "1") {
+      const image = await this.filesService.inlineImage(user.userId, id, size);
+      response.set("X-Content-Type-Options", "nosniff").type(image.contentType).send(image.body);
+      return;
+    }
     response.redirect(
       307,
-      await this.filesService.thumbnailUrl(
-        user.userId,
-        parseOrThrow(fileIdSchema, fileId),
-        size,
-      ),
+      await this.filesService.thumbnailUrl(user.userId, id, size),
     );
   }
 
   @Get(":id/content")
   @Header("Cache-Control", PRIVATE_NO_STORE)
-  async content(@CurrentUser() user: AuthenticatedUser, @Param("id") fileId: string, @Res() response: Response) {
+  async content(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id") fileId: string,
+    @Query("inline") inline: string | undefined,
+    @Res() response: Response,
+  ) {
+    const id = parseOrThrow(fileIdSchema, fileId);
     response.setHeader("Cache-Control", PRIVATE_NO_STORE);
-    response.redirect(307, await this.filesService.contentUrl(user.userId, parseOrThrow(fileIdSchema, fileId)));
+    if (inline === "1") {
+      const image = await this.filesService.inlineImage(user.userId, id);
+      response.set("X-Content-Type-Options", "nosniff").type(image.contentType).send(image.body);
+      return;
+    }
+    response.redirect(307, await this.filesService.contentUrl(user.userId, id));
   }
 }

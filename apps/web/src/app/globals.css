@@ -122,8 +122,8 @@ body :is(button[role="combobox"], button[aria-haspopup="listbox"]) { font-size: 
 /* Bridge tldraw's UI theme without changing its drawing palette or persisted shapes. */
 body .tl-container,
 body .tl-theme__light {
-  --tl-color-background: var(--surface-0);
-  --tl-color-panel: var(--surface-2);
+  --tl-color-background: var(--color-studio-canvas);
+  --tl-color-panel: var(--color-paper);
   --tl-color-panel-contrast: var(--surface-3);
   --tl-color-panel-overlay: color-mix(in srgb, var(--surface-3) 82%, transparent);
   --tl-color-panel-transparent: color-mix(in srgb, var(--surface-2) 50%, transparent);
@@ -134,8 +134,8 @@ body .tl-theme__light {
   --tl-color-text-2: var(--color-ink-secondary);
   --tl-color-text-3: var(--color-ink-tertiary);
   --tl-color-text-disabled: var(--color-disabled-ink);
-  --tl-color-overlay: rgb(32 51 46 / 20%);
-  --tl-color-hint: rgb(32 51 46 / 6%);
+  --tl-color-overlay: rgb(24 29 36 / 20%);
+  --tl-color-hint: rgb(24 29 36 / 6%);
   --tl-color-primary: var(--color-action);
   --tl-color-selected: var(--color-selection-bg);
   --tl-color-selected-contrast: var(--color-selection-ink);

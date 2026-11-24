@@ -3,8 +3,11 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AppHeader } from "../../components/AppHeader";
+import { SearchField } from "../../components/SearchField";
+import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
+import pageStyles from "../../components/workspace-page.module.css";
 import controls from "../../components/ui.module.css";
-import { Button, Notice, Skeleton, SkeletonGroup } from "../../components/ui";
+import { Button, EmptyState, Notice, Skeleton, SkeletonGroup } from "../../components/ui";
 import { useSearchQuery } from "../../modules/projects/use-search-query";
 import { addFabricToProject } from "../../modules/fabrics/add-fabric-to-project";
 import { userFacingError } from "../../components/user-facing-error";
@@ -34,7 +37,7 @@ const FABRIC_SCOPE_OPTIONS: readonly {
 
 export default function FabricsPage() {
   return (
-    <Suspense fallback={<main>正在加载面料库…</main>}>
+    <Suspense fallback={<main className={pageStyles.page}><WorkspacePageHeader title="面料库" /><Skeleton label="正在加载面料库" /></main>}>
       <FabricLibrary />
     </Suspense>
   );
@@ -112,59 +115,38 @@ function FabricLibrary() {
 
   return (
     <>
-      <AppHeader current="fabrics" projectId={projectId} />
+      <AppHeader current="fabrics" guideReady={!fabrics.isLoading && !fabrics.error} />
       <main
-        className={`${styles.libraryPage} ${controls.controlSurface}`}
+        className={`${pageStyles.page} ${controls.controlSurface}`}
         data-guide-page="fabrics"
         data-guide-ready={!fabrics.isLoading && !fabrics.error ? "true" : "false"}
       >
-        <header className={styles.libraryHeader} data-workspace-heading>
-          <div className={styles.libraryIdentity}>
-            <Link
-              aria-label={projectId ? "返回设计画布" : "返回项目库"}
-              href={projectId ? `/${encodeURIComponent(projectId)}` : "/"}
-            >
-              <span aria-hidden="true">←</span>
-              {projectId ? "返回设计画布" : "项目库"}
-            </Link>
-            <span aria-hidden="true" className={styles.headerDivider} />
-            <div>
-              <h1>面料库</h1>
-              <span>
-                {fabrics.isLoading ? "加载中" : `${fabrics.total} 项面料`}
-              </span>
-            </div>
-          </div>
-          <div className={styles.searchWrap}>
-            <label htmlFor="fabric-search">搜索面料</label>
-            <input
+        <WorkspacePageHeader
+          title="面料库"
+          showDirectoryToggle
+          actions={
+            <SearchField
               aria-keyshortcuts="Control+K Meta+K"
+              aria-label="搜索面料"
+              className={styles.librarySearch}
+              clearLabel="清空面料搜索"
               id="fabric-search"
               onChange={(event) => setSearch(event.currentTarget.value)}
               onCompositionStart={searchState.onCompositionStart}
               onCompositionEnd={searchState.onCompositionEnd}
               placeholder="搜索标签、面料名称、编号或供应商…"
               ref={searchInputRef}
-              type="search"
               value={search}
+              onClear={() => {
+                setSearch("");
+                searchInputRef.current?.focus();
+              }}
             />
-            {search ? (
-              <button
-                aria-label="清空面料搜索"
-                className={styles.searchClear}
-                onClick={() => {
-                  setSearch("");
-                  searchInputRef.current?.focus();
-                }}
-                type="button"
-              >
-                ×
-              </button>
-            ) : null}
-          </div>
-        </header>
+          }
+        />
 
         <div className={styles.libraryTools}>
+          {projectId ? <Link className={controls.button} href={`/${encodeURIComponent(projectId)}`}>返回设计画布</Link> : null}
           <details className={styles.uploadDisclosure}>
             <summary>上传面料</summary>
             <FabricUploadPanel onUploaded={() => fabrics.refresh()} />
@@ -183,9 +165,6 @@ function FabricLibrary() {
         {added && projectId ? (
           <Notice tone="success">
             面料已在当前项目中。
-            <Link href={`/${encodeURIComponent(projectId)}`}>
-              返回工作台查看
-            </Link>
           </Notice>
         ) : null}
         <div className={styles.libraryBody}>
@@ -204,11 +183,11 @@ function FabricLibrary() {
                 ))}
               </nav>
               <p aria-live="polite" role="status">
-                {searchState.pending || fabrics.isSearching ? "正在搜索，暂显示上次结果…" : fabrics.isPreviousData ? `仍显示上次结果，共 ${fabrics.total} 项` : deferredSearch
-                  ? `“${deferredSearch}”找到 ${fabrics.total} 项`
-                  : projectId
-                    ? "点击面料查看规格，可加入当前项目"
-                    : "点击面料查看规格"}
+                {searchState.pending || fabrics.isSearching ? "正在搜索，暂显示上次结果…" : fabrics.isPreviousData
+                  ? `仍显示上次结果，共 ${fabrics.total} 项`
+                  : fabrics.isLoading || fabrics.error ? null : deferredSearch
+                    ? `“${deferredSearch}”找到 ${fabrics.total} 项`
+                    : `${fabrics.total} 项面料`}
               </p>
             </div>
             {fabrics.isLoading && !fabrics.items.length ? (
@@ -225,34 +204,27 @@ function FabricLibrary() {
                 ))}
               </SkeletonGroup></div>
             ) : fabrics.error && !fabrics.items.length ? (
-              <div className={styles.libraryState} data-error>
-                <p role="alert">
-                  {userFacingError(fabrics.error, "面料暂时无法加载，请重试")}
-                </p>
-                <Button loading={fabrics.isLoading} onClick={fabrics.refresh} type="button">
-                  重新加载
-                </Button>
+              <div className={pageStyles.surfaceState}>
+                <EmptyState title="未能读取面料" action={
+                  <Button loading={fabrics.isLoading} onClick={fabrics.refresh}>重新加载</Button>
+                }>
+                  <span role="alert">{userFacingError(fabrics.error, "请检查网络连接后重试。")}</span>
+                </EmptyState>
               </div>
             ) : fabrics.items.length === 0 ? (
-              <div className={styles.libraryState}>
-                <p>
+              <div className={pageStyles.surfaceState}>
+                <EmptyState title={deferredSearch || hasFilters ? "没有匹配的面料" : "还没有面料"} action={deferredSearch ? (
+                  <Button onClick={() => {
+                    setSearch("");
+                    searchInputRef.current?.focus();
+                  }}>清空搜索</Button>
+                ) : null}>
                   {deferredSearch
-                    ? `没有匹配“${deferredSearch}”的面料。`
+                    ? `可以更换“${deferredSearch}”或调整筛选条件。`
                     : hasFilters
-                      ? "没有符合当前规格的面料，可调整或重置筛选。"
-                      : "面料档案还是空的，可先上传第一块面料。"}
-                </p>
-                {deferredSearch ? (
-                  <button
-                    onClick={() => {
-                      setSearch("");
-                      searchInputRef.current?.focus();
-                    }}
-                    type="button"
-                  >
-                    清空搜索
-                  </button>
-                ) : null}
+                      ? "在规格筛选中调整或重置条件。"
+                      : "打开上传面料，添加第一份面料档案。"}
+                </EmptyState>
               </div>
             ) : (
               <FabricVirtualGrid

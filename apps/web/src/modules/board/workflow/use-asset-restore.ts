@@ -9,6 +9,7 @@ import {
 } from "../../../components/drafts/draft-repository";
 import { restoreAssetVersion } from "../generation/generation-api";
 import { fetchWorkflow, type WorkflowGraph } from "./workflow-api";
+import { isWorkflowImageAsset } from "./workflow-graph";
 import { imageRequest } from "./image-workspace-api";
 
 export interface PendingAssetRestore {
@@ -149,7 +150,7 @@ export function useAssetRestore(projectId: string, assetId: string) {
             const graph = await fetchWorkflow(projectId);
             const source = graph.nodes.find(
               (node) =>
-                node.type === "candidate" && node.payload.assetId === assetId,
+                isWorkflowImageAsset(node) && node.payload.assetId === assetId,
             );
             if (!source)
               throw new Error("原图片已不在画布中，暂时无法建立恢复分支");

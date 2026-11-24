@@ -9,7 +9,7 @@ import {
   Patch,
   Post,
 } from "@nestjs/common";
-import { z } from "zod";
+import type { z } from "zod";
 import { CurrentUser } from "../auth/current-user.decorator";
 import type { AuthenticatedUser } from "../auth/auth.types";
 import { CanvasService } from "./canvas.service";
@@ -49,16 +49,5 @@ export class CanvasController {
       parseCanvas(canvasSaveSchema, body),
     );
   }
-  @Patch("mode") mode(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param("projectId") projectId: string,
-    @Body() body: unknown,
-  ) {
-    return this.canvas.setMode(
-      user.userId,
-      projectId,
-      parseCanvas(z.object({ mode: z.enum(["canvas", "node"]) }).strict(), body)
-        .mode,
-    );
-  }
+
 }

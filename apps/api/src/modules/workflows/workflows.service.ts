@@ -1,5 +1,5 @@
-import { canvasMediaPayloadSchema, canvasMediaUrl, sketchDocumentSchema, swatchColorsSchema } from "@fashion/shared";
-import { ProjectAccessPolicy, type ProjectAction } from "../studio/project-access.policy";
+import { canvasMediaPayloadSchema, canvasMediaUrl, isRetiredTrendPayload, sketchDocumentSchema, swatchColorsSchema } from "@fashion/shared";
+import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { requireProjectFile } from "../files/project-file-access";
 import {
   FabricScope,
@@ -44,11 +44,9 @@ type WorkflowDatabase = Pick<
   | "workflowEdge"
   | "workflowMutation"
   | "workflowAttempt"
-  | "boardSnapshot"
   | "boardElement"
   | "designAsset"
   | "fileAsset"
-  | "trendItem"
   | "fabric"
   | "generationTask"
   | "collection"
@@ -63,7 +61,6 @@ export interface WorkflowGraphResult {
   readonly layoutRevision: number;
   readonly nodes: readonly (WorkflowNode & { readonly canDelete?: boolean; readonly deleteDisabledReason?: string | null })[];
   readonly edges: readonly WorkflowEdge[];
-  readonly legacyAvailable: boolean;
 }
 
 const NODE_LIMIT = 300;
@@ -72,9 +69,7 @@ const assetTypes = new Set<string>(workflowAssetTypes);
 const toolTypes = new Set<string>(workflowToolTypes);
 const toolOutputType: Record<string, string> = {
   generate_text: "reference_text",
-  analyze_brief: "constraint",
   generate_design: "candidate",
-  evaluate_design: "evaluation",
   edit_design: "candidate",
   transform_image: "candidate",
   restore_version: "candidate",
@@ -93,14 +88,15 @@ export class WorkflowsService {
     return project.archived || !project.canEdit ? { ...graph, nodes: graph.nodes.map((node) => ({ ...node, canDelete: false, canEditPayload: false, canForkPayload: false, deleteDisabledReason: project.archived ? "项目已归档，请先恢复项目" : "当前角色仅可查看项目" })) } : graph;
   }
 
+  /** Internal user-attributed writes share the graph validation and permission checks. */
   async patch(
     userId: string,
     projectId: string,
     input: WorkflowPatchInput,
   ): Promise<WorkflowGraphResult> {
-    const project = await this.assertProject(projectId, userId, undefined, "edit");
+    const project = await this.assertProject(projectId, userId);
     if (project.archived) throw archivedProject();
-    if (project.canvasInteractionMode === "canvas") throw new ForbiddenException({ code: "WORKFLOW_READ_ONLY", message: "流程图为只读视图，请通过白板业务操作继续创作" });
+
     return this.applyPatch(projectId, userId, input, false);
   }
 
@@ -113,7 +109,7 @@ export class WorkflowsService {
     transaction?: WorkflowTransaction,
     actingUserId?: string,
   ): Promise<WorkflowGraphResult> {
-    const project = await this.assertProject(projectId, actingUserId, transaction, actingUserId ? "edit" : "read");
+    const project = await this.assertProject(projectId, actingUserId, transaction);
     if (project.archived) throw archivedProject();
     return this.applyPatch(projectId, actingUserId ?? project.ownerId, input, true, expectedContextRevision, proposalId, transaction);
   }
@@ -144,11 +140,9 @@ export class WorkflowsService {
     try {
       const commit = async (transaction: WorkflowTransaction) => {
         if (!system) {
-          // Serialize the legacy write boundary with canvas initialization and mode changes.
-          await transaction.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${projectId}), hashtext('canvas-document'))`;
-          const project = await this.assertProject(projectId, ownerId, transaction, "edit");
+          const project = await this.assertProject(projectId, ownerId, transaction);
           if (project.archived) throw archivedProject();
-          if (project.canvasInteractionMode === "canvas") throw new ForbiddenException({ code: "WORKFLOW_READ_ONLY", message: "流程图为只读视图，请通过白板业务操作继续创作" });
+
         }
         // Match the Coordinator's lock order: conversation, context, graph.
         const acceptanceCandidate = proposalId ? await transaction.workflowProposal.findFirst({ where: { id: proposalId, projectId, status: "pending" } }) : null;
@@ -365,6 +359,7 @@ export class WorkflowsService {
           }
           nodes.set(operation.node.id, {
             ...operation.node,
+            type: operation.node.type,
             status: operation.node.status ?? "ready",
           } as GraphNode);
           break;
@@ -621,6 +616,8 @@ export class WorkflowsService {
     nodes: ReadonlyMap<string, GraphNode>,
   ): Promise<void> {
     for (const node of nodes.values()) {
+      if (node.kind === "asset" && isRetiredTrendPayload(node.payload))
+        throw invalidGraph("这项旧研究素材已停用，请重新选择素材");
       if (node.type === "media") {
         const parsed = canvasMediaPayloadSchema.safeParse(node.payload);
         if (!parsed.success || node.kind !== "asset") throw invalidGraph("媒体素材必须使用有效的项目文件身份");
@@ -653,7 +650,6 @@ export class WorkflowsService {
       const references = [
         "assetId",
         "fileAssetId",
-        "trendItemId",
         "fabricId",
         "boardElementId",
         "generationTaskId",
@@ -689,14 +685,6 @@ export class WorkflowsService {
             if (file && !valid) {
               try { await requireProjectFile(transaction, this.access, ownerId, id, projectId, transaction); valid = true; } catch (error) { if (error instanceof ForbiddenException || error instanceof NotFoundException) valid = false; else throw error; }
             }
-            break;
-          }
-          case "trendItemId": {
-            const trend = await transaction.trendItem.findUnique({
-              where: { id },
-              select: { status: true },
-            });
-            valid = trend?.status === "published";
             break;
           }
           case "fabricId": {
@@ -752,13 +740,11 @@ export class WorkflowsService {
     projectId: string,
     userId?: string,
     transaction?: WorkflowTransaction,
-    action: ProjectAction = "read",
-  ): Promise<{ readonly archived: boolean; readonly ownerId: string; readonly canEdit: boolean; readonly canvasInteractionMode: string }> {
+  ): Promise<{ readonly archived: boolean; readonly ownerId: string; readonly canEdit: boolean }> {
     const project = await (transaction ?? this.database).project.findUnique({
       where: { id: projectId },
       select: {
         archived: true,
-        canvasInteractionMode: true,
         deletedAt: true,
         workspace: { select: { ownerId: true } },
       },
@@ -769,8 +755,8 @@ export class WorkflowsService {
         message: "项目不存在",
       });
     }
-    const permission = userId ? await this.access.require(userId, projectId, action, transaction) : null;
-    return { archived: project.archived, ownerId: project.workspace.ownerId, canEdit: permission?.capabilities.edit ?? true, canvasInteractionMode: project.canvasInteractionMode };
+    const permission = userId ? await this.access.require(userId, projectId, transaction) : null;
+    return { archived: project.archived, ownerId: project.workspace.ownerId, canEdit: permission?.capabilities.edit ?? true };
   }
 
   private async readGraph(projectId: string, suppliedTransaction?: WorkflowTransaction): Promise<WorkflowGraphResult> {
@@ -786,32 +772,24 @@ export class WorkflowsService {
             where: { projectId },
             orderBy: { createdAt: "asc" },
           });
-          const snapshot = await transaction.boardSnapshot.findUnique({
-            where: { projectId },
-            select: { projectId: true },
-          });
-          const legacyElement = await transaction.boardElement.findFirst({
-            where: { projectId, deletedAt: null },
-            select: { id: true },
-          });
-          return [graph, nodes, edges, snapshot, legacyElement] as const;
+          return [graph, nodes, edges] as const;
     };
-    const [graph, nodes, edges, snapshot, legacyElement] = suppliedTransaction
+    const [graph, nodes, edges] = suppliedTransaction
       ? await read(suppliedTransaction)
       : await this.database.$transaction(read, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    const nonReadyNodeIds = new Set(nodes.filter((node) => node.status !== "ready").map((node) => node.id));
+    const frozenSourceIds = new Set(edges.filter((edge) => nonReadyNodeIds.has(edge.targetNodeId)).map((edge) => edge.sourceNodeId));
     return {
       projectId,
       revision: graph?.revision ?? 0,
       layoutRevision: graph?.layoutRevision ?? 0,
       nodes: nodes.map((node) => {
-        const frozen = node.kind === "asset" && edges.some((edge) =>
-          edge.sourceNodeId === node.id && nodes.some((target) => target.id === edge.targetNodeId && target.status !== "ready"));
+        const frozen = node.kind === "asset" && frozenSourceIds.has(node.id);
         const deleteDisabledReason = node.status !== "ready" ? "已执行或正在处理的节点需要保留历史路径"
           : frozen ? "该素材已被执行工具引用，需要保留历史路径" : null;
         return { ...node, canDelete: deleteDisabledReason === null, canEditPayload: deleteDisabledReason === null, canForkPayload: node.kind === "asset" && ["sketch", "swatch"].includes(node.type), deleteDisabledReason };
       }),
       edges,
-      legacyAvailable: Boolean(snapshot || legacyElement),
     };
   }
 

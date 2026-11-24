@@ -3,7 +3,6 @@ import {
   FileStatus,
   Prisma,
   type DesignAsset,
-  type DesignAssetDecision,
   type PrismaClient,
   type WorkflowAttempt,
   type WorkflowNodeVersion,
@@ -19,27 +18,23 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import {
   DESIGN_PATH_MAX_ASSETS,
-  type DesignDecisionView,
   type DesignPathStep,
   type DesignPathView,
   type DesignStepSnapshot,
   type DesignSourceSnapshot,
 } from "@fashion/shared";
-import { ProjectAccessPolicy, type ProjectAction } from "../studio/project-access.policy";
+import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { S3FileStorage } from "../files/storage.service";
+import { readPrivateRaster } from "../files/private-raster";
 import { requireRestoreSourceFile } from "./restore-source-file";
 import { requireProjectFile } from "../files/project-file-access";
-import {
-  designDecisionSchema,
-  designStepSnapshotSchema,
-  type DesignDecisionInput,
-} from "./design-path.schemas";
+import { designStepSnapshotSchema } from "./design-path.schemas";
 
 export const DESIGN_ASSETS_DB = Symbol("DESIGN_ASSETS_DB");
 
 type DesignAssetDatabase = Pick<
   PrismaClient,
-  "designAsset" | "designAssetDecision" | "fileAsset" | "project" | "workspaceMember"
+  "designAsset" | "fileAsset" | "project"
 > & Partial<Pick<PrismaClient, "workflowNode" | "workflowEdge" | "workflowAttempt" | "workflowNodeVersion" | "workflowExecution">>;
 
 interface OwnedDesignAsset extends DesignAsset {
@@ -88,7 +83,7 @@ export class DesignAssetsService {
     projectId: string,
     fileId: string,
   ): Promise<DesignAssetView> {
-    await this.access.require(userId, projectId, "edit");
+    await this.access.require(userId, projectId);
     const file = await requireProjectFile(this.database, this.access, userId, fileId, projectId);
     if (file.status !== FileStatus.READY) {
       throw new BadRequestException({
@@ -153,11 +148,20 @@ export class DesignAssetsService {
     assetId: string,
     variant: "content" | "thumbnail",
   ): Promise<string> {
-    const asset = await this.ownedAsset(userId, assetId);
-    const stored =
-      variant === "thumbnail" ? (asset.thumbnailUrl ?? asset.url) : asset.url;
+    const stored = await this.storedImage(userId, assetId, variant);
     const objectKey = objectKeyFrom(stored);
     return objectKey ? this.storage.createDownloadUrl(objectKey, 60) : stored;
+  }
+
+  async inlineImage(userId: string, assetId: string, variant: "content" | "thumbnail") {
+    const stored = await this.storedImage(userId, assetId, variant);
+    const objectKey = objectKeyFrom(stored);
+    return objectKey ? readPrivateRaster(this.storage, objectKey) : stored;
+  }
+
+  private async storedImage(userId: string, assetId: string, variant: "content" | "thumbnail") {
+    const asset = await this.ownedAsset(userId, assetId);
+    return variant === "thumbnail" ? (asset.thumbnailUrl ?? asset.url) : asset.url;
   }
 
   async versions(
@@ -196,16 +200,15 @@ export class DesignAssetsService {
   async path(userId: string, assetId: string): Promise<DesignPathView> {
     const target = await this.ownedAsset(userId, assetId);
     const budget = createPathBudget();
-    const workflowPath = await this.workflowPath(userId, target, budget);
+    const workflowPath = await this.workflowPath(target, budget);
     if (workflowPath) return workflowPath;
-    return this.legacyPath(userId, target, budget);
+    return this.legacyPath(target, budget);
   }
 
-  private async legacyPath(userId: string, target: DesignAsset, budget: PathBudget): Promise<DesignPathView> {
+  private async legacyPath(target: DesignAsset, budget: PathBudget): Promise<DesignPathView> {
     const assetId = target.id;
     const pending = [assetId];
     const visited = new Set<string>();
-    const available = new Set<string>();
     const steps = new Map<string, DesignPathStep>();
     let incomplete = false;
     while (pending.length && visited.size < DESIGN_PATH_MAX_ASSETS) {
@@ -224,13 +227,6 @@ export class DesignAssetsService {
               designStep: true,
               generatedAssets: { where: { projectId: target.projectId }, take: Math.max(1, budget.assetReads + 1), orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
               agentMessage: { select: { conversationId: true } },
-              agentRunAttempt: {
-                select: {
-                  step: {
-                    select: { run: { select: { conversationId: true } } },
-                  },
-                },
-              },
             },
           },
         },
@@ -239,7 +235,6 @@ export class DesignAssetsService {
         incomplete = true;
         continue;
       }
-      available.add(asset.id);
       const recorded = asset.designStep ?? asset.generationTask?.designStep;
       const parsed = designStepSnapshotSchema.safeParse(
         recorded?.inputSnapshot,
@@ -296,7 +291,6 @@ export class DesignAssetsService {
       const outputs = recordedOutputs.slice(0, budget.assetReads);
       budget.assetReads -= outputs.length;
       if (recordedOutputs.length > outputs.length) incomplete = true;
-      for (const output of outputs) available.add(output.id);
       const stepId = recorded?.id ?? `legacy:${asset.id}`;
       if (!steps.has(stepId)) budget.steps -= 1;
       steps.set(stepId, {
@@ -313,7 +307,6 @@ export class DesignAssetsService {
         ),
         conversationId:
           asset.generationTask?.agentMessage?.conversationId ??
-          asset.generationTask?.agentRunAttempt?.step.run.conversationId ??
           null,
       });
       const dependencies = [
@@ -326,21 +319,15 @@ export class DesignAssetsService {
       }
     }
     if (pending.some((id) => !visited.has(id))) incomplete = true;
-    const decisions = await this.database.designAssetDecision.findMany({
-      where: { assetId: { in: [...available] }, userId },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 101,
-    });
     const ordered = orderDesignSteps([...steps.values()]);
     return {
       assetId,
       steps: ordered.steps,
-      decisions: decisions.slice(0, 100).map(decisionView),
-      incomplete: incomplete || ordered.cyclic || decisions.length > 100,
+      incomplete: incomplete || ordered.cyclic,
     };
   }
 
-  private async workflowPath(userId: string, target: DesignAsset, budget: PathBudget): Promise<DesignPathView | null> {
+  private async workflowPath(target: DesignAsset, budget: PathBudget): Promise<DesignPathView | null> {
     const versionStore = this.database.workflowNodeVersion;
     const attemptStore = this.database.workflowAttempt;
     if (!versionStore || !attemptStore) return null;
@@ -389,7 +376,7 @@ export class DesignAssetsService {
     const tools = [...versions.values()].filter((version) => visited.has(version.id) && version.kind === "tool");
     if (!tools.length) {
       if (!incomplete) return null;
-      const fallback = await this.legacyPath(userId, target, budget);
+      const fallback = await this.legacyPath(target, budget);
       return { ...fallback, incomplete: true };
     }
     const steps = new Map<string, DesignPathStep>();
@@ -432,7 +419,7 @@ export class DesignAssetsService {
           const payload = pathObject(input.payload);
           const ref = (key: string): Record<string, string> => typeof payload[key] === "string" ? { [key]: payload[key] } : {};
           return { elementId: pathString(input.id), title: pathString(input.title), role: bindings.find((binding) => binding.nodeId === input.id)?.port ?? "unrecorded",
-            ...ref("assetId"), ...ref("fileAssetId"), ...ref("fabricId"), ...ref("trendItemId"), ...ref("text"),
+            ...ref("assetId"), ...ref("fileAssetId"), ...ref("fabricId"), ...ref("text"),
             ...(typeof payload.color === "string" ? { colors: [payload.color] } : {}) };
         });
         const params = pathObject(snapshot.params ?? pathObject(tool.payload).params);
@@ -476,20 +463,15 @@ export class DesignAssetsService {
     const legacyRootIds = [...new Set([...versions.values()].filter((version) => visited.has(version.id) && version.kind === "asset" && !pathBindings(version.inputBindings).length)
       .flatMap((version) => { const id = pathObject(version.payload).assetId; return typeof id === "string" ? [id] : []; }).concat(
         [...steps.values()].flatMap((step) => step.sources.flatMap((source) => source.assetId && !outputIds.has(source.assetId) ? [source.assetId] : []))))];
-    const allDecisions = new Map<string, DesignDecisionView>();
     for (const id of legacyRootIds) {
       if (budget.assetReads <= 0 || budget.steps <= 0) { incomplete = true; break; }
       budget.assetReads -= 1;
       const root = await this.database.designAsset.findFirst({ where: { id, projectId: target.projectId } });
       if (!root) { incomplete = true; continue; }
-      const legacy = await this.legacyPath(userId, root, budget);
+      const legacy = await this.legacyPath(root, budget);
       for (const step of legacy.steps) { steps.set(step.id, step); for (const output of step.outputs) outputIds.add(output.id); }
-      for (const decision of legacy.decisions) allDecisions.set(decision.id, decision);
       incomplete ||= legacy.incomplete;
     }
-    const decisions = await this.database.designAssetDecision.findMany({ where: { assetId: { in: [...outputIds] }, userId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 101 });
-    for (const decision of decisions.slice(0, 100)) allDecisions.set(decision.id, decisionView(decision));
-    incomplete ||= decisions.length > 100;
     const dependencies = new Map<string, string[]>();
     const ancestorSteps = new Map<string, string[]>();
     const sourceSteps = (versionId: string, seen: Set<string>): string[] => {
@@ -508,53 +490,7 @@ export class DesignAssetsService {
       dependencies.set(stepId, pathBindings(tool.inputBindings).flatMap((binding) => sourceSteps(binding.versionId, new Set([tool.id]))));
     }
     const ordered = orderDesignSteps([...steps.values()], dependencies);
-    return { assetId: target.id, steps: ordered.steps, decisions: [...allDecisions.values()], incomplete: incomplete || ordered.cyclic };
-  }
-
-  async decide(
-    userId: string,
-    assetId: string,
-    input: DesignDecisionInput,
-  ): Promise<DesignDecisionView> {
-    await this.ownedAsset(userId, assetId, "edit");
-    const parsed = designDecisionSchema.parse(input);
-    const decision = await this.database.designAssetDecision
-      .upsert({
-        where: {
-          assetId_clientRequestId: {
-            assetId,
-            clientRequestId: parsed.clientRequestId,
-          },
-        },
-        update: {},
-        create: { ...parsed, assetId, userId },
-      })
-      .catch((error: unknown) => {
-        if (
-          !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-          error.code !== "P2002"
-        )
-          throw error;
-        return this.database.designAssetDecision.findUniqueOrThrow({
-          where: {
-            assetId_clientRequestId: {
-              assetId,
-              clientRequestId: parsed.clientRequestId,
-            },
-          },
-        });
-      });
-    if (
-      decision.kind !== parsed.kind ||
-      decision.reason !== parsed.reason ||
-      decision.userId !== userId
-    ) {
-      throw new ConflictException({
-        code: "DECISION_REQUEST_REUSED",
-        message: "该请求已用于另一项设计决策，请刷新后重试",
-      });
-    }
-    return decisionView(decision);
+    return { assetId: target.id, steps: ordered.steps, incomplete: incomplete || ordered.cyclic };
   }
 
   async restore(
@@ -647,7 +583,7 @@ export class DesignAssetsService {
   private async ownedAsset(
     userId: string,
     assetId: string,
-    action: ProjectAction = "read",
+    action: "read" | "edit" = "read",
   ): Promise<OwnedDesignAsset> {
     const asset = await this.database.designAsset.findUnique({
       where: { id: assetId },
@@ -666,7 +602,7 @@ export class DesignAssetsService {
         message: "设计资产不存在",
       });
     }
-    const permission = await this.access.require(userId, asset.projectId, action);
+    const permission = await this.access.require(userId, asset.projectId);
     if (action !== "read" && permission.archived) throw new ForbiddenException({ code: "PROJECT_ARCHIVED", message: "项目已归档，请先恢复项目" });
     return asset;
   }
@@ -751,16 +687,6 @@ function orderDesignSteps(steps: DesignPathStep[], dependencies: ReadonlyMap<str
     )
     .forEach(visit);
   return { steps: ordered, cyclic };
-}
-
-function decisionView(decision: DesignAssetDecision): DesignDecisionView {
-  return {
-    id: decision.id,
-    assetId: decision.assetId,
-    kind: designDecisionSchema.shape.kind.parse(decision.kind),
-    reason: decision.reason,
-    createdAt: decision.createdAt.toISOString(),
-  };
 }
 
 function displayAssetUrl(

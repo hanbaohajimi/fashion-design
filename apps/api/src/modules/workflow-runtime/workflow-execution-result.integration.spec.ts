@@ -58,14 +58,10 @@ async function fixture() {
     data: { email: `result-reader-${randomUUID()}@example.test` },
   });
   createdUsers.push(member.id);
-  await prisma.workspaceMember.create({
-    data: { workspaceId: workspace.id, userId: member.id, role: "VIEWER" },
-  });
   const conversation = await prisma.agentConversation.create({
     data: {
       projectId: project.id,
       createdById: user.id,
-      mode: "workflow",
       title: "结果回看",
     },
   });
@@ -99,15 +95,7 @@ async function fixture() {
     undefined,
     access,
   );
-  const service = new AgentConversationsService(
-    prisma,
-    model as never,
-    {} as never,
-    {} as never,
-    undefined,
-    assistant,
-    access,
-  );
+  const service = new AgentConversationsService(prisma, assistant, access);
   const module = await Test.createTestingModule({
     controllers: [AgentConversationsController],
     providers: [{ provide: AgentConversationsService, useValue: service }],
@@ -459,7 +447,7 @@ it("真实图片变换结果可回看，失败与取消不会构造图片或成�
   }
 }, 30000);
 
-it("消息HTTP权限与分页保持，成员自己的旧结果可只读查看且不读取别人的执行", async () => {
+it("所有者可分页读取本会话结果，其他账号和不相关会话无输出权限", async () => {
   const f = await fixture();
   try {
     const execution = await f.execution();
@@ -469,16 +457,15 @@ it("消息HTTP权限与分页保持，成员自己的旧结果可只读查看且
     const own = await prisma.agentConversation.create({
       data: {
         projectId: f.project.id,
-        createdById: f.member.id,
-        mode: "workflow",
-        title: "成员结果",
+        createdById: f.user.id,
+        title: "另一份个人方案",
       },
     });
-    const ownExecution = await f.execution("completed", f.member.id, own.id);
-    await f.output(ownExecution.id, 2, "成员的结果");
+    const ownExecution = await f.execution("completed", f.user.id, own.id);
+    await f.output(ownExecution.id, 2, "本会话的结果");
     await f.receipt(ownExecution.id, undefined, own.id);
     await f.receipt(execution.id, undefined, own.id);
-    const response = await f.get(f.member.id, own.id).expect(200);
+    const response = await f.get(f.user.id, own.id).expect(200);
     expect(
       response.body.items.find(
         (item: { executionId: string }) => item.executionId === ownExecution.id,
@@ -497,7 +484,7 @@ it("消息HTTP权限与分页保持，成员自己的旧结果可只读查看且
         createdAt: new Date(Date.now() + 1000 + index * 1000),
       })),
     });
-    const firstPage = await f.get(f.member.id, own.id).expect(200);
+    const firstPage = await f.get(f.user.id, own.id).expect(200);
     expect(firstPage.body.items).toHaveLength(20);
     expect(
       firstPage.body.items.every(
@@ -505,7 +492,7 @@ it("消息HTTP权限与分页保持，成员自己的旧结果可只读查看且
       ),
     ).toBe(true);
     const older = await f
-      .get(f.member.id, own.id, `&cursor=${firstPage.body.nextCursor}`)
+      .get(f.user.id, own.id, `&cursor=${firstPage.body.nextCursor}`)
       .expect(200);
     expect(
       older.body.items.find(
@@ -513,14 +500,6 @@ it("消息HTTP权限与分页保持，成员自己的旧结果可只读查看且
       ).context.executionResult.images,
     ).toHaveLength(1);
     expect(older.body.nextCursor).toBeNull();
-    await prisma.workspaceMember.delete({
-      where: {
-        workspaceId_userId: {
-          workspaceId: f.workspace.id,
-          userId: f.member.id,
-        },
-      },
-    });
     await f.get(f.member.id, own.id).expect(403);
     expect(f.model.generateJson).not.toHaveBeenCalled();
   } finally {

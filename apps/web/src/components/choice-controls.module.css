@@ -96,8 +96,9 @@
   min-width: 176px;
   box-sizing: border-box;
   padding: 6px;
+  border: 1px solid var(--surface-menu-border);
   border-radius: var(--radius-lg);
-  background: var(--color-paper);
+  background: var(--surface-menu);
   color: var(--color-ink);
   box-shadow: var(--shadow-popup);
 }
@@ -119,8 +120,10 @@
   overscroll-behavior: contain;
 }
 .option {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 9px;
   width: 100%;
   border: 0;
   border-radius: var(--radius-sm);
@@ -133,6 +136,10 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+.option > span:first-child { min-width: 0; }
+.option > .description { grid-column: 1 / -1; }
+.trigger:hover:enabled, .radio:hover:enabled { border-color: var(--color-border-strong); }
+.trigger[aria-expanded="true"] { border-color: var(--color-action); }
 .option:hover,
 .option[data-active="true"] {
   background: var(--color-surface);
@@ -244,9 +251,26 @@
 .list[data-glide] { position: relative; }
 .glidePill { position: absolute; inset: 0 0 auto; border-radius: 8px; background: var(--color-navigation-selected); pointer-events: none; transition: transform 220ms var(--ease-out); }
 .list[data-input-mode="keyboard"] .glidePill { transition: none; }
-.glidePopup .option { position: relative; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 14px; z-index: 1; }
+.glidePopup .option { position: relative; align-items: center; gap: 3px 12px; min-height: 40px; font-size: 14px; z-index: 1; }
 .glidePopup .option:hover, .glidePopup .option[data-active], .glidePopup .option[aria-selected="true"] { background: transparent; }
 .glideCheck { flex: none; color: var(--color-action); visibility: hidden; }
 .glideCheck[data-selected="true"] { visibility: visible; }
 @media (max-width: 767px), (any-pointer: coarse) { .glidePopup .option { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .glidePill, .control[data-motion-variant="glide"] .trigger > svg { transition: none; } }
+
+.control[data-choice-surface="glass"] .trigger {
+  min-height: 31px; padding: 4px 8px; gap: 5px; border: 1px solid rgb(255 255 255 / 28%);
+  background: rgb(255 255 255 / 9%); border-radius: 8px; color: #fff; font-size: 12px;
+}
+.control[data-choice-surface="glass"] .trigger:is(:hover,[aria-expanded="true"]) { background: rgb(255 255 255 / 19%); border-color: rgb(255 255 255 / 60%); }
+.control[data-choice-surface="glass"] .trigger:focus-visible { outline-color: white; }
+.glassPopup {
+  --color-ink: #faf9f9; --color-ink-secondary: #d8dfe6; --color-action: var(--color-primary-fill);
+  --color-navigation-selected: #405263; --color-surface: #424b55;
+  --color-selection-bg: #384b5b; --color-focus-ring: var(--color-primary-fill);
+  color-scheme: dark; background: rgb(38 44 51 / 97%); border: 1px solid rgb(231 238 246 / 32%);
+  box-shadow: 0 6px 28px rgb(24 29 36 / 26%); backdrop-filter: blur(18px);
+}
+.glassPopup .option { color: var(--color-ink); }
+.glassPopup .option[aria-selected="true"] { color: #fff; font-weight: 650; }
+@media (forced-colors: active) { .glassPopup { background: Canvas; border-color: CanvasText; } .glassPopup .option, .glassPopup .option[aria-selected="true"] { color: CanvasText; } }

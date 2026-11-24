@@ -153,6 +153,51 @@ describe("AiService", () => {
     expect(slow.submittedRequests).toHaveLength(0);
   });
 
+  it("已取消的请求不会调用主渠道或备用渠道", async () => {
+    const primary = providerWithSubmit("primary", vi.fn());
+    const fallback = providerWithSubmit("fallback", vi.fn());
+    const reason = new Error("用户已取消");
+    const service = createService([primary, fallback], { fallbackProvider: "fallback" });
+
+    await expect(service.submit(request, AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(primary.submit).not.toHaveBeenCalled();
+    expect(fallback.submit).not.toHaveBeenCalled();
+  });
+
+  it("渠道忽略中止信号时，调用方仍能立即取消", async () => {
+    const submit = vi.fn<AiProvider["submit"]>(() => new Promise(() => {}));
+    const fallback = providerWithSubmit("fallback", vi.fn());
+    const service = createService([providerWithSubmit("primary", submit), fallback], {
+      fallbackProvider: "fallback",
+    });
+    const controller = new AbortController();
+    const pending = service.submit(request, controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toBe(controller.signal.reason);
+    expect(submit).toHaveBeenCalledOnce();
+    expect(submit.mock.calls[0]?.[1]?.aborted).toBe(true);
+    expect(fallback.submit).not.toHaveBeenCalled();
+  });
+
+  it("在重试退避期间取消会结束等待并保留原始原因", async () => {
+    const controller = new AbortController();
+    const submit = vi.fn<AiProvider["submit"]>().mockRejectedValue(unavailable("primary"));
+    const fallback = providerWithSubmit("fallback", vi.fn());
+    const sleep = vi.fn(() => {
+      controller.abort(new Error("任务已结束"));
+      return new Promise<void>(() => {});
+    });
+    const service = createService([providerWithSubmit("primary", submit), fallback], {
+      fallbackProvider: "fallback", sleep,
+    });
+
+    await expect(service.submit(request, controller.signal)).rejects.toThrow("任务已结束");
+    expect(sleep).toHaveBeenCalledOnce();
+    expect(submit).toHaveBeenCalledOnce();
+    expect(fallback.submit).not.toHaveBeenCalled();
+  });
+
   it("只改 primaryProvider 配置即可切换 Provider", async () => {
     const first = new MockAdapter({ name: "first" });
     const second = new MockAdapter({ name: "second" });
@@ -217,13 +262,6 @@ function createJob(provider: string): AiProviderJob {
     model: "test/model",
     taskType: "t2i",
     submittedAt: "2026-01-01T00:00:00.000Z",
-    cost: {
-      rawCost: 0,
-      credits: 0,
-      currency: "USD",
-      billableMegapixels: 1,
-      estimated: true,
-    },
   };
 }
 

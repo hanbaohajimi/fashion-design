@@ -1,25 +1,18 @@
 "use client";
 
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useAuth } from "../modules/auth/AuthProvider";
 import { Button, Menu } from "./ui";
-import { ArchiveNavigation, type ArchiveSection } from "./ArchiveNavigation";
-import type { StudioDirectoryNavigation } from "./WorkspaceDirectory";
+import { ArchiveNavigation, type ArchiveSection } from "./WorkspaceDirectory";
 import { useFeatureGuide } from "./feature-guide/FeatureGuideProvider";
 import { useWorkspaceChromeActions } from "./WorkspaceChrome";
 
-export function AppHeader(props: {
+export function AppHeader({ current, guideReady }: {
   readonly current: ArchiveSection;
-  readonly projectId?: string | undefined;
-  readonly projectName?: string | undefined;
-  readonly account?: ReactNode;
-  readonly navigation?: ReactNode;
-  readonly hideProjectReturn?: boolean;
-  readonly currentIsParent?: boolean;
-  readonly studioNavigation?: StudioDirectoryNavigation;
+  readonly guideReady: boolean;
 }) {
   return (
-    <ArchiveNavigation {...props} account={props.account ?? <Account />} />
+    <ArchiveNavigation current={current} account={<Account guideReady={guideReady} />} />
   );
 }
 
@@ -27,7 +20,7 @@ const subscribeHydration = () => () => {};
 const clientHydrated = () => true;
 const serverHydrated = () => false;
 
-function Account() {
+function Account({ guideReady }: { guideReady: boolean }) {
   const guide = useFeatureGuide();
   const { compact, setOpen } = useWorkspaceChromeActions();
   const hydrated = useSyncExternalStore(subscribeHydration, clientHydrated, serverHydrated);
@@ -36,8 +29,8 @@ function Account() {
   const [error, setError] = useState<string | null>(null);
   if (!session || !hydrated) return null;
   return (
-    <Menu label={session.user.email} trigger={session.user.name || session.user.email} guideAnchor="guide-help">
-      {guide.available ? <Button onClick={() => {
+    <Menu label={session.user.email} trigger={session.user.name || session.user.email}>
+      {guideReady && guide.available ? <Button onClick={() => {
         if (compact) setOpen(false);
         guide.startGuide();
       }}>功能指引</Button> : null}

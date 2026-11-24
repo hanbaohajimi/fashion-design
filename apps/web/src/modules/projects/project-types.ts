@@ -45,6 +45,9 @@ export interface Project {
   readonly name: string;
   readonly optimistic?: boolean;
   readonly updatedAt: string;
+  readonly lastEditedAt?: string;
+  readonly canvasObjectCount?: number;
+  readonly creationCount?: number;
   /** Fashion-specific metadata */
   readonly metadata?: ProjectMetadata;
 }

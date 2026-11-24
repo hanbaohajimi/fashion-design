@@ -16,12 +16,6 @@ export interface FabricReference extends ImageReference {
   readonly weight: number;
 }
 
-export interface TrendReference extends ImageReference {
-  readonly role: "style_ref";
-  readonly trendItemId: string;
-  readonly weight: number;
-}
-
 export interface FabricGenerationInput {
   readonly boardElementId: string;
   readonly fabricId: string;
@@ -39,7 +33,7 @@ export interface CompilerBoardElement {
 
 export interface CompileResult {
   readonly prompt: string;
-  readonly refImages: readonly (FabricReference | TrendReference)[];
+  readonly refImages: readonly FabricReference[];
   readonly fabricInputs?: readonly FabricGenerationInput[];
 }
 
@@ -62,7 +56,7 @@ export interface CompiledGenInput {
   readonly negativePrompt: string;
   readonly palette: readonly string[];
   readonly paletteReferences: readonly ImageReference[];
-  readonly styleReferences: readonly (ImageReference | TrendReference)[];
+  readonly styleReferences: readonly ImageReference[];
   readonly silhouetteReferences: readonly SilhouetteReference[];
   readonly fabricReferences: readonly (FabricReference | ImageReference)[];
   readonly fabricInputs: readonly FabricGenerationInput[];

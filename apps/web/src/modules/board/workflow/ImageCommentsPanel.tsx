@@ -35,7 +35,7 @@ export function ImageCommentsPanel({
   const composing = Boolean(draft.text || draft.point || draft.editingId || draft.annotationIds.length);
   const full = !draft.editingId && feedback.comments.length >= 100;
   return <>
-    <p>点一下图片，告诉织芽哪里需要调整。也可以写下整图意见。</p>
+    <p>点选图片中的位置添加修改意见，也可以写整图意见。</p>
     <fieldset className={styles.commentComposer} disabled={locked}>
       <legend>{draft.editingId ? `编辑意见 ${number}` : "新增修改意见"}</legend>
       <div className={styles.row}>
@@ -80,7 +80,7 @@ export function ImageCommentsPanel({
           </div>
         </li>)}
       </ol>
-    </> : <p>添加意见后，勾选这次想修改的内容，再交给织芽。</p>}
+    </> : <p>添加意见后，勾选本次要修改的内容，再交给设计助手。</p>}
     <div className={styles.commentSubmit}>
       {composing ? <p>先{draft.editingId ? "更新" : "添加"}这条意见，或取消草稿，再提交修改。</p> : null}
       <button type="button" disabled={locked || composing} onClick={onSave}>保存评论</button>

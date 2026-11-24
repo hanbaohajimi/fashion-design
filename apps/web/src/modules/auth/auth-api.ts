@@ -1,3 +1,5 @@
+import type { AuthRequest } from "@fashion/shared";
+
 export interface AuthUser {
   readonly authId: string | null;
   readonly avatar: string | null;
@@ -9,12 +11,12 @@ export interface AuthUser {
 }
 
 export interface MeResponse {
-  readonly credits: {
-    readonly limit: number;
-    readonly remaining: number;
-    readonly used: number;
-  };
   readonly user: AuthUser;
+}
+
+export interface SignInResponse {
+  readonly ok: true;
+  readonly projectId?: string;
 }
 
 interface ErrorResponse {
@@ -45,15 +47,19 @@ export async function fetchMe(): Promise<Response> {
   });
 }
 
-export async function refreshSession(): Promise<Response> {
+export function submitAuth(input: AuthRequest): Promise<Response> {
   return fetch("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ action: "refresh" }),
+    body: JSON.stringify(input),
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
     },
   });
+}
+
+export function refreshSession(): Promise<Response> {
+  return submitAuth({ action: "refresh" });
 }
 
 export async function logoutSession(): Promise<Response> {

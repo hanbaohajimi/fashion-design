@@ -48,7 +48,18 @@ function semanticPayload(node: WorkflowVersionNode): Prisma.InputJsonValue {
   return safeJson(node.payload);
 }
 
-function orderedNodes(nodes: readonly WorkflowVersionNode[], edges: readonly WorkflowVersionEdge[]): WorkflowVersionNode[] {
+function incomingEdgesByNode(edges: readonly WorkflowVersionEdge[]): Map<string, WorkflowVersionEdge[]> {
+  const incoming = new Map<string, WorkflowVersionEdge[]>();
+  for (const edge of edges) {
+    const bucket = incoming.get(edge.targetNodeId);
+    if (bucket) bucket.push(edge);
+    else incoming.set(edge.targetNodeId, [edge]);
+  }
+  for (const bucket of incoming.values()) bucket.sort((a, b) => a.id.localeCompare(b.id));
+  return incoming;
+}
+
+function orderedNodes(nodes: readonly WorkflowVersionNode[], incoming: ReadonlyMap<string, WorkflowVersionEdge[]>): WorkflowVersionNode[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const seen = new Set<string>();
   const visiting = new Set<string>();
@@ -57,7 +68,7 @@ function orderedNodes(nodes: readonly WorkflowVersionNode[], edges: readonly Wor
     if (seen.has(node.id)) return;
     if (visiting.has(node.id)) throw new Error("Workflow node versions require an acyclic graph");
     visiting.add(node.id);
-    for (const edge of edges.filter((item) => item.targetNodeId === node.id).sort((a, b) => a.id.localeCompare(b.id))) {
+    for (const edge of incoming.get(node.id) ?? []) {
       const source = byId.get(edge.sourceNodeId);
       if (source) visit(source);
     }
@@ -69,8 +80,8 @@ function orderedNodes(nodes: readonly WorkflowVersionNode[], edges: readonly Wor
   return result;
 }
 
-function bindingsFor(nodeId: string, edges: readonly WorkflowVersionEdge[], versions: ReadonlyMap<string, WorkflowNodeVersion>): WorkflowVersionBinding[] {
-  return edges.filter((edge) => edge.targetNodeId === nodeId).sort((a, b) => a.id.localeCompare(b.id)).map((edge) => {
+function bindingsFor(edges: readonly WorkflowVersionEdge[], versions: ReadonlyMap<string, WorkflowNodeVersion>): WorkflowVersionBinding[] {
+  return edges.map((edge) => {
     const source = versions.get(edge.sourceNodeId);
     if (!source) throw new Error(`Missing source node version: ${edge.sourceNodeId}`);
     return { edgeId: edge.id, sourceNodeId: edge.sourceNodeId, sourceNodeVersionId: source.id, sourcePort: edge.sourcePort, targetPort: edge.targetPort };
@@ -80,15 +91,18 @@ function bindingsFor(nodeId: string, edges: readonly WorkflowVersionEdge[], vers
 async function latestVersions(transaction: Prisma.TransactionClient, projectId: string, nodeIds: readonly string[]): Promise<Map<string, WorkflowNodeVersion>> {
   if (!nodeIds.length) return new Map();
   const rows = await transaction.$queryRaw<WorkflowNodeVersion[]>(Prisma.sql`
-    SELECT DISTINCT ON (v.node_id) v.id, v.node_id AS "nodeId", v.project_id AS "projectId", v.version,
+    SELECT v.id, v.node_id AS "nodeId", v.project_id AS "projectId", v.version,
       v.graph_revision AS "graphRevision", v.kind, v.type, v.title, v.payload, v.input_bindings AS "inputBindings",
       v.previous_version_id AS "previousVersionId", v.origin, v.actor_id AS "actorId", v.mutation_id AS "mutationId",
       v.baseline, v.created_at AS "createdAt"
-    FROM workflow_node_versions v
-    WHERE v.project_id = ${projectId} AND v.node_id IN (${Prisma.join([...nodeIds])}) ORDER BY v.node_id, v.version DESC`);
-  const result = new Map<string, WorkflowNodeVersion>();
-  for (const row of rows) if (!result.has(row.nodeId)) result.set(row.nodeId, row);
-  return result;
+    FROM unnest(ARRAY[${Prisma.join([...new Set(nodeIds)])}]::text[]) AS requested(node_id)
+    CROSS JOIN LATERAL (
+      SELECT * FROM workflow_node_versions
+      WHERE node_id = requested.node_id AND project_id = ${projectId}
+      ORDER BY version DESC LIMIT 1
+    ) v
+    ORDER BY v.node_id`);
+  return new Map(rows.map((row) => [row.nodeId, row]));
 }
 
 /** Call inside the graph transaction. The graph row serializes baseline creation. */
@@ -103,11 +117,12 @@ export async function ensureWorkflowNodeVersions(
   const nodes: readonly WorkflowVersionNode[] = suppliedNodes ?? await transaction.workflowNode.findMany({ where: { projectId } });
   const edges: readonly WorkflowVersionEdge[] = suppliedEdges ?? await transaction.workflowEdge.findMany({ where: { projectId } });
   const versions = await latestVersions(transaction, projectId, nodes.map((node) => node.id));
-  for (const node of orderedNodes(nodes, edges)) {
+  const incoming = incomingEdgesByNode(edges);
+  for (const node of orderedNodes(nodes, incoming)) {
     if (versions.has(node.id)) continue;
     const row = await transaction.workflowNodeVersion.create({ data: {
       projectId, nodeId: node.id, version: 1, graphRevision, kind: node.kind, type: node.type, title: node.title,
-      payload: semanticPayload(node), inputBindings: safeJson(bindingsFor(node.id, edges, versions)),
+      payload: semanticPayload(node), inputBindings: safeJson(bindingsFor(incoming.get(node.id) ?? [], versions)),
       origin: "baseline", baseline: true,
     } });
     versions.set(node.id, row);
@@ -150,10 +165,11 @@ export async function recordWorkflowSemanticChange(transaction: Prisma.Transacti
   const versions = await ensureWorkflowNodeVersions(transaction, input.projectId, input.baseRevision, input.before.nodes, input.before.edges);
   const edgeSignature = (edges: readonly WorkflowVersionEdge[]) => JSON.stringify([...edges].sort((a, b) => a.id.localeCompare(b.id)).map((edge) => ({ id: edge.id, sourceNodeId: edge.sourceNodeId, targetNodeId: edge.targetNodeId, sourcePort: edge.sourcePort, targetPort: edge.targetPort })));
   let changed = input.before.nodes.length !== input.after.nodes.length || edgeSignature(input.before.edges) !== edgeSignature(input.after.edges);
-  for (const node of orderedNodes(input.after.nodes, input.after.edges)) {
+  const incoming = incomingEdgesByNode(input.after.edges);
+  for (const node of orderedNodes(input.after.nodes, incoming)) {
     const previous = versions.get(node.id);
     const payload = semanticPayload(node);
-    const inputBindings = safeJson(bindingsFor(node.id, input.after.edges, versions));
+    const inputBindings = safeJson(bindingsFor(incoming.get(node.id) ?? [], versions));
     if (previous && previous.title === node.title && previous.kind === node.kind && previous.type === node.type && JSON.stringify(safeJson(previous.payload)) === JSON.stringify(payload) && JSON.stringify(safeJson(previous.inputBindings)) === JSON.stringify(inputBindings)) continue;
     changed = true;
     const row = await transaction.workflowNodeVersion.create({ data: {

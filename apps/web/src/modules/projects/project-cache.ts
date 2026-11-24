@@ -1,5 +1,6 @@
 import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
 import type { Project, ProjectPage, ProjectStatusFilter } from "./project-types";
+import { privateRequestSignal } from "../auth/private-fetch";
 
 export type ProjectCache = InfiniteData<ProjectPage, number>;
 export const projectKeys = {
@@ -74,6 +75,7 @@ export function projectTransaction<T>(
   result: (value: T, original: Project | undefined) => Project | undefined,
   source?: Project,
 ): Promise<T> {
+  const accountSignal = privateRequestSignal();
   const state = coordinator(client);
   const previous = state.queues.get(id) ?? Promise.resolve();
   state.pending += 1;
@@ -82,9 +84,11 @@ export function projectTransaction<T>(
     return Boolean(options && options.userId === userId);
   } };
   const task = previous.catch(() => undefined).then(async () => {
+    accountSignal.throwIfAborted();
+    await client.cancelQueries(filter);
+    accountSignal.throwIfAborted();
     const token = Symbol(id);
     state.tokens.set(id, token);
-    await client.cancelQueries(filter);
     const caches = client.getQueriesData<ProjectCache>(filter);
     const snapshots = caches.map(([key, data]) => ({ key, before: locate(data, id) }));
     const original = snapshots.find((entry) => entry.before)?.before?.item ?? source;
@@ -94,7 +98,9 @@ export function projectTransaction<T>(
         replaceProject(data, id, next && matchesList(next, key) ? next : undefined));
     }
     try {
+      accountSignal.throwIfAborted();
       const value = await request();
+      accountSignal.throwIfAborted();
       if (state.tokens.get(id) === token) {
         const saved = result(value, original);
         for (const [key] of client.getQueriesData<ProjectCache>(filter)) {
@@ -104,6 +110,7 @@ export function projectTransaction<T>(
       }
       return value;
     } catch (error) {
+      accountSignal.throwIfAborted();
       if (state.tokens.get(id) === token) {
         for (const { key, before } of snapshots) {
           client.setQueryData<ProjectCache>(key, (data) =>
@@ -119,6 +126,6 @@ export function projectTransaction<T>(
   return task.finally(() => {
     if (state.queues.get(id) === task) state.queues.delete(id);
     state.pending -= 1;
-    if (!state.pending) void client.invalidateQueries({ queryKey: projectKeys.all });
+    if (!state.pending && !accountSignal.aborted) void client.invalidateQueries({ queryKey: projectKeys.all });
   });
 }

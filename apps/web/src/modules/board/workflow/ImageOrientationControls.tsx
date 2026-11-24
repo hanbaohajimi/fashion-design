@@ -214,7 +214,7 @@ export function ImageOrientationControls({
         >
           {busy ? "正在提交…" : "保存为新版本"}
         </button>
-        <small>原图保留，不消耗生图额度。</small>
+        <small>原图保留。</small>
       </div>
     </>
   );

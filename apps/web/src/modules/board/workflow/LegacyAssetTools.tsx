@@ -2,7 +2,7 @@
 import { usePersistentDraft } from "../../../components/drafts/use-persistent-draft";
 
 import { Select } from "../../../components/ui";
-import { readSwatchColors, type CanvasCommand } from "@fashion/shared";
+import { readSwatchColors } from "@fashion/shared";
 
 import {
   useCallback,
@@ -24,8 +24,7 @@ import {
   completeUpload,
   waitForThumbnail,
 } from "../file-upload-api";
-import { useCanvasCommand } from "./use-canvas-command";
-import { isRejectedCanvasCommand } from "./canvas-api";
+import type { useCanvasCommand } from "./use-canvas-command";
 import {
   MaskCanvas,
   isMaskCanvasDraft,
@@ -42,28 +41,29 @@ import {
   type WorkflowGraph,
   type WorkflowNode,
 } from "./workflow-api";
+import { isWorkflowImageAsset } from "./workflow-graph";
 import styles from "./workflow-asset-workspace.module.css";
 
 export interface WorkflowAssetWorkspaceProps {
-  readonly initialTab?: "inpaint" | "variation" | "history" | "erase";
+  readonly initialTab?: "inpaint" | "history" | "erase";
   readonly embedded?: boolean;
   readonly projectId: string;
   readonly assetId: string;
   readonly open: boolean;
   readonly onClose: () => void;
-  readonly onGraphRefresh: () => void;
+  readonly onGraphRefresh: (graph: WorkflowGraph) => void;
   readonly onEnsureConversation?: () => Promise<string>;
   readonly onRestoredAsset?: (result: AssetRestoreResult) => void;
   readonly onBusyChange?: (busy: boolean) => void;
   readonly readOnly?: boolean;
+  readonly maskedCommand: ReturnType<typeof useCanvasCommand>;
 }
 
 interface ImageDimensions {
   readonly width: number;
   readonly height: number;
 }
-type PendingEditPatch = Extract<CanvasCommand, { type: "run_tool" }>;
-type Tab = "preview" | "inpaint" | "variation" | "history";
+type Tab = "preview" | "inpaint" | "history";
 
 const MAX_MASK_DIMENSION = 2048;
 
@@ -82,7 +82,7 @@ function sourceFor(
 ): WorkflowNode | null {
   return (
     graph?.nodes.find(
-      (node) => node.type === "candidate" && node.payload.assetId === assetId,
+      (node) => isWorkflowImageAsset(node) && node.payload.assetId === assetId,
     ) ?? null
   );
 }
@@ -114,6 +114,7 @@ function AssetWorkspaceContent({
   embedded,
   initialTab,
   readOnly = false,
+  maskedCommand,
 }: WorkflowAssetWorkspaceProps) {
   const [storedTab, setTab] = useState<Tab>("preview");
   const tab = initialTab === "erase" ? "inpaint" : (initialTab ?? storedTab);
@@ -137,19 +138,19 @@ function AssetWorkspaceContent({
   );
   const [brushRatio, setBrushRatio] = useState(0.06);
   const [prompts, setPrompts] = useState({ inpaint: "", variation: "" });
-  const editMode = tab === "variation" ? "variation" : "inpaint";
+  const erasing = initialTab === "erase";
+  const actionName = erasing ? "擦除" : "局部重绘";
   const prompt =
-    initialTab === "erase"
+    erasing
       ? "移除蒙版内的对象，自然补全背景，保留未涂抹区域的服装、纹理与光线。"
-      : prompts[editMode];
+      : prompts.inpaint;
   const setPrompt = (value: string) =>
-    setPrompts((previous) => ({ ...previous, [editMode]: value }));
+    setPrompts((previous) => ({ ...previous, inpaint: value }));
   const [preserve, setPreserve] = useState("");
   const [paletteId, setPaletteId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submissionStage, setSubmissionStage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [preparingPatch, setPendingPatch] = useState(false);
   const versionRestore = useAssetRestore(projectId, assetId);
   const pendingRestore = versionRestore.pending;
   useEffect(() => {
@@ -190,16 +191,7 @@ function AssetWorkspaceContent({
   });
   const mask = useRef<MaskCanvasHandle>(null);
   const submissionLock = useRef(false);
-  const pendingEditPatch = useRef<PendingEditPatch | null>(null);
-  const durableCommand = useCanvasCommand(
-    projectId,
-    `masked-image-command:${assetId}`,
-  );
-  const pendingPatch = preparingPatch || durableCommand.pending !== null;
-  useEffect(() => {
-    if (durableCommand.pending?.type === "run_tool")
-      pendingEditPatch.current = durableCommand.pending;
-  }, [durableCommand.pending]);
+  const pendingPatch = maskedCommand.pending !== null;
   const previewUrl = `/api/design-assets/${encodeURIComponent(assetId)}/content`;
   const source = sourceFor(graph, assetId);
   const palettes = useMemo(() => graphPalettes(graph), [graph]);
@@ -228,13 +220,6 @@ function AssetWorkspaceContent({
     ),
     locked,
   );
-  useWorkspaceDraft(
-    "variation",
-    { prompt: prompts.variation, preserve },
-    Boolean(prompts.variation || preserve),
-    locked,
-  );
-
   const reloadGraph = useCallback(async () => {
     try {
       const result = await fetchWorkflow(projectId);
@@ -302,86 +287,8 @@ function AssetWorkspaceContent({
     setGraph(result.graph);
     if (onRestoredAsset) onRestoredAsset(result);
     else {
-      onGraphRefresh();
+      onGraphRefresh(result.graph);
       onClose();
-    }
-  };
-
-  const saveAndExecuteEdit = async () => {
-    const draft = pendingEditPatch.current;
-    if (!draft) throw new Error("修改分支尚未准备好");
-    setSubmissionStage("正在建立可追溯的修改分支…");
-    const conversationId =
-      draft.conversationId ?? (await onEnsureConversation?.());
-    const result = await durableCommand
-      .execute({ ...draft, ...(conversationId ? { conversationId } : {}) })
-      .catch((error: unknown) => {
-        if (isRejectedCanvasCommand(error)) {
-          pendingEditPatch.current = null;
-          setPendingPatch(false);
-        }
-        throw error;
-      });
-    setGraph(result.graph);
-    pendingEditPatch.current = null;
-    setPendingPatch(false);
-    onGraphRefresh();
-    setSubmitting(false);
-    onClose();
-  };
-
-  const submitVariation = async () => {
-    if (readOnly) return;
-    if (submissionLock.current) return;
-    submissionLock.current = true;
-    try {
-      const recovered = await durableCommand.getPending();
-      if (recovered?.type === "run_tool") pendingEditPatch.current = recovered;
-      if (!pendingEditPatch.current && (!dimensions || imageError)) {
-        setActionError(imageError ?? "原图尚未就绪");
-        return;
-      }
-      if (!pendingEditPatch.current && prompt.trim().length < 3) {
-        setActionError("请描述变体需要如何修改");
-        return;
-      }
-      if (!pendingEditPatch.current && preserve.trim().length < 3) {
-        setActionError("请明确需要保留的设计特征");
-        return;
-      }
-      setSubmitting(true);
-      setActionError(null);
-      try {
-        if (!pendingEditPatch.current) {
-          if (!dimensions) throw new Error("原图尚未就绪");
-          const latest = await reloadGraph();
-          const current = sourceFor(latest, assetId);
-          if (!current) throw new Error("找不到当前图片节点，无法建立变体分支");
-          pendingEditPatch.current = {
-            type: "run_tool",
-            toolKey: "edit_design",
-            title: `变体 ${prompt.trim().slice(0, 42)}`,
-            mutationId: crypto.randomUUID(),
-            parameters: {
-              taskType: "i2i",
-              prompt: `${prompt.trim()}\n保持不变：${preserve.trim()}`,
-              width: generationDimension(dimensions.width),
-              height: generationDimension(dimensions.height),
-            },
-            inputs: [{ nodeId: current.id, port: "source" }],
-          };
-          setPendingPatch(true);
-        }
-        await saveAndExecuteEdit();
-      } catch (error) {
-        setActionError(message(error, "变体未提交，请重试"));
-        setSubmitting(false);
-        setSubmissionStage(null);
-      }
-    } catch (error) {
-      setActionError(message(error, "保存的操作暂时无法读取，请重试"));
-    } finally {
-      submissionLock.current = false;
     }
   };
 
@@ -390,10 +297,9 @@ function AssetWorkspaceContent({
     if (submissionLock.current) return;
     submissionLock.current = true;
     try {
-      const recovered = await durableCommand.getPending();
-      if (recovered?.type === "run_tool") pendingEditPatch.current = recovered;
+      let request = await maskedCommand.getPending();
       if (
-        !pendingEditPatch.current &&
+        !request &&
         (!dimensions ||
           dimensions.width > MAX_MASK_DIMENSION ||
           dimensions.height > MAX_MASK_DIMENSION)
@@ -402,22 +308,25 @@ function AssetWorkspaceContent({
         return;
       }
       if (
-        !pendingEditPatch.current &&
+        !request &&
         (!mask.current || maskState.strokeCount === 0)
       ) {
         setActionError("请先涂抹需要修改的区域");
         return;
       }
-      if (!pendingEditPatch.current && prompt.trim().length < 3) {
+      if (!request && prompt.trim().length < 3) {
         setActionError("请描述局部区域需要如何修改");
         return;
       }
       setSubmitting(true);
       setActionError(null);
       try {
-        if (!pendingEditPatch.current) {
+        if (!request) {
           if (!mask.current || !dimensions)
             throw new Error("原图与掩码尚未就绪");
+          const latest = await reloadGraph();
+          const current = sourceFor(latest, assetId);
+          if (!current) throw new Error("找不到当前图片节点，无法建立修改分支");
           setSubmissionStage("正在准备选区…");
           const blob = await mask.current.exportPng();
           setSubmissionStage("正在上传选区…");
@@ -434,17 +343,15 @@ function AssetWorkspaceContent({
             signed.file.id,
             processing,
           );
-          const latest = await reloadGraph();
-          const current = sourceFor(latest, assetId);
-          if (!current) throw new Error("找不到当前图片节点，无法建立修改分支");
-          pendingEditPatch.current = {
+          const conversationId = await onEnsureConversation?.();
+          request = {
             type: "run_tool",
             toolKey: "edit_design",
-            title: `局部修改 ${prompt.trim().slice(0, 42)}`,
+            title: erasing ? "擦除选区" : `局部修改 ${prompt.trim().slice(0, 42)}`,
             mutationId: crypto.randomUUID(),
             parameters: {
               taskType: "inpaint",
-              ...(initialTab === "erase" ? { intent: "erase" } : {}),
+              ...(erasing ? { intent: "erase" } : {}),
               mask: { fileAssetId: maskReference.id },
               prompt: prompt.trim(),
               width: generationDimension(dimensions.width),
@@ -452,12 +359,17 @@ function AssetWorkspaceContent({
               ...(selectedPalette ? { palette: selectedPalette.colors } : {}),
             },
             inputs: [{ nodeId: current.id, port: "source" }],
+            ...(conversationId ? { conversationId } : {}),
           };
-          setPendingPatch(true);
         }
-        await saveAndExecuteEdit();
+        setSubmissionStage("正在建立可追溯的修改分支…");
+        const result = await maskedCommand.execute(request);
+        setGraph(result.graph);
+        onGraphRefresh(result.graph);
+        onClose();
       } catch (error) {
         setActionError(message(error, "局部修改未提交，请重试"));
+      } finally {
         setSubmitting(false);
         setSubmissionStage(null);
       }
@@ -501,7 +413,6 @@ function AssetWorkspaceContent({
           options={[
             { value: "preview", label: "大图预览" },
             { value: "inpaint", label: "局部重绘" },
-            { value: "variation", label: "生成变体" },
             { value: "history", label: "版本历史" },
           ].filter(item => !readOnly || item.value === "history").map((item) => ({
             ...item,
@@ -571,9 +482,6 @@ function AssetWorkspaceContent({
                 >
                   创建局部修改分支
                 </button>
-                <button onClick={() => changeTab("variation")} type="button">
-                  创建变体分支
-                </button>
                 <button onClick={() => changeTab("history")} type="button">
                   查看与恢复版本
                 </button>
@@ -619,10 +527,11 @@ function AssetWorkspaceContent({
               </figcaption>
             </figure>
             <aside className={generationStyles.inpaintControls}>
-              <div>
-                <strong>选择并描述修改</strong>
-              </div>
-              <label>
+              <header className={generationStyles.maskHeading}>
+                <h3>{actionName}</h3>
+                <p>{erasing ? "涂抹要移除的部分。" : "涂抹需要修改的范围，再写下修改说明。"}</p>
+              </header>
+              {!erasing ? <label>
                 <span>修改说明</span>
                 <textarea
                   aria-label="局部重绘说明"
@@ -635,7 +544,7 @@ function AssetWorkspaceContent({
                   placeholder="例如：将领口改为窄驳领，保持面料与光线"
                   value={prompt}
                 />
-              </label>
+              </label> : null}
               {palettes.length ? (
                 <label>
                   <span>参考色卡 可选</span>
@@ -671,7 +580,7 @@ function AssetWorkspaceContent({
               </label>
               <div className={generationStyles.maskActions}>
                 <button
-                  disabled={submitting || pendingPatch || !dimensions}
+                  disabled={submitting || pendingPatch || !dimensions || Boolean(imageError)}
                   onClick={() => mask.current?.addCenterRegion()}
                   type="button"
                 >
@@ -742,91 +651,10 @@ function AssetWorkspaceContent({
                 type="button"
               >
                 {pendingPatch
-                  ? "重试局部重绘"
+                  ? `重试${actionName}`
                   : submitting
                     ? "正在处理…"
-                    : "提交局部重绘"}
-              </button>
-            </aside>
-          </div>
-        </TabPanel>
-        <TabPanel tabsId={tabsId} value="variation" activeValue={tab}>
-          <div className={styles.previewLayout}>
-            <figure className={styles.imageStage}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img alt="变体来源图片" src={previewUrl} />
-            </figure>
-            <aside className={generationStyles.inpaintControls}>
-              <div>
-                <span>变体分支</span>
-                <strong>从当前图片生成变体</strong>
-              </div>
-              <p>
-                原图片会保留。确认后，新变体将沿当前图片的来源建立独立分支。
-              </p>
-              <label>
-                <span>修改方向</span>
-                <textarea
-                  aria-label="变体修改说明"
-                  disabled={submitting || pendingPatch}
-                  maxLength={1000}
-                  onChange={(event) => {
-                    setPrompt(event.target.value);
-                    setActionError(null);
-                  }}
-                  placeholder="例如：探索两种更简洁的领型"
-                  value={prompt}
-                />
-              </label>
-              <label>
-                <span>需要保留的特征</span>
-                <textarea
-                  aria-label="变体保留特征"
-                  disabled={submitting || pendingPatch}
-                  maxLength={1000}
-                  onChange={(event) => {
-                    setPreserve(event.target.value);
-                    setActionError(null);
-                  }}
-                  placeholder="例如：保持宽松廓形、原有面料与配色"
-                  value={preserve}
-                />
-              </label>
-              {submissionStage ? <p role="status">{submissionStage}</p> : null}
-              {pendingPatch ? (
-                <p role="status">上次提交尚未确认，重试会继续同一任务。</p>
-              ) : null}
-              {imageError ? (
-                <p className={styles.error} role="alert">
-                  {imageError}{" "}
-                  <button
-                    disabled={submitting}
-                    onClick={() => setImageAttempt((value) => value + 1)}
-                    type="button"
-                  >
-                    重新读取原图
-                  </button>
-                </p>
-              ) : null}
-              {actionError ? (
-                <p className={styles.error} role="alert">
-                  {actionError}
-                </p>
-              ) : null}
-              <button
-                className={generationStyles.inpaintSubmit}
-                disabled={
-                  submitting ||
-                  (!pendingPatch && (!dimensions || Boolean(imageError)))
-                }
-                onClick={() => void submitVariation()}
-                type="button"
-              >
-                {pendingPatch
-                  ? "重试生成变体"
-                  : submitting
-                    ? "正在处理…"
-                    : "确认生成变体"}
+                    : `提交${actionName}`}
               </button>
             </aside>
           </div>

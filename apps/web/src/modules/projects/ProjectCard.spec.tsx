@@ -21,6 +21,12 @@ const project: Project = {
   createdAt: "2026-10-25",
   updatedAt: "2026-10-25",
 };
+it("尚无设计图的项目使用真实画布对象数", () => {
+  render(<ProjectCard project={{ ...project, canvasObjectCount: 3, creationCount: 1 }} index={0} duplicating={false}
+    onRename={vi.fn()} onDelete={vi.fn()} onArchive={vi.fn()} onDuplicate={vi.fn()} onRestore={vi.fn()} />);
+  expect(screen.getByText("3 个画布对象")).toBeTruthy();
+  expect(screen.queryByText("空项目")).toBeNull();
+});
 function setup(onRename = vi.fn(async () => {})) {
   render(
     <ProjectCard

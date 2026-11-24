@@ -3,11 +3,8 @@ import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { generatedFilesFixture } from "./generated-files-fixture";
-import { loadZhiya, openZhiya, zhiya } from "./zhiya-fixture";
-import { seedReturningFeatureGuideUser } from "./feature-guide-fixture";
+import { loadZhiya, openZhiya, assistantTool } from "./zhiya-fixture";
 import { PROJECT } from "../visual/fixtures";
-import { studioFixture, styleFixture, techPackFixture } from "../../apps/web/src/modules/studio/studio-test-fixtures";
-import { studioPresentationSchema, type StudioDocumentView } from "../../packages/shared/src/studio";
 import { generatedAudioBytes, generatedVideoBytes } from "./generated-media-fixture";
 import type { CollectionDetail } from "../../apps/web/src/modules/board/generation/collection-types";
 
@@ -107,11 +104,11 @@ test("关闭面板取消下载准备，迟到响应不会触发下载", async ({
   expect(downloads).toBe(0); expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
-test("320px长标题、筛选与键盘关闭完整可达，织芽关闭后恢复", async ({ page }) => {
+test("320px长标题、筛选与键盘关闭完整可达，关闭后可打开助手", async ({ page }) => {
   const state = await generatedFilesFixture(page, { width: 320 }); const first = state.files[0]; if (!first) throw new Error("Missing file");
   first.title = "秋冬通勤设计与特殊材质细节的非常长文件名称_服装廓形版本一";
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" }); await loadZhiya(page); await open(page);
-  await expect(rows(page)).toHaveCount(30); await expect(zhiya(page)).toHaveAttribute("data-active", "false");
+  await expect(rows(page)).toHaveCount(30);
   const closeButton = panel(page).getByRole("button", { name: "关闭生成文件", exact: true });
   expect((await closeButton.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   expect(await panel(page).evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -124,13 +121,12 @@ test("320px长标题、筛选与键盘关闭完整可达，织芽关闭后恢复
   expect(await path.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.keyboard.press("Escape"); await expect(panel(page).getByRole("searchbox")).toBeVisible();
   await page.keyboard.press("Escape"); await expect(panel(page)).toHaveCount(0);
-  await expect(zhiya(page)).toHaveAttribute("data-active", "true"); expect(state.errors).toEqual([]);
+  await expect(assistantTool(page)).toBeVisible(); expect(state.errors).toEqual([]);
 });
 
 test("切换账号重新读取，不显示上一账号搜索和预览，迟到下载取消", async ({ page }) => {
   const state = await generatedFilesFixture(page); let account = "visual-designer";
-  await seedReturningFeatureGuideUser(page, ["files-other-designer"]);
-  await page.route("**/api/me", route => route.fulfill({ json: { user: { id: account, email: "designer@example.com", name: "设计师" }, credits: { limit: 600, used: 0, remaining: 600 } } }));
+  await page.route("**/api/me", route => route.fulfill({ json: { user: { id: account, email: "designer@example.com", name: "设计师" } } }));
   await loadZhiya(page); await open(page);
   await panel(page).getByRole("searchbox").fill("藏蓝"); await expect(rows(page)).toHaveCount(1);
   let release = () => {}; state.holdDownload = new Promise<void>(resolve => { release = resolve; });
@@ -181,27 +177,20 @@ test("媒体预览失败有重试，关闭后移除播放器", async ({ page }) 
   await expect(panel(page).locator("video,audio")).toHaveCount(0); expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
-for (const kind of ["tech", "presentation"] as const) test(`${kind}导出来源定位准确历史修订，编辑草稿仍是当前版`, async ({ page }) => {
+test("过期作品导出可以返回画布中的原图", async ({ page }) => {
   const state = await generatedFilesFixture(page);
-  const original = kind === "tech" ? techPackFixture({ name: "原始技术包" }) : (() => {
-    const revision = { id: "presentation-r1", revision: 1, createdAt: "2026-10-21T00:00:00Z", payload: studioPresentationSchema.parse({ name: "原始展示稿", styleRevisionId: "style-r1", items: [{ assetId: "asset-front", kind: "front" }] }) };
-    return { id: "presentation-1", type: "PRESENTATION_SET" as const, version: 1, currentRevision: revision, revisions: [revision] } satisfies StudioDocumentView;
-  })();
-  const old = structuredClone(original.currentRevision);
-  original.version = 2; original.currentRevision = { ...old, id: `${old.id}-new`, revision: 2, payload: { ...old.payload, name: "当前编辑版本" } };
-  original.revisions = [original.currentRevision, old];
-  const data = studioFixture({ styles: [styleFixture()], ...(kind === "tech" ? { techPacks: [original] } : { presentationSets: [original] }) });
-  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
-  const file = state.files[5]; if (!file) throw new Error("Missing export file");
-  file.sourceHref = `/${PROJECT}/studio?tab=${kind}&documentId=${original.id}&documentRevisionId=${old.id}&styleRevisionId=style-r1`;
-  await loadZhiya(page); await open(page);
+  const file = state.files[5];
+  if (!file) throw new Error("Missing export file");
+  file.sourceHref = `/${PROJECT}?assetId=look-0`;
+  await loadZhiya(page);
+  await open(page);
   await row(page, file.id).getByRole("link", { name: "回到来源重新导出" }).click();
-  const record = page.locator(`[data-linked-document-revision="${old.id}"]`);
-  await expect(record).toBeVisible(); await expect(record).toBeFocused();
-  await expect(record).toContainText("所选导出文件的来源修订");
-  await expect(record).toContainText(String(old.payload.name));
-  await expect(page.getByLabel(kind === "tech" ? "技术包名称" : "展示包名称", { exact: true })).toHaveValue("当前编辑版本");
-  expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
+  await expect(page).toHaveURL(new RegExp(`/${PROJECT}\\?assetId=look-0$`));
+  const image = page.getByRole("dialog", { name: "图片工作区", exact: true });
+  await expect(image).toBeVisible();
+  await expect(image.getByRole("heading", { name: "通勤外套 1", exact: true })).toBeVisible();
+  expect(state.mutations).toEqual([]);
+  expect(state.errors).toEqual([]);
 });
 
 test("空结果与图片失败可恢复，图片和媒体预览保持完整内容", async ({ page }) => {
@@ -274,23 +263,6 @@ for (const missing of [false, true]) test(`系列导出来源${missing ? "已删
   }
   await drawer.getByRole("button", { name: "关闭系列工作台" }).click();
   await expect(drawer).toHaveCount(0);
-  expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
-});
-
-for (const kind of ["tech", "presentation"] as const) test(`${kind}来源修订缺失时明确提示，不覆盖当前草稿`, async ({ page }) => {
-  const state = await generatedFilesFixture(page);
-  const document = kind === "tech" ? techPackFixture({ name: "当前技术资料" }) : (() => {
-    const revision = { id: "presentation-r1", revision: 1, createdAt: "2026-10-21T00:00:00Z", payload: studioPresentationSchema.parse({ name: "当前展示资料", styleRevisionId: "style-r1", items: [{ assetId: "asset-front", kind: "front" }] }) };
-    return { id: "presentation-1", type: "PRESENTATION_SET" as const, version: 1, currentRevision: revision, revisions: [revision] } satisfies StudioDocumentView;
-  })();
-  const data = studioFixture({ styles: [styleFixture()], ...(kind === "tech" ? { techPacks: [document] } : { presentationSets: [document] }) });
-  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
-  const file = state.files[5]; if (!file) throw new Error("Missing export file");
-  file.sourceHref = `/${PROJECT}/studio?tab=${kind}&documentId=${document.id}&documentRevisionId=removed-revision`;
-  await loadZhiya(page); await open(page);
-  await row(page, file.id).getByRole("link", { name: "回到来源重新导出" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "来源修订已不可用" })).toBeVisible();
-  await expect(page.getByLabel(kind === "tech" ? "技术包名称" : "展示包名称", { exact: true })).toHaveValue(String(document.currentRevision.payload.name));
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 

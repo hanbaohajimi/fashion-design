@@ -1,5 +1,5 @@
 import { prisma } from "@fashion/db";
-import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { Test } from "@nestjs/testing";
@@ -70,9 +70,6 @@ beforeAll(async () => {
       data: { email: `asset-stranger-${randomUUID()}@example.com` },
     })
   ).id;
-  await prisma.workspaceMember.create({
-    data: { workspaceId: workspace, userId: viewer, role: "VIEWER" },
-  });
   bytes = await sharp({
     create: {
       width: 24,
@@ -231,7 +228,7 @@ beforeAll(async () => {
   app = module.createNestApplication();
   app.use(
     (req: Request & { auth?: unknown }, _res: Response, next: NextFunction) => {
-      req.auth = { userId: req.headers["x-test-user"] ?? viewer };
+      req.auth = { userId: req.headers["x-test-user"] ?? owner };
       next();
     },
   );
@@ -250,7 +247,7 @@ async function allPages(options: Partial<AssetQuery>) {
   let cursor: string | undefined;
   do {
     const page = await service.list(
-      viewer,
+      owner,
       query({ ...options, limit: 3, ...(cursor ? { cursor } : {}) }),
     );
     result.push(...page.items);
@@ -260,7 +257,7 @@ async function allPages(options: Partial<AssetQuery>) {
 }
 describe("跨项目资产库真实数据库与存储", () => {
   it("聚合四种资源、去重上传、保留归档项目且过滤内部及删除资源", async () => {
-    const page = await service.list(viewer, query({ limit: 60 }));
+    const page = await service.list(owner, query({ limit: 60 }));
     expect(page.items).toHaveLength(12);
     expect(page.counts).toEqual({
       all: 12,
@@ -286,26 +283,25 @@ describe("跨项目资产库真实数据库与存储", () => {
   it("同时间跨资源连续分页与双向时间排序无重复遗漏", async () => {
     for (const sort of ["newest", "oldest"] as const) {
       const rows = await allPages({ sort });
-      const whole = await service.list(viewer, query({ sort, limit: 60 }));
+      const whole = await service.list(owner, query({ sort, limit: 60 }));
       expect(rows.map((row) => row.id)).toEqual(
         whole.items.map((row) => row.id),
       );
       expect(new Set(rows.map((row) => row.id)).size).toBe(12);
     }
   });
-  it("只读成员可设置个人评级，两个账号互不影响并持久化", async () => {
+  it("只有项目所有者能设置和读取自己的评级，其他账号无权限", async () => {
+    await request(app.getHttpServer())
+      .patch(`/assets/asset/${ids[0]}/rating`)
+      .set("x-test-user", viewer)
+      .send({ rating: 4 })
+      .expect(404);
     await request(app.getHttpServer())
       .patch(`/assets/asset/${ids[0]}/rating`)
       .send({ rating: 5 })
       .expect(200);
-    await service.rate(owner, "asset", required(ids[0]), 1);
     expect(
-      (await service.list(viewer, query({ rating: "5" }))).items.map(
-        (item) => item.resourceId,
-      ),
-    ).toEqual([ids[0]]);
-    expect(
-      (await service.list(owner, query({ rating: "1" }))).items.map(
+      (await service.list(owner, query({ rating: "5" }))).items.map(
         (item) => item.resourceId,
       ),
     ).toEqual([ids[0]]);
@@ -314,7 +310,7 @@ describe("跨项目资产库真实数据库与存储", () => {
         await prisma.assetRating.findUniqueOrThrow({
           where: {
             userId_domain_resourceId: {
-              userId: viewer,
+              userId: owner,
               domain: "asset",
               resourceId: required(ids[0]),
             },
@@ -324,8 +320,8 @@ describe("跨项目资产库真实数据库与存储", () => {
     ).toBe(5);
   });
   it("跨页按评级排序，未评级始终最后，清除后恢复未评级", async () => {
-    await service.rate(viewer, "asset", required(ids[1]), 2);
-    await service.rate(viewer, "file", fileId, 5);
+    await service.rate(owner, "asset", required(ids[1]), 2);
+    await service.rate(owner, "file", fileId, 5);
     for (const sort of ["rating-asc", "rating-desc"] as const) {
       const rows = await allPages({ sort });
       expect(rows).toHaveLength(12);
@@ -335,22 +331,22 @@ describe("跨项目资产库真实数据库与存储", () => {
       );
       expect(rows.slice(3).every((row) => row.rating === null)).toBe(true);
     }
-    await service.rate(viewer, "asset", required(ids[1]), null);
+    await service.rate(owner, "asset", required(ids[1]), null);
     expect(
       (
-        await service.list(viewer, query({ rating: "unrated", limit: 60 }))
+        await service.list(owner, query({ rating: "unrated", limit: 60 }))
       ).items.some((row) => row.resourceId === ids[1]),
     ).toBe(true);
   });
   it("搜索、来源和分类数量由完整数据库结果计算", async () => {
     const generated = await service.list(
-      viewer,
+      owner,
       query({ source: "generated", kind: "audio", limit: 1 }),
     );
     expect(generated.items).toHaveLength(1);
     expect(generated.counts.all).toBe(8);
     const matching = await service.list(
-      viewer,
+      owner,
       query({ q: "春夏项目", kind: "image", limit: 60 }),
     );
     expect(matching.items.length).toBeGreaterThan(1);
@@ -359,9 +355,21 @@ describe("跨项目资产库真实数据库与存储", () => {
         row.projects.some((p) => p.name === "春夏项目"),
       ),
     ).toBe(true);
-    expect((await service.list(viewer, query({ q: "%_" }))).items).toHaveLength(
+    expect((await service.list(owner, query({ q: "%_" }))).items).toHaveLength(
       0,
     );
+  });
+  it("空分类页仍返回完整筛选数量，列表和数量只投影一次资产", async () => {
+    const queries = vi.spyOn(prisma, "$queryRaw");
+    try {
+      const page = await service.list(owner, query({ source: "generated", kind: "document", limit: 1 }));
+      expect(page.items).toEqual([]);
+      expect(page.nextCursor).toBeNull();
+      expect(page.counts).toEqual({ all: 8, image: 7, audio: 1, video: 0, document: 0 });
+      expect(queries).toHaveBeenCalledTimes(1);
+    } finally {
+      queries.mockRestore();
+    }
   });
   it("校验评级、游标账号和筛选范围，陌生账号无法读写或签名", async () => {
     for (const rating of [0, 6, 1.5, "5"])
@@ -369,15 +377,15 @@ describe("跨项目资产库真实数据库与存储", () => {
         .patch(`/assets/asset/${ids[0]}/rating`)
         .send({ rating })
         .expect(400);
-    const first = await service.list(viewer, query({ limit: 2 }));
+    const first = await service.list(owner, query({ limit: 2 }));
     await expect(
       service.list(
-        viewer,
+        owner,
         query({ cursor: required(first.nextCursor), sort: "oldest" }),
       ),
     ).rejects.toThrow("分页信息");
     await expect(
-      service.list(owner, query({ cursor: required(first.nextCursor) })),
+      service.list(viewer, query({ cursor: required(first.nextCursor) })),
     ).rejects.toThrow("分页信息");
     expect((await service.list(stranger, query())).items).toEqual([]);
     await request(app.getHttpServer())
@@ -390,7 +398,7 @@ describe("跨项目资产库真实数据库与存储", () => {
       .set("x-test-user", stranger)
       .expect(404);
   });
-  it("原文件下载保留真实字节，过期与权限撤销立即阻止读取", async () => {
+  it("原文件下载保留真实字节，其他账号不计入可见项目或文件统计", async () => {
     const download = await request(app.getHttpServer())
       .get(`/assets/file/${fileId}/download`)
       .expect(200);
@@ -403,22 +411,30 @@ describe("跨项目资产库真实数据库与存储", () => {
     await request(app.getHttpServer())
       .get(`/assets/export/${exportId}/download`)
       .expect(410);
-    await prisma.workspaceMember.delete({
-      where: { workspaceId_userId: { workspaceId: workspace, userId: viewer } },
+    expect(await service.list(viewer, query())).toMatchObject({
+      items: [],
+      counts: { all: 0, image: 0, video: 0, audio: 0, document: 0 },
+      nextCursor: null,
     });
+    await request(app.getHttpServer())
+      .get(`/assets/file/${fileId}/content`)
+      .set("x-test-user", viewer)
+      .expect(404);
+    await request(app.getHttpServer())
+      .get(`/assets/asset/${ids[0]}/download`)
+      .set("x-test-user", viewer)
+      .expect(404);
+  });
+  it("通过与存储端点不同的 CDN 地址找回私有原图", async () => {
+    const id = required(ids[0]);
+    vi.stubEnv("ASSET_CDN_ORIGIN", "https://media.example/designs");
     try {
-      expect((await service.list(viewer, query())).items).toEqual([]);
-      await request(app.getHttpServer())
-        .get(`/assets/file/${fileId}/content`)
-        .expect(404);
-      await request(app.getHttpServer())
-        .patch(`/assets/file/${fileId}/rating`)
-        .send({ rating: 1 })
-        .expect(404);
+      await prisma.designAsset.update({ where: { id }, data: { url: storage.publicUrl(objectKey) } });
+      const response = await request(app.getHttpServer()).get(`/assets/asset/${id}/download`).expect(200);
+      expect(Buffer.from(await (await fetch(response.body.url)).arrayBuffer())).toEqual(bytes);
     } finally {
-      await prisma.workspaceMember.create({
-        data: { workspaceId: workspace, userId: viewer, role: "VIEWER" },
-      });
+      vi.unstubAllEnvs();
+      await prisma.designAsset.update({ where: { id }, data: { url: `s3://${objectKey}` } });
     }
   });
 });

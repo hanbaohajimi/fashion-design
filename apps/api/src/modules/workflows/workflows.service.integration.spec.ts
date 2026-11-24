@@ -13,7 +13,7 @@ describe("WorkflowsService persistence integration", () => {
     const project = required(user.ownedWorkspaces[0]?.projects[0]);
     const tool = crypto.randomUUID();
     try {
-      await workflows.patch(user.id, project.id, { mode: "semantic", baseRevision: 0, mutationId: crypto.randomUUID(), operations: [{ type: "add_node", node: { id: tool, kind: "tool", type: "analyze_brief", title: "分析", payload: { toolKey: "analyze_brief", toolVersion: "1", params: {} }, x: 0, y: 0 } }] });
+      await workflows.patch(user.id, project.id, { mode: "semantic", baseRevision: 0, mutationId: crypto.randomUUID(), operations: [{ type: "add_node", node: { id: tool, kind: "tool", type: "generate_text", title: "分析", payload: { toolKey: "generate_text", toolVersion: "1", params: {} }, x: 0, y: 0 } }] });
       const baseline = await workflows.get(user.id, project.id);
       const mutationId = crypto.randomUUID();
       await expect(prisma.$transaction(async (tx) => {
@@ -37,14 +37,14 @@ describe("WorkflowsService persistence integration", () => {
     try {
       const mutationId = crypto.randomUUID();
       await workflows.patch(user.id, project.id, { mode: "semantic", baseRevision: 0, mutationId, operations: [
-        { type: "add_node", node: { id: brief, kind: "asset", type: "brief", title: "原需求", payload: { text: "藏蓝外套" }, x: 0, y: 0 } },
-        { type: "add_node", node: { id: tool, kind: "tool", type: "analyze_brief", title: "分析", payload: { toolKey: "analyze_brief", toolVersion: "1", params: { prompt: "保留肩线" } }, x: 300, y: 0 } },
-        { type: "add_edge", edge: { id: edge, sourceNodeId: brief, targetNodeId: tool, sourcePort: "out", targetPort: "goal" } },
+        { type: "add_node", node: { id: brief, kind: "asset", type: "reference_text", title: "原需求", payload: { text: "藏蓝外套" }, x: 0, y: 0 } },
+        { type: "add_node", node: { id: tool, kind: "tool", type: "generate_text", title: "分析", payload: { toolKey: "generate_text", toolVersion: "1", params: { prompt: "保留肩线" } }, x: 300, y: 0 } },
+        { type: "add_edge", edge: { id: edge, sourceNodeId: brief, targetNodeId: tool, sourcePort: "out", targetPort: "reference" } },
       ] });
       const initial = await prisma.workflowNodeVersion.findMany({ where: { projectId: project.id } });
       expect(initial).toHaveLength(2);
       const source = required(initial.find((row) => row.nodeId === brief));
-      expect(initial.find((row) => row.nodeId === tool)).toMatchObject({ version: 1, baseline: false, inputBindings: [{ edgeId: edge, sourceNodeId: brief, sourceNodeVersionId: source.id, sourcePort: "out", targetPort: "goal" }] });
+      expect(initial.find((row) => row.nodeId === tool)).toMatchObject({ version: 1, baseline: false, inputBindings: [{ edgeId: edge, sourceNodeId: brief, sourceNodeVersionId: source.id, sourcePort: "out", targetPort: "reference" }] });
       await workflows.patch(user.id, project.id, { mode: "layout", mutationId: crypto.randomUUID(), baseLayoutRevision: 0, positions: [{ nodeId: tool, x: 500, y: 300 }] });
       await workflows.applySystemMutation(project.id, { mode: "semantic", baseRevision: 1, mutationId: crypto.randomUUID(), operations: [{ type: "update_node", nodeId: tool, status: "running" }] });
       expect(await prisma.workflowNodeVersion.count({ where: { projectId: project.id } })).toBe(2);
@@ -63,10 +63,10 @@ describe("WorkflowsService persistence integration", () => {
     try {
       await prisma.workflowGraph.create({ data: { projectId: project.id, revision: 8 } });
       await prisma.workflowNode.createMany({ data: [
-        { id: brief, projectId: project.id, kind: "asset", type: "brief", title: "需求", payload: { text: "灰色外套" }, x: 0, y: 0 },
-        { id: tool, projectId: project.id, kind: "tool", type: "analyze_brief", title: "分析", payload: { toolKey: "analyze_brief", params: {} }, x: 300, y: 0 },
+        { id: brief, projectId: project.id, kind: "asset", type: "reference_text", title: "需求", payload: { text: "灰色外套" }, x: 0, y: 0 },
+        { id: tool, projectId: project.id, kind: "tool", type: "generate_text", title: "分析", payload: { toolKey: "generate_text", params: {} }, x: 300, y: 0 },
       ] });
-      await prisma.workflowEdge.create({ data: { id: edge, projectId: project.id, sourceNodeId: brief, targetNodeId: tool, sourcePort: "out", targetPort: "goal" } });
+      await prisma.workflowEdge.create({ data: { id: edge, projectId: project.id, sourceNodeId: brief, targetNodeId: tool, sourcePort: "out", targetPort: "reference" } });
       await prisma.$transaction((tx) => ensureWorkflowNodeVersions(tx, project.id, 8));
       await prisma.$transaction((tx) => ensureWorkflowNodeVersions(tx, project.id, 8));
       const baseline = await prisma.workflowNodeVersion.findMany({ where: { projectId: project.id } });
@@ -86,9 +86,9 @@ describe("WorkflowsService persistence integration", () => {
     const project = required(user.ownedWorkspaces[0]?.projects[0]);
     const tool = crypto.randomUUID();
     try {
-      await workflows.patch(user.id, project.id, { mode: "semantic", baseRevision: 0, mutationId: crypto.randomUUID(), operations: [{ type: "add_node", node: { id: tool, kind: "tool", type: "analyze_brief", title: "分析", payload: { toolKey: "analyze_brief", toolVersion: "1", params: {} }, x: 0, y: 0 } }] });
+      await workflows.patch(user.id, project.id, { mode: "semantic", baseRevision: 0, mutationId: crypto.randomUUID(), operations: [{ type: "add_node", node: { id: tool, kind: "tool", type: "generate_text", title: "分析", payload: { toolKey: "generate_text", toolVersion: "1", params: {} }, x: 0, y: 0 } }] });
       const version = await prisma.workflowNodeVersion.findFirstOrThrow({ where: { nodeId: tool } });
-      const conversation = await prisma.agentConversation.create({ data: { projectId: project.id, createdById: user.id, title: "本轮", mode: "workflow" } });
+      const conversation = await prisma.agentConversation.create({ data: { projectId: project.id, createdById: user.id, title: "本轮" } });
       await prisma.agentPlanRevision.create({ data: { projectId: project.id, conversationId: conversation.id, revision: 2, intentEpoch: 0, graphRevision: 1, contextRevision: 0, plan: {} } });
       const proposal = await prisma.workflowProposal.create({ data: { projectId: project.id, userId: user.id, mutationId: crypto.randomUUID(), baseRevision: 1, schemaVersion: 2, targetNodeVersionId: version.id, planRevision: 1, conversationId: conversation.id, evidence: { action: { type: "configure_tool", targetNodeId: tool } }, diff: [] } });
       const input = { mode: "semantic" as const, baseRevision: 1, mutationId: proposal.mutationId, operations: [{ type: "update_node" as const, nodeId: tool, title: "新分析" }] };
@@ -254,7 +254,7 @@ describe("WorkflowsService persistence integration", () => {
             node: {
               id: firstId,
               kind: "asset",
-              type: "brief",
+              type: "reference_text",
               title: "设计需求",
               payload: { text: "通勤风衣" },
               x: 0,
@@ -449,7 +449,7 @@ describe("WorkflowsService persistence integration", () => {
             node: {
               id: "brief",
               kind: "asset" as const,
-              type: "brief" as const,
+              type: "reference_text" as const,
               title: "设计需求",
               payload: { text: "秋冬通勤风衣" },
               x: 0,
@@ -461,10 +461,10 @@ describe("WorkflowsService persistence integration", () => {
             node: {
               id: "analysis",
               kind: "tool" as const,
-              type: "analyze_brief" as const,
+              type: "generate_text" as const,
               title: "需求分析",
               payload: {
-                toolKey: "analyze_brief",
+                toolKey: "generate_text",
                 toolVersion: "1",
                 params: {},
               },
@@ -477,7 +477,7 @@ describe("WorkflowsService persistence integration", () => {
             node: {
               id: "constraint",
               kind: "asset" as const,
-              type: "constraint" as const,
+              type: "reference_text" as const,
               title: "设计约束",
               payload: { text: "保留肩线" },
               x: 400,
@@ -491,7 +491,7 @@ describe("WorkflowsService persistence integration", () => {
               sourceNodeId: "brief",
               targetNodeId: "analysis",
               sourcePort: "out" as const,
-              targetPort: "goal" as const,
+              targetPort: "reference" as const,
             },
           },
           {
@@ -510,7 +510,7 @@ describe("WorkflowsService persistence integration", () => {
       expect(created).toMatchObject({
         revision: 1,
         layoutRevision: 0,
-        legacyAvailable: false,
+
       });
       expect(created.nodes).toHaveLength(3);
       expect(created.edges).toHaveLength(2);
@@ -557,7 +557,7 @@ describe("WorkflowsService persistence integration", () => {
                 sourceNodeId: "brief",
                 targetNodeId: "analysis",
                 sourcePort: "out",
-                targetPort: "candidate",
+                targetPort: "source",
               },
             },
           ],

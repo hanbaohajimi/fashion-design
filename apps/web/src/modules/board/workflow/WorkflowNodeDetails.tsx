@@ -7,19 +7,15 @@ import { GridDetails } from "../../../components/GridDetails";
 import { useEffect, useRef, useState } from "react";
 import {
   getWorkflowToolContract,
-  isRetiredWorkflowTool,
   parseWorkflowToolParameters,
   WORKFLOW_TOOL_KEYS,
   type WorkflowToolKey,
-  type AgentDesignBrief,
-  type AgentDesignEvaluation,
 } from "@fashion/shared";
 import {
   type WorkflowGraph,
   type WorkflowNode,
   type WorkflowInputPort,
   type WorkflowAttempt,
-  decideWorkflowCandidate,
   executeWorkflowNode,
   fetchWorkflowNodeHistory,
 } from "./workflow-api";
@@ -43,14 +39,10 @@ import { userFacingError } from "../../../components/user-facing-error";
 import { WorkflowDialog } from "./WorkflowDialog";
 import styles from "./workflow-canvas.module.css";
 import { useWorkspaceDraft } from "./workspace-drafts";
-import { TryOnReferenceEntry } from "./TryOnReferenceEntry";
-import { WardrobeReferenceEntry } from "./WardrobeReferenceEntry";
+import { FittingRoomSourceActions } from "../../studio/fitting-room/FittingRoomSourceActions";
 import { projectCanvasMedia, mediaDuration } from "./canvas-media";
 
 const PORT_LABELS: Readonly<Record<WorkflowInputPort, string>> = {
-  candidate: "设计图",
-  constraint: "设计约束",
-  goal: "设计目标",
   reference: "参考素材",
   source: "原图",
 };
@@ -61,8 +53,6 @@ export function NodeDetails({
   placementOnly = false,
   graph,
   node,
-  onCreateCollection,
-  onOpenAsset,
   onDelete,
   path,
   projectId,
@@ -78,11 +68,6 @@ export function NodeDetails({
   readonly onDirtyChange?: ((dirty: boolean) => void) | undefined;
   readonly graph: WorkflowGraph;
   readonly node: WorkflowNode | null;
-  readonly onCreateCollection: (
-    nodeId: string,
-    assetId: string,
-  ) => Promise<void>;
-  readonly onOpenAsset: (assetId: string) => void;
   readonly onDelete: (nodeId: string) => Promise<void>;
   readonly path: ReturnType<typeof lineageOf> | null;
   readonly projectId: string;
@@ -94,16 +79,10 @@ export function NodeDetails({
   readonly onEnsureConversation: () => Promise<string>;
   readonly setError: (message: string | null) => void;
 }) {
-  const [decisionKind, setDecisionKind] = useState<
-    "selected" | "rejected" | "compare"
-  >("selected");
-  const [decisionReason, setDecisionReason] = useState("");
   const [toolDirty, setToolDirty] = useState(false);
-  useWorkspaceDraft("decision", { decisionKind, decisionReason }, Boolean(decisionReason.trim()));
-  usePersistentDraft({ value: { decisionKind, decisionReason }, baseline: JSON.stringify({ decisionKind: "selected", decisionReason: "" }), objectKey: `decision:${node?.id ?? "new"}`, restore: draft => { setDecisionKind(draft.decisionKind); setDecisionReason(draft.decisionReason); } });
   useEffect(() => {
-    onDirtyChange?.(toolDirty || Boolean(decisionReason.trim()));
-  }, [decisionReason, onDirtyChange, toolDirty]);
+    onDirtyChange?.(toolDirty);
+  }, [onDirtyChange, toolDirty]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -124,20 +103,6 @@ export function NodeDetails({
   const media = projectCanvasMedia(node, projectId);
   const nodeError =
     typeof node.payload.error === "string" ? node.payload.error : null;
-  const brief =
-    node.type === "constraint" &&
-    node.payload.brief &&
-    typeof node.payload.brief === "object"
-      ? (node.payload.brief as AgentDesignBrief)
-      : null;
-  const report =
-    node.type === "evaluation" &&
-    node.payload.report &&
-    typeof node.payload.report === "object"
-      ? (node.payload.report as {
-          readonly evaluations?: readonly AgentDesignEvaluation[];
-        })
-      : null;
   return (
     <div className={styles.detailScroll} data-workspace={embedded}>
       {!embedded && nodeTypeLabel(node.type) !== displayNodeTitle(node) ? (
@@ -183,69 +148,17 @@ export function NodeDetails({
           src={nodeImageUrl(node)}
         />
       ) : null}
-      {node.type === "reference_image" || node.type === "sketch" ? (
+      {node.type === "reference_image" && typeof node.payload.fileAssetId === "string" ? (
         <section className={styles.detailSection}>
-          {node.type === "reference_image" && typeof node.payload.fileAssetId === "string" ? <TryOnReferenceEntry
-            key={node.payload.fileAssetId}
+          <FittingRoomSourceActions
             projectId={projectId}
-            fileAssetId={node.payload.fileAssetId}
+            source={{ kind: "file", id: node.payload.fileAssetId }}
             canEdit={!readOnly && node.canEditPayload === true}
-          /> : null}
-          {node.type === "reference_image" && typeof node.payload.fileAssetId === "string" ? <WardrobeReferenceEntry
-            key={`wardrobe:${node.payload.fileAssetId}`}
-            projectId={projectId}
-            fileAssetId={node.payload.fileAssetId}
-            canEdit={!readOnly && node.canEditPayload === true}
-          /> : null}
+          />
         </section>
       ) : null}
-      {brief ? (
-        <section className={styles.detailSection}>
-          <h4>设计约束</h4>
-          {brief.constraints.map((constraint) => (
-            <div className={styles.constraintRow} key={constraint.id}>
-              <span>
-                {constraint.priority === "must" ? "必须" : "偏好"} {" "}
-                {constraint.origin === "explicit" ? "明确提出" : "解释性建议"}
-              </span>
-              <p>{constraint.requirement}</p>
-              <small>
-                {constraint.verification === "visual"
-                  ? "可由图像判断"
-                  : "需实测或规格确认"}
-              </small>
-            </div>
-          ))}
-          {brief.unknowns.length > 0 ? (
-            <p>待确认：{brief.unknowns.join("；")}</p>
-          ) : null}
-        </section>
-      ) : null}
-      {report?.evaluations ? (
-        <section className={styles.detailSection}>
-          <h4>逐图评估</h4>
-          {report.evaluations.map((evaluation) => (
-            <div className={styles.constraintRow} key={evaluation.assetId}>
-              <strong>
-                {graph.nodes.find(
-                  (item) => item.payload.assetId === evaluation.assetId,
-                )?.title ?? "设计方案"}
-              </strong>
-              <p>{evaluation.summary}</p>
-              {evaluation.checks.map((check) => (
-                <p key={check.constraintId}>
-                  {check.status === "met"
-                    ? "✓ 符合"
-                    : check.status === "concern"
-                      ? "! 存疑"
-                      : "? 无法判断"}{" "}
-                  {check.observation}
-                </p>
-              ))}
-            </div>
-          ))}
-        </section>
-      ) : null}
+      {node.type !== "reference_image" && typeof node.payload.assetId === "string" ? <FittingRoomSourceActions
+        projectId={projectId} source={{ kind: "asset", id: node.payload.assetId }} canEdit={!readOnly} /> : null}
       {!readOnly && !embedded && (node.type === "sketch" || node.type === "swatch") ? (
         <Button
           onClick={() =>
@@ -280,73 +193,6 @@ export function NodeDetails({
           {outputs.length ? outputs.map((edge) => { const result = graph.nodes.find((item) => item.id === edge.targetNodeId); return result ? <p key={edge.id}>{displayNodeTitle(result)} {nodeSummary(result)}</p> : null; }) : <p>执行完成后，结果会出现在这里和画布中。</p>}
         </section>
       ) : null}
-      {node.type === "candidate" && assetId ? (
-        <section className={styles.detailSection}>
-          <h4>设计方案</h4>
-          {!embedded ? <button onClick={() => onOpenAsset(assetId)} type="button">
-            打开大图、版本与局部重绘
-          </button> : null}
-          <h4>设计师决定</h4>
-          <Select
-            aria-label="设计师决定"
-            disabled={readOnly}
-            onChange={(event) =>
-              setDecisionKind(event.target.value as typeof decisionKind)
-            }
-            value={decisionKind}
-          >
-            <option value="selected">选定方案</option>
-            <option value="compare">保留比较</option>
-            <option value="rejected">否决方案</option>
-          </Select>
-          <textarea
-            readOnly={readOnly}
-            className={styles.decisionReason}
-            onChange={(event) => setDecisionReason(event.target.value)}
-            placeholder="记录选择或否决理由"
-            rows={3}
-            value={decisionReason}
-          />
-          <button
-            disabled={readOnly || !decisionReason.trim()}
-            onClick={() =>
-              void decideWorkflowCandidate(
-                projectId,
-                node.id,
-                assetId,
-                decisionKind,
-                decisionReason.trim(),
-              )
-                .then((next) => {
-                  onGraphChange(next);
-                  setDecisionReason("");
-                })
-                .catch((cause: unknown) =>
-                  setError(
-                    cause instanceof Error ? cause.message : "决定保存失败",
-                  ),
-                )
-            }
-            type="button"
-          >
-            保存决定
-          </button>
-        </section>
-      ) : null}
-      {assetId && node.type === "candidate" ? (
-        <section className={styles.detailSection}>
-          <h4>系列</h4>
-          <button
-            disabled={readOnly}
-            onClick={() => void onCreateCollection(node.id, assetId)}
-            type="button"
-          >
-            {typeof node.payload.collectionId === "string"
-              ? "打开关联系列"
-              : "设为主推款并建立系列"}
-          </button>
-        </section>
-      ) : null}
       <GridDetails className={styles.detailSection}>
         <summary>来源与路径</summary>
         <div className={styles.detailMeta}>
@@ -375,7 +221,7 @@ export function NodeDetails({
               ))}
           </ol>
         ) : null}
-        {assetId ? <DesignPathPanel assetId={assetId} readOnly={readOnly} /> : null}
+        {assetId ? <DesignPathPanel assetId={assetId} /> : null}
       </GridDetails>
       <section className={styles.detailSection}>
         <button
@@ -530,8 +376,7 @@ export function ToolSettings({
     null,
   );
   const [localError, setLocalError] = useState<string | null>(null);
-  const retired = isRetiredWorkflowTool(node.type);
-  const canEdit = !readOnly && !retired && node.status === "ready" && node.type !== "restore_version";
+  const canEdit = !readOnly && node.status === "ready" && node.type !== "restore_version";
   const imageTool =
     node.type === "generate_design" || node.type === "edit_design";
   const dirty =
@@ -656,7 +501,7 @@ export function ToolSettings({
     <section className={styles.detailSection}>
       <h4>工具设置</h4>
       <p>
-        {retired ? "此旧流程已退役，原参数和历史结果仍可查看。新需求请在助手中讨论。" : canEdit
+        {canEdit
           ? "确认执行前可调整参数，保存后会记录到设计路径。"
           : "以下参数为该节点记录的设置；已运行节点不可修改。"}
       </p>
@@ -797,7 +642,7 @@ export function ToolSettings({
             {saving ? "正在保存…" : "保存工具参数"}
           </Button>
         ) : null}
-        {!readOnly && !retired && node.type !== "restore_version" &&
+        {!readOnly && node.type !== "restore_version" &&
         ["ready", "failed"].includes(node.status) ? (
           <Button
             variant={dirty ? "secondary" : "primary"}

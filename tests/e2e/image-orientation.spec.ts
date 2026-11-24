@@ -121,9 +121,11 @@ for (const width of [1440, 390, 320]) {
       ).toBeFocused();
     }
     await workspace.getByRole("button", { name: "关闭图片工作区" }).click();
-    await page
-      .getByRole("button", { name: "查看新方案 ↗", exact: true })
-      .click();
+    await expect(workspace).toBeHidden();
+    await expect(page.getByText("新的设计方案已到达", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "更多白板操作", exact: true }).click();
+    await page.getByRole("button", { name: "查看全图", exact: true }).click();
+    await state.open("外套调整 1");
     await expect(
       workspace.getByAltText("外套调整 1", { exact: true }),
     ).toBeVisible();
@@ -204,8 +206,78 @@ test("未确认的提交可用同一操作重试，恢复期间禁止再次创�
   });
 });
 
+test("数字裁剪保持画面比例，切换工具和刷新后保留范围", async ({ page }) => {
+  const state = await prepareImageOrientation(page);
+  await state.open();
+  const workspace = page.getByRole("dialog", { name: "图片工作区" });
+  const resize = workspace.getByRole("button", { name: "调整大小", exact: true });
+  await resize.click();
+  await workspace.getByRole("radio", { name: "裁剪", exact: true }).click();
+  const width = workspace.getByLabel("裁剪宽度", { exact: true });
+  const height = workspace.getByLabel("裁剪高度", { exact: true });
+  const left = workspace.getByLabel("裁剪左边距", { exact: true });
+  const outputWidth = workspace.getByLabel("输出宽度", { exact: true });
+  const outputHeight = workspace.getByLabel("输出高度", { exact: true });
+  await width.fill("300");
+  await height.fill("400");
+  await left.fill("70");
+  await left.press("Tab");
+  await expect(outputWidth).toHaveValue("300", { timeout: 3_000 });
+  await expect(outputHeight).toHaveValue("400");
+  await outputWidth.fill("240");
+  await outputWidth.press("Tab");
+  await workspace.getByRole("button", { name: "移动裁剪区域" }).press("ArrowRight");
+  await expect(left).toHaveValue("71");
+  await expect(outputWidth).toHaveValue("240");
+  await expect(outputHeight).toHaveValue("320");
+  await workspace.getByRole("button", { name: "收起工具" }).click();
+  await resize.click();
+  await expect(left).toHaveValue("71");
+  await workspace.getByRole("radio", { name: "缩放尺寸", exact: true }).click();
+  await expect(outputWidth).toHaveValue("600");
+  await expect(outputHeight).toHaveValue("800");
+  await workspace.getByRole("radio", { name: "裁剪", exact: true }).click();
+  await workspace.getByRole("button", { name: "关闭图片工作区" }).click();
+  await page.reload();
+  await state.open();
+  await expect(left).toHaveValue("71");
+  await expect(outputWidth).toHaveValue("240");
+  await workspace.getByRole("button", { name: "保存为新版本" }).click();
+  await expect(workspace.getByRole("button", { name: "查看编辑结果" })).toBeVisible();
+  expect(state.commands).toHaveLength(1);
+  expect(state.commands[0]?.parameters).toMatchObject({
+    width: 240,
+    height: 320,
+    crop: { left: 71, top: 0, width: 300, height: 400 },
+  });
+  await workspace.getByRole("button", { name: "查看编辑结果" }).click();
+  await expect(workspace.getByText("240 × 320", { exact: true })).toBeVisible();
+  expect(state.errors).toEqual([]);
+});
+
+test("原图和工作流暂时不可读时仍能确认已提交的操作", async ({ page }) => {
+  const state = await prepareImageOrientation(page);
+  await state.open();
+  const workspace = page.getByRole("dialog", { name: "图片工作区" });
+  await workspace.getByRole("button", { name: "旋转与翻转", exact: true }).click();
+  await workspace.getByRole("button", { name: "向右旋转 90 度" }).click();
+  state.failNextSubmission();
+  await workspace.getByRole("button", { name: "保存为新版本" }).click();
+  await expect(workspace.getByRole("button", { name: "重试原操作" })).toBeVisible();
+  await workspace.getByRole("button", { name: "关闭图片工作区" }).click();
+  await page.route("**/api/design-assets/look-0/content*", route => route.fulfill({ status: 503 }));
+  await page.reload();
+  await state.open();
+  await expect(workspace.getByText("图片加载失败", { exact: false })).toBeVisible();
+  await page.route(/\/api\/projects\/[^/]+\/workflow$/u, route => route.fulfill({ status: 503 }));
+  await workspace.getByRole("button", { name: "重试原操作" }).click();
+  await expect.poll(() => state.results.size, { timeout: 6_000 }).toBe(1);
+  expect(state.commands).toHaveLength(2);
+  expect(state.commands[1]).toEqual(state.commands[0]);
+});
+
 test("减弱动态、键盘和短屏仍能预览、复位与保存", async ({ page }) => {
-  const state = await prepareImageOrientation(page, 320, 568);
+  const state = await prepareImageOrientation(page, 1024, 600);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
@@ -236,7 +308,7 @@ test("减弱动态、键盘和短屏仍能预览、复位与保存", async ({ pa
     workspace.getByRole("button", { name: "保存为新版本" }),
   ).toBeInViewport({ ratio: 1 });
   await workspace.screenshot({
-    path: "output/playwright/image-orientation/short-mobile.png",
+    path: "output/playwright/image-orientation/short-desktop.png",
   });
   expect(state.commands).toHaveLength(0);
 });

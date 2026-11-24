@@ -6,7 +6,10 @@ import { emptyCanvasCreationDraft, type CreationInputBinding } from "@fashion/sh
 import { CreationComposer } from "./CreationComposer";
 import type { WorkflowGraph } from "./workflow-api";
 
-vi.mock("../../../components/ui", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
+vi.mock("../../../components/ui", async (original) => ({
+  ...await original<typeof import("../../../components/ui")>(),
+  Tooltip: ({ children }: { children: ReactNode }) => children,
+}));
 vi.mock("../../../components/VoicePill", () => ({ VoicePill: () => null }));
 vi.mock("../../../components/drafts/use-persistent-draft", () => ({ useDraftScope: () => null, usePersistentDraft: () => ({ ready: true, conflict: null, acknowledge: vi.fn() }) }));
 afterEach(cleanup);
@@ -18,7 +21,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 function uploadField(container: HTMLElement) { const field = container.querySelector('input[type="file"]'); if (!field) throw new Error("缺少上传入口"); return field; }
-const graph: WorkflowGraph = { projectId: "project", revision: 0, layoutRevision: 0, nodes: [], edges: [], legacyAvailable: false };
+const graph: WorkflowGraph = { projectId: "project", revision: 0, layoutRevision: 0, nodes: [], edges: [] };
 function Harness({ onUpload }: { onUpload: (files: readonly File[]) => Promise<CreationInputBinding[]> }) {
   const [value, onChange] = useState(emptyCanvasCreationDraft);
   return <CreationComposer creation={undefined} source={undefined} value={value} graph={graph} canEdit pending={false} submitting={false} pendingSave={false} onRetrySave={async () => {}} style={{}} onChange={onChange} onSave={async () => {}} onGenerate={async () => {}} onUpload={onUpload} />;
@@ -32,11 +35,11 @@ describe("上传参考期间的草稿", () => {
     fireEvent.change(uploadField(view.container), { target: { files: [new File(["picture"], "ref.png", { type: "image/png" })] } });
     fireEvent.change(screen.getByRole("textbox", { name: "本次创作要求" }), { target: { value: "上传时输入的新要求" } });
     fireEvent.click(screen.getByRole("button", { name: "生成参数" }));
-    fireEvent.change(screen.getByLabelText("数量"), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("radio", { name: "3张" }));
     await act(async () => upload.resolve([{ id: "uploaded", nodeId: "source-2", assetId: "asset-2" }]));
     await waitFor(() => expect(view.container.querySelector('[data-creation-reference="uploaded"]')).not.toBeNull());
     expect((screen.getByRole("textbox", { name: "本次创作要求" }) as HTMLTextAreaElement).value).toBe("上传时输入的新要求");
-    expect((screen.getByLabelText("数量") as HTMLSelectElement).value).toBe("3");
+    expect(screen.getByRole("radio", { name: "3张" }).getAttribute("aria-checked")).toBe("true");
     expect(onUpload).toHaveBeenCalledTimes(1);
   });
 

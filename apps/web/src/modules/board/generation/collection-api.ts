@@ -88,9 +88,11 @@ export async function updateCollection(
 export async function importDesignAsset(
   projectId: string,
   fileId: string,
+  signal?: AbortSignal,
 ): Promise<{ readonly id: string }> {
   const response = await fetch("/api/design-assets/import", {
     method: "POST",
+    ...(signal ? { signal } : {}),
     body: JSON.stringify({ fileId, projectId }),
     credentials: "include",
     headers: { "Content-Type": "application/json" },

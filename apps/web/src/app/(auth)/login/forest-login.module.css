@@ -16,6 +16,7 @@
   min-width: 0;
   padding: 56px 32px;
   text-align: center;
+  background: radial-gradient(ellipse 85% 48% at 50% 48%, var(--color-action-subtle), transparent), var(--color-canvas);
 }
 
 .brand {
@@ -30,28 +31,13 @@
   aspect-ratio: 1;
 }
 
-.brandStory h2 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 400;
-  line-height: 1.6;
-  letter-spacing: -0.02em;
-}
-
-.brandStory p {
-  margin: 20px 0 0;
-  color: var(--color-ink-secondary);
-  font-size: 14px;
-  line-height: 1.8;
-}
-
 .formRegion {
   display: flex;
   align-items: center;
   justify-content: center;
   min-width: 0;
   padding: 48px clamp(24px, 3.3vw, 64px);
-  background: var(--color-brand-bg);
+  background: var(--color-paper);
 }
 
 .formPanel {
@@ -107,6 +93,12 @@
   margin-top: 12px;
 }
 
+.hint {
+  color: var(--color-ink-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .message {
   margin: 24px 0 0;
   padding: 16px;
@@ -131,7 +123,8 @@
   margin-top: 12px;
 }
 
-.messageActions button {
+.messageActions button,
+.messageActions a {
   min-height: 44px;
   padding: 8px 0;
   border: 0;
@@ -144,7 +137,8 @@
   cursor: pointer;
 }
 
-.messageActions button:hover:not(:disabled) {
+.messageActions button:hover:not(:disabled),
+.messageActions a:hover {
   color: var(--color-action-hover);
 }
 
@@ -153,7 +147,8 @@
   cursor: default;
 }
 
-.messageActions button:focus-visible {
+.messageActions button:focus-visible,
+.messageActions a:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 3px;
 }
@@ -185,10 +180,6 @@
     height: 64px;
   }
 
-  .brandStory {
-    display: none;
-  }
-
   .formRegion {
     padding: 0 24px 40px;
     background: transparent;
@@ -213,15 +204,11 @@
   }
 }
 .validation {
+  animation: validation-enter 220ms var(--ease-enter);
   min-height: 1.5em;
   color: var(--color-error);
   font-size: 12px;
   line-height: 1.5;
 }
-.validation[data-error="true"] { animation: validation-enter 220ms var(--ease-enter); }
-.validation[data-valid="true"] { color: var(--color-success); }
-.validation span { display: inline-flex; gap: 5px; align-items: center; }
-.validation path { stroke-dasharray: 1; animation: validation-check var(--motion-feedback-check) var(--ease-enter) both; }
-@keyframes validation-check { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes validation-enter { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .validation[data-error="true"], .validation path { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .validation { animation: none; } }

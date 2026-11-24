@@ -1,7 +1,5 @@
 "use client";
 
-import { useDraftScope } from "../drafts/use-persistent-draft";
-import { setLocalActivity, removeLocalActivity } from "../../modules/tasks/local-activities";
 import { useEffect, useRef, useState } from "react";
 import { Button, ImagePreview } from "../ui";
 import styles from "./upload-feedback.module.css";
@@ -12,8 +10,6 @@ const labels: Record<Stage, string> = { queued: "等待上传", signing: "准备
 
 /** Feedback for existing single-file flows; callers still own business steps and outcomes. */
 export function useUploadFeedback() {
-  const scope = useDraftScope();
-  const activityId = useRef("");
   const [preview, setPreview] = useState<UploadFeedbackState | null>(null);
   const active = useRef<{ controller: AbortController; url?: string; frame?: number | undefined; value: UploadFeedbackState } | null>(null);
   const dispose = () => {
@@ -23,7 +19,6 @@ export function useUploadFeedback() {
     if (record.url) { URL.revokeObjectURL(record.url); delete record.url; }
     if (record.frame !== undefined) cancelAnimationFrame(record.frame);
     active.current = null;
-    removeLocalActivity(activityId.current);
   };
   const clear = () => { dispose(); setPreview(null); };
   useEffect(() => {
@@ -35,11 +30,9 @@ export function useUploadFeedback() {
     dispose();
     const url = typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : undefined;
     const record = { controller: new AbortController(), ...(url ? { url } : {}), value: { name: file.name, src: url, stage: "queued" as Stage, progress: null as number | null }, frame: undefined as number | undefined };
-    activityId.current = crypto.randomUUID();
     active.current = record; setPreview({ ...record.value });
     const update = () => { if (active.current === record) {
       setPreview({ ...record.value });
-      if (scope) setLocalActivity({ id: activityId.current, accountId: scope.accountId, projectId: scope.projectId, name: file.name, stage: record.value.stage, cancel: () => { record.controller.abort(); record.value.stage = "canceled"; update(); } });
     } };
     update();
     const release = () => { if (record.url) { URL.revokeObjectURL(record.url); delete record.url; } };

@@ -9,7 +9,7 @@
 .rippleInk {
   position: absolute;
   border-radius: 50%;
-  background: var(--interaction-ripple-ink, rgb(40 100 82 / 14%));
+  background: var(--interaction-ripple-ink, var(--color-selection-brush));
   pointer-events: none;
   animation: ripple var(--duration-result) var(--ease-enter) forwards;
 }

@@ -22,25 +22,6 @@
   gap: var(--space-2);
 }
 
-.header strong {
-  font-size: var(--text-body, 14px);
-  font-weight: 500;
-  color: var(--color-ink);
-}
-
-.count {
-  margin-inline-end: auto;
-  font-size: var(--text-label, 12px);
-  color: var(--color-ink-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.outcome {
-  margin: 0;
-  font-size: var(--text-label, 12px);
-  color: var(--color-status-warning, #8c5831);
-}
-
 /* 2 列网格（1–2 张图） */
 .grid {
   display: grid;
@@ -104,7 +85,7 @@
   min-height: 80px;
   overflow: hidden;
   border-radius: var(--radius-lg);
-  background: var(--image-stage-background, #e7e9e2);
+  background: var(--image-stage-background);
   border: var(--border-hairline-width, 1px) solid var(--border-thin, color-mix(in oklab, var(--color-ink) 7%, transparent));
   display: grid;
   place-items: center;

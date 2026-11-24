@@ -50,7 +50,9 @@ const workflowReadSchema = z.object({ type: z.enum(["nodes", "attempts", "branch
 const isInferred = (value: unknown) => ["inferred", "interpretation"].includes(String(contextObject(value).origin));
 function policyNode(node: unknown, policy: ReadPolicy): Record<string, unknown> {
   const result = { ...contextObject(node) };
-  if (policy.trajectory === false) { delete result.decision; delete result.report; delete result.rationale; }
+  // Previously saved contexts can still contain the retired candidate decision.
+  delete result.decision;
+  if (policy.trajectory === false) { delete result.report; delete result.rationale; }
   if (policy.hiddenIntent === false && result.brief) {
     const brief = contextObject(result.brief);
     result.brief = { ...brief, constraints: (Array.isArray(brief.constraints) ? brief.constraints : []).filter((item) => !isInferred(item)) };
@@ -61,6 +63,7 @@ function policyNode(node: unknown, policy: ReadPolicy): Record<string, unknown> 
 /** Apply the same factor gates to the initial prompt and every supplemental read. */
 export function applyWorkflowReadPolicy(rawContext: unknown, rawSlots: unknown, previousPlan: unknown, policy: ReadPolicy = {}) {
   const context = { ...contextObject(rawContext) }, slots = { ...contextObject(rawSlots) };
+  delete context.decisions;
   const filteredItems = (value: unknown) => (Array.isArray(value) ? value : []).filter((item) => !isInferred(item));
   if (Array.isArray(context.nodes)) context.nodes = context.nodes.map((node) => policyNode(node, policy));
   if (policy.hiddenIntent === false) {
@@ -69,7 +72,7 @@ export function applyWorkflowReadPolicy(rawContext: unknown, rawSlots: unknown, 
     context.scopedMemory = (Array.isArray(context.scopedMemory) ? context.scopedMemory : []).filter((item) => explicitIds.has(contextObject(item).id));
   }
   if (policy.trajectory === false) {
-    for (const key of ["edges", "attempts", "decisions", "versionHistory", "semanticChanges", "mutations", "executions"]) context[key] = [];
+    for (const key of ["edges", "attempts", "versionHistory", "semanticChanges", "mutations", "executions"]) context[key] = [];
     context.trajectory = null;
   }
   if (policy.dialog === false) {
@@ -80,11 +83,13 @@ export function applyWorkflowReadPolicy(rawContext: unknown, rawSlots: unknown, 
   if (Object.keys(goals).length) slots.initialGoal = { ...goals, requirements: context.requirements ?? goals.requirements, ...(policy.dialog === false ? { objectiveHistory: [] } : {}) };
   const step = contextObject(slots.currentStepGoal);
   if (Object.keys(step).length) slots.currentStepGoal = { ...step, ...(policy.dialog === false ? { currentTask: null, focusNodeIds: context.referencedNodeIds ?? [] } : {}), ...(Object.values(policy).some((value) => value === false) ? { plan: null } : {}) };
-  const trajectory = contextObject(slots.designTrajectory);
-  if (Object.keys(trajectory).length) slots.designTrajectory = { ...trajectory,
-    nodes: Array.isArray(trajectory.nodes) ? trajectory.nodes.map((node) => policyNode(node, policy)) : [],
-    ...(policy.trajectory === false ? { edges: [], trajectory: null, episodes: [], semanticChanges: [], mutations: [], attempts: [], executions: [], decisions: [] } : {}),
-  };
+  const trajectory = { ...contextObject(slots.designTrajectory) };
+  if (Object.keys(trajectory).length) {
+    delete trajectory.decisions;
+    trajectory.nodes = Array.isArray(trajectory.nodes) ? trajectory.nodes.map((node) => policyNode(node, policy)) : [];
+    if (policy.trajectory === false) Object.assign(trajectory, { edges: [], trajectory: null, episodes: [], semanticChanges: [], mutations: [], attempts: [], executions: [] });
+    slots.designTrajectory = trajectory;
+  }
   if (policy.dialog === false) slots.dialogue = { unavailable: true, messages: [], summary: null, proposalDecisions: [] };
   if (policy.hiddenIntent === false) slots.implicitIntent = { ...contextObject(slots.implicitIntent), preferences: context.preferences ?? [], scopedMemory: context.scopedMemory ?? [], unavailable: true };
   return { context, slots: rawSlots === undefined ? undefined : slots, previousPlan: Object.values(policy).some((value) => value === false) ? null : previousPlan };
@@ -102,7 +107,7 @@ export class WorkflowReadGateway {
     const parsed = workflowReadSchema.safeParse(request);
     if (!parsed.success) throw new BadRequestException("补读仅接受合法类型和最多16个本地编号");
     if (graph.projectId !== projectId) throw new BadRequestException("补读画布不属于当前项目");
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     const ids = [...new Set(parsed.data.ids)];
     const remaining = Math.max(0, Math.min(MAX_REQUEST_CHARACTERS, MAX_READ_CHARACTERS - this.characters));
     if (!remaining) return { result: { type: request.type, ids, unavailable: true, reason: "补读字符预算已用尽", remainingCharacters: 0 } };

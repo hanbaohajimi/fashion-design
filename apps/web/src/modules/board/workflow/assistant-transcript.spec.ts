@@ -50,20 +50,10 @@ const progress = (
   version: 1,
   executionId: "exec-1",
   toolNodeId: "tool",
-  title: "雾蓝通勤",
   operation: "image",
   status,
   updatedAt: now,
-  counts: {
-    total: 1,
-    completed: status === "completed" ? 1 : 0,
-    preparing: 0,
-    queued: 0,
-    running: status === "running" ? 1 : 0,
-    failed: status === "failed" ? 1 : 0,
-    canceled: 0,
-  },
-  cancelTaskIds: status === "running" ? ["task-1"] : [],
+  cancelTaskIds: status === "active" ? ["task-1"] : [],
 });
 const result = (
   status: WorkflowExecutionResult["status"] = "completed",
@@ -94,7 +84,7 @@ const submitted = () =>
     executionId: "exec-1",
     context: {
       creationActivity: activity("submitted"),
-      executionProgress: progress("running"),
+      executionProgress: progress("active"),
     },
   });
 const completed = () =>
@@ -120,7 +110,7 @@ describe("assistant transcript projection", () => {
       kind: "executing",
       executionId: "exec-1",
       replyToId: "user",
-      context: { executionProgress: progress("running") },
+      context: { executionProgress: progress("active") },
     });
     const saved = message("saved", {
       origin: "creative_activity",
@@ -160,7 +150,7 @@ describe("assistant transcript projection", () => {
     };
     expect(assistantTranscript([pending, completed()]).rows).toHaveLength(1);
     const unrelated = message("other", {
-      context: { creationActivity: activity("submitted", { runId: "run-2" }) },
+      context: { creationActivity: activity("submitted", { runId: "run-2", status: "failed" }) },
     });
     expect(
       assistantTranscript([pending, unrelated, completed()]).rows,
@@ -170,7 +160,7 @@ describe("assistant transcript projection", () => {
   it("同名重跑、交错任务及不同会话不按时间或目标名称合并", () => {
     const rerun = message("rerun", {
       executionId: "exec-2",
-      context: { creationActivity: activity("submitted", { runId: "run-2" }) },
+      context: { creationActivity: activity("submitted", { runId: "run-2" }), executionProgress: { ...progress("active"), executionId: "exec-2" } },
     });
     const foreign = {
       ...completed(),
@@ -192,7 +182,7 @@ describe("assistant transcript projection", () => {
       kind: "clarify",
       content: "你希望哪种面料？",
       executionId: "exec-1",
-      context: { executionProgress: progress("running") },
+      context: { executionProgress: progress("active") },
     });
     const projected = assistantTranscript([
       submitted(),

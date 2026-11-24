@@ -160,9 +160,12 @@ export function sameDraftBaseline(left: string, right: string) {
 
 /** Exclude ephemeral references; real resource IDs remain serializable. */
 export function serializeDraft(value: unknown): string {
+  // JSONB may return a creation's parameters and reference labels in a different key order.
+  const creation = value && typeof value === "object" && "prompt" in value && "inputs" in value && "basedOnInputId" in value;
   return JSON.stringify(value, (_key, item: unknown) => {
     if (typeof File !== "undefined" && item instanceof File || typeof Blob !== "undefined" && item instanceof Blob) return undefined;
     if (typeof item === "string" && (/^blob:/u.test(item) || /[?&](?:X-Amz-Signature|X-Amz-Credential|token)=/iu.test(item))) return undefined;
-    return item;
+    return creation && item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item;
   });
 }

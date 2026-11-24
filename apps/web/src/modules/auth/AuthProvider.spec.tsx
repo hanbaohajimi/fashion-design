@@ -66,7 +66,7 @@ it("同标签进入登录确认页会隔离旧身份，返回工作区重新读�
   expect(result.current.session?.user.id).toBe("b");
 });
 
-it.each(["/share/shared-image", "/auth/confirm", "/login"])("进入公开页面 %s 后回到原账号不会清理未提交草稿", async (pathname) => {
+it.each(["/auth/confirm", "/login"])("进入认证页面 %s 后回到原账号会保留未提交草稿", async (pathname) => {
   mocks.fetchMe.mockImplementation(() => Promise.resolve(sessionResponse("a")));
   localStorage.setItem("fashion-sketch:a:project", "未提交草图");
   const { result, rerender } = renderHook(useAuth, { wrapper: AuthProvider });

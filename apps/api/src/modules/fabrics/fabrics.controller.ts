@@ -1,15 +1,20 @@
 import {
   BadRequestException,
   Body,
+  type CallHandler,
   Controller,
   Delete,
+  type ExecutionContext,
   Get,
   Header,
   HttpCode,
   HttpStatus,
   Inject,
+  Injectable,
+  type NestInterceptor,
   Param,
   Patch,
+  PayloadTooLargeException,
   Post,
   Query,
   Res,
@@ -20,6 +25,7 @@ import {
 import { FileInterceptor } from "@nestjs/platform-express";
 import { RateLimit, RateLimitGuard } from "../../security/rate-limit.guard";
 import type { Response } from "express";
+import { catchError } from "rxjs";
 import { z } from "zod";
 
 import { CurrentUser } from "../auth/current-user.decorator";
@@ -39,6 +45,21 @@ import {
 
 const fabricIdSchema = z.string().min(1).max(100);
 const PRIVATE_NO_STORE = "private, no-store";
+
+@Injectable()
+class FabricUploadErrors implements NestInterceptor {
+  intercept(_context: ExecutionContext, next: CallHandler) {
+    return next.handle().pipe(catchError((error: unknown) => {
+      // Nest matches Multer's error text, which can change between versions.
+      if (!(error instanceof Error) || error.name !== "MulterError" || !("code" in error)) throw error;
+      if (error.code === "LIMIT_FILE_SIZE") throw new PayloadTooLargeException("面料主图不能超过 50MB");
+      throw new BadRequestException({
+        code: "FABRIC_INVALID_UPLOAD",
+        message: "请提交一张面料主图及对应的面料资料。",
+      });
+    }));
+  }
+}
 
 function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -94,16 +115,17 @@ export class FabricsController {
   async image(
     @CurrentUser() user: AuthenticatedUser,
     @Param("id") fabricId: string,
+    @Query("inline") inline: string | undefined,
     @Res() response: Response,
   ): Promise<void> {
+    const id = parseOrThrow(fabricIdSchema, fabricId);
     response.setHeader("Cache-Control", PRIVATE_NO_STORE);
-    response.redirect(
-      307,
-      await this.fabricsService.imageUrl(
-        user.userId,
-        parseOrThrow(fabricIdSchema, fabricId),
-      ),
-    );
+    if (inline === "1") {
+      const image = await this.fabricsService.inlineImage(user.userId, id);
+      response.set("X-Content-Type-Options", "nosniff").type(image.contentType).send(image.body);
+      return;
+    }
+    response.redirect(307, await this.fabricsService.imageUrl(user.userId, id));
   }
 
   @Get(":id")
@@ -123,8 +145,9 @@ export class FabricsController {
   @RateLimit({ keyBy: "user", name: "fabric-upload", limit: 20, windowSeconds: 60, limitEnv: "FABRIC_UPLOAD_RATE_LIMIT" })
   @Header("Cache-Control", PRIVATE_NO_STORE)
   @UseInterceptors(
+    FabricUploadErrors,
     FileInterceptor("mainImage", {
-      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+      limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 2, fieldSize: 64 * 1024 },
     }),
   )
   create(

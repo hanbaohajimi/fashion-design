@@ -1,37 +1,59 @@
 "use client";
 
+import { MAX_SIGN_IN_PASSWORD_LENGTH } from "@fashion/shared";
+import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { Button, Input } from "../../../components/ui";
-import { BrandLockup } from "../../../components/BrandLockup";
-import { useSubmitFeedback } from "../../../components/interactions/use-submit-feedback";
 import { motionEase, motionTime } from "../../../components/interactions/motion-policy";
-import { readErrorMessage } from "../../../modules/auth/auth-api";
-import { safeAuthReturnTo, rememberAuthReturnTo } from "../../../modules/auth/auth-return";
+import { useSubmitFeedback } from "../../../components/interactions/use-submit-feedback";
+import { announceSessionChange } from "../../../modules/auth/AuthProvider";
+import { readErrorMessage, submitAuth, type SignInResponse } from "../../../modules/auth/auth-api";
+import { rememberAuthReturnTo, safeAuthReturnTo } from "../../../modules/auth/auth-return";
+import { AuthPageLayout } from "../AuthPageLayout";
 import styles from "./forest-login.module.css";
 
-type FormState = "idle" | "sending" | "sent";
+const forms = {
+  password: { title: "登录", intro: undefined, submit: "登录", pending: "正在登录…" },
+  register: { title: "创建账号", intro: "打开邮箱中的确认链接，即可设置密码。", submit: "发送注册邮件", pending: "正在发送…" },
+  recover: { title: "设置或找回密码", intro: "输入原账号的邮箱，打开邮件中的链接设置密码。", submit: "发送设密邮件", pending: "正在发送…" },
+} as const;
+type Mode = keyof typeof forms;
 
 export default function LoginPage() {
+  const router = useRouter();
+  const [mode, setMode] = useState<Mode>("password");
   const [email, setEmail] = useState("");
-  const [state, setState] = useState<FormState>("idle");
+  const [password, setPassword] = useState("");
+  const [ready, setReady] = useState(false);
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentEmail, setSentEmail] = useState<string | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
+  const sentStatus = useRef<HTMLParagraphElement>(null);
   const [formatError, setFormatError] = useState<string | null>(null);
-  const [formatValid, setFormatValid] = useState(false);
   const [composing, setComposing] = useState(false);
-  const returnTo = useRef("/");
   const feedback = useSubmitFeedback();
   const flight = useRef(false);
+  const form = forms[mode];
+  const disabled = !ready || pending;
+
   useEffect(() => {
-    returnTo.current = safeAuthReturnTo(new URLSearchParams(window.location.search).get("returnTo"));
+    // The server-rendered form waits for its submit handler before taking input.
+    const timer = window.setTimeout(() => setReady(true), 0);
+    return () => window.clearTimeout(timer);
   }, []);
-  const validate = () => {
+  useEffect(() => {
+    if (ready) emailInputRef.current?.focus();
+  }, [ready]);
+
+  useEffect(() => {
+    if (sentEmail) sentStatus.current?.focus();
+  }, [sentEmail]);
+
+  const validateEmail = () => {
     const valid = emailInputRef.current?.validity.valid ?? false;
-    const message = valid ? null : "请输入有效的邮箱地址。";
-    setFormatError(message);
-    setFormatValid(valid);
+    setFormatError(valid ? null : "请输入有效的邮箱地址。");
     return valid;
   };
   useEffect(() => {
@@ -39,188 +61,165 @@ export default function LoginPage() {
     const timer = setTimeout(() => {
       const valid = emailInputRef.current?.validity.valid ?? false;
       setFormatError(valid ? null : "请输入有效的邮箱地址。");
-      setFormatValid(valid);
     }, 400);
     return () => clearTimeout(timer);
   }, [email, composing]);
 
-  async function sendLoginLink(targetEmail: string): Promise<void> {
-    if (flight.current || state === "sending") {
-      return;
-    }
-
-    const normalizedEmail = targetEmail.trim().toLowerCase();
-    rememberAuthReturnTo(returnTo.current);
-    setError(null);
-    setState("sending");
+  async function submit(targetEmail: string): Promise<void> {
+    if (flight.current) return;
     flight.current = true;
+    let navigating = false;
+    const normalizedEmail = targetEmail.trim().toLowerCase();
+    const requested = new URLSearchParams(window.location.search).get("returnTo");
+    const returnTo = requested ? safeAuthReturnTo(requested) : null;
+    setError(null);
+    setPending(true);
     const receipt = feedback.begin("login");
 
     try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ action: "send", email: normalizedEmail }),
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-      });
-
+      const response = await submitAuth(mode === "password"
+        ? { action: mode, email: normalizedEmail, password }
+        : { action: mode, email: normalizedEmail });
       if (!response.ok) {
-        setError(
-          await readErrorMessage(response, "登录邮件发送失败，请稍后重试。"),
-        );
-        setState("idle");
+        setError(await readErrorMessage(response,
+          mode === "password" ? "登录失败，请稍后重试。" : "邮件发送失败，请稍后重试。",
+        ));
         receipt.fail();
         return;
       }
 
+      if (mode === "password") {
+        const body = (await response.json()) as SignInResponse;
+        const target = returnTo ?? (body.projectId ? `/${encodeURIComponent(body.projectId)}` : "/");
+        announceSessionChange();
+        receipt.succeed();
+        router.replace(target);
+        router.refresh();
+        navigating = true;
+        return;
+      }
+
+      rememberAuthReturnTo(returnTo);
       setEmail(normalizedEmail);
       setSentEmail(normalizedEmail);
-      setState("sent");
       receipt.succeed();
     } catch {
       setError("无法连接认证服务，请检查网络后重试。");
-      setState("idle");
       receipt.fail();
     } finally {
-      flight.current = false;
+      if (!navigating) {
+        flight.current = false;
+        setPending(false);
+      }
     }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!validate()) return;
-    void sendLoginLink(email);
+    if (!sentEmail && validateEmail()) void submit(email);
   }
 
-  function changeEmail(): void {
+  function switchForm(next: Mode): void {
+    setMode(next);
+    setPassword("");
     setError(null);
     setSentEmail(null);
-    setState("idle");
     setFormatError(null);
-    setFormatValid(false);
     feedback.reset();
     window.setTimeout(() => emailInputRef.current?.focus(), 0);
   }
 
   return (
-    <main className={styles.page}>
-      <aside className={styles.brandPanel} aria-label="森织 设计工作室">
-        <BrandLockup size={360} className={styles.brand} />
-        <div className={styles.brandStory}>
-          <h2>
-            从灵感到交付，
-            <br />
-            让每一版都有来处。
-          </h2>
-          <p>
-            收集素材、推敲方案、整理款式与技术资料。
-            <br />
-            登录后继续你的设计。
+    <AuthPageLayout title={sentEmail ? "请查收邮件" : form.title} intro={sentEmail ? undefined : form.intro}>
+      {sentEmail ? (
+        <>
+          <p className={styles.message} id="login-status" ref={sentStatus} role="status" tabIndex={-1}>
+            {mode === "register"
+              ? `请检查 ${sentEmail} 的收件箱。已有账号可通过设密入口继续。`
+              : `如果 ${sentEmail} 已注册，请打开收件箱中的设密链接。`}
           </p>
-        </div>
-      </aside>
-      <div className={styles.formRegion}>
-        <section className={styles.formPanel} aria-labelledby="auth-title">
-          <div className={styles.formHeader}>
-            <h1 className={styles.formTitle} id="auth-title">
-              登录或注册
-            </h1>
-            <p className={styles.intro}>
-              输入邮箱，我们会向你发送一次性登录链接。首次使用的邮箱将自动完成注册。
-            </p>
+          <div className={styles.messageActions}>
+            <button disabled={disabled} onClick={() => void submit(sentEmail)} type="button">重新发送</button>
+            <button disabled={disabled} onClick={() => switchForm(mode)} type="button">换个邮箱</button>
           </div>
-
-          <form
-            aria-busy={state === "sending"}
-            className={styles.form}
-            onSubmit={handleSubmit}
-          >
-            <label htmlFor="email">邮箱地址</label>
-            <Input
-              aria-describedby={
-                [formatError || formatValid ? "login-format" : null, error ? "login-error" : null, sentEmail ? "login-status" : null].filter(Boolean).join(" ") || undefined
-              }
-              aria-invalid={Boolean(formatError) || undefined}
-              autoCapitalize="none"
-              autoComplete="email"
-              autoFocus
-              disabled={state === "sending" || Boolean(sentEmail)}
-              enterKeyHint="send"
-              id="email"
-              inputMode="email"
-              name="email"
-              onChange={(event) => { setEmail(event.target.value); setError(null); setFormatValid(!composing && Boolean(formatError) && event.target.validity.valid); if (!composing && (event.target.validity.valid || !event.target.value)) setFormatError(null); }}
-              onBlur={() => { if (!composing && email) validate(); }}
-              onCompositionStart={() => { setComposing(true); setFormatValid(false); }}
-              onCompositionEnd={() => setComposing(false)}
-              onInvalid={(event) => {
-                event.preventDefault();
-                setFormatError("请输入有效的邮箱地址。");
-                setFormatValid(false);
-                event.currentTarget.focus();
-                const duration = motionTime("--motion-content-enter", 400);
-                if (duration) event.currentTarget.animate?.([0, -4, 4, -2, 2, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration, easing: motionEase() });
-              }}
-              placeholder="designer@example.com"
-              ref={emailInputRef}
-              required
-              spellCheck={false}
-              type="email"
-              value={email}
-            />
-            <small id="login-format" className={styles.validation} data-error={Boolean(formatError)} data-valid={formatValid} role={formatError ? "alert" : undefined}>{formatError ?? (formatValid ? <span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="m4 10 4 4 8-9" pathLength="1" stroke="currentColor" strokeWidth="1.5" /></svg>邮箱格式有效</span> : null)}</small>
-            <Button
-              variant="primary"
-              disabled={state === "sending" || state === "sent"}
-              type="submit"
-              loading={state === "sending"}
-              feedback={feedback.snapshot}
-              feedbackAction="login"
-            >
-              {state === "sending"
-                ? "正在发送…"
-                : sentEmail
-                  ? "邮件已发送"
-                  : "发送登录链接"}
-            </Button>
-          </form>
-
-          {sentEmail ? (
+        </>
+      ) : (
+        <form aria-busy={pending} className={styles.form} method="post" onSubmit={handleSubmit}>
+          <label htmlFor="email">邮箱地址</label>
+          <Input
+            aria-describedby={[
+              formatError ? "login-format" : null,
+              error ? "login-error" : null,
+            ].filter(Boolean).join(" ") || undefined}
+            aria-invalid={Boolean(formatError) || undefined}
+            autoCapitalize="none"
+            autoComplete={mode === "password" ? "username" : "email"}
+            disabled={disabled}
+            id="email"
+            inputMode="email"
+            maxLength={254}
+            name="email"
+            onChange={(event) => {
+              setEmail(event.target.value);
+              setError(null);
+              if (!composing && (event.target.validity.valid || !event.target.value)) setFormatError(null);
+            }}
+            onBlur={() => { if (!composing && email) validateEmail(); }}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+            onInvalid={(event) => {
+              event.preventDefault();
+              setFormatError("请输入有效的邮箱地址。");
+              event.currentTarget.focus();
+              const duration = motionTime("--motion-content-enter", 400);
+              if (duration) event.currentTarget.animate?.([0, -4, 4, -2, 2, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration, easing: motionEase() });
+            }}
+            placeholder="designer@example.com"
+            ref={emailInputRef}
+            required
+            spellCheck={false}
+            type="email"
+            value={email}
+          />
+          {formatError ? (
+            <small id="login-format" className={styles.validation} role="alert">{formatError}</small>
+          ) : null}
+          {mode === "password" ? (
             <>
-              <p className={styles.message} id="login-status" role="status">
-                请检查 {sentEmail} 的收件箱，并在同一浏览器中打开登录链接。
-              </p>
-              <div className={styles.messageActions}>
-                <button
-                  disabled={state === "sending"}
-                  onClick={() => void sendLoginLink(sentEmail)}
-                  type="button"
-                >
-                  重新发送
-                </button>
-                <button
-                  disabled={state === "sending"}
-                  onClick={changeEmail}
-                  type="button"
-                >
-                  换个邮箱
-                </button>
-              </div>
+              <label htmlFor="password">密码</label>
+              <Input
+                aria-describedby={error ? "login-error" : undefined}
+                autoComplete="current-password"
+                disabled={disabled}
+                id="password"
+                maxLength={MAX_SIGN_IN_PASSWORD_LENGTH}
+                name="password"
+                onChange={(event) => { setPassword(event.target.value); setError(null); }}
+                required
+                type="password"
+                value={password}
+              />
             </>
           ) : null}
-          {error ? (
-            <p
-              className={`${styles.message} ${styles.error}`}
-              id="login-error"
-              role="alert"
-            >
-              {error}
-            </p>
-          ) : null}
-        </section>
+          <Button
+            variant="primary"
+            disabled={disabled}
+            type="submit"
+            loading={pending}
+            feedback={feedback.snapshot}
+            feedbackAction="login"
+          >
+            {pending ? form.pending : form.submit}
+          </Button>
+        </form>
+      )}
+      {error ? <p className={`${styles.message} ${styles.error}`} id="login-error" role="alert">{error}</p> : null}
+
+      <div className={styles.messageActions}>
+        {mode !== "password" ? <button disabled={disabled} onClick={() => switchForm("password")} type="button">返回登录</button> : null}
+        {mode !== "recover" ? <button disabled={disabled} onClick={() => switchForm("recover")} type="button">首次设密或忘记密码</button> : null}
+        {mode !== "register" ? <button disabled={disabled} onClick={() => switchForm("register")} type="button">创建账号</button> : null}
       </div>
-    </main>
+    </AuthPageLayout>
   );
 }

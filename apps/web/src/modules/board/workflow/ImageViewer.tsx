@@ -59,6 +59,7 @@ export function ImageViewer({
   onSelectComment,
   adjustments,
   geometryLocked = false,
+  annotationsLocked = false,
   imageOverlay,
 }: {
   url: string;
@@ -102,6 +103,7 @@ export function ImageViewer({
   onSelectComment?: ((id: string) => void) | undefined;
   adjustments?: ImageAdjustments | undefined;
   geometryLocked?: boolean;
+  annotationsLocked?: boolean;
   imageOverlay?: ((size: ImageSize, scale: number) => ReactNode) | undefined;
 }) {
   const adjustmentId = `image-adjust-${useId()}`;
@@ -131,7 +133,8 @@ export function ImageViewer({
   const dragCleanup = useRef<(() => void) | null>(null);
   const overlayInteracting = useRef(false);
   const hasFrame = Boolean(frame);
-  useEffect(() => () => dragCleanup.current?.(), [mode, url, hasFrame, geometryLocked]);
+  const hasCrop = Boolean(crop);
+  useEffect(() => () => dragCleanup.current?.(), [mode, url, hasFrame, hasCrop, geometryLocked]);
   const drag = (event: PointerEvent<HTMLElement>, move: (event: globalThis.PointerEvent) => void, rollback: () => void) => {
     event.stopPropagation();
     if (event.button !== 0 || !event.isPrimary || geometryLocked || dragCleanup.current) return;
@@ -144,6 +147,7 @@ export function ImageViewer({
     1,
   );
   const scale = zoom === null ? Math.max(0.01, fit) : zoom / 100;
+  const geometryPan = mode === "resize" && zoom === null ? { x: 0, y: 0 } : pan;
   const viewport = useImageViewport({ enabled: mode === "view" || mode === "orient" || mode === "adjust" || mode === "text_edit", url, scale, fit: Math.max(.01, fit), size: display, bounds, host, frame: frameElement, onCommit: (next, nextPan, fitted) => { setPan({ x: nextPan.x, y: nextPan.y }); onZoom(fitted ? null : next * 100); }, previous: Boolean(previousUrl), next: Boolean(nextUrl), onNavigate });
   useEffect(() => {
     const element = host.current;
@@ -176,6 +180,21 @@ export function ImageViewer({
     size.width,
     size.height,
   );
+  const cancelPointer = (event: PointerEvent<HTMLDivElement>) => {
+    if (viewport.onPointerCancel() || !pointers.current.delete(event.pointerId)) return;
+    pendingPoint.current = null;
+    gesture.current = null;
+    drawing.current = null;
+    setDraft(null);
+  };
+  const resizeCrop = (width: number, height: number) => {
+    if (!crop) return;
+    onCrop?.({
+      ...crop,
+      width: Math.round(Math.max(1, Math.min(size.width - crop.left, width))),
+      height: Math.round(Math.max(1, Math.min(size.height - crop.top, height))),
+    });
+  };
   return (
     <div
       className={styles.viewport}
@@ -216,6 +235,11 @@ export function ImageViewer({
         if (viewport.onPointerDown(event)) return;
         if (event.target instanceof Element && event.target.closest("button"))
           return;
+        const box = media.current?.getBoundingClientRect();
+        const insideImage = box && event.clientX >= box.left && event.clientX <= box.right
+          && event.clientY >= box.top && event.clientY <= box.bottom;
+        if (mode === "annotate" && (annotationsLocked || pointers.current.size || !insideImage))
+          return;
         event.currentTarget.setPointerCapture(event.pointerId);
         pointers.current.set(event.pointerId, {
           x: event.clientX,
@@ -232,8 +256,7 @@ export function ImageViewer({
           return;
         }
         if (mode === "comment") {
-          const box = media.current?.getBoundingClientRect();
-          pendingPoint.current = !commentsLocked && pointers.current.size === 1 && box && event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom
+          pendingPoint.current = !commentsLocked && pointers.current.size === 1 && insideImage
             ? { id: event.pointerId, x: event.clientX, y: event.clientY, point: point(event) } : null;
           return;
         }
@@ -241,8 +264,8 @@ export function ImageViewer({
         gesture.current = {
           x: event.clientX,
           y: event.clientY,
-          panX: pan.x,
-          panY: pan.y,
+          panX: geometryPan.x,
+          panY: geometryPan.y,
           distance: distance(positions),
           scale,
         };
@@ -288,26 +311,19 @@ export function ImageViewer({
       }}
       onPointerUp={(event) => {
         if (viewport.onPointerUp(event)) return;
-        pointers.current.delete(event.pointerId);
+        if (!pointers.current.delete(event.pointerId)) return;
         const placement = pendingPoint.current;
         pendingPoint.current = null;
         if (mode === "comment" && !commentsLocked && placement?.id === event.pointerId && Math.hypot(event.clientX - placement.x, event.clientY - placement.y) <= 6) onPoint(placement.point);
         gesture.current = null;
         if (drawing.current) {
-          onAnnotation(drawing.current);
+          if (mode === "annotate" && !annotationsLocked) onAnnotation(drawing.current);
           drawing.current = null;
           setDraft(null);
         }
       }}
-      onPointerCancel={(event) => {
-        if (viewport.onPointerCancel()) return;
-        pointers.current.delete(event.pointerId);
-        pendingPoint.current = null;
-        gesture.current = null;
-        drawing.current = null;
-        setDraft(null);
-      }}
-      onLostPointerCapture={() => { pendingPoint.current = null; viewport.onPointerCancel(); }}
+      onPointerCancel={cancelPointer}
+      onLostPointerCapture={cancelPointer}
     >
       {mode === "view" && onNavigate ? <div className={styles.galleryNeighbors} aria-hidden="true" data-gallery-neighbors>
         {/* eslint-disable @next/next/no-img-element */}
@@ -322,7 +338,7 @@ export function ImageViewer({
         style={{
           width: display.width,
           height: display.height,
-          transform: `translate(-50%, -50%) translate(calc(var(--image-x, ${pan.x}px) + var(--gallery-x, 0px)), var(--image-y, ${pan.y}px)) scale(var(--image-scale, ${scale}))`,
+          transform: `translate(-50%, -50%) translate(calc(var(--image-x, ${geometryPan.x}px) + var(--gallery-x, 0px)), var(--image-y, ${geometryPan.y}px)) scale(var(--image-scale, ${scale}))`,
         }}
       >
         <div
@@ -498,31 +514,21 @@ export function ImageViewer({
                 aria-label="调整裁剪区域"
                 disabled={geometryLocked}
                 style={{ transform: `translate(50%, 50%) scale(${1 / scale})` }}
+                onKeyDown={event => {
+                  const dx = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+                  const dy = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+                  if (!dx && !dy) return;
+                  event.preventDefault();
+                  const step = event.shiftKey ? 10 : 1;
+                  resizeCrop(crop.width + dx * step, crop.height + dy * step);
+                }}
                 onPointerDown={(event) => {
                   event.stopPropagation();
                   const start = { x: event.clientX, y: event.clientY };
-                  drag(event, (e) =>
-                    onCrop?.({
-                      ...crop,
-                      width: Math.round(
-                        Math.max(
-                          1,
-                          Math.min(
-                            size.width - crop.left,
-                            crop.width + (e.clientX - start.x) / scale,
-                          ),
-                        ),
-                      ),
-                      height: Math.round(
-                        Math.max(
-                          1,
-                          Math.min(
-                            size.height - crop.top,
-                            crop.height + (e.clientY - start.y) / scale,
-                          ),
-                        ),
-                      ),
-                    }), () => onCrop?.(crop),
+                  drag(event, (next) => resizeCrop(
+                    crop.width + (next.clientX - start.x) / scale,
+                    crop.height + (next.clientY - start.y) / scale,
+                  ), () => onCrop?.(crop),
                   );
                 }}
               />
@@ -550,9 +556,9 @@ export function ImageViewer({
                 const value = resizeOutpaintFrame(frame, size, start.width + (next.clientX - start.x) / scale, start.height + (next.clientY - start.y) / scale);
                 // Keep the top-left corner still while dragging, including fitted views.
                 onZoom(scale * 100);
-                setPan({ x: pan.x + (value.width - start.width) * scale / 2, y: pan.y + (value.height - start.height) * scale / 2 });
+                setPan({ x: geometryPan.x + (value.width - start.width) * scale / 2, y: geometryPan.y + (value.height - start.height) * scale / 2 });
                 onFrame?.(value);
-              }, () => { onFrame?.(frame); onZoom(zoom); setPan(pan); });
+              }, () => { onFrame?.(frame); onZoom(zoom); setPan(geometryPan); });
             }}
           />
         ) : null}

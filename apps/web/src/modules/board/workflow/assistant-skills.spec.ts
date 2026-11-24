@@ -1,3 +1,4 @@
+import type { AssistantSkillView } from "@fashion/shared";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -32,16 +33,16 @@ describe("assistant skills", () => {
     const store = storage();
     store.setItem("fashion:assistant-skills:account", JSON.stringify([{ ...skill("shared"), scope: "WORKSPACE", serverId: "shared" }, skill("personal")]));
     expect(readAssistantSkills(store, "account").map(item => item.id)).toEqual(["personal"]);
-    writeAssistantSkills(store, "account", [{ ...skill("shared"), scope: "WORKSPACE" }, skill("personal")]);
+    writeAssistantSkills(store, "account", readAssistantSkills(store, "account"));
     expect(JSON.parse(store.getItem("fashion:assistant-skills:account") ?? "[]")).toEqual([skill("personal")]);
   });
 
-  it("服务端成功响应移除已撤销的远端技能，只合入尚未同步的个人草稿", () => {
-    const local = [{ ...skill("old-shared"), scope: "WORKSPACE" as const }, { ...skill("deleted-personal"), serverId: "deleted-personal" }, skill("offline")];
-    expect(mergeAssistantSkills([], local).map(item => item.id)).toEqual(["offline"]);
-    expect(mergeAssistantSkills([{ ...skill("current-shared"), ownerId: "other", workspaceId: "current-workspace", scope: "WORKSPACE" }], local)).toMatchObject([
-      { id: "current-shared", workspaceId: "current-workspace", scope: "WORKSPACE" }, { id: "offline" },
-    ]);
+  it("过滤旧共享响应，并保留个人技能与未同步草稿", () => {
+    const local = [{ ...skill("deleted-personal"), serverId: "deleted-personal" }, skill("offline")];
+    const saved: AssistantSkillView = { ...skill("personal"), ownerId: "account", scope: "PERSONAL" };
+    const stale = { ...skill("old-shared"), ownerId: "other", workspaceId: "old-workspace", scope: "WORKSPACE" };
+    const remote = [stale, saved] as unknown as AssistantSkillView[];
+    expect(mergeAssistantSkills(remote, local).map(item => item.id)).toEqual(["personal", "offline"]);
   });
 
   it("keeps personal skills isolated by account and survives storage round trips", () => {
@@ -69,4 +70,3 @@ describe("assistant skills", () => {
     });
   });
 });
-

@@ -1,10 +1,12 @@
 import Image from "next/image";
+import { BRAND_NAME } from "../brand";
 import styles from "./brand-lockup.module.css";
 
 interface BrandLockupProps {
   readonly tone?: "light" | "color";
   readonly size?: number;
   readonly showText?: boolean;
+  readonly alt?: string;
   readonly className?: string | undefined;
 }
 
@@ -12,6 +14,7 @@ export function BrandLockup({
   tone = "color",
   size = 44,
   showText = true,
+  alt = showText ? "" : BRAND_NAME,
   className = "",
 }: BrandLockupProps) {
   const source =
@@ -22,7 +25,7 @@ export function BrandLockup({
   return (
     <span className={`${styles.brand} ${className}`}>
       <Image
-        alt={showText ? "" : "森织"}
+        alt={alt}
         className={styles.mark}
         height={size}
         loading="eager"
@@ -31,10 +34,7 @@ export function BrandLockup({
         width={size}
       />
       {showText ? (
-        <span className={styles.wordmark}>
-          <span className={styles.name}>森织</span>
-          <span className={styles.description}>设计工作室</span>
-        </span>
+        <span className={styles.name} lang="en">{BRAND_NAME}</span>
       ) : null}
     </span>
   );

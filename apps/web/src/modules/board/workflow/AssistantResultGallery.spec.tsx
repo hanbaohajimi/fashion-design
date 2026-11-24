@@ -52,7 +52,6 @@ it("真实部分结果展示缩略图，查看比较和继续分别调用正确�
     />,
   );
   expect(screen.getAllByRole("img")).toHaveLength(2);
-  expect(screen.getByText("1 项操作未完成")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "查看大图：外套 B" }));
   expect(onOpen).toHaveBeenCalledWith(result.images[1]);
   fireEvent.click(screen.getByRole("button", { name: "继续修改：外套 A" }));

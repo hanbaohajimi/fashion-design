@@ -1,7 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { prepareNodeEntry } from "./node-entry-fixture";
-import { loadZhiya } from "./zhiya-fixture";
+import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
+import { PROJECT } from "../visual/fixtures";
 import { generatedVideoBytes } from "./generated-media-fixture";
 
 test.setTimeout(90000);
@@ -11,6 +12,33 @@ async function add(page: Page, kind: "文本" | "图片" | "视频") {
   if ((page.viewportSize()?.width ?? 0) >= 768) expect(await menu.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
   await page.getByRole("group", { name: "添加节点选项", exact: true }).getByRole("button", { name: kind, exact: true }).click();
 }
+
+test("建项时的第一条消息原样进入助手草稿并由用户发送", async ({ page }) => {
+  await prepareZhiya(page, { count: 0, realClock: true });
+  const prompt = `帮我看看下摆可以怎么设计。\n${"这是一段参考文字。".repeat(150)}\n给我两个方向。`;
+  await page.addInitScript(({ project, text }) => {
+    sessionStorage.setItem(`fashion:project-intake:${project}`, JSON.stringify({ version: 1, prompt: text }));
+  }, { project: PROJECT, text: prompt });
+  const submissions: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && (path.endsWith("/canvas/commands") || path.endsWith("/workflow-messages"))) submissions.push(path);
+  });
+  await page.route("**/api/agent-conversations/*/workflow-messages", (route) => route.fulfill({ json: {
+    userMessage: { id: "intake-user", role: "user", status: "completed", content: prompt },
+    assistantMessage: { id: "intake-reply", role: "assistant", kind: "reply", status: "completed", content: "可以考虑直线下摆或侧边开衩。" },
+  } }));
+  await loadZhiya(page);
+  const input = page.getByRole("textbox", { name: "描述设计需求", exact: true });
+  await expect(input).toHaveValue(prompt);
+  expect(submissions).toEqual([]);
+  const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/workflow-messages"));
+  await page.getByRole("button", { name: "发送需求", exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ content: prompt, referencedNodeIds: [] });
+  await expect(input).toHaveValue("");
+  expect(await page.evaluate((project) => sessionStorage.getItem(`fashion:project-intake:${project}`), PROJECT)).toBeNull();
+  expect(submissions).toHaveLength(1);
+});
 
 for (const width of [1440, 1280, 390, 320]) test(`${width}px 添加节点菜单、手动文本与AI起草完整往返`, async ({ page }) => {
   const state = await prepareNodeEntry(page, width); await loadZhiya(page);
@@ -22,6 +50,7 @@ for (const width of [1440, 1280, 390, 320]) test(`${width}px 添加节点菜单�
   await expect.poll(() => state.items.length).toBe(1);
   const id = state.items[0]?.id;
   const node = page.locator(`[data-creation-id="${id}"]`);
+  await expect(node.getByText("开始创作", { exact: true })).toHaveCount(0);
   await node.getByRole("button", { name: "自己编写内容", exact: true }).click();
   const field = page.getByRole("textbox", { name: "节点文本内容", exact: true });
   await expect(field).toBeFocused();
@@ -31,12 +60,14 @@ for (const width of [1440, 1280, 390, 320]) test(`${width}px 添加节点菜单�
   expect(state.saves.some(save => JSON.stringify(save.snapshot).includes("用于春夏系列的手动文本草稿"))).toBe(false);
   await page.getByRole("button", { name: "保存文本", exact: true }).click();
   await expect.poll(() => state.items[0]?.currentResult?.text).toBe("用于春夏系列的手动文本草稿");
+  await expect(node.locator("[data-image-caption]")).toHaveCount(0);
   await page.getByRole("toolbar", { name: "创作操作", exact: true }).getByRole("button", { name: "AI 起草", exact: true }).click();
   const composer = page.getByRole("region", { name: "文本创作框", exact: true });
   await composer.getByRole("textbox", { name: "本次创作要求" }).fill("写一句轻盈春夏系列的文案");
   await composer.getByRole("button", { name: /^(重新)?起草$/ }).click();
   await expect.poll(() => state.aiCalls()).toBe(1);
   await expect(node).toContainText("AI 起草的春夏设计文案");
+  await expect(node.locator("[data-image-caption]")).toHaveCount(0);
   await page.screenshot({ path: `output/node-integration/text-ai-${width}.png`, animations: "disabled" });
   expect(state.imageCalls()).toBe(0); expect(state.items[0]?.runs).toHaveLength(2); expect(state.errors).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -100,7 +131,7 @@ for (const width of [1440, 1280, 390, 320]) test(`${width}px 视频上传填入�
 });
 
 test("手动文本的中文输入、丢失回执和历史恢复保留后续编辑", async ({ page }) => {
-  const state = await prepareNodeEntry(page, 390); await loadZhiya(page); await add(page, "文本");
+  const state = await prepareNodeEntry(page); await loadZhiya(page); await add(page, "文本");
   await page.locator("[data-creation-id]").getByRole("button", { name: "自己编写内容", exact: true }).click();
   const field = page.getByRole("textbox", { name: "节点文本内容", exact: true });
   await field.fill("第一版手动内容");

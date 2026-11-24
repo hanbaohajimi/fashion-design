@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Toaster } from "sonner";
 import { Inter } from "next/font/google";
+import { BRAND_NAME } from "../brand";
 import styles from "../components/sonner.module.css";
 
 import { AuthProvider } from "../modules/auth/AuthProvider";
@@ -24,7 +25,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  applicationName: "森织设计工作室",
+  applicationName: BRAND_NAME,
   category: "design",
   description: "专业服装设计师的创作工作台",
   formatDetection: {
@@ -38,8 +39,8 @@ export const metadata: Metadata = {
     index: false,
   },
   title: {
-    default: "森织设计工作室",
-    template: "%s 森织",
+    default: BRAND_NAME,
+    template: `%s · ${BRAND_NAME}`,
   },
 };
 
@@ -49,7 +50,7 @@ interface RootLayoutProps {
 
 export const viewport: Viewport = {
   width: "device-width", initialScale: 1, viewportFit: "cover",
-  interactiveWidget: "resizes-content", themeColor: "#f5f4ee", colorScheme: "light",
+  interactiveWidget: "resizes-content", themeColor: "#faf9f9", colorScheme: "light",
 };
 
 export default function RootLayout({ children }: RootLayoutProps) {

@@ -190,7 +190,7 @@ export function WorkflowImageInputs({
         if (disabled) { event.preventDefault(); event.stopPropagation(); return; }
         if (
           Array.from(event.dataTransfer.types).some((type) =>
-            ["Files", FABRIC_DRAG_MIME, "application/x-fashion-trend"].includes(
+            ["Files", FABRIC_DRAG_MIME].includes(
               type,
             ),
           )
@@ -205,34 +205,6 @@ export function WorkflowImageInputs({
         event.stopPropagation();
         if (disabled) return;
         const point = locate(event.clientX, event.clientY);
-        const trendRaw = event.dataTransfer.getData(
-          "application/x-fashion-trend",
-        );
-        if (trendRaw) {
-          try {
-            const trend = JSON.parse(trendRaw);
-            if (
-              typeof trend.trendItemId !== "string" ||
-              !trend.trendItemId ||
-              typeof trend.title !== "string"
-            )
-              throw new Error("趋势拖拽数据无效");
-            void onAdd(
-              "trend",
-              trend.title.slice(0, 200),
-              {
-                trendItemId: trend.trendItemId,
-                imageUrl:
-                  typeof trend.imageUrl === "string" ? trend.imageUrl : null,
-                text: typeof trend.text === "string" ? trend.text : "",
-              },
-              point,
-            ).catch((cause) => setError(String(cause)));
-          } catch {
-            setError("趋势拖拽数据无效");
-          }
-          return;
-        }
         const raw = event.dataTransfer.getData(FABRIC_DRAG_MIME);
         if (raw) {
           const fabric = decodeFabricDragPayload(raw);

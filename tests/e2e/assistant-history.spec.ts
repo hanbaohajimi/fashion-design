@@ -94,7 +94,7 @@ for (const width of [1440, 320]) test(`${width}px 读取更早消息时可继续
     await expect(input).toHaveValue("继续保留领口，袖口再收一点");
     expect(await input.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe(selection);
     expect(Math.abs(((await anchor.boundingBox())?.y ?? 0) - (before ?? 0))).toBeLessThan(3);
-    await expect(page.getByRole("button", { name: "有新消息 ↓", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "查看新消息", exact: true })).toHaveCount(0);
     await mkdir("output/playwright/assistant-history", { recursive: true });
     await page.screenshot({ path: `output/playwright/assistant-history/reading-${width}.png` });
     if (process.env.HISTORY_DEMO) await page.waitForTimeout(1500);
@@ -114,27 +114,18 @@ test("回看已有消息只显示回到最新，确有新回复时才提示新�
   const conversation = page.getByLabel("设计对话", { exact: true });
   await conversation.hover();
   await page.mouse.wheel(0, -100000);
-  await expect(page.getByRole("button", { name: "回到最新 ↓", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "有新消息 ↓", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "回到最新消息", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看新消息", exact: true })).toHaveCount(0);
   const anchor = page.locator('[data-message-id="visual-chat-message-50"]');
   const before = (await anchor.boundingBox())?.y;
   fresh = true;
-  await expect(page.getByRole("button", { name: "有新消息 ↓", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看新消息", exact: true })).toBeVisible();
   expect(Math.abs(((await anchor.boundingBox())?.y ?? 0) - (before ?? 0))).toBeLessThan(3);
-  await page.getByRole("button", { name: "有新消息 ↓", exact: true }).click();
+  await page.getByRole("button", { name: "查看新消息", exact: true }).click();
   await expect(page.locator('[data-message-id="visual-chat-message-100"]')).toBeInViewport();
-  await expect(page.getByRole("button", { name: "有新消息 ↓", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "查看新消息", exact: true })).toHaveCount(0);
 });
 
-test("较早的旧版会话链接保持只读", async ({ page }) => {
-  const state = await setup(page);
-  await page.route(`**/api/projects/${PROJECT}/agent-conversations/older-chat`, route => route.fulfill({ json: { ...summary("older-chat", "旧版风衣讨论"), mode: "legacy" } }));
-  await page.goto(`/${PROJECT}?conversationId=older-chat`);
-  await expect(page.locator('[data-message-id="older-chat-message-0"]')).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "描述设计需求", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "发送需求", exact: true })).toHaveCount(0);
-  expect(state.mutations).toEqual([]);
-});
 
 test("键盘回看和减弱动态保留阅读位置，调整到窄屏后可回到最新", async ({ page }) => {
   const state = await setup(page);
@@ -148,11 +139,11 @@ test("键盘回看和减弱动态保留阅读位置，调整到窄屏后可回�
   await expect(conversation).toBeFocused();
   await conversation.press("Home");
   await expect.poll(() => conversation.evaluate(node => node.scrollTop)).toBeLessThan(1);
-  await expect(page.getByRole("button", { name: "回到最新 ↓", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "回到最新消息", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 320, height: 900 });
   await expect(page.locator('[data-message-id="visual-chat-message-50"]')).toBeInViewport();
-  await expect(page.getByRole("button", { name: "有新消息 ↓", exact: true })).toHaveCount(0);
-  const latest = page.getByRole("button", { name: "回到最新 ↓", exact: true });
+  await expect(page.getByRole("button", { name: "查看新消息", exact: true })).toHaveCount(0);
+  const latest = page.getByRole("button", { name: "回到最新消息", exact: true });
   await latest.focus();
   await latest.press("Enter");
   await expect.poll(() => conversation.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2);
@@ -225,8 +216,8 @@ test("更早消息失败可重试，回到当前会话保留已展开历史与�
   await chooseValue(valueControl(page, "历史对话"), "visual-chat");
   await expect(page.locator("[data-message-id]")).toHaveCount(100);
   await expect(page.locator('[data-message-id="visual-chat-message-0"]')).toBeInViewport();
-  await expect(page.getByRole("button", { name: "有新消息 ↓", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "回到最新 ↓", exact: true }).click();
+  await expect(page.getByRole("button", { name: "查看新消息", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "回到最新消息", exact: true }).click();
   await expect.poll(() => conversation.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2);
   expect(attempts).toBe(2);
 });

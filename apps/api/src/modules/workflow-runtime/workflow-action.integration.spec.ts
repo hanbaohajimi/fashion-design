@@ -37,15 +37,15 @@ async function fixture() {
   const fileA = files[0], fileB = files[1], maskFile = files[2];
   if (!fileA || !fileB || !maskFile) throw new Error("reference fixture missing");
   await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: randomUUID(), baseRevision: 0, operations: [
-    { type: "add_node", node: { id: constraint, kind: "asset", type: "constraint", title: "本分支约束", payload: { text: "保持立领和银色" }, x: 0, y: 0 } },
+    { type: "add_node", node: { id: constraint, kind: "asset", type: "reference_text", title: "本分支约束", payload: { text: "保持立领和银色" }, x: 0, y: 0 } },
     { type: "add_node", node: { id: referenceA, kind: "asset", type: "reference_image", title: "同名参考", payload: { fileAssetId: fileA.id, role: "style_ref", roleSource: "manual" }, x: 0, y: 300 } },
     { type: "add_node", node: { id: referenceB, kind: "asset", type: "reference_image", title: "同名参考", payload: { fileAssetId: fileB.id, role: "detail_ref", roleSource: "manual" }, x: 0, y: 600 } },
     { type: "add_node", node: { id: tool, kind: "tool", type: "generate_design", title: "原方案", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "原提示词", count: 1 } }, x: 400, y: 0 } },
-    { type: "add_edge", edge: { id: randomUUID(), sourceNodeId: constraint, targetNodeId: tool, sourcePort: "out", targetPort: "constraint" } },
+    { type: "add_edge", edge: { id: randomUUID(), sourceNodeId: constraint, targetNodeId: tool, sourcePort: "out", targetPort: "reference" } },
     { type: "add_edge", edge: { id: randomUUID(), sourceNodeId: referenceA, targetNodeId: tool, sourcePort: "out", targetPort: "reference" } },
   ] });
   await contexts.build(user.id, project.id);
-  const conversation = await prisma.agentConversation.create({ data: { projectId: project.id, createdById: user.id, mode: "workflow", title: "执行归属" } });
+  const conversation = await prisma.agentConversation.create({ data: { projectId: project.id, createdById: user.id, title: "执行归属" } });
   return { user, project, workflows, contexts, runtime, generation, model, storage, constraint, referenceA, referenceB, tool, fileA, fileB, maskFile, conversation,
     cleanup: async () => { await prisma.workflowAttempt.deleteMany({ where: { projectId: project.id } }); await prisma.user.delete({ where: { id: user.id } }); } };
 }
@@ -61,7 +61,7 @@ async function configuredAction(f: Awaited<ReturnType<typeof fixture>>) {
   return workflowActionSchema.parse({ type: "configure_tool", toolKey: "generate_design", toolVersion: "1", targetNodeId: f.tool, targetNodeVersionId: version.id, title: "细节调整", parameters: {
     prompt: "仅调整袖口，保持立领和银色", negativePrompt: "不要更改领型", count: 3, width: 1024, height: 1024, quality: "medium", taskType: "t2i",
     referenceInputs: [{ nodeId: f.referenceB, role: "detail_ref", weight: 0.4 }],
-  }, inputs: [{ nodeId: f.constraint, port: "constraint" }, { nodeId: f.referenceB, port: "reference" }], rationale: "按明确要求改参数和替换输入", preserve: ["立领", "银色"] });
+  }, inputs: [{ nodeId: f.constraint, port: "reference" }, { nodeId: f.referenceB, port: "reference" }], rationale: "按明确要求改参数和替换输入", preserve: ["立领", "银色"] });
 }
 
 describe("Fig. 8 action and execution integration", () => {

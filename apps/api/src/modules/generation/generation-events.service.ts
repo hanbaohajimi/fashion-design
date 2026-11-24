@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import { QueueEvents } from "bullmq";
 import { Observable, type Subscriber } from "rxjs";
+import { queueConnection } from "../../queue-producer-connection";
 
 const EVENT_STATUSES = new Set<GenerationTaskEventStatus>([
   "queued",
@@ -24,16 +25,6 @@ const EVENT_STATUSES = new Set<GenerationTaskEventStatus>([
 export const GENERATION_EVENTS_QUEUE_NAME = Symbol(
   "GENERATION_EVENTS_QUEUE_NAME",
 );
-
-function redisConnection() {
-  const redisUrl = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-  return {
-    host: redisUrl.hostname,
-    password: redisUrl.password || undefined,
-    port: Number(redisUrl.port || 6379),
-    username: redisUrl.username || undefined,
-  };
-}
 
 @Injectable()
 export class GenerationEventsService implements OnModuleDestroy {
@@ -103,7 +94,7 @@ export class GenerationEventsService implements OnModuleDestroy {
       return;
     }
     this.queueEvents = new QueueEvents(this.queueName, {
-      connection: redisConnection(),
+      connection: queueConnection(),
     });
     this.queueEvents.on("progress", ({ data, jobId }) => {
       const event = this.parseEvent(data, jobId);

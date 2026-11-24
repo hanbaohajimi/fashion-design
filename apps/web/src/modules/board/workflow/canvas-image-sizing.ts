@@ -1,5 +1,7 @@
 import type { Editor, TLShapeId } from "tldraw";
 import type { ImageShape } from "../shapes/shape-types";
+import { imageContentBounds } from "../shapes/image-presentation";
+import type { CreationShape } from "./CreationShape";
 
 export interface CanvasImageDimensions { width: number; height: number }
 
@@ -17,31 +19,34 @@ export function initialCanvasImageSize(payload: Record<string, unknown>) {
   return { w: source.width * scale, h: source.height * scale, imageWidth: source.width, imageHeight: source.height };
 }
 
-/** Remove the contain margins while keeping the visible image's center, scale and rotation. */
-export function canvasImageFitBounds(shape: ImageShape) {
-  const { w, h, url, imageSource, imageWidth, imageHeight } = shape.props;
-  if (!url || imageSource !== url || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
-  const source = readCanvasImageDimensions(imageWidth, imageHeight);
+export function canvasImageSourceDimensions(shape: ImageShape | CreationShape) {
+  if (shape.type === "fashion-creation") {
+    const { imageUrl, pixelWidth, pixelHeight } = shape.props;
+    return imageUrl ? readCanvasImageDimensions(pixelWidth, pixelHeight) : null;
+  }
+  const { url, pixelWidth, pixelHeight, imageSource, imageWidth, imageHeight } = shape.props;
+  if (!url) return null;
+  return readCanvasImageDimensions(pixelWidth, pixelHeight) ??
+    (imageSource === url ? readCanvasImageDimensions(imageWidth, imageHeight) : null);
+}
+
+/** Remove contain margins while preserving the visible image's center, scale and rotation. */
+export function canvasImageFitBounds(shape: ImageShape | CreationShape) {
+  const { w, h } = shape.props;
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
+  const source = canvasImageSourceDimensions(shape);
   if (!source) return null;
-  const scale = Math.min(w / source.width, h / source.height);
-  const width = source.width * scale, height = source.height * scale;
+  const { x: dx, y: dy, w: width, h: height } = imageContentBounds(w, h, source.width, source.height);
   if (Math.abs(w - width) < .01 && Math.abs(h - height) < .01) return null;
-  const dx = (w - width) / 2, dy = (h - height) / 2;
   const cosine = Math.cos(shape.rotation), sine = Math.sin(shape.rotation);
   return { x: shape.x + cosine * dx - sine * dy, y: shape.y + sine * dx + cosine * dy, w: width, h: height };
 }
 
-export function fitCanvasImageToSource(editor: Editor, id: TLShapeId): boolean {
-  const current = editor.getShape(id);
-  if (!current || current.type !== "fashion-image" || editor.getIsReadonly() ||
-    editor.isShapeOrAncestorLocked(current) || editor.isShapeHidden(current)) return false;
-  editor.complete();
-  const shape = editor.getShape<ImageShape>(id);
-  if (!shape) return false;
+export function canvasImageFitUpdate(editor: Editor, id: TLShapeId) {
+  const shape = editor.getShape(id);
+  if (!shape || (shape.type !== "fashion-image" && shape.type !== "fashion-creation") ||
+    editor.getIsReadonly() || editor.inputs.getIsPointing() ||
+    editor.isShapeOrAncestorLocked(shape) || editor.isShapeHidden(shape)) return null;
   const fit = canvasImageFitBounds(shape);
-  if (!fit) return false;
-  editor.markHistoryStoppingPoint("匹配图片比例");
-  editor.updateShape({ id, type: "fashion-image", x: fit.x, y: fit.y, props: { w: fit.w, h: fit.h } });
-  editor.focus();
-  return true;
+  return fit ? { id, type: shape.type, x: fit.x, y: fit.y, props: { w: fit.w, h: fit.h } } as const : null;
 }

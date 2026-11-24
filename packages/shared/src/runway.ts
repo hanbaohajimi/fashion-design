@@ -44,7 +44,7 @@ export const runwayDraftSchema = z
   .object({
     prompt: z.string().trim().min(1).max(8000),
     modelCount: z.number().int().positive().default(6),
-    withMusic: z.boolean().default(true),
+    withMusic: z.boolean().default(false),
     inputs: z.array(runwayInputSchema).max(100).default([]),
   })
   .strict()
@@ -53,18 +53,22 @@ export const runwayDraftSchema = z
     path: ["inputs"],
   });
 export type RunwayDraft = z.infer<typeof runwayDraftSchema>;
+export const runwayEditableDraftSchema = runwayDraftSchema.refine(
+  (draft) => draft.inputs.every((input) => input.sourceType !== "style_revision"),
+  { message: "请移除不可用的历史参考图，并重新从画布选择。", path: ["inputs"] },
+);
 const requestKey = z.string().min(1).max(120);
 export const runwayCreateShowSchema = z
   .object({
     title: z.string().trim().min(1).max(200),
-    draft: runwayDraftSchema,
+    draft: runwayEditableDraftSchema,
     requestKey,
   })
   .strict();
 export const runwayUpdateShowSchema = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
-    draft: runwayDraftSchema.optional(),
+    draft: runwayEditableDraftSchema.optional(),
     archived: z.boolean().optional(),
     requestKey,
     expectedVersion: z.number().int().positive(),
@@ -184,10 +188,34 @@ export interface RunwayShowView {
 export interface RunwayCapabilities {
   enabled: boolean;
   workerOnline: boolean;
-  mode: "mock" | "live";
+  mode: "mock" | "live" | null;
   capabilities: Record<string, boolean>;
   canEdit: boolean;
 }
+/** Required providers before the next review or delivery. Local assembly only needs a worker. */
+export function runwayRequiredAbilities(stage: RunwayStage | "start", withMusic: boolean): string[] {
+  switch (stage) {
+    case "start": return ["llm", "image", "video", ...(withMusic ? ["music"] : [])];
+    case "prepare": return ["llm", "image"];
+    case "tryon":
+    case "storyboard": return ["image"];
+    case "video": return ["video"];
+    case "music": return ["music"];
+    default: return [];
+  }
+}
+
+export function runwayActionStage(stage: RunwayStage, kind: RunwayAction["kind"]): RunwayStage {
+  if (kind === "edit" || kind === "pair") return "tryon";
+  if (kind === "keep_silent") return "finished";
+  if (kind === "confirm" || kind === "continue") {
+    if (stage === "prepare") return "pairing";
+    if (stage === "tryon") return "storyboard";
+    if (stage === "storyboard") return "video";
+  }
+  return stage;
+}
+
 export interface RunwayEventView {
   id: string;
   runId: string;

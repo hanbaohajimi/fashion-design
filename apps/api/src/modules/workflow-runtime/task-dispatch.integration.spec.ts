@@ -10,8 +10,7 @@ it("repairs an actual lost Redis job from durable PostgreSQL state without repla
     include: { ownedWorkspaces: { include: { projects: true } } } });
   const project = user.ownedWorkspaces[0]?.projects[0];
   if (!project) throw new Error("Missing test project");
-  const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-  const queue = new Queue(`trial-dispatch-${suffix}`, { connection: { host: redis.hostname, port: Number(redis.port || 6379) } });
+  const queue = new Queue(`trial-dispatch-${suffix}`, { connection: { url: process.env.REDIS_URL ?? "redis://127.0.0.1:6379" } });
   const enqueue = async (id: string) => { await queue.add("generate", { taskId: id }, { jobId: id }); };
   const adapter = { enqueue, state: async (id: string) => { const job = await queue.getJob(id); return job ? job.getState() : "missing"; } };
   // Restrict the scan to this test owner, while retaining real SQL, transactions and Redis.

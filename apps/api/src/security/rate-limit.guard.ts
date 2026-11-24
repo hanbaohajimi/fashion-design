@@ -15,7 +15,7 @@ import Redis from "ioredis";
 import { createHash } from "node:crypto";
 
 import type { AuthenticatedRequest } from "../modules/auth/auth.types";
-import { loginRequestSchema } from "../modules/auth/auth-request.schema";
+import { authRequestSchema } from "@fashion/shared";
 import { REFRESH_TOKEN_COOKIE } from "../modules/auth/auth.constants";
 
 const RATE_LIMIT_METADATA = "fashion:rate-limit";
@@ -34,17 +34,9 @@ export const RATE_LIMIT_STORE = Symbol("RATE_LIMIT_STORE");
 export interface RateLimitPolicy {
   readonly name: string;
   readonly limit: number;
-  readonly ipLimit?: number;
   readonly windowSeconds: number;
-  readonly keyBy: "login" | "user" | "publicShare";
+  readonly keyBy: "login" | "user";
   readonly limitEnv?: string;
-}
-
-interface RateLimitRule {
-  readonly name: string;
-  readonly identity: string;
-  readonly limit: number;
-  readonly windowSeconds: number;
 }
 
 export interface RateLimitResult {
@@ -174,11 +166,9 @@ export class RateLimitGuard implements CanActivate {
     const rules =
       policy.keyBy === "login"
         ? this.loginRules(request)
-        : policy.keyBy === "publicShare"
-          ? this.publicShareRules(policy, request)
-          : [{
+        : [{
               name: policy.name,
-              identity: this.resolveIdentity(policy, request),
+              identity: this.resolveIdentity(request),
               limit: this.configuredLimit(policy),
               windowSeconds: policy.windowSeconds,
             }];
@@ -214,15 +204,19 @@ export class RateLimitGuard implements CanActivate {
   }
 
   private loginRules(request: AuthenticatedRequest) {
-    const parsed = loginRequestSchema.safeParse(request.body);
+    const parsed = authRequestSchema.safeParse(request.body);
     if (!parsed.success) throw new BadRequestException({ code: "INVALID_REQUEST", message: "登录请求格式不正确。" });
     const ip = request.ip ?? request.socket.remoteAddress ?? "unknown";
     const input = parsed.data;
-    if (input.action === "send") return [
-      { name: "auth-send-email", identity: input.email, limit: 5, windowSeconds: 60 },
-      { name: "auth-send-ip", identity: ip, limit: 20, windowSeconds: 60 },
+    if (input.action === "password") return [
+      { name: "auth-password-ip", identity: ip, limit: 20, windowSeconds: 60 },
+      { name: "auth-password-email", identity: input.email, limit: 5, windowSeconds: 60 },
     ];
-    if (input.action === "verify") return [
+    if (input.action === "register" || input.action === "recover") return [
+      { name: "auth-send-ip", identity: ip, limit: 20, windowSeconds: 60 },
+      { name: "auth-send-email", identity: input.email, limit: 5, windowSeconds: 60 },
+    ];
+    if (input.action === "set-password") return [
       { name: "auth-verify-ip", identity: ip, limit: 20, windowSeconds: 60 },
       { name: "auth-verify-token", identity: input.tokenHash, limit: 5, windowSeconds: 60 },
     ];
@@ -231,66 +225,16 @@ export class RateLimitGuard implements CanActivate {
     return [{ name: "auth-refresh", identity: typeof token === "string" && token ? token : `missing:${ip}`, limit: 30, windowSeconds: 60 }];
   }
 
-  private publicShareRules(
-    policy: RateLimitPolicy,
-    request: AuthenticatedRequest,
-  ): RateLimitRule[] {
-    const token = (request.params as Record<string, unknown> | undefined)?.token;
-    if (typeof token !== "string" || !token) {
-      throw new BadRequestException({
-        code: "RATE_LIMIT_IDENTITY_UNAVAILABLE",
-        message: "无法确认公开评审链接",
-      });
-    }
-    const ip = request.ip ?? request.socket.remoteAddress ?? "unknown";
-    const ipLimit = policy.ipLimit ?? policy.limit;
-    if (!Number.isSafeInteger(ipLimit) || ipLimit < 1) {
-      throw new ServiceUnavailableException({
-        code: "RATE_LIMIT_CONFIGURATION_ERROR",
-        message: "请求保护配置无效",
-      });
-    }
-    return [
-      {
-        name: policy.name + ":share",
-        identity: token,
-        limit: this.configuredLimit(policy),
-        windowSeconds: policy.windowSeconds,
-      },
-      {
-        name: policy.name + ":ip",
-        identity: ip,
-        limit: ipLimit,
-        windowSeconds: policy.windowSeconds,
-      },
-    ];
-  }
-
   private resolveIdentity(
-    policy: RateLimitPolicy,
     request: AuthenticatedRequest,
   ): string {
-    if (policy.keyBy === "user") {
-      if (!request.auth?.userId) {
-        throw new ServiceUnavailableException({
-          code: "RATE_LIMIT_IDENTITY_UNAVAILABLE",
-          message: "无法确认请求身份，请重新登录",
-        });
-      }
-      return request.auth.userId;
+    if (!request.auth?.userId) {
+      throw new ServiceUnavailableException({
+        code: "RATE_LIMIT_IDENTITY_UNAVAILABLE",
+        message: "无法确认请求身份，请重新登录",
+      });
     }
-
-    const body =
-      typeof request.body === "object" && request.body !== null
-        ? (request.body as Record<string, unknown>)
-        : {};
-    if (typeof body.email === "string") {
-      return `email:${body.email.trim().toLowerCase()}`;
-    }
-    if (typeof body.tokenHash === "string") {
-      return `token:${body.tokenHash}`;
-    }
-    return `ip:${request.socket.remoteAddress ?? "unknown"}`;
+    return request.auth.userId;
   }
 
   private bucket(policyName: string, identity: string): string {

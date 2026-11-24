@@ -61,32 +61,25 @@ export function CanvasWelcome({
               ? "把参考素材放在这里"
               : "从一个想法开始"}
         </h2>
-        <p>
-          {!canEdit
-            ? "项目中的素材和作品将在这里展示。"
-            : assistantOpen
-              ? "把面料、参考图和草图放在一起，选中后就能引用到对话。"
-              : "描述你想做的服装，或先放入参考图和草图。"}
-        </p>
         {canEdit ? (
           <>
             <div className={styles.actions}>
-            {!assistantOpen && onStart ? (
-              <CanvasAction label="描述设计想法" icon="comment"
-                className={styles.primary}
-                type="button"
-                onPointerDown={(event) => {
-                  pointer.current = event.pointerType;
-                }}
-                onClick={(event) =>
-                  onStart(event.detail === 0 || pointer.current !== "touch")
-                }
-              />
-            ) : null}
+              {!assistantOpen && onStart ? (
+                <CanvasAction label="描述设计想法" icon="comment"
+                  className={styles.primary}
+                  type="button"
+                  onPointerDown={(event) => {
+                    pointer.current = event.pointerType;
+                  }}
+                  onClick={(event) =>
+                    onStart(event.detail === 0 || pointer.current !== "touch")
+                  }
+                />
+              ) : null}
               <CanvasAction label="上传参考图" icon="image" onClick={onUpload} />
               <CanvasAction label="绘制草图" icon="annotate" onClick={onSketch} />
             </div>
-            <small>图片可直接拖入，也可以复制后粘贴。</small>
+            <small>{assistantOpen ? "选中画布素材即可引用到对话。" : "可直接拖入或粘贴图片。"}</small>
           </>
         ) : null}
       </div>

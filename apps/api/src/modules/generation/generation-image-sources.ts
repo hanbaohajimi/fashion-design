@@ -57,7 +57,6 @@ export async function captureGenerationImageSources(
             where: { scope: "PRESET", status: "active" },
             select: { id: true },
           },
-          trendCovers: { where: { status: "published" }, select: { id: true } },
         },
       });
       if (
@@ -69,7 +68,7 @@ export async function captureGenerationImageSources(
           "生成参考图片不可用，请重新选择已上传的图片或当前项目素材",
         );
       }
-      if (!file.fabricMainImages.length && !file.trendCovers.length) {
+      if (!file.fabricMainImages.length) {
         await requireProjectFile(database, access, userId, file.id, projectId);
       }
     }

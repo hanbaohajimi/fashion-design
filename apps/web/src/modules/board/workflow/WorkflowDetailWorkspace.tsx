@@ -160,7 +160,7 @@ export function WorkflowDetailWorkspace({
       <div className={styles.content} ref={body}>
         <header className={styles.header}>
           <button onClick={onClose} type="button">
-            ← 返回画布
+            返回画布
           </button>
           <h2 ref={heading} tabIndex={-1}>
             {title}

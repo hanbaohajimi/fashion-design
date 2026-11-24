@@ -93,9 +93,6 @@ export function nodeSize(
   }
   const compact = compactLayout();
   const width = compact ? 258 : 300;
-  if (node.type === "evaluation" || node.type === "constraint") {
-    return compact ? { h: 196, w: width } : { h: node.type === "evaluation" ? 220 : 200, w: width };
-  }
   // 色卡是纯色块，做成正方形样本，像布料小样
   if (node.type === "swatch") return compact ? { h: 148, w: width } : { h: 236, w: 236 };
   // 工具节点比素材矮一档：过程不该抢作品的视觉高度
@@ -106,16 +103,12 @@ export function inputPortForTool(type: WorkflowToolType): WorkflowInputPort {
   switch (type) {
     case "generate_text":
       return "reference";
-    case "analyze_brief":
-      return "goal";
-    case "evaluate_design":
-      return "candidate";
     case "edit_design":
     case "transform_image":
     case "restore_version":
       return "source";
     case "generate_design":
-      return "constraint";
+      return "reference";
   }
 }
 
@@ -125,23 +118,21 @@ export function inputPortForTool(type: WorkflowToolType): WorkflowInputPort {
 const NODE_TYPE_TITLES: Readonly<Record<string, string>> = {
   generate_text: "文本起草",
   transform_image: "调整图片尺寸",
-  analyze_brief: "解析设计需求",
-  brief: "设计需求",
+
   candidate: "设计图",
-  constraint: "设计约束",
+
   edit_design: "局部修改",
-  evaluate_design: "评估设计",
-  evaluation: "评估报告",
+
+
   fabric: "面料参考",
   generate_design: "图片生成",
   legacy: "历史记录",
   media: "媒体素材",
   reference_image: "参考图片",
-  reference_text: "参考文字",
+  reference_text: "文字素材",
   restore_version: "恢复历史版本",
   sketch: "设计草图",
   swatch: "色卡",
-  trend: "趋势参考",
 };
 
 /** 节点类型的中文名，供界面标签使用。 */
@@ -151,13 +142,12 @@ export function nodeTypeLabel(type: string): string {
 
 /** 等宽大写类别词，构成节点卡片上"技术感"的第一层编码。 */
 const NODE_TYPE_CODES: Readonly<Record<string, string>> = {
-  analyze_brief: "TOOL",
-  brief: "BRIEF",
+
   candidate: "RESULT",
-  constraint: "CONSTRAINT",
+
   edit_design: "TOOL",
-  evaluate_design: "TOOL",
-  evaluation: "REVIEW",
+
+
   fabric: "FABRIC",
   generate_design: "TOOL",
   legacy: "ARCHIVE",
@@ -167,7 +157,6 @@ const NODE_TYPE_CODES: Readonly<Record<string, string>> = {
   restore_version: "TOOL",
   sketch: "SKETCH",
   swatch: "SWATCH",
-  trend: "TREND",
 };
 
 /**
@@ -193,7 +182,7 @@ const HASH_TITLE = /^[0-9a-f]{16,}(?:\.\w{1,5})?$/iu;
 export function displayNodeTitle(
   node: Pick<WorkflowNode, "title" | "type">,
 ): string {
-  const fallback = NODE_TYPE_TITLES[node.type] ?? node.type;
+  const fallback = nodeTypeLabel(node.type);
   const trimmed = node.title.trim();
   if (!trimmed) return fallback;
   if (HASH_TITLE.test(trimmed)) return fallback;
@@ -209,29 +198,6 @@ export function displayNodeTitle(
 export function nodeSummary(node: Pick<WorkflowNode, "type" | "payload"> & Partial<Pick<WorkflowNode, "title">>): string {
   const payload = node.payload;
   if (node.type === "media") return `${payload.mediaKind === "audio" ? "音频" : "视频"}记录，可在白板卡片播放并回看来源`;
-  if (
-    node.type === "candidate" &&
-    payload.decision &&
-    typeof payload.decision === "object"
-  ) {
-    const decision = payload.decision as {
-      readonly kind?: unknown;
-      readonly reason?: unknown;
-    };
-    const label =
-      decision.kind === "selected"
-        ? "已选定"
-        : decision.kind === "rejected"
-          ? "已否决"
-          : decision.kind === "compare"
-            ? "保留比较"
-            : "";
-    if (label)
-      return `${label}${typeof decision.reason === "string" ? `：${decision.reason}` : ""}`.slice(
-        0,
-        180,
-      );
-  }
   for (const key of ["text", "summary", "description", "report", "prompt"]) {
     const value = payload[key];
     if (typeof value === "string" && value.trim()) {
@@ -243,13 +209,16 @@ export function nodeSummary(node: Pick<WorkflowNode, "type" | "payload"> & Parti
   }
   if (node.type === "generate_design")
     return "输入约束与参考，生成可比较的设计方案";
-  if (node.type === "analyze_brief") return "整合目标与参考，提取设计约束";
-  if (node.type === "evaluate_design") return "逐项检查设计方案与设计约束";
   if (node.type === "edit_design") return "保留既有设计，按指定部位创建新分支";
   if (node.type === "restore_version") return "从历史版本创建新的设计分支";
   if (node.type === "swatch" && typeof payload.color === "string")
     return payload.color;
   return "";
+}
+
+export function isWorkflowImageAsset(node: WorkflowNode): node is WorkflowNode & { payload: { assetId: string } } {
+  return node.kind === "asset" && workflowInputPorts(node.type, "edit_design").includes("source")
+    && typeof node.payload.assetId === "string" && Boolean(node.payload.assetId);
 }
 
 export function nodeImageUrl(node: Pick<WorkflowNode, "payload">): string {
@@ -317,14 +286,20 @@ export function lineageOf(
   readonly edgeIds: ReadonlySet<string>;
   readonly nodeIds: ReadonlySet<string>;
 } {
+  const incoming = new Map<string, WorkflowEdge[]>();
+  for (const edge of graph.edges) {
+    const target = edge.targetNodeId;
+    const edges = incoming.get(target);
+    if (edges) edges.push(edge);
+    else incoming.set(target, [edge]);
+  }
   const nodeIds = new Set<string>([selectedNodeId]);
   const edgeIds = new Set<string>();
   const pending = [selectedNodeId];
   while (pending.length > 0) {
     const target = pending.pop();
     if (!target) continue;
-    for (const edge of graph.edges) {
-      if (edge.targetNodeId !== target) continue;
+    for (const edge of incoming.get(target) ?? []) {
       edgeIds.add(edge.id);
       if (nodeIds.has(edge.sourceNodeId)) continue;
       nodeIds.add(edge.sourceNodeId);
@@ -397,15 +372,19 @@ export function availableInputPorts(
     const outputType: Readonly<Record<WorkflowToolType, string>> = {
       generate_text: "reference_text",
       transform_image: "candidate",
-      analyze_brief: "constraint",
+
       edit_design: "candidate",
       restore_version: "candidate",
-      evaluate_design: "evaluation",
+
       generate_design: "candidate",
     };
     return outputType[source.type as WorkflowToolType] === target.type
       ? ["source"]
       : [];
   }
-  return workflowInputPorts(source.type, target.type).slice(0, 1);
+  const ports = workflowInputPorts(source.type, target.type);
+  if (target.type === "restore_version" && source.type !== "candidate" && !isWorkflowImageAsset(source)) {
+    return ports.filter(port => port !== "source").slice(0, 1);
+  }
+  return ports.slice(0, 1);
 }

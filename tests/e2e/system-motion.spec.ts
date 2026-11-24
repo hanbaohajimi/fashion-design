@@ -37,13 +37,14 @@ test("登录格式校验和真实返回驱动的等待结果", async ({ page }) 
     await route.fulfill({ json: { ok: true } });
   });
   await page.goto("/login");
+  await page.getByRole("button", { name: "创建账号", exact: true }).click();
   const email = page.getByRole("textbox", { name: "邮箱地址" });
   await email.fill("bad-address");
   await expect(page.getByText("请输入有效的邮箱地址。", { exact: true })).toBeVisible();
   await expect(email).toHaveAttribute("aria-invalid", "true");
   await email.fill("motion@example.com");
   await expect(email).not.toHaveAttribute("aria-invalid");
-  await page.getByRole("button", { name: "发送登录链接" }).click();
+  await page.getByRole("button", { name: "发送注册邮件" }).click();
   const send = page.locator('button[type="submit"]');
   await expect(send).toHaveAttribute("aria-busy", "true");
   await expect(send).toHaveAttribute("data-feedback", "pending");

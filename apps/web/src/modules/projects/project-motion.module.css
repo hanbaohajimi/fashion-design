@@ -35,7 +35,6 @@
 .skeletonLine:nth-child(2) { width: 85%; }
 .skeletonAction { margin-top: 8px; width: 104px; height: 40px; background: var(--color-surface); border-radius: var(--radius-md); }
 .fieldFeedback { min-height: 24px; margin: 0; color: var(--color-error); font-size: var(--text-sm); }
-.fieldFeedback[data-valid="true"] { color: var(--color-action); }
 .fieldFeedback > span { display: block; animation: field-enter 220ms var(--ease-enter); }
 .shake { animation: field-shake 400ms cubic-bezier(.36,.07,.19,.97); }
 @keyframes field-enter { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }

@@ -2,6 +2,7 @@ import { visualSummaryJobId } from "@fashion/ai";
 import { VISUAL_SUMMARY_QUEUE_NAME, type VisualSummaryJobData } from "@fashion/shared";
 import { Injectable, type OnModuleDestroy } from "@nestjs/common";
 import { Queue } from "bullmq";
+import { queueConnection } from "../../queue-producer-connection";
 
 export interface VisualSummaryJobs {
   enqueue(data: VisualSummaryJobData): Promise<void>;
@@ -12,10 +13,8 @@ export class BullVisualSummaryJobs implements VisualSummaryJobs, OnModuleDestroy
   private queue: Queue<VisualSummaryJobData> | undefined;
 
   async enqueue(data: VisualSummaryJobData): Promise<void> {
-    const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
     this.queue ??= new Queue<VisualSummaryJobData>(VISUAL_SUMMARY_QUEUE_NAME, {
-      connection: { host: redis.hostname, port: Number(redis.port || 6379),
-        password: redis.password || undefined, username: redis.username || undefined },
+      connection: queueConnection(),
     });
     const jobId = visualSummaryJobId(data);
     const existing = await this.queue.getJob(jobId);

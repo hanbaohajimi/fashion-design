@@ -16,7 +16,7 @@ class InputReference(StrictModel):
 class Draft(StrictModel):
     prompt: str = Field(min_length=1, max_length=8000)
     modelCount: int = Field(default=6, ge=1)
-    withMusic: bool = True
+    withMusic: bool = False
     inputs: list[InputReference] = Field(default_factory=list, max_length=100)
 
     @field_validator("prompt", mode="before")

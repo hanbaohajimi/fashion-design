@@ -2,7 +2,6 @@ import { openCanvasFunction } from "./canvas-function-navigation";
 import { mkdir, readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
-import { canvasAction } from "./canvas-workspace-controls";
 
 const proofDirectory = `output/playwright/canvas-image-sizing/${process.env.IMAGE_PROOF_PHASE === "before" ? "before" : "after"}`;
 const shape = (page: Page) => page.locator('.tl-shape[data-shape-id="shape:canvas-material-0"]');
@@ -16,10 +15,9 @@ async function selectImage(page: Page) {
   await objects(page).getByRole("button", { name: "关闭画布对象" }).click();
 }
 
-async function fitControl(page: Page) {
-  const trigger = page.getByRole("toolbar", { name: "常用图片工具", exact: true }).getByRole("button", { name: "更多图片操作", exact: true });
-  if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
-  return page.getByRole("group", { name: "更多图片操作选项", exact: true }).getByRole("button", { name: "匹配图片比例", exact: true });
+function savedImageProps(state: Awaited<ReturnType<typeof prepareZhiya>>) {
+  const document = state.saves.at(-1)?.snapshot.document as { store?: Record<string, { props?: Record<string, unknown> }> } | undefined;
+  return document?.store?.["shape:canvas-material-0"]?.props;
 }
 
 function edgeImage(width: number, height: number, transparent = false) {
@@ -89,39 +87,28 @@ for (const [name, width, height] of [["宽幅", 1200, 300], ["竖幅", 300, 1200
   });
 }
 
-test("缺失尺寸的旧摆放完整显示，可匹配比例、撤销重做并刷新恢复", async ({ page }) => {
+test("缺失尺寸的旧图片自动贴合原图并保存布局，刷新后仍保留", async ({ page }) => {
   const state = await prepareImage(page, 1200, 300, false);
-  await loadZhiya(page); await loaded(page);
-  const initial = await visibleImage(page).boundingBox();
-  if (!initial) throw new Error("旧摆放不可见");
-  expect(initial.width / initial.height).toBeCloseTo(4, 3);
-  for (const count of Object.values(await exportPixels(page, "旧摆放完整显示"))) expect(count).toBeGreaterThan(40);
-  await selectImage(page);
-  const fit = await fitControl(page);
-  await expect(fit).toBeEnabled();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/canvas-image-size.svg", async route => {
+    await held;
+    return route.fulfill({ contentType: "image/svg+xml", body: edgeImage(1200, 300) });
+  });
+  await loadZhiya(page);
+  await expect(shape(page).getByText("正在载入图片", { exact: true })).toBeVisible();
   const before = await visibleImage(page).boundingBox();
-  if (!before) throw new Error("选中图片不可见");
-  await fit.click();
+  if (!before) throw new Error("旧摆放不可见");
+  release();
+  await loaded(page);
+  await expect.poll(() => savedImageProps(state)).toMatchObject({ w: 320, h: 80 });
   const after = await visibleImage(page).boundingBox();
   if (!after) throw new Error("比例调整后不可见");
   expect(after.width / after.height).toBeCloseTo(4, 3);
   expect(after.x + after.width / 2).toBeCloseTo(before.x + before.width / 2, 1);
   expect(after.y + after.height / 2).toBeCloseTo(before.y + before.height / 2, 1);
-  await expect(await fitControl(page)).toBeDisabled();
-  await page.keyboard.press("Escape");
-  await canvasAction(page, "撤销白板操作");
-  expect(await visibleImage(page).boundingBox()).toEqual(before);
-  await expect.poll(() => {
-    const document = state.saves.at(-1)?.snapshot.document as { store?: Record<string, { props?: { h?: number } }> } | undefined;
-    return document?.store?.["shape:canvas-material-0"]?.props?.h;
-  }).toBe(380);
-  await canvasAction(page, "重做白板操作");
-  await expect.poll(() => {
-    const store = state.saves.at(-1)?.snapshot.document as { store?: Record<string, { props?: { w?: number; h?: number } }> } | undefined;
-    return store?.store?.["shape:canvas-material-0"]?.props?.h;
-  }).toBe(80);
-  const legacy = state.saves.at(-1)?.snapshot.document as { store?: Record<string, { props?: Record<string, unknown> }> } | undefined;
-  const legacyProps = legacy?.store?.["shape:canvas-material-0"]?.props;
+  for (const count of Object.values(await exportPixels(page, "旧摆放完整显示"))) expect(count).toBeGreaterThan(40);
+  const legacyProps = savedImageProps(state);
   if (!legacyProps) throw new Error("尚未保存图片摆放");
   // Load a real persisted record in the old format, without the optional source-size cache.
   delete legacyProps.imageWidth;
@@ -129,43 +116,53 @@ test("缺失尺寸的旧摆放完整显示，可匹配比例、撤销重做并�
   delete legacyProps.imageSource;
   await page.reload(); await loaded(page);
   await expect.poll(() => visibleImage(page).boundingBox()).toEqual(after);
+  await selectImage(page);
+  await expect(page.getByRole("toolbar", { name: "常用图片工具" })).toHaveCount(0);
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
-for (const readonly of [false, true]) test(`${readonly ? "只读" : "锁定"}图片保持完整，拒绝修改比例`, async ({ page }) => {
+for (const readonly of [false, true]) test(`${readonly ? "只读" : "锁定"}图片完整显示并保护布局`, async ({ page }) => {
   const state = await prepareImage(page, 1200, 300, false, !readonly);
-  await loadZhiya(page); await loaded(page);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/canvas-image-size.svg", async route => {
+    if (!readonly) await held;
+    return route.fulfill({ contentType: "image/svg+xml", body: edgeImage(1200, 300) });
+  });
+  await loadZhiya(page);
   if (!readonly) {
     await openCanvasFunction(page, "画布对象");
     await imageRow(page).getByRole("button", { name: /^锁定/ }).click();
     await objects(page).getByRole("button", { name: "关闭画布对象" }).click();
+    release();
   }
-  await selectImage(page);
-  const before = await visibleImage(page).boundingBox();
-  await expect(await fitControl(page)).toBeDisabled();
-  await page.keyboard.press("Escape");
-  expect(await visibleImage(page).boundingBox()).toEqual(before);
+  await loaded(page);
   for (const count of Object.values(await exportPixels(page, readonly ? "只读图片" : "锁定图片"))) expect(count).toBeGreaterThan(40);
   if (readonly) expect(state.saves).toEqual([]);
+  else {
+    await expect.poll(() => savedImageProps(state)).toMatchObject({ w: 320, h: 380 });
+    await openCanvasFunction(page, "画布对象");
+    await imageRow(page).getByRole("button", { name: /^解锁/ }).click();
+    await objects(page).getByRole("button", { name: "关闭画布对象" }).click();
+    await expect.poll(() => savedImageProps(state)).toMatchObject({ w: 320, h: 80 });
+  }
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
-test("只读变为可编辑后，已加载的旧图片无需刷新即可匹配比例", async ({ page }) => {
+test("只读变为可编辑后，已加载的旧图片无需刷新就自动贴合", async ({ page }) => {
   const state = await prepareImage(page, 1200, 300, false, false);
-  await loadZhiya(page); await loaded(page); await selectImage(page);
-  const fit = await fitControl(page);
-  await expect(fit).toBeDisabled();
+  await loadZhiya(page); await loaded(page);
   expect(state.saves).toEqual([]);
   state.setCanEdit(true); state.graph.revision++;
   await page.evaluate(() => window.dispatchEvent(new Event("fashion-workflow:refresh")));
-  await expect(fit).toBeEnabled(); await fit.click();
+  await expect.poll(() => savedImageProps(state)).toMatchObject({ w: 320, h: 80 });
   const bounds = await visibleImage(page).boundingBox();
   if (!bounds) throw new Error("图片没有呈现");
   expect(bounds.width / bounds.height).toBeCloseTo(4, 3);
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
-test("新版图片比例变化保留摆放和位置，以新图片尺寸匹配且可撤销", async ({ page }) => {
+test("新版图片按新比例自动贴合并保留原摆放中心", async ({ page }) => {
   const state = await prepareImage(page, 1200, 300);
   await loadZhiya(page); await loaded(page);
   const before = await visibleImage(page).boundingBox();
@@ -175,6 +172,7 @@ test("新版图片比例变化保留摆放和位置，以新图片尺寸匹配�
   await page.evaluate(() => window.dispatchEvent(new Event("fashion-workflow:refresh")));
   await expect(shape(page).locator("img")).toHaveAttribute("src", "/canvas-image-size-v2.svg");
   await loaded(page);
+  await expect.poll(() => savedImageProps(state)).toMatchObject({ w: 20, h: 80 });
   const updated = await visibleImage(page).boundingBox();
   if (!before || !updated) throw new Error("图片不可见");
   expect(updated.x + updated.width / 2).toBeCloseTo(before.x + before.width / 2, 1);
@@ -182,17 +180,6 @@ test("新版图片比例变化保留摆放和位置，以新图片尺寸匹配�
   expect(updated.width / updated.height).toBeCloseTo(.25, 3);
   // The old short frame makes the new portrait small; all four edges must still survive.
   for (const count of Object.values(await exportPixels(page, "新版保留摆放"))) expect(count).toBeGreaterThan(0);
-  await selectImage(page); await (await fitControl(page)).click();
-  const after = await visibleImage(page).boundingBox();
-  if (!after) throw new Error("新版图片不可见");
-  expect(after.width / after.height).toBeCloseTo(.25, 3);
-  await canvasAction(page, "撤销白板操作");
-  expect(await visibleImage(page).boundingBox()).toEqual(updated);
-  await expect.poll(() => {
-    const document = state.saves.at(-1)?.snapshot.document as { store?: Record<string, { props?: { w?: number } }> } | undefined;
-    return document?.store?.["shape:canvas-material-0"]?.props?.w;
-  }).toBe(320);
-  await expect(shape(page).locator("img")).toHaveAttribute("src", "/canvas-image-size-v2.svg");
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
@@ -221,23 +208,20 @@ test("透明参考图片不透出占位说明，加载失败可在原位置重�
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
-test("320px窄屏可从图片操作区匹配比例并保留居中", async ({ page }) => {
+test("窄桌面图片自动贴合并保持画布可用", async ({ page }) => {
   const state = await prepareImage(page, 300, 1200, false);
-  await page.setViewportSize({ width: 320, height: 568 });
+  await page.setViewportSize({ width: 960, height: 760 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await loadZhiya(page); await loaded(page);
-  const before = await visibleImage(page).boundingBox();
+  await expect.poll(() => savedImageProps(state)).toMatchObject({ w: 95, h: 380 });
   await selectImage(page);
-  const fit = await fitControl(page);
-  await fit.scrollIntoViewIfNeeded(); await expect(fit).toBeInViewport(); await fit.click();
   const after = await visibleImage(page).boundingBox();
-  if (!before || !after) throw new Error("窄屏图片不可见");
+  if (!after) throw new Error("窄桌面图片不可见");
   expect(after.width / after.height).toBeCloseTo(.25, 3);
-  expect(after.x + after.width / 2).toBeCloseTo(before.x + before.width / 2, 1);
-  expect(after.y + after.height / 2).toBeCloseTo(before.y + before.height / 2, 1);
+  await expect(page.getByRole("toolbar", { name: "常用图片工具" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await mkdir(proofDirectory, { recursive: true });
-  await page.screenshot({ path: `${proofDirectory}/匹配比例-320.png` });
+  await page.screenshot({ path: `${proofDirectory}/自动贴合-960.png` });
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 

@@ -5,6 +5,7 @@ import { FilesModule } from "../files/files.module";
 import { SecurityModule } from "../../security/security.module";
 import { S3FileStorage } from "../files/storage.service";
 import { BullThumbnailJobs } from "../files/thumbnail-queue.service";
+import { FabricPresetsService } from "./fabric-presets.service";
 import { FabricsController } from "./fabrics.controller";
 import {
   FABRICS_DB,
@@ -17,6 +18,7 @@ import {
   imports: [FilesModule, SecurityModule],
   controllers: [FabricsController],
   providers: [
+    FabricPresetsService,
     FabricsService,
     { provide: FABRICS_DB, useValue: prisma },
     { provide: FABRICS_STORAGE, useExisting: S3FileStorage },

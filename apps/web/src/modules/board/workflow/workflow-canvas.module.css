@@ -40,14 +40,42 @@
 .shortcutStatus { position: absolute; z-index: 9; top: 68px; left: 12px; max-width: calc(100% - 24px); display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border: var(--border-hairline) solid var(--color-border); border-radius: 8px; background: var(--surface-3); color: var(--color-ink); font-size: 14px; }
 .canvasChrome > * { pointer-events: auto; }
 .canvasProjectMenu { min-width: 0; max-width: min(320px, 100%); margin-right: auto; }
-.projectNameForm { width: min(420px, calc(100vw - 64px)); display: grid; gap: 16px; padding: 24px; }
-.projectNameForm h2 { margin: 0; font-size: 20px; }
-.projectNameForm > div:last-child { display: flex; justify-content: flex-end; gap: 12px; }
+.projectNameDialog { width: min(460px, calc(100vw - 32px)); }
 .canvasProjectMenu > summary { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 0 12px; background: var(--color-paper); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-material-1); }
 .canvasProjectMenu > summary > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvasProjectMenu > summary > svg { flex: none; }
 .canvasChrome > :last-child { flex: none; }
 .canvasSyncNotice { position: absolute; left: 16px; bottom: 100px; z-index: 9; max-width: calc(100% - 32px); display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; font-size: 14px; border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); background: var(--color-paper); color: var(--color-ink); }
+.runwayPicker {
+  position: absolute;
+  z-index: 10;
+  top: 16px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+.runwayPicker > div {
+  display: grid;
+  gap: var(--space-1);
+  margin-inline-end: var(--space-2);
+}
+.runwayPicker > div span { font-size: var(--text-sm); }
+.canvasSection[data-runway-picking] :is(
+  [data-canvas-selection-tools],
+  [data-creation-node-tools],
+  [data-connection-source],
+  [aria-label="选择图片参考"]
+) { display: none; }
 .canvasAssistantEntry { position: absolute; right: 20px; bottom: 112px; z-index: 8; border: var(--border-hairline) solid var(--color-border); border-radius: 12px; color: var(--color-ink); background: var(--color-paper); box-shadow: var(--shadow-material-1); }
 .canvasAssistantEntry button { width: 44px; height: 44px; }
 
@@ -234,13 +262,7 @@
   position: relative;
   min-width: 0;
   overflow: hidden;
-  background-color: var(--color-studio-canvas);
-  background-image: radial-gradient(
-    var(--color-canvas-dot) 0.8px,
-    transparent 0.8px
-  );
-  background-size: 24px 24px;
-  background-position: center;
+  background: var(--color-studio-canvas);
 }
 
 .canvasBackdrop {
@@ -256,39 +278,6 @@
 .canvas :global(.tl-shape):has([data-node-selected="true"]) {
   z-index: 100000 !important;
 }
-.viewSwitch {
-  position: absolute;
-  top: 68px;
-  left: 12px;
-  z-index: 5;
-}
-@media (max-height: 480px) {
-  .canvasSection[data-canvas-panel-open="true"] .viewSwitch {
-    visibility: hidden;
-    pointer-events: none;
-  }
-}
-.canvasSection[data-canvas-view="workbench"] {
-  /* v3：设计工作台与流程画布共用同一档深色桌面，切换视图不跳色。 */
-  background: var(--color-studio-canvas);
-}
-.canvasSection[data-canvas-view="workbench"] .viewSwitch {
-  top: 68px;
-  left: 12px;
-  display: flex;
-  align-items: center;
-  padding: 0;
-  border-radius: var(--radius-md);
-  background: var(--color-paper);
-  box-shadow: var(--shadow-material-1);
-}
-.canvasSection[data-canvas-view="workbench"] .canvasHeading {
-  display: none;
-}
-.canvasSection[data-canvas-view="workflow"] .edgeLegend {
-  top: 116px;
-}
-
 .detailScroll[data-workspace="true"] {
   max-width: 800px;
   height: auto;
@@ -400,10 +389,6 @@
   flex: none;
 }
 
-.canvas:has(.edgeLegend) .arrivalNotice {
-  top: calc(var(--space-3) + 48px);
-}
-
 .emptyState {
   position: absolute;
   z-index: 3;
@@ -451,8 +436,8 @@
   border-radius: var(--radius-md);
   margin-top: 18px;
   padding: 11px var(--space-5);
-  background: var(--color-action);
-  color: var(--color-on-inverse);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   cursor: pointer;
   font-size: var(--text-base);
   font-weight: 600;
@@ -460,7 +445,7 @@
 
 .emptyState button:hover,
 .entryDialog > button:hover {
-  background: var(--color-action-hover);
+  background: var(--color-primary-fill-hover);
 }
 
 /* 缩放组并入底部控制条后，只保留一段分隔与紧凑按钮。
@@ -656,9 +641,9 @@
   border-radius: var(--radius-2xl, 16px);
   background: var(--surface-2);
   box-shadow: var(--shadow-float,
-    0 2px 4px rgba(28,43,38,.05),
-    0 8px 24px -8px rgba(28,43,38,.14),
-    0 16px 40px -16px rgba(28,43,38,.10));
+    0 2px 4px rgba(24,29,36,.05),
+    0 8px 24px -8px rgba(24,29,36,.14),
+    0 16px 40px -16px rgba(24,29,36,.10));
   overflow: hidden;
   /* 入场动画调整为轻滑入（12px，原 24px 过重） */
   animation: slideInFromRight var(--motion-page-enter, 220ms) var(--ease-enter, cubic-bezier(0.23,1,0.32,1)) backwards;
@@ -936,86 +921,6 @@
   padding: var(--space-2) 0;
 }
 
-.legacyRuns {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-  border-top: var(--border-hairline) solid var(--color-border);
-  margin-top: var(--space-3);
-  padding: var(--space-3) 0;
-}
-
-.legacyRuns h3,
-.legacyRuns h4,
-.legacyRuns h5 {
-  margin: 0 0 7px;
-  color: var(--color-ink);
-}
-
-.legacyRuns h3 {
-  font-size: var(--text-base);
-}
-.legacyRuns h4 {
-  font-size: var(--text-sm);
-}
-.legacyRuns h5 {
-  font-size: var(--text-sm);
-}
-
-.legacyRuns p,
-.legacyRuns li {
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-
-.legacyRunList {
-  display: grid;
-  gap: 6px;
-}
-
-.legacyRunList button {
-  display: grid;
-  gap: 3px;
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: 8px;
-  padding: var(--space-2) 10px;
-  background: var(--color-paper);
-  color: var(--color-ink);
-  cursor: pointer;
-  text-align: left;
-}
-
-.legacyRunList button[aria-pressed="true"] {
-  border-color: var(--swatch-mauve);
-  background: var(--swatch-mauve-wash);
-}
-
-.legacyRunList span {
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
-}
-
-.legacyRunDetail {
-  border-top: var(--border-hairline) solid var(--color-border);
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-}
-
-.legacyRunDetail ol {
-  padding-left: 19px;
-}
-
-.legacyRunDetail li {
-  margin-bottom: var(--space-3);
-}
-
-.legacyAttempt {
-  border-inline-start: var(--border-hairline) solid var(--color-divider);
-  margin: 7px 0;
-  padding-left: 9px;
-}
-
 .composer {
   /* v4：大圆角浮动 composer——纸面最亮层，hairline 边框，常态 ui 阴影。
      四边留 12px 外边距，与 .sidebar 的悬浮卡片语言一致。
@@ -1023,7 +928,7 @@
   margin: 0 var(--assistant-gap, 12px) var(--assistant-gap, 12px);
   border: var(--border-hairline-width, 1px) solid var(--border-thin, color-mix(in oklab, var(--color-ink) 7%, transparent));
   border-radius: var(--radius-2xl, 16px);
-  background: var(--surface-3, oklch(100% 0.004 96));
+  background: var(--surface-3);
   box-shadow: var(--shadow-ui, 0 1px 2px rgba(24,24,24,.05));
   transition:
     box-shadow var(--motion-lift, 160ms) var(--ease-snappy, cubic-bezier(0.2,0,0,1)),
@@ -1032,11 +937,11 @@
 }
 
 .composer:focus-within {
-  border-color: color-mix(in oklab, var(--color-focus-ring, #256b52) 45%, var(--border-thin));
+  border-color: color-mix(in oklab, var(--color-focus-ring) 45%, var(--border-thin));
   box-shadow: var(--shadow-composer-glow), var(--shadow-float,
-    0 2px 4px rgba(28,43,38,.05),
-    0 8px 24px -8px rgba(28,43,38,.14),
-    0 16px 40px -16px rgba(28,43,38,.10));
+    0 2px 4px rgba(24,29,36,.05),
+    0 8px 24px -8px rgba(24,29,36,.14),
+    0 16px 40px -16px rgba(24,29,36,.10));
 }
 
 .composer textarea {
@@ -1215,18 +1120,6 @@
   color: var(--color-ink);
   cursor: pointer;
   font-size: var(--text-base);
-}
-
-.decisionReason {
-  width: 100%;
-  resize: vertical;
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: 7px;
-  margin: 5px 0;
-  padding: 9px;
-  background: var(--color-paper);
-  color: var(--color-ink);
-  font-size: var(--text-sm);
 }
 
 .attemptList {
@@ -1491,8 +1384,8 @@
   border: 0;
   border-radius: 7px;
   padding: 10px 15px;
-  background: var(--color-action);
-  color: white;
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   cursor: pointer;
 }
 
@@ -1880,7 +1773,7 @@
   opacity: 0.6;
 }
 .contextContents :is(.actionPrimary, .actionSecondary, .actionQuiet, .nodeLink),
-.legacyReadOnly :is(.actionPrimary, .actionSecondary) {
+.assistantPaused :is(.actionPrimary, .actionSecondary) {
   margin: var(--space-1) 5px 0 0;
 }
 .contextContents textarea {
@@ -1901,7 +1794,7 @@
   color: var(--swatch-mauve);
   font-size: var(--text-sm);
 }
-.legacyReadOnly {
+.assistantPaused {
   border-top: var(--border-hairline) solid var(--color-divider);
   padding: 10px 0;
   font-size: var(--text-sm);
@@ -2065,20 +1958,20 @@
 }
 
 .actionPrimary {
-  border-color: var(--color-action);
-  background: var(--color-action);
-  color: var(--color-paper);
+  border-color: var(--color-primary-fill);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   font-weight: 600;
 }
 
 .actionPrimary:enabled:hover {
-  border-color: var(--color-action-hover);
-  background: var(--color-action-hover);
+  border-color: var(--color-primary-fill-hover);
+  background: var(--color-primary-fill-hover);
 }
 
 .actionPrimary:enabled:active {
-  border-color: var(--color-action-active);
-  background: var(--color-action-active);
+  border-color: var(--color-primary-fill-active);
+  background: var(--color-primary-fill-active);
 }
 
 .actionSecondary {
@@ -2712,11 +2605,11 @@
     border-color var(--motion-lift, 160ms) var(--ease-snappy, cubic-bezier(0.2,0,0,1));
 }
 .composer:focus-within {
-  border-color: color-mix(in oklab, var(--color-focus-ring, #256b52) 45%, var(--border-thin));
+  border-color: color-mix(in oklab, var(--color-focus-ring) 45%, var(--border-thin));
   box-shadow: var(--shadow-composer-glow), var(--shadow-float,
-    0 2px 4px rgba(28,43,38,.05),
-    0 8px 24px -8px rgba(28,43,38,.14),
-    0 16px 40px -16px rgba(28,43,38,.10));
+    0 2px 4px rgba(24,29,36,.05),
+    0 8px 24px -8px rgba(24,29,36,.14),
+    0 16px 40px -16px rgba(24,29,36,.10));
 }
 .composer textarea:focus { outline: none; box-shadow: none; }
 @media (forced-colors: active) { .composer:focus-within { border-color: Highlight; border-style: dashed; } }
@@ -3114,46 +3007,6 @@
     margin-bottom: 0;
   }
 }
-.arrivalNotice {
-  position: absolute;
-  z-index: 10;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  max-width: calc(100% - 32px);
-  width: max-content;
-  padding: 10px 14px;
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-paper);
-  color: var(--color-ink);
-  box-shadow: var(--shadow-material-1);
-  font-size: 12px;
-}
-.arrivalNotice button {
-  border: 0;
-  background: transparent;
-  color: var(--color-action);
-  padding: 6px;
-  cursor: pointer;
-}
-.arrivalNotice button:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-}
-.arrivalNotice button {
-  font-size: 14px;
-  min-height: 36px;
-}
-@media (pointer: coarse) {
-  .arrivalNotice button {
-    min-height: 44px;
-  }
-}
-
 /* 共享侧栏提供跨模块导航，顶部只保留当前项目和真实操作状态。 */
 .brandGroup {
   flex: 1;

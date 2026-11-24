@@ -214,7 +214,8 @@ test("下载的 PNG 排除隐藏对象与分组后代，空画布不下载", asy
   const repeated = await exportPixels(page, "all-visible-again");
   for (const color of ["red", "green", "blue"] as const) expect(repeated[color]).toBe(full[color]);
   await open(page); await row(page, 0).getByRole("button", { name: /^选择/ }).click(); await close(page);
-  await expect(page.getByRole("toolbar", { name: "常用图片工具", exact: true }).getByRole("button", { name: "局部重绘", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "图片创作框" })).toBeVisible();
+  await expect(page.getByRole("toolbar", { name: "常用图片工具", exact: true })).toHaveCount(0);
   await exportPixels(page, "selected-image");
   // Selection controls belong to the workspace and must not change the exported artwork.
   expect(await readFile("output/playwright/canvas-visibility/selected-image.png")).toEqual(

@@ -7,13 +7,10 @@ import {
 } from "@nestjs/common";
 import { Prisma, type PrismaClient } from "@fashion/db";
 import { imageFeedbackSchema, type ImageFeedback } from "@fashion/shared";
-import { createHash, randomBytes } from "node:crypto";
 import { DESIGN_ASSETS_DB } from "./design-assets.service";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { S3FileStorage } from "../files/storage.service";
 
-const hash = (token: string) =>
-  createHash("sha256").update(token).digest("hex");
 @Injectable()
 export class ImageWorkspaceService {
   constructor(
@@ -22,12 +19,12 @@ export class ImageWorkspaceService {
     @Inject(S3FileStorage) private readonly storage: S3FileStorage,
   ) {}
 
-  async owned(userId: string, assetId: string, edit = false) {
+  async owned(userId: string, assetId: string) {
     const asset = await this.db.designAsset.findFirst({
       where: { id: assetId, archivedAt: null },
     });
     if (!asset) throw new NotFoundException("图片不存在");
-    await this.access.require(userId, asset.projectId, edit ? "edit" : "read");
+    await this.access.require(userId, asset.projectId);
     return asset;
   }
   async feedback(userId: string, assetId: string): Promise<ImageFeedback> {
@@ -43,7 +40,7 @@ export class ImageWorkspaceService {
       : { revision: 0, annotations: [], comments: [] };
   }
   async save(userId: string, assetId: string, input: ImageFeedback) {
-    await this.owned(userId, assetId, true);
+    await this.owned(userId, assetId);
     return this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${assetId}))`;
       const current = await tx.imageAssetFeedback.findUnique({
@@ -65,50 +62,6 @@ export class ImageWorkspaceService {
       });
       return { ...input, revision };
     });
-  }
-  async shares(userId: string, assetId: string) {
-    await this.owned(userId, assetId, true);
-    return this.db.imageAssetShare.findMany({
-      where: { assetId },
-      select: { id: true, createdAt: true, expiresAt: true, revokedAt: true },
-      orderBy: { createdAt: "desc" },
-      take: 50,
-    });
-  }
-  async share(userId: string, assetId: string) {
-    await this.owned(userId, assetId, true);
-    const token = randomBytes(32).toString("base64url");
-    const row = await this.db.imageAssetShare.create({
-      data: {
-        assetId,
-        tokenHash: hash(token),
-        expiresAt: new Date(Date.now() + 7 * 86400000),
-      },
-    });
-    return { id: row.id, path: `/share/${token}`, expiresAt: row.expiresAt };
-  }
-  async revoke(userId: string, assetId: string, id: string) {
-    await this.owned(userId, assetId, true);
-    await this.db.imageAssetShare.updateMany({
-      where: { id, assetId },
-      data: { revokedAt: new Date() },
-    });
-    return { ok: true };
-  }
-  async shared(token: string) {
-    if (!/^[\w-]{43}$/u.test(token))
-      throw new NotFoundException("分享不存在或已失效");
-    const row = await this.db.imageAssetShare.findFirst({
-      where: {
-        tokenHash: hash(token),
-        revokedAt: null,
-        expiresAt: { gt: new Date() },
-        asset: { archivedAt: null, project: { deletedAt: null } },
-      },
-      include: { asset: true },
-    });
-    if (!row) throw new NotFoundException("分享不存在或已失效");
-    return row.asset;
   }
   async bytes(asset: { url: string }) {
     if (!asset.url.startsWith("s3://"))

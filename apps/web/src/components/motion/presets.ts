@@ -3,7 +3,6 @@ import type mojs from "@mojs/core";
 export type CoutureEffect =
   | "archive"
   | "signature"
-  | "stitch"
   | "material"
   | "needle"
   | "thread"
@@ -117,11 +116,6 @@ export function composeEffect(
         radius: 4,
         rotate: { 45: 90 },
       });
-      break;
-    case "stitch":
-      for (let i = 0; i < 3; i++)
-        line(width - 12 - i * 15, height - 10, 9, -35, i * 45);
-      fragments(width - 16, height - 14, true, 6);
       break;
     case "material":
       corners(4);

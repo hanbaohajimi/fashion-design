@@ -3,15 +3,12 @@
 import { createContext, useContext, type ReactNode } from "react";
 import styles from "./studio.module.css";
 
-export const StudioHeaderContext = createContext<{ actions: ReactNode; readOnly: boolean; embedded?: boolean } | null>(null);
-export function StudioProjectActions() {
-  const context = useContext(StudioHeaderContext);
-  return context ? <div className={styles.projectActions}>{context.actions}</div> : null;
-}
+export const StudioHeaderContext = createContext<{ readOnly: boolean; embedded?: boolean } | null>(null);
 
 /** Object identity is shared; the workspace beneath it follows each task. */
 export function StudioPageHeader({
   title,
+  titleControl,
   type,
   description,
   status,
@@ -20,6 +17,7 @@ export function StudioPageHeader({
   guideHasRevision = false,
 }: {
   readonly title: string;
+  readonly titleControl?: ReactNode;
   readonly type?: string;
   readonly description?: string;
   readonly status?: ReactNode;
@@ -29,7 +27,7 @@ export function StudioPageHeader({
 }) {
   const workspace = useContext(StudioHeaderContext);
   return (
-    <header className={styles.surfaceHeading} data-workspace-heading>
+    <header className={styles.surfaceHeading}>
       <div
         data-guide="studio-object"
         data-guide-title={type ?? title}
@@ -37,7 +35,7 @@ export function StudioPageHeader({
         data-guide-revision={guideHasRevision ? "true" : "false"}
       >
         <div className={styles.surfaceTitle}>
-          <h2>{title}</h2>
+          {titleControl ?? <h2>{title}</h2>}
           {status}
           {workspace?.readOnly ? <span className={styles.muted}>只读工作区</span> : null}
         </div>
@@ -46,7 +44,7 @@ export function StudioPageHeader({
         ) : null}
         {objectSwitcher}
       </div>
-      {actions || workspace ? <div className={styles.surfaceTools}><StudioProjectActions />{actions}</div> : null}
+      {actions ? <div className={styles.surfaceTools}>{actions}</div> : null}
     </header>
   );
 }

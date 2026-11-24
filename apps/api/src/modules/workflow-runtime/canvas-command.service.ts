@@ -7,11 +7,12 @@ import {
   canvasMediaUrl,
   parseWorkflowToolParameters,
   workflowToolKeySchema,
-  isRetiredWorkflowTool,
+  retiredImageEditMessage,
 } from "@fashion/shared";
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Inject,
   Injectable,
   ServiceUnavailableException,
@@ -86,7 +87,7 @@ export class CanvasCommandService {
           position?: { x: number; y: number };
         }[] = [];
         if (command.type === "place_canvas_material") {
-          const source = graph.nodes.find(node => node.id === command.nodeId && node.kind === "asset" && !canvasObject(node.payload).retiredNote);
+          const source = graph.nodes.find(node => node.id === command.nodeId && node.kind === "asset");
           if (!source) throw new BadRequestException("素材不存在或不属于当前项目");
           if (command.expectedUpdatedAt && source.updatedAt.toISOString() !== command.expectedUpdatedAt) throw new ConflictException("素材已更新，请重新选择");
           nodeId = source.id;
@@ -185,8 +186,9 @@ export class CanvasCommandService {
           for (const material of command.type === "import_materials"
             ? command.materials
             : [command]) {
+            const materialType = material.materialType;
             const materialPayload =
-              material.materialType === "candidate"
+              materialType === "candidate"
                 ? { ...material.payload, historicalImport: true }
                 : material.payload;
             if (
@@ -212,7 +214,7 @@ export class CanvasCommandService {
               : null;
             if (existing) {
               if (
-                existing.type !== material.materialType ||
+                existing.type !== materialType ||
                 canvasHash(existing.payload) !== canvasHash(materialPayload)
               )
                 throw new ConflictException(
@@ -226,7 +228,7 @@ export class CanvasCommandService {
                 node: {
                   id: nodeId,
                   kind: "asset",
-                  type: material.materialType,
+                  type: materialType,
                   title: material.title,
                   payload: materialPayload,
                   x: 0,
@@ -248,12 +250,10 @@ export class CanvasCommandService {
           if (
             !node ||
             ![
-              "brief",
               "reference_text",
               "reference_image",
               "sketch",
               "swatch",
-              "trend",
               "fabric",
               "legacy",
             ].includes(node.type)
@@ -307,9 +307,13 @@ export class CanvasCommandService {
               },
             ];
         } else if (command.type === "run_tool") {
-          if (isRetiredWorkflowTool(command.toolKey)) {
-            const reserved = command.creationRunId ? await tx.canvasCreationRun.findFirst({ where: { id: command.creationRunId, projectId, actorId: userId, mutationId: command.mutationId, state: "preparing" } }) : null;
-            if (!reserved || canvasObject(reserved.command).toolKey !== command.toolKey) throw new BadRequestException("旧分析和评估流程已退役，请在助手对话中讨论。");
+          const retiredImageEdit = retiredImageEditMessage(command.toolKey, command.parameters, command.title);
+          if (retiredImageEdit) {
+            const reserved = command.creationRunId ? await tx.canvasCreationRun.findFirst({
+              where: { id: command.creationRunId, projectId, actorId: userId, mutationId: command.mutationId, state: "preparing" },
+            }) : null;
+            if (!reserved || canvasHash(reserved.command) !== canvasHash(command))
+              throw new GoneException(retiredImageEdit);
           }
           const inputs = [...command.inputs];
           try {
@@ -357,10 +361,10 @@ export class CanvasCommandService {
               : [],
           );
         } else if (command.type === "configure_tool") {
+          if (command.parameters.textEdits) throw new GoneException("修改图片文字已停用");
           const node = graph.nodes.find(
             (item) => item.id === nodeId && item.kind === "tool",
           );
-          if (node && isRetiredWorkflowTool(node.type)) throw new BadRequestException("此旧流程已退役，历史记录仍可查看。");
           if (
             !node ||
             node.status !== "ready" ||
@@ -517,8 +521,7 @@ export class CanvasCommandService {
           },
         },
       );
-    else if (command.type === "decide")
-      await this.runtime.decide(userId, projectId, nodeId, command);
+
     else if (command.type === "restore") {
       const restored = await this.runtime.importAsset(userId, projectId, {
         ...command,

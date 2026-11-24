@@ -169,7 +169,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.specValue[data-empty="true"] {
+.specEmpty {
+  grid-column: 1 / -1;
   color: var(--color-ink-secondary);
 }
 
@@ -205,8 +206,8 @@
 }
 
 .addButton {
-  background: var(--color-action);
-  color: var(--color-action-on);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
 }
 
 .actions > button:disabled {
@@ -239,7 +240,7 @@
   }
 
   .addButton:not(:disabled):hover {
-    background: var(--color-action-hover);
+    background: var(--color-primary-fill-hover);
   }
 }
 

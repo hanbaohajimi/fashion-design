@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useInsertionEffect, useLayoutEffect, useState } from "react";
 import { SWRConfig } from "swr";
 import { useAuth } from "../auth/AuthProvider";
-import { setActiveBoardUser } from "../trends/active-board";
 import { installNavigationHistory } from "../navigation";
 import { setPrivateRequestUser } from "../auth/private-fetch";
 
@@ -20,7 +19,6 @@ export function QueryProvider({ children }: QueryProviderProps) {
   // No DOM or React state is changed here; SSR/first-render content stays intact.
   useInsertionEffect(() => {
     setPrivateRequestUser(session?.user.id ?? null);
-    setActiveBoardUser(session?.user.id ?? null);
   }, [session?.user.id]);
   return <UserQueryScope key={userId}>{children}</UserQueryScope>;
 }

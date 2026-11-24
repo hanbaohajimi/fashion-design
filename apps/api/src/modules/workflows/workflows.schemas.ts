@@ -1,15 +1,11 @@
 import { z } from "zod";
 
 export const workflowAssetTypes = [
-  "brief",
   "reference_text",
   "reference_image",
   "swatch",
   "sketch",
-  "constraint",
   "candidate",
-  "evaluation",
-  "trend",
   "fabric",
   "legacy",
   "media",
@@ -18,9 +14,7 @@ export const workflowAssetTypes = [
 export const workflowToolTypes = [
   "generate_text",
   "transform_image",
-  "analyze_brief",
   "generate_design",
-  "evaluate_design",
   "edit_design",
   "restore_version",
 ] as const;
@@ -62,10 +56,7 @@ export const workflowEdgeInputSchema = z.object({
   targetNodeId: idSchema,
   sourcePort: z.literal("out"),
   targetPort: z.enum([
-    "goal",
     "reference",
-    "constraint",
-    "candidate",
     "source",
   ]),
 });

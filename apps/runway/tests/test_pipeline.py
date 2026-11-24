@@ -1,7 +1,9 @@
 import copy
+import hashlib
 import shutil
 import uuid
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -33,6 +35,12 @@ class MemoryRepository:
 
     def attempt(self, _, key):
         return self.attempts.get(key)
+
+    def latest_attempt(self, _, key):
+        for operation in reversed(self.attempts):
+            if operation == key or operation.startswith(key + ":retry:"):
+                return self.attempts[operation]
+        return None
 
     def begin_attempt(self, _, key, stage, provider, inputs):
         self.attempts[key] = {"id": key, "operation_key": key, "stage": stage, "provider": provider,
@@ -129,6 +137,29 @@ def test_incomplete_generation_resumes_remaining_images(tmp_path):
     assert len(pending["mediaIds"]) == 5
 
 
+def test_edit_retry_reuses_image_committed_before_review_state_failed(tmp_path, monkeypatch):
+    repo = MemoryRepository()
+    pipeline = Pipeline(Settings.from_env(), repo, LocalStorage(tmp_path))
+    pending = pipeline.advance()
+    original = pending["mediaIds"][0]
+    payload = {"kind": "edit", "interruptId": pending["interruptId"], "mediaId": original, "instruction": "green"}
+    repo.command.update(id="first-edit", kind="edit")
+
+    def interrupted(*_args, **_kwargs):
+        raise OSError("review state write interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline, "persist", interrupted)
+        with pytest.raises(OSError, match="review state"):
+            pipeline.apply_action(payload)
+    edited = repo.attempt("run", "edit:first-edit")["output_media_ids"][0]
+    assert original in repo.record["state"]["mediaByStage"]["model"]
+    monkeypatch.setattr(repo, "one", lambda *_: {"id": "first-edit", "payload": payload})
+    monkeypatch.setattr(pipeline.providers, "image", lambda *_: pytest.fail("edit was already generated"))
+    action(pipeline, repo, "retry")
+    assert repo.record["state"]["mediaByStage"]["model"][0] == edited
+
+
 def test_live_uncertain_call_requires_explicit_retry(tmp_path, monkeypatch):
     monkeypatch.setenv("RUNWAY_PROVIDER_MODE", "live")
     repo = MemoryRepository()
@@ -139,19 +170,28 @@ def test_live_uncertain_call_requires_explicit_retry(tmp_path, monkeypatch):
         pipeline.attempt(run, state, "model:0", "model", "legacy_google_gateway", {})
     assert error.value.uncertain
     state["retryNonce"] = "explicit-request"
+    repo.command.update(id=state["retryNonce"], kind="retry")
     attempt, done = pipeline.attempt(run, state, "model:0", "model", "legacy_google_gateway", {})
     assert not done
     assert attempt["operation_key"] == "model:0:retry:explicit-request"
+    # A new operation started by this retry may also be interrupted in flight.
+    pipeline.attempt(run, state, "model:1", "model", "legacy_google_gateway", {})
+    with pytest.raises(ProviderError, match="PREVIOUS_SUBMISSION_UNCERTAIN"):
+        pipeline.attempt(run, state, "model:1", "model", "legacy_google_gateway", {})
+    repo.command.update(kind="confirm", id="later-review")
+    repo.begin_attempt("run", "model:2", "model", "legacy_google_gateway", {})
+    with pytest.raises(ProviderError, match="PREVIOUS_SUBMISSION_UNCERTAIN"):
+        pipeline.attempt(run, state, "model:2", "model", "legacy_google_gateway", {})
 
 
 def test_uploaded_object_recovered_without_second_generation(tmp_path):
     class InterruptedStorage(LocalStorage):
-        broken = False
+        uploads = 0
 
         def upload(self, *args):
             result = super().upload(*args)
-            if not self.broken:
-                self.broken = True
+            self.uploads += 1
+            if self.uploads == 1:
                 raise OSError("simulated crash after successful upload")
             return result
 
@@ -173,6 +213,11 @@ def test_uploaded_object_recovered_without_second_generation(tmp_path):
     assert pending["stage"] == "prepare"
     assert len(calls) == 5  # 2 models + 2 garments + 1 background, with no repeated first model.
     assert len(repository.media_records) == 5
+    assert storage.uploads == 5
+    recovered = repository.media(pending["mediaIds"][0])
+    original_bytes = (tmp_path / recovered["object_key"]).read_bytes()
+    assert recovered["sha256"] == hashlib.sha256(original_bytes).hexdigest()
+    assert recovered["size_bytes"] == len(original_bytes)
 
 
 @pytest.mark.parametrize("failure,new_submission", [("VIDEO_FAILED", True), ("VIDEO_EXPIRED", True), ("VIDEO_POLL_TIMEOUT", False), ("VIDEO_POLL_FAILED", False), ("PROVIDER_DOWNLOAD_FAILED", False)])
@@ -183,6 +228,7 @@ def test_video_retry_distinguishes_terminal_task_from_poll_failure(tmp_path, fai
     attempt = repository.begin_attempt("run", "video:0", "video", "jimeng", {})
     attempt.update(status="FAILED", provider_job_id="original-provider-task", error_code=failure)
     state["retryNonce"] = "explicit-retry"
+    repository.command.update(id=state["retryNonce"], kind="retry")
     selected, _ = pipeline.attempt(run, state, "video:0", "video", "jimeng", {})
     if new_submission:
         assert selected["operation_key"] == "video:0:retry:explicit-retry"
@@ -190,6 +236,80 @@ def test_video_retry_distinguishes_terminal_task_from_poll_failure(tmp_path, fai
     else:
         assert selected["provider_job_id"] == "original-provider-task"
         assert selected["operation_key"] == "video:0"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_video_resumes_accepted_retry_without_resubmitting_its_source(tmp_path, monkeypatch, legacy):
+    monkeypatch.setenv("RUNWAY_PROVIDER_MODE", "live")
+    repository = MemoryRepository()
+    settings = replace(Settings.from_env(), legacy=legacy)
+    pipeline = Pipeline(settings, repository, LocalStorage(tmp_path))
+    run, state = pipeline.current()
+    provider = "jimeng" if legacy else "ark"
+    initial = repository.begin_attempt("run", "video:0", "video", provider, {})
+    initial.update(status="FAILED", provider_job_id="expired-task", error_code="VIDEO_EXPIRED")
+    accepted = repository.begin_attempt("run", "video:0:retry:first", "video", provider, {})
+    accepted.update(status="NEEDS_ATTENTION", provider_job_id="accepted-task", error_code="VIDEO_POLL_TIMEOUT")
+    state["retryNonce"] = "second"
+    repository.command.update(id=state["retryNonce"], kind="retry")
+    polled = []
+
+    def wait_video(task, _destination, _check):
+        polled.append(task)
+        raise ProviderError("VIDEO_POLL_TIMEOUT", uncertain=True)
+
+    monkeypatch.setattr(pipeline.providers, "wait_video", wait_video)
+    with pytest.raises(ProviderError, match="VIDEO_POLL_TIMEOUT"):
+        pipeline.video(run, state, 0, "source-already-submitted")
+    assert polled == ["accepted-task"]
+    assert len(repository.attempts) == 2
+    accepted.update(status="SUCCEEDED", output_media_ids=["finished-video"])
+    assert pipeline.video(run, state, 0, "source-already-submitted") == "finished-video"
+    assert polled == ["accepted-task"]
+
+
+def test_volc_music_resumes_latest_accepted_task_on_retry(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWAY_PROVIDER_MODE", "live")
+    monkeypatch.setenv("RUNWAY_MUSIC_PROVIDER", "volcengine")
+    settings = Settings.from_env()
+    repository = MemoryRepository()
+    storage = LocalStorage(tmp_path)
+    pipeline = Pipeline(settings, repository, storage)
+    run, state = pipeline.current()
+    failed = repository.begin_attempt("run", "music:generate", "music", "volcengine", {})
+    failed.update(status="FAILED", provider_job_id="failed-task", error_code="VOLC_MUSIC_TASK_FAILED")
+    state["retryNonce"] = "first-retry"
+    repository.command.update(id=state["retryNonce"], kind="retry")
+    submissions = []
+
+    def submit_music(prompt, duration):
+        submissions.append((prompt, duration))
+        return "accepted-task"
+
+    def interrupt_poll(task, output, check):
+        latest = repository.latest_attempt("run", "music:generate")
+        assert latest["provider_job_id"] == task
+        raise ProviderError("VOLC_MUSIC_POLL_TIMEOUT", uncertain=True)
+
+    monkeypatch.setattr(pipeline.providers, "submit_music", submit_music)
+    monkeypatch.setattr(pipeline.providers, "wait_music", interrupt_poll)
+    with pytest.raises(ProviderError, match="VOLC_MUSIC_POLL_TIMEOUT"):
+        pipeline.generate_music(run, state, tmp_path / "interrupted.mp3", 5)
+
+    resumed = Pipeline(settings, repository, storage)
+    state["retryNonce"] = "second-retry"
+    repository.command.update(id=state["retryNonce"], kind="retry")
+
+    def resume_poll(task, output, check):
+        assert task == "accepted-task"
+        resumed.tools.mock_music(output, 1)
+
+    monkeypatch.setattr(resumed.providers, "submit_music", submit_music)
+    monkeypatch.setattr(resumed.providers, "wait_music", resume_poll)
+    ids = resumed.generate_music(run, state, tmp_path / "music.mp3", 5)
+    assert submissions == [("green runway", 5)]
+    assert len(repository.attempts) == 2
+    assert repository.media(ids[0])["source"]["provider"] == "volcengine"
 
 
 def test_selective_fork_regenerates_only_missing_ordered_slots(tmp_path):

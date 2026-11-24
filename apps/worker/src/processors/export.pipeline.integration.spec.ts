@@ -1,5 +1,4 @@
 import {
-  AccountPlan,
   DesignAssetOperation,
   ExportFormat,
   ExportQuality,
@@ -50,7 +49,6 @@ describe("真实对象存储导出流水线", () => {
       data: {
         email: `export-${suffix}@example.com`,
         id: userId,
-        plan: AccountPlan.FREE,
         ownedWorkspaces: {
           create: {
             name: "Export Test",

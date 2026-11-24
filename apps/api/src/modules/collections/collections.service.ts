@@ -1,15 +1,13 @@
-import { ProjectAccessPolicy, type ProjectAction } from "../studio/project-access.policy";
+import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { requireProjectFile } from "../files/project-file-access";
 import {
   CollectionVariationAxis,
   DnaExtractionStatus,
-  GenerationTaskStatus,
   SimilarityAnalysisStatus,
   type PrismaClient,
 } from "@fashion/db";
 import {
   BadRequestException,
-  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -176,7 +174,7 @@ export class CollectionsService {
     heroAssetId: string,
     sourceGarmentType?: GarmentType,
   ): Promise<CollectionView> {
-    const hero = await this.ownedHero(userId, heroAssetId, "edit");
+    const hero = await this.ownedHero(userId, heroAssetId);
     const existing = await this.database.collection.findUnique({
       where: { heroAssetId },
       include: collectionInclude,
@@ -302,7 +300,7 @@ export class CollectionsService {
     collectionId: string,
     input: UpdateCollectionInput,
   ): Promise<CollectionView> {
-    await this.ownedCollection(userId, collectionId, "edit");
+    await this.ownedCollection(userId, collectionId);
     const source = input.sourceGarmentType;
     const updated = await this.database.collection.update({
       where: { id: collectionId },
@@ -316,7 +314,7 @@ export class CollectionsService {
   }
 
   async list(userId: string, projectId: string): Promise<CollectionView[]> {
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     const collections = await this.database.collection.findMany({
       where: {
         projectId,
@@ -344,7 +342,7 @@ export class CollectionsService {
     collectionId: string,
     input: UpdateDnaInput,
   ): Promise<DnaView> {
-    const collection = await this.ownedCollection(userId, collectionId, "edit");
+    const collection = await this.ownedCollection(userId, collectionId);
     const dna = this.requireDna(collection.dna);
     this.assertUnlocked(dna, input);
     this.assertLockableDimensions(dna, input);
@@ -396,31 +394,6 @@ export class CollectionsService {
     const variationAxis = toDatabaseVariationAxis(input.variationAxis);
     const parameters = input.parameters;
 
-    if (input.slotKey) {
-      const [completed, active] = await Promise.all([
-        this.database.collectionLook.findFirst({
-          where: { collectionId, slotKey: input.slotKey },
-          select: { designAssetId: true },
-        }),
-        this.database.generationTask.findFirst({
-          where: {
-            collectionId,
-            slotKey: input.slotKey,
-            status: {
-              in: [GenerationTaskStatus.QUEUED, GenerationTaskStatus.RUNNING],
-            },
-          },
-          select: { id: true },
-        }),
-      ]);
-      if (completed || active) {
-        throw new ConflictException({
-          code: "COLLECTION_SLOT_ALREADY_EXISTS",
-          message: "该系列槽位已生成或正在生成，请勿重复提交",
-        });
-      }
-    }
-
     return this.generation.createForCollection(
       userId,
       {
@@ -435,6 +408,7 @@ export class CollectionsService {
       },
       {
         collectionId,
+        lookRequest: input,
         variationAxis,
         ...(input.garmentType
           ? {
@@ -510,7 +484,7 @@ export class CollectionsService {
     collectionId: string,
     designAssetId: string,
   ): Promise<CollectionLookView> {
-    await this.ownedCollection(userId, collectionId, "edit");
+    await this.ownedCollection(userId, collectionId);
     const existing = await this.database.collectionLook.findUnique({
       where: {
         collectionId_designAssetId: { collectionId, designAssetId },
@@ -541,7 +515,7 @@ export class CollectionsService {
     return updated;
   }
 
-  private async ownedHero(userId: string, heroAssetId: string, action: ProjectAction = "read") {
+  private async ownedHero(userId: string, heroAssetId: string) {
     const hero = await this.database.designAsset.findUnique({
       where: { id: heroAssetId },
       include: {
@@ -558,14 +532,13 @@ export class CollectionsService {
         message: "Hero Look 不存在",
       });
     }
-    await this.access.require(userId, hero.projectId, action);
+    await this.access.require(userId, hero.projectId);
     return hero;
   }
 
   private async ownedCollection(
     userId: string,
     collectionId: string,
-    action: ProjectAction = "read",
   ): Promise<CollectionRecord> {
     const collection = await this.database.collection.findUnique({
       where: { id: collectionId },
@@ -577,7 +550,7 @@ export class CollectionsService {
         message: "系列不存在",
       });
     }
-    await this.access.require(userId, collection.projectId, action);
+    await this.access.require(userId, collection.projectId);
     return collection;
   }
 

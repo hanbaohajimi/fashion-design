@@ -42,7 +42,7 @@ export async function generatedFilesFixture(page: Page, options: { count?: numbe
   await page.route("**/generated-file-download/*", route => route.fulfill({ contentType: "image/png", headers: { "Content-Disposition": "attachment; filename=design.png" }, body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9WkAAAAASUVORK5CYII=", "base64") }));
   await page.route("**/api/design-assets/*/path", route => {
     const assetId = new URL(route.request().url()).pathname.split("/").at(-2);
-    return route.fulfill({ json: { assetId, incomplete: false, decisions: [], steps: [{ id: "original-step", version: 1, actor: "agent", tool: "t2i", intent: "保留原来的藏蓝色与宽松廓形", sources: [], constraints: { palette: [], notes: ["初稿设计要求"], avoidLabels: [], fabricTerms: [] }, parameters: {}, createdAt: "2026-11-08T12:00:00.000Z", status: "succeeded", snapshotAvailable: true, conversationId: null, outputs: [{ id: assetId, url: "/visual-garment.svg", thumbnailUrl: null, parentAssetId: null }] }] } });
+    return route.fulfill({ json: { assetId, incomplete: false, steps: [{ id: "original-step", version: 1, actor: "agent", tool: "t2i", intent: "保留原来的藏蓝色与宽松廓形", sources: [], constraints: { palette: [], notes: ["初稿设计要求"], avoidLabels: [], fabricTerms: [] }, parameters: {}, createdAt: "2026-11-08T12:00:00.000Z", status: "succeeded", snapshotAvailable: true, conversationId: null, outputs: [{ id: assetId, url: "/visual-garment.svg", thumbnailUrl: null, parentAssetId: null }] }] } });
   });
   await page.route("**/generated-preview-*", route => route.fulfill({ status: 503, body: "preview not available" }));
   return state;

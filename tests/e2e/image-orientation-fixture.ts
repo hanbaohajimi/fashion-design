@@ -46,7 +46,7 @@ export async function prepareImageOrientation(
     projectId: PROJECT,
     revision: 1,
     layoutRevision: 0,
-    legacyAvailable: false,
+
     nodes: [
       {
         id: "material-0",
@@ -108,7 +108,7 @@ export async function prepareImageOrientation(
   };
   let document: CanvasDocumentView = {
     projectId: PROJECT,
-    mode: "canvas",
+
     revision: 0,
     formatVersion: 1,
     initializedFrom: "workflow",
@@ -262,9 +262,9 @@ export async function prepareImageOrientation(
     return route.fulfill({ json: document });
   });
   await loadZhiya(page);
-  const open = async () => {
+  const open = async (name = "藏蓝通勤外套") => {
     const image = page.getByRole("group", {
-      name: "藏蓝通勤外套",
+      name,
       exact: true,
     });
     await expect(image).toBeVisible();

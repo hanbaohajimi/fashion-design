@@ -1,8 +1,5 @@
 "use client";
 
-// Hierarchy: proposed swatches, then controls, then ΔE guidance. Apply is
-// secondary to the host's save action. Reuse paper/ink, space-2/3/4/6 and
-// radius-md tokens from the existing light theme; no new design system.
 import { useId, useRef, useState } from "react";
 import { Button, Input, Select } from "../../components/ui";
 import type { PaletteColor } from "../board/generation/collection-types";
@@ -56,7 +53,7 @@ export function PaletteExplorer({
             ? "先添加一个基准色，再探索配色。"
             : colors.length >= PALETTE_LIMIT
               ? "已达 12 色上限，请删除颜色后再探索。"
-              : notice || "保留原色，探索可以追加的新配色。"}
+              : notice}
       </p>
       {expanded ? (
         <section id={id} aria-label="配色探索" className={styles.body}>
@@ -96,6 +93,7 @@ function PaletteOptions({
     <>
       <div className={styles.controls}>
         <div className={styles.field} role="radiogroup" aria-label="基准色">
+            <span>基准色</span>
             {colors.map((color, i) => (
               <Button key={i} role="radio" aria-checked={baseIndex === i} onClick={() => setBaseIndex(i)}>
                 <ColorChip color={color} /> {color.name}
@@ -131,17 +129,6 @@ function PaletteOptions({
             )}
           </Select>
         </label>
-      </div>
-      <div>
-        <h4 className={styles.heading}>原有颜色 保留 {colors.length} 色</h4>
-        <ul className={styles.originals} aria-label="原有颜色">
-          {colors.map((color, i) => (
-            <li key={i}>
-              <ColorChip color={color} />
-              <span>{color.name}</span>
-            </li>
-          ))}
-        </ul>
       </div>
       <PalettePreview
         key={`${baseIndex}:${strategy}:${count}`}
@@ -210,21 +197,16 @@ function PalettePreview({
         {result.message ? <p>{result.message}</p> : null}
         {result.warnings.length ? (
           <>
-            <p>
-              颜色接近：以下色对的 ΔE 小于 5，仅作为设计辅助提示，不会自动删色。
-            </p>
+            <p>相近颜色</p>
             <ul className={styles.warnings}>
-              {result.warnings.map(({ left, right, deltaE }) => (
+              {result.warnings.map(({ left, right }) => (
                 <li key={`${left}:${right}`}>
-                  {left + 1}. {combined[left]?.name} 与 {right + 1}.{" "}
-                  {combined[right]?.name} ΔE {deltaE.toFixed(1)}
+                  {combined[left]?.name} 与 {combined[right]?.name}
                 </li>
               ))}
             </ul>
           </>
-        ) : (
-          <p>近似色提示采用 ΔE &lt; 5，仅作设计辅助参考。</p>
-        )}
+        ) : null}
         {!valid && suggestions.length > 0 ? (
           <p>请为每个建议色填写名称。</p>
         ) : null}

@@ -30,7 +30,7 @@ describe("version-backed episodes", () => {
     const changes = semanticVersionChanges(versions);
     expect(changes).toHaveLength(1);
     expect(changes[0]).toMatchObject({ beforeVersionId: "v1", afterVersionId: "v2", before: { parameters: { count: 2 } }, after: { parameters: { count: 3 } } });
-    const episodes = projectVersionEpisodes(versions, [], []);
+    const episodes = projectVersionEpisodes(versions, []);
     expect(episodes).toContainEqual(expect.objectContaining({ nodeVersionId: "v2", previousVersionId: "v1", changes: expect.any(Array) }));
     expect(JSON.stringify(changes)).not.toContain("系统填充");
   });
@@ -38,7 +38,7 @@ describe("version-backed episodes", () => {
   it("基线不补造历史，状态或布局变化不构成设计意图证据", () => {
     const versions = [version("v1", 1, { params: { prompt: "藏蓝外套" }, status: "ready" }), version("v2", 2, { params: { prompt: "藏蓝外套" }, status: "running", position: { x: 100 } })];
     expect(semanticVersionChanges(versions)).toEqual([]);
-    expect(projectVersionEpisodes(versions, [], [])[0]).toMatchObject({ baseline: true, historyMissing: true });
+    expect(projectVersionEpisodes(versions, [])[0]).toMatchObject({ baseline: true, historyMissing: true });
   });
 
   it("输入只换不可变版本标识或系统补齐同样的合法默认值不会成为人工意图", () => {
@@ -51,7 +51,7 @@ describe("version-backed episodes", () => {
     const original = { ...version("v1", 1, { params: { prompt: "灰色" } }), nodeId: "tool-a" };
     const fork = { ...version("fork-v1", 1, { params: { prompt: "银色窄袖口" }, forkedFromNodeId: "tool-a", forkedFromNodeVersionId: "v1" }, "proposal"), nodeId: "tool-b", baseline: false };
     expect(semanticVersionChanges([original, fork])).toMatchObject([{ beforeNodeId: "tool-a", beforeVersionId: "v1", afterVersionId: "fork-v1", fork: true }]);
-    expect(projectVersionEpisodes([original, fork], [], [])).toContainEqual(expect.objectContaining({ nodeId: "tool-b", sourceNodeId: "tool-a", sourceNodeVersionId: "v1", historyMissing: false }));
+    expect(projectVersionEpisodes([original, fork], [])).toContainEqual(expect.objectContaining({ nodeId: "tool-b", sourceNodeId: "tool-a", sourceNodeVersionId: "v1", historyMissing: false }));
     for (const invalid of [
       { ...original, projectId: "foreign-project" },
       { ...original, nodeId: "another-node" },
@@ -65,6 +65,6 @@ describe("version-backed episodes", () => {
     const previous = { ...version("v1", 3, { params: { prompt: "灰色" } }), previousVersionId: null, baseline: true };
     const current = version("v2", 2, { params: { prompt: "银色" } });
     expect(semanticVersionChanges([previous, current])).toEqual([]);
-    expect(projectVersionEpisodes([previous, current], [], [])).toContainEqual(expect.objectContaining({ nodeVersionId: "v2", historyMissing: true }));
+    expect(projectVersionEpisodes([previous, current], [])).toContainEqual(expect.objectContaining({ nodeVersionId: "v2", historyMissing: true }));
   });
 });

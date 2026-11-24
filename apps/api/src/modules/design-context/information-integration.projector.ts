@@ -10,7 +10,6 @@ export interface NodeVersionFact {
 export interface VersionInput { sourceNodeId: string; sourceNodeVersionId: string | null; sourcePort: string; targetPort: string }
 export interface EpisodeEvidenceOptions {
   attemptsComplete?: boolean;
-  decisionsComplete?: boolean;
   executionsComplete?: boolean;
   executions?: readonly { id: string; toolNodeId: string; nodeVersionId: string | null; status: string }[];
 }
@@ -59,7 +58,7 @@ export function semanticVersionChanges(versions: readonly NodeVersionFact[]) {
     return [{ id: version.id, nodeId: version.nodeId, beforeNodeId: previous.nodeId, beforeVersionId: previous.id, afterVersionId: version.id, fork: previous.nodeId !== version.nodeId, graphRevision: version.graphRevision, before, after, changedFields, evidenceAfter, detailsIncluded: true, detailNote: null as string | null, createdAt: version.createdAt.toISOString() }];
   });
 }
-export function projectVersionEpisodes(versions: readonly NodeVersionFact[], attempts: readonly { id: string; toolNodeId: string; status: string; [key: string]: unknown }[], decisions: readonly { assetId: string; reason: string; [key: string]: unknown }[], evidence: EpisodeEvidenceOptions = {}) {
+export function projectVersionEpisodes(versions: readonly NodeVersionFact[], attempts: readonly { id: string; toolNodeId: string; status: string; [key: string]: unknown }[], evidence: EpisodeEvidenceOptions = {}) {
   const changes = new Map(semanticVersionChanges(versions).map((change) => [change.afterVersionId, change]));
   const byId = new Map(versions.map((version) => [version.id, version]));
   return [...versions].sort(compareVersionTime).map((version) => {
@@ -75,7 +74,6 @@ export function projectVersionEpisodes(versions: readonly NodeVersionFact[], att
       return { attempt, versionId: direct || frozen, conflict: Boolean(direct && frozen && direct !== frozen) };
     });
     const matchedAttempts = nodeAttempts.filter((binding) => !binding.conflict && binding.versionId === version.id).map(({ attempt }) => ({ id: attempt.id, status: attempt.status }));
-    const matchedDecisions = assetId ? decisions.filter((decision) => decision.assetId === assetId) : [];
     const nodeExecutions = (evidence.executions ?? []).filter((execution) => execution.toolNodeId === version.nodeId);
     const matchedExecutions = nodeExecutions.filter((execution) => execution.nodeVersionId === version.id).map(({ id, status }) => ({ id, status }));
     const inputCount = Array.isArray(version.inputBindings) ? version.inputBindings.length : null;
@@ -90,12 +88,11 @@ export function projectVersionEpisodes(versions: readonly NodeVersionFact[], att
       detailsIncluded: true, hasSemanticChange: Boolean(change),
       sourceMutationId: version.mutationId ?? null,
       changes: change ? [{ beforeNodeId: change.beforeNodeId, beforeVersionId: change.beforeVersionId, afterVersionId: change.afterVersionId, before: change.before, after: change.after, changedFields: change.changedFields, fork: change.fork }] : [],
-      attempts: matchedAttempts, decisions: matchedDecisions, executions: matchedExecutions,
+      attempts: matchedAttempts, executions: matchedExecutions,
       historyCoverage: {
         absenceClaimAllowed: false,
         inputs: { total: inputCount, included: inputs.length, omitted: inputCount === null ? null : Math.max(0, inputCount - inputs.length) },
         attempts: { included: matchedAttempts.length, loadedMatches: matchedAttempts.length, omittedForBudget: 0, complete: evidence.attemptsComplete === true, unversionedLoaded: nodeAttempts.filter((binding) => !binding.versionId).length, conflictingLoaded: nodeAttempts.filter((binding) => binding.conflict).length },
-        decisions: { included: matchedDecisions.length, loadedMatches: matchedDecisions.length, omittedForBudget: 0, complete: evidence.decisionsComplete === true, association: "asset_id_events_not_version_time_snapshot" },
         executions: { included: matchedExecutions.length, loadedMatches: matchedExecutions.length, omittedForBudget: 0, complete: evidence.executionsComplete === true, unversionedLoaded: nodeExecutions.filter((execution) => !execution.nodeVersionId).length },
       },
       description: `${inputDescription}${inputCount !== null && inputCount > inputs.length ? `（另有${inputCount - inputs.length}条输入未投影）` : ""} → ${safeContextText(version.title, 120)} v${version.version}${parent && parent.nodeId !== version.nodeId ? `（从${parent.nodeId}的v${parent.version}派生）` : ""}${change ? "（已记录输入／参数调整）" : version.baseline ? "（当前基线，未补造此前历史）" : ""}`,

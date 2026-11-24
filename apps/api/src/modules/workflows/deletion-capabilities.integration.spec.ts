@@ -11,9 +11,9 @@ it("删除能力与服务端执行冻结及归档规则一致", async () => {
   const assetId = randomUUID(), toolId = randomUUID();
   try {
     let graph = await workflows.patch(user.id, projectId, { mode: "semantic", baseRevision: 0, mutationId: randomUUID(), operations: [
-      { type: "add_node", node: { id: assetId, kind: "asset", type: "brief", title: "需求", payload: { text: "通勤风衣" }, x: 0, y: 0 } },
-      { type: "add_node", node: { id: toolId, kind: "tool", type: "analyze_brief", title: "分析", payload: { toolKey: "analyze_brief", toolVersion: "1", params: { prompt: "分析需求" } }, x: 300, y: 0 } },
-      { type: "add_edge", edge: { id: randomUUID(), sourceNodeId: assetId, targetNodeId: toolId, sourcePort: "out", targetPort: "goal" } },
+      { type: "add_node", node: { id: assetId, kind: "asset", type: "reference_text", title: "需求", payload: { text: "通勤风衣" }, x: 0, y: 0 } },
+      { type: "add_node", node: { id: toolId, kind: "tool", type: "generate_text", title: "分析", payload: { toolKey: "generate_text", toolVersion: "1", params: { prompt: "分析需求" } }, x: 300, y: 0 } },
+      { type: "add_edge", edge: { id: randomUUID(), sourceNodeId: assetId, targetNodeId: toolId, sourcePort: "out", targetPort: "reference" } },
     ] });
     expect(graph.nodes.every((node) => node.canDelete)).toBe(true);
     graph = await workflows.applySystemMutation(projectId, { mode: "semantic", baseRevision: graph.revision, mutationId: randomUUID(), operations: [{ type: "update_node", nodeId: toolId, status: "running" }] });

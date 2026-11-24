@@ -21,6 +21,7 @@ overrides:
   vite@8.1.5: 8.1.6
   # These upstream packages still pin vulnerable transitive dependencies.
   "@prisma/config>deepmerge-ts": 8.0.2
+  "@prisma/config>effect": 3.22.1
   "prisma>mysql2": 3.24.4
   "@nestjs/platform-express>multer": 2.5.0
   # Patch request parsing and jsdom's HTTP client without changing major lines.

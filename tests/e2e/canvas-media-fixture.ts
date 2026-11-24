@@ -13,7 +13,7 @@ export async function canvasMediaFixture(page: Page, options: { width?: number; 
     mimeType: file.kind === "video" ? "video/mp4" : "audio/wav", width: file.kind === "video" ? options.demoVideo ? 360 : 240 : null, height: file.kind === "video" ? options.demoVideo ? 480 : 160 : null, durationMs: options.demoVideo && file.kind === "video" ? 6000 : 2000,
   }));
   let graph = base.graph;
-  let document: CanvasDocumentView = { projectId: PROJECT, mode: "canvas", revision: 0, formatVersion: 1, initializedFrom: "workflow", canEdit: options.canEdit ?? true, snapshot: {}, bindings: graph.nodes.map(node => ({ nodeId: node.id, shapeId: `shape:canvas-${node.id}`, removed: false })) };
+  let document: CanvasDocumentView = { projectId: PROJECT, revision: 0, formatVersion: 1, initializedFrom: "workflow", canEdit: options.canEdit ?? true, snapshot: {}, bindings: graph.nodes.map(node => ({ nodeId: node.id, shapeId: `shape:canvas-${node.id}`, removed: false })) };
   const state = { ...base, placements: [] as CanvasCommand[], saved: [] as CanvasSave[], loseResponse: false, failCode: 0, failSave: false, failContent: false, contentReads: [] as string[], hold: null as Promise<void> | null };
   const receipts = new Map<string, string>();
   await page.route(`**/api/projects/${PROJECT}/generated-files/runway/*/download`, route => {

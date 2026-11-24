@@ -90,9 +90,9 @@ export function useWorkspaceLayout(options?: { accountId?: string; projectId: st
             !focused.checkVisibility({ checkVisibilityCSS: true })
           ) {
             const surface = focused.closest("main");
-            const target = surface?.querySelector<HTMLElement>(
-              '[data-zhiya]:not([hidden]) .pp-hit, [data-canvas-assistant-entry], [data-guide="workspace-functions"]',
-            );
+            const target = surface?.querySelector<HTMLElement>("[data-canvas-assistant-entry]") ??
+              surface?.querySelector<HTMLElement>("[data-canvas-assistant-toggle]") ??
+              surface?.querySelector<HTMLElement>('[data-guide="workspace-functions"]');
             target?.focus();
           }
         });

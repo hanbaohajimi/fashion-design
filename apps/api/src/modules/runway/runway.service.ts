@@ -1,3 +1,4 @@
+import { amuxClaudeClientConfigFromEnv, ARK_IMAGE_MODEL, ARK_VIDEO_MODEL } from "@fashion/ai";
 import {
   Prisma,
   type PrismaClient,
@@ -8,9 +9,12 @@ import {
 import {
   RUNWAY_STAGES,
   runwayActionSchema,
+  runwayActionStage,
+  runwayRequiredAbilities,
   runwayCancelSchema,
   runwayCreateShowSchema,
   runwayDraftSchema,
+  runwayEditableDraftSchema,
   runwayForkSchema,
   runwayStartSchema,
   runwayUpdateShowSchema,
@@ -89,10 +93,14 @@ function runwayEnabled(): boolean {
     (process.env.RUNWAY_ENABLED ?? "").trim().toLowerCase(),
   );
 }
-function runwayProviderMode(): "mock" | "live" {
-  return process.env.RUNWAY_PROVIDER_MODE?.trim().toLowerCase() === "live"
-    ? "live"
-    : "mock";
+function runwayProviderMode(): RunwayCapabilities["mode"] {
+  const mode = process.env.RUNWAY_PROVIDER_MODE?.trim().toLowerCase() || "live";
+  if (mode === "live") return mode;
+  if (mode === "mock" && process.env.NODE_ENV === "test" && process.env.RUNWAY_INTEGRATION === "1") return mode;
+  return null;
+}
+function runwayMusicEnabled(): boolean {
+  return ["true", "1", "yes"].includes(process.env.RUNWAY_MUSIC_ENABLED?.trim().toLowerCase() ?? "");
 }
 const mediaStage: Record<string, RunwayStage> = {
   model: "prepare",
@@ -106,6 +114,10 @@ const mediaStage: Record<string, RunwayStage> = {
   final_video: "music",
   poster: "compose",
 };
+const fixedMusicModels = new Map([
+  ["seed_audio", "seed-audio-1.0"],
+  ["volcengine", "v5.0"],
+]);
 
 @Injectable()
 export class RunwayService {
@@ -124,7 +136,7 @@ export class RunwayService {
   }
   private async edit(userId: string, projectId: string, tx?: Transaction) {
     this.enabled();
-    const access = await this.access.require(userId, projectId, "edit", tx);
+    const access = await this.access.require(userId, projectId, tx);
     if (access.archived)
       throw new ForbiddenException({
         code: "PROJECT_ARCHIVED",
@@ -136,27 +148,49 @@ export class RunwayService {
     userId: string,
     projectId: string,
   ): Promise<RunwayCapabilities> {
-    const access = await this.access.require(userId, projectId, "read");
+    const access = await this.access.require(userId, projectId);
     const mode = runwayProviderMode();
-    const heartbeat = await this.database.runwayWorkerHeartbeat.findFirst({
-      where: { mode, updatedAt: { gte: new Date(Date.now() - 35_000) } },
-      orderBy: { updatedAt: "desc" },
-    });
+    const heartbeat = mode && await this.onlineWorker(mode);
     return {
       enabled: runwayEnabled(),
       workerOnline: !!heartbeat,
       mode,
       capabilities: Object.fromEntries(
-        Object.entries(object(heartbeat?.capabilities)).map(([key, value]) => [
+        Object.entries(object(heartbeat?.capabilities)).filter(([key]) => key !== "mode").map(([key, value]) => [
           key,
-          value === true,
+          value === true && (key !== "music" || runwayMusicEnabled()),
         ]),
       ),
       canEdit: access.capabilities.edit && !access.archived,
     };
   }
+  private onlineWorker(mode: "live" | "mock", db: Pick<Transaction, "runwayWorkerHeartbeat"> = this.database) {
+    return db.runwayWorkerHeartbeat.findFirst({
+      where: { mode, updatedAt: { gte: new Date(Date.now() - 35_000) } },
+      orderBy: { updatedAt: "desc" },
+    });
+  }
+
+  private async requireGeneration(
+    stage: RunwayStage | "start", withMusic: boolean, source?: RunwayRun,
+    db: Pick<Transaction, "runwayWorkerHeartbeat"> = this.database,
+  ) {
+    const mode = runwayProviderMode();
+    if (!mode || (source && object(source.modelSnapshot).mode !== mode))
+      throw new ServiceUnavailableException({ code: "RUNWAY_MODE_UNAVAILABLE", message: "当前配置或历史记录无法用于真实制作。" });
+    const worker = await this.onlineWorker(mode, db);
+    if (!worker) throw new ServiceUnavailableException({ code: "RUNWAY_WORKER_OFFLINE", message: "制作服务暂时离线，请稍后再试。" });
+    const abilities = object(worker.capabilities);
+    const missing = runwayRequiredAbilities(stage, withMusic).find((ability) =>
+      abilities[ability] !== true || (ability === "music" && !runwayMusicEnabled()));
+    if (missing) throw new ServiceUnavailableException({
+      code: "RUNWAY_ABILITY_UNAVAILABLE",
+      message: missing === "music" ? "配乐服务暂不可用。" : "这一步所需的生成服务暂不可用。",
+    });
+  }
+
   async list(userId: string, projectId: string): Promise<RunwayShowView[]> {
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     const shows = await this.database.runwayShow.findMany({
       where: { projectId },
       orderBy: { updatedAt: "desc" },
@@ -176,7 +210,7 @@ export class RunwayService {
     projectId: string,
     id: string,
   ): Promise<RunwayShowView> {
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     const show = await this.database.runwayShow.findFirst({
       where: { id, projectId },
       include: {
@@ -275,7 +309,7 @@ export class RunwayService {
     projectId: string,
     id: string,
   ): Promise<RunwayRunView> {
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     const run = await this.database.runwayRun.findFirst({
       where: { id, projectId },
       include: {
@@ -324,7 +358,8 @@ export class RunwayService {
     if (!show) throw missing();
     if (show.archived || show.version !== input.expectedVersion)
       throw conflict();
-    const draft = runwayDraftSchema.parse(show.draft);
+    const draft = parse(runwayEditableDraftSchema, show.draft);
+    await this.requireGeneration("start", draft.withMusic);
     const runId = randomUUID();
     const copies: Prisma.RunwayMediaCreateManyInput[] = [];
     try {
@@ -358,6 +393,7 @@ export class RunwayService {
             current.version !== input.expectedVersion
           )
             throw conflict();
+          if (copies.length) await this.requireGeneration("start", draft.withMusic, undefined, tx);
           const mediaByStage: Record<string, string[]> = {};
           for (const copy of copies)
             (mediaByStage[copy.kind] ??= []).push(requiredValue(copy.id));
@@ -514,6 +550,7 @@ export class RunwayService {
             message: "请为每个出场位置选择有效的模特和服装",
           });
       }
+      await this.requireGeneration(runwayActionStage(run.stage as RunwayStage, input.kind), object(run.inputSnapshot).withMusic === true, run, tx);
       if (
         await tx.runwayCommand.count({
           where: { runId, status: { in: ["QUEUED", "RUNNING"] } },
@@ -628,8 +665,31 @@ export class RunwayService {
         message: "该阶段尚未执行，无法从此处重跑",
       });
     const newId = randomUUID();
+    const draft = runwayDraftSchema.parse(source.inputSnapshot);
     const state = object(source.state);
     const byStage = object(state.mediaByStage);
+    const musicEnabled = runwayMusicEnabled();
+    if (input.stage === "music") {
+      if (!musicEnabled)
+        throw new BadRequestException({
+          code: "RUNWAY_MUSIC_DISABLED",
+          message: "当前未启用服装秀配乐",
+        });
+      const silentVideoIds = byStage.silent_video;
+      if (
+        !Array.isArray(silentVideoIds) ||
+        !source.media.some(
+          (media) =>
+            media.kind === "silent_video" && silentVideoIds.includes(media.id),
+        )
+      )
+        throw new BadRequestException({
+          code: "RUNWAY_STAGE_UNAVAILABLE",
+          message: "请先合成无配乐视频，再从配乐阶段制作",
+        });
+    }
+    draft.withMusic = input.stage === "music" || draft.withMusic;
+    await this.requireGeneration(input.stage, draft.withMusic, source);
     let selectedIndex: number | null = null;
     if (input.mediaId) {
       const selected = source.media.find((media) => media.id === input.mediaId);
@@ -676,6 +736,8 @@ export class RunwayService {
             const media = source.media.find((item) => item.id === id);
             return media ? [media] : [];
           });
+    if (runwayProviderMode() === "live" && retained.some((media) => object(media.source).mode === "mock"))
+      throw new ConflictException({ code: "RUNWAY_MOCK_MEDIA", message: "所选阶段包含旧的模拟素材，请从原始需求重新制作。" });
     const copies: Prisma.RunwayMediaCreateManyInput[] = [];
     const ids = new Map<string, string>();
     try {
@@ -719,6 +781,7 @@ export class RunwayService {
           return;
         }
         if (current.version !== input.expectedVersion) throw conflict();
+        if (copies.length) await this.requireGeneration(input.stage, draft.withMusic, source, tx);
         const mediaByStage: Record<string, (string | null)[]> = {};
         if (input.stage === "prepare") {
           for (const media of copies)
@@ -757,9 +820,9 @@ export class RunwayService {
             stage: input.stage,
             parentRunId: runId,
             parentStage: input.stage,
-            inputSnapshot: json(source.inputSnapshot),
+            inputSnapshot: json(draft),
             modelSnapshot: json({
-              ...object(source.modelSnapshot),
+              ...this.modelSnapshot(),
               forkRequest: input,
             }),
             state: json({
@@ -810,7 +873,7 @@ export class RunwayService {
     runId: string,
     after: number,
   ): Promise<RunwayEventView[]> {
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     if (
       !(await this.database.runwayRun.findFirst({
         where: { id: runId, projectId },
@@ -837,7 +900,7 @@ export class RunwayService {
     projectId: string,
     id: string,
   ): Promise<RunwayMedia> {
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     const media = await this.database.runwayMedia.findFirst({
       where: { id, projectId },
     });
@@ -867,15 +930,31 @@ export class RunwayService {
     });
   }
   private modelSnapshot() {
+    const musicProvider =
+      process.env.RUNWAY_MUSIC_PROVIDER?.trim().toLowerCase() || "minimax";
+    const musicEnabled = runwayMusicEnabled();
+    const musicModel =
+      fixedMusicModels.get(musicProvider) ??
+      (process.env.RUNWAY_MUSIC_MODEL || "music-2.6");
     return {
       mode: runwayProviderMode(),
-      llmModel: process.env.RUNWAY_LLM_MODEL || "openai/gpt-4o",
-      imageModel: process.env.RUNWAY_IMAGE_MODEL || "google/gemini-3-pro-image",
+      llmProvider: "amux",
+      llmModel: amuxClaudeClientConfigFromEnv().model,
+      imageProvider: "ark",
+      imageModel: ARK_IMAGE_MODEL,
       visionModel: process.env.RUNWAY_VISION_MODEL || "gpt-4o",
-      videoProvider: "jimeng",
-      videoReqKey: process.env.RUNWAY_VIDEO_REQ_KEY || "jimeng_i2v_first_v30",
-      musicModel: process.env.RUNWAY_MUSIC_MODEL || "music-2.6",
-      pipelineVersion: "runway-v1",
+      videoProvider: "ark",
+      videoModel: ARK_VIDEO_MODEL,
+      musicProvider: musicEnabled ? musicProvider : null,
+      musicModel: musicEnabled ? musicModel : null,
+      ...(musicEnabled && musicProvider === "volcengine"
+        ? {
+            musicVolcBilling:
+              process.env.RUNWAY_MUSIC_VOLC_BILLING?.trim().toLowerCase() ||
+              "postpaid",
+          }
+        : {}),
+      pipelineVersion: "runway-v2",
     };
   }
   private async snapshot(
@@ -906,16 +985,8 @@ export class RunwayService {
       width = file.width;
       height = file.height;
     } else {
-      let assetId = source.sourceId;
-      if (source.sourceType === "style_revision") {
-        const revision = await this.database.styleRevision.findFirst({
-          where: { id: source.sourceId, style: { projectId } },
-        });
-        if (!revision) throw missing();
-        assetId = revision.sourceAssetId;
-      }
       const asset = await this.database.designAsset.findFirst({
-        where: { id: assetId, projectId, archivedAt: null },
+        where: { id: source.sourceId, projectId, archivedAt: null },
         include: { sourceFile: true },
       });
       if (!asset) throw missing();

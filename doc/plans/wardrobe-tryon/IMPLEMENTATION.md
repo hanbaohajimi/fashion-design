@@ -90,4 +90,4 @@
 | `WARDROBE_REALTIME_MULTI_ITEM_VERIFIED` | 多件组合已经真实验收后才可开启 |
 | `WARDROBE_REALTIME_CATEGORIES` | 已验收可用类别，逗号分隔；不能以“top”替代整套搭配 |
 
-实际默认值及服务端校验以 `.env.example` 和 `wardrobe.rules.ts` 为准。图像供应商使用既有 GenerationService 配置；实时供应商仍使用[摄像头接入配置](../realtime-tryon-api/IMPLEMENTATION.md)。
+当时的默认值由 `.env.example` 和 `wardrobe.rules.ts` 定义，图像生成使用 GenerationService。 [摄像头接入历史记录](../../history/realtime-tryon-api/IMPLEMENTATION.md)

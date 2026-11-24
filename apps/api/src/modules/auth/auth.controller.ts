@@ -1,4 +1,5 @@
 import type { User } from "@fashion/db";
+import { authRequestSchema } from "@fashion/shared";
 import {
   BadRequestException,
   Body,
@@ -7,15 +8,16 @@ import {
   Header,
   Headers,
   HttpCode,
+  HttpException,
   Inject,
   Post,
   Req,
   Res,
+  ServiceUnavailableException,
   UnauthorizedException,
   UseGuards,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
-import { loginRequestSchema } from "./auth-request.schema";
 
 import {
   ACCESS_TOKEN_COOKIE,
@@ -28,17 +30,14 @@ import { AuthService } from "./auth.service";
 import type { AuthSession, AuthenticatedUser } from "./auth.types";
 import { CurrentUser } from "./current-user.decorator";
 import { Public } from "./public.decorator";
-import { BillingService } from "../billing/billing.service";
 import { RateLimit, RateLimitGuard } from "../../security/rate-limit.guard";
 
-// Login body validation is shared with the guard, before bucket selection.
 const AUTH_CACHE_CONTROL = "private, no-store";
 
 @Controller()
 export class AuthController {
   constructor(
     @Inject(AuthService) private readonly authService: AuthService,
-    @Inject(BillingService) private readonly billingService: BillingService,
   ) {}
 
   @Public()
@@ -60,7 +59,7 @@ export class AuthController {
   ): Promise<{ ok: true; projectId?: string; user?: User }> {
     try {
       this.authService.assertAllowedOrigin(origin);
-      const parsed = loginRequestSchema.safeParse(body);
+      const parsed = authRequestSchema.safeParse(body);
 
       if (!parsed.success) {
         throw new BadRequestException({
@@ -69,14 +68,19 @@ export class AuthController {
         });
       }
 
-      if (parsed.data.action === "send") {
-        await this.authService.sendMagicLink(parsed.data.email);
+      const input = parsed.data;
+      if (input.action === "register" || input.action === "recover") {
+        await this.authService.sendPasswordLink(input.action, input.email);
+        return { ok: true };
+      }
+      if (input.action === "set-password") {
+        await this.authService.setPasswordFromLink(input.purpose, input.tokenHash, input.password);
         return { ok: true };
       }
 
       const session =
-        parsed.data.action === "verify"
-          ? await this.authService.verifyMagicLink(parsed.data.tokenHash)
+        input.action === "password"
+          ? await this.authService.signInWithPassword(input.email, input.password)
           : await this.refreshFromCookie(request);
 
       this.setSessionCookies(response, session);
@@ -90,14 +94,20 @@ export class AuthController {
       };
     } catch (error) {
       if (error instanceof AuthFlowError) {
-        const Exception =
-          error.code === "INVALID_TOKEN" || error.code === "TOKEN_EXPIRED"
-            ? UnauthorizedException
-            : BadRequestException;
-        throw new Exception({
-          code: error.code,
-          message: error.message,
-        });
+        const body = { code: error.code, message: error.message };
+        switch (error.code) {
+          case "INVALID_CREDENTIALS":
+          case "INVALID_TOKEN":
+          case "TOKEN_EXPIRED":
+            throw new UnauthorizedException(body);
+          case "AUTH_CONFIGURATION_ERROR":
+          case "AUTH_UNAVAILABLE":
+            throw new ServiceUnavailableException(body);
+          case "AUTH_RATE_LIMITED":
+            throw new HttpException(body, 429);
+          default:
+            throw new BadRequestException(body);
+        }
       }
 
       throw error;
@@ -108,11 +118,16 @@ export class AuthController {
   @Post("auth/logout")
   @HttpCode(204)
   @Header("Cache-Control", AUTH_CACHE_CONTROL)
-  logout(
+  async logout(
     @Headers("origin") origin: string | undefined,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
-  ): void {
+  ): Promise<void> {
     this.authService.assertAllowedOrigin(origin);
+    await this.authService.revokeSession(
+      request.cookies?.[ACCESS_TOKEN_COOKIE] as string | undefined,
+      request.cookies?.[REFRESH_TOKEN_COOKIE] as string | undefined,
+    );
     const commonOptions = this.getSessionCookieOptions();
 
     response.cookie(ACCESS_TOKEN_COOKIE, "", {
@@ -127,21 +142,8 @@ export class AuthController {
 
   @Get("me")
   @Header("Cache-Control", AUTH_CACHE_CONTROL)
-  async getMe(@CurrentUser() authenticatedUser: AuthenticatedUser): Promise<{
-    credits: { limit: number; remaining: number; used: number };
-    user: User;
-  }> {
-    const user = await this.authService.getUser(authenticatedUser.userId);
-    const quota = await this.billingService.canGenerate(user.id);
-
-    return {
-      user,
-      credits: {
-        limit: quota.limit,
-        remaining: quota.remaining,
-        used: quota.used,
-      },
-    };
+  async getMe(@CurrentUser() authenticatedUser: AuthenticatedUser): Promise<{ user: User }> {
+    return { user: await this.authService.getUser(authenticatedUser.userId) };
   }
 
   private async refreshFromCookie(request: Request): Promise<AuthSession> {

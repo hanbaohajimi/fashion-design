@@ -1,27 +1,27 @@
 import "./instrument";
 
 import {
+  ArkSeedanceVideo,
   createAiRuntimeFromEnv,
   createAmuxClaudeClientFromEnv,
   amuxClaudeClientConfigFromEnv,
   visualSummaryJobId,
 } from "@fashion/ai";
-import { BillingService } from "@fashion/billing";
 import { prisma } from "@fashion/db";
 import {
+  FITTING_ROOM_ORBIT_QUEUE,
+  type FittingOrbitJob,
   COLLECTION_SIMILARITY_QUEUE_NAME,
   EXPORT_QUEUE_NAME,
   GENERATION_QUEUE_NAME,
   PLATFORM_NAME,
   THUMBNAIL_QUEUE_NAME,
-  VLM_INFERENCE_QUEUE_NAME,
   VISUAL_SUMMARY_QUEUE_NAME,
   VISUAL_SUMMARY_SCHEMA_VERSION,
   type CollectionSimilarityJobData,
   type ExportJobData,
   type GenerationJobData,
   type ThumbnailJobData,
-  type VlmInferenceJobData,
   type VisualSummaryJobData,
   type VisualSummarySource,
 } from "@fashion/shared";
@@ -33,6 +33,7 @@ import {
   markCollectionSimilarityFailed,
 } from "./processors/collection-similarity.processor";
 import { createGenerationProcessor } from "./processors/generation.processor";
+import { sweepGenerationOutputs } from "./processors/generation-output-cleanup";
 import { createImageEditCleanupProcessor } from "./processors/image-edit-cleanup.processor";
 import {
   IMAGE_EDIT_CLEANUP_QUEUE,
@@ -50,31 +51,14 @@ import {
 } from "./processors/export.processor";
 import { createThumbnailProcessor } from "./processors/thumbnail.processor";
 import { createVisualSummaryProcessor } from "./processors/visual-summary.processor";
-import {
-  AmuxTrendLlmService,
-  AnthropicTrendLlmService,
-  BraveTrendSearchService,
-  S3TrendCoverService,
-  TrendDigestProcessor,
-} from "./processors/trend.digest.processor";
-import { retireMaterialPurposeJob } from "./processors/retire-material-purpose.processor";
+import { createFittingRoomProcessor } from "./processors/fitting-room.processor";
 import { S3ThumbnailStorage } from "./storage";
 import { AmuxClaudeContentModerationService } from "./content-moderation.service";
 import { captureWorkerException, flushWorkerSentry } from "./sentry.config";
-import {
-  TREND_DIGEST_QUEUE_NAME,
-  syncTrendSchedule,
-  type TrendDigestJobData,
-} from "./queues/trend.queue";
+import { createWorkerShutdown } from "./worker-shutdown";
 
 function redisConnection() {
-  const redisUrl = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-  return {
-    host: redisUrl.hostname,
-    password: redisUrl.password || undefined,
-    port: Number(redisUrl.port || 6379),
-    username: redisUrl.username || undefined,
-  };
+  return { url: process.env.REDIS_URL ?? "redis://127.0.0.1:6379" };
 }
 
 const storage = new S3ThumbnailStorage();
@@ -88,16 +72,14 @@ imageEditCleanupQueue.on("error", (error) => captureWorkerException(error, { pha
 const imageTransformWorker = new Worker<ImageTransformJob>(IMAGE_TRANSFORM_QUEUE, createImageTransformProcessor(prisma, storage), { connection: redisConnection(), concurrency: 2 });
 imageTransformWorker.on("error", (error) => captureWorkerException(error, { phase: "failed", queue: IMAGE_TRANSFORM_QUEUE }));
 const amuxClaude = createAmuxClaudeClientFromEnv();
-const missingTrendDigestConfiguration = [
-  !process.env.BRAVE_SEARCH_API_KEY?.trim() ? "BRAVE_SEARCH_API_KEY" : null,
-  !process.env.AMUX_API_KEY?.trim() && !process.env.ANTHROPIC_API_KEY?.trim()
-    ? "AMUX_API_KEY 或 ANTHROPIC_API_KEY"
-    : null,
-].filter((value): value is string => value !== null);
-const trendDigestEnabled = missingTrendDigestConfiguration.length === 0;
-const trendDigestLlm = process.env.AMUX_API_KEY?.trim()
-  ? new AmuxTrendLlmService(amuxClaude)
-  : new AnthropicTrendLlmService();
+const fittingQueue = new Queue<FittingOrbitJob>(FITTING_ROOM_ORBIT_QUEUE, { connection: redisConnection() });
+const processFittingRoom = createFittingRoomProcessor(prisma, storage, new ArkSeedanceVideo(), amuxClaude, fittingQueue);
+const fittingWorker = new Worker<FittingOrbitJob>(FITTING_ROOM_ORBIT_QUEUE,
+  job => processFittingRoom(job.data),
+  { connection: redisConnection(), concurrency: 2, lockDuration: 60_000, maxStalledCount: 2 });
+fittingWorker.on("error", error => captureWorkerException(error, { phase: "failed", queue: FITTING_ROOM_ORBIT_QUEUE }));
+fittingWorker.on("failed", (_job, error) => captureWorkerException(error, { phase: "failed", queue: FITTING_ROOM_ORBIT_QUEUE }));
+fittingQueue.on("error", error => captureWorkerException(error, { phase: "failed", queue: FITTING_ROOM_ORBIT_QUEUE }));
 const exportQueue = new Queue<ExportJobData>(EXPORT_QUEUE_NAME, {
   connection: redisConnection(),
 });
@@ -130,24 +112,12 @@ const collectionSimilarityQueue = new Queue<CollectionSimilarityJobData>(
   COLLECTION_SIMILARITY_QUEUE_NAME,
   { connection: redisConnection() },
 );
-const trendDigestQueue = new Queue<TrendDigestJobData>(
-  TREND_DIGEST_QUEUE_NAME,
-  { connection: redisConnection() },
-);
-const trendDigestProcessor = new TrendDigestProcessor({
-  covers: new S3TrendCoverService({ database: prisma, storage, visualSummaryJobs }),
-  database: prisma,
-  llm: trendDigestLlm,
-  search: new BraveTrendSearchService(),
-  timeZone: process.env.TREND_DIGEST_TIMEZONE?.trim() || "Asia/Shanghai",
-});
 const processCollectionSimilarity = createCollectionSimilarityProcessor({
   database: prisma,
   embedder: new ClipImageEmbedder(storage),
 });
 const processGeneration = createGenerationProcessor({
   ai: createAiRuntimeFromEnv(),
-  billing: new BillingService(prisma),
   database: prisma,
   moderator: new AmuxClaudeContentModerationService(amuxClaude),
   storage,
@@ -180,14 +150,6 @@ const thumbnailWorker = new Worker<ThumbnailJobData>(
 const visualSummaryWorker = new Worker<VisualSummaryJobData>(VISUAL_SUMMARY_QUEUE_NAME,
   async (job) => processVisualSummary(job.data),
   { concurrency: 2, connection: redisConnection(), lockDuration: 120_000, maxStalledCount: 1 });
-const inferenceWorker = new Worker<VlmInferenceJobData>(
-  VLM_INFERENCE_QUEUE_NAME,
-  async (job) => retireMaterialPurposeJob(prisma, job.data),
-  {
-    concurrency: 2,
-    connection: redisConnection(),
-  },
-);
 const generationWorker = new Worker<GenerationJobData>(
   GENERATION_QUEUE_NAME,
   async (job, _token, signal) => processGeneration(job, signal),
@@ -250,37 +212,23 @@ const exportWorker = new Worker<ExportJobData>(
     maxStalledCount: 1,
   },
 );
-const trendDigestWorker = new Worker<TrendDigestJobData>(
-  TREND_DIGEST_QUEUE_NAME,
-  async (job) => {
-    if (!trendDigestEnabled) {
-      await job.log(
-        `趋势周报已跳过：缺少 ${missingTrendDigestConfiguration.join("、")}。`,
-      );
-      return {
-        digestPeriod: null,
-        failed: 0,
-        found: 0,
-        processed: 0,
-      };
-    }
-    return trendDigestProcessor.process(job);
-  },
-  {
-    concurrency: 1,
-    connection: redisConnection(),
-    lockDuration: 10 * 60 * 1_000,
-    maxStalledCount: 1,
-  },
-);
-
+let outputSweepTimer: ReturnType<typeof setInterval> | undefined;
+let outputSweepFlight: Promise<void> | undefined;
+function checkGenerationOutputs() {
+  outputSweepFlight ??= sweepGenerationOutputs(prisma, storage).catch((error: unknown) => {
+    console.error("生成文件清理等待重试", error);
+    captureWorkerException(error, { phase: "failed", queue: "generation" });
+  }).finally(() => { outputSweepFlight = undefined; });
+}
 async function start(): Promise<void> {
   validateExportFont();
-  await syncTrendSchedule(
-    trendDigestQueue,
-    trendDigestEnabled,
-    process.env.TREND_DIGEST_TIMEZONE?.trim() || "Asia/Shanghai",
-  );
+  outputSweepTimer = setInterval(checkGenerationOutputs, 15_000);
+  outputSweepTimer.unref();
+  checkGenerationOutputs();
+  await fittingQueue.add("recover", { recover: true }, {
+    repeat: { every: 5_000, key: "fitting-room-recovery" },
+    removeOnComplete: true, removeOnFail: true,
+  });
   await exportQueue.add(
     "sweep",
     { action: "sweep" },
@@ -293,45 +241,49 @@ async function start(): Promise<void> {
   );
   await Promise.all([
     thumbnailWorker.waitUntilReady(),
+    fittingWorker.waitUntilReady(),
     imageTransformWorker.waitUntilReady(),
     imageEditCleanupWorker.waitUntilReady(),
     visualSummaryWorker.waitUntilReady(),
-    inferenceWorker.waitUntilReady(),
     generationWorker.waitUntilReady(),
     collectionSimilarityWorker.waitUntilReady(),
     exportWorker.waitUntilReady(),
-    trendDigestWorker.waitUntilReady(),
   ]);
   console.log(
-    `${PLATFORM_NAME} Worker 已连接 Redis；生成、缩略图、角色推断与视觉摘要并发数为 2，系列参考相似度、临时导出与趋势周报并发数为 1。`,
+    `${PLATFORM_NAME} Worker 已连接 Redis，生成、缩略图、图像变换、试衣间转台与视觉摘要并发数为 2，系列参考相似度、临时导出与图片编辑清理并发数为 1。`,
   );
-  if (!trendDigestEnabled) {
-    console.warn(
-      `趋势周报调度已禁用并清理：缺少 ${missingTrendDigestConfiguration.join("、")}。补齐配置并重启 Worker 后自动恢复。`,
-    );
-  }
 }
+
+const pendingFailureWrites = new Set<Promise<void>>();
+function trackFailureWrite(write: Promise<void>): void {
+  pendingFailureWrites.add(write);
+  void write.finally(() => pendingFailureWrites.delete(write));
+}
+
+const closeResources = createWorkerShutdown(
+  [imageTransformWorker, imageEditCleanupWorker, generationWorker, collectionSimilarityWorker,
+    exportWorker, thumbnailWorker, fittingWorker, visualSummaryWorker, {
+      async close() { clearInterval(outputSweepTimer); await outputSweepFlight; },
+    }],
+  [imageEditCleanupQueue, exportQueue, collectionSimilarityQueue, fittingQueue, visualSummaryQueue],
+  async () => {
+    try {
+      await Promise.all(pendingFailureWrites);
+      await prisma.$disconnect();
+    } finally {
+      await flushWorkerSentry();
+    }
+  },
+);
 
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
   console.log(`收到 ${signal}，正在关闭 Worker。`);
-  await Promise.all([
-    imageTransformWorker.close(),
-    imageEditCleanupWorker.close(),
-    imageEditCleanupQueue.close(),
-    generationWorker.close(),
-    collectionSimilarityWorker.close(),
-    exportWorker.close(),
-    exportQueue.close(),
-    trendDigestWorker.close(),
-    trendDigestQueue.close(),
-    collectionSimilarityQueue.close(),
-    thumbnailWorker.close(),
-    visualSummaryWorker.close(),
-    visualSummaryQueue.close(),
-    inferenceWorker.close(),
-  ]);
-  await prisma.$disconnect();
-  await flushWorkerSentry();
+  try {
+    await closeResources();
+  } catch (error) {
+    console.error("关闭 Worker 失败：", error);
+    process.exit(1);
+  }
   process.exit(0);
 }
 
@@ -342,22 +294,6 @@ thumbnailWorker.on("failed", (job, error) => {
 visualSummaryWorker.on("failed", (job, error) => {
   console.error(`视觉摘要任务 ${job?.id ?? "unknown"} 失败：`, error);
   captureWorkerException(error, { phase: "failed", queue: "visual-summary" });
-});
-inferenceWorker.on("failed", (job, error) => {
-  console.error(`角色推断任务 ${job?.id ?? "unknown"} 失败：`, error);
-  captureWorkerException(error, {
-    phase: "failed",
-    queue: "vlm-inference",
-  });
-  if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
-    void retireMaterialPurposeJob(prisma, job.data).catch((fallbackError) => {
-      console.error("角色推断最终回退状态写入失败：", fallbackError);
-      captureWorkerException(fallbackError, {
-        phase: "fallback",
-        queue: "vlm-inference",
-      });
-    });
-  }
 });
 generationWorker.on("failed", (job, error) => {
   console.error(`生成任务 ${job?.id ?? "unknown"} 失败：`, error);
@@ -370,7 +306,7 @@ collectionSimilarityWorker.on("failed", (job, error) => {
     queue: "collection-similarity",
   });
   if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
-    void markCollectionSimilarityFailed(prisma, job.data).catch(
+    trackFailureWrite(markCollectionSimilarityFailed(prisma, job.data).catch(
       (fallbackError) => {
         console.error("系列参考相似度失败状态写入失败：", fallbackError);
         captureWorkerException(fallbackError, {
@@ -378,7 +314,7 @@ collectionSimilarityWorker.on("failed", (job, error) => {
           queue: "collection-similarity",
         });
       },
-    );
+    ));
   }
 });
 exportWorker.on("failed", (job, error) => {
@@ -388,7 +324,7 @@ exportWorker.on("failed", (job, error) => {
     job?.data.action === "render" &&
     job.attemptsMade >= (job.opts.attempts ?? 1)
   ) {
-    void markExportFailed(prisma, job.data.exportId, error.message).catch(
+    trackFailureWrite(markExportFailed(prisma, job.data.exportId, error.message).catch(
       (fallbackError) => {
         console.error("导出任务最终失败状态写入失败：", fallbackError);
         captureWorkerException(fallbackError, {
@@ -396,12 +332,8 @@ exportWorker.on("failed", (job, error) => {
           queue: "export",
         });
       },
-    );
+    ));
   }
-});
-trendDigestWorker.on("failed", (job, error) => {
-  console.error(`趋势周报任务 ${job?.id ?? "unknown"} 失败：`, error);
-  captureWorkerException(error, { phase: "failed", queue: "trend-digest" });
 });
 
 process.once("SIGINT", () => {
@@ -414,23 +346,6 @@ process.once("SIGTERM", () => {
 void start().catch(async (error: unknown) => {
   console.error("Worker 启动失败：无法连接 Redis 或对象存储配置无效。", error);
   captureWorkerException(error, { phase: "bootstrap", queue: "worker" });
-  await Promise.all([
-    imageTransformWorker.close(),
-    imageEditCleanupWorker.close(),
-    imageEditCleanupQueue.close(),
-    generationWorker.close(),
-    collectionSimilarityWorker.close(),
-    exportWorker.close(),
-    exportQueue.close(),
-    trendDigestWorker.close(),
-    trendDigestQueue.close(),
-    collectionSimilarityQueue.close(),
-    thumbnailWorker.close(),
-    visualSummaryWorker.close(),
-    visualSummaryQueue.close(),
-    inferenceWorker.close(),
-  ]);
-  await prisma.$disconnect();
-  await flushWorkerSentry();
   process.exitCode = 1;
+  await closeResources().catch((closeError: unknown) => console.error("关闭 Worker 失败：", closeError));
 });

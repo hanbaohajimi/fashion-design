@@ -11,8 +11,8 @@ export const workflowToolPlanSchema = z.object({
   title: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1).max(4_000),
   rationale: z.string().trim().min(1).max(1_000),
-  inputs: z.array(z.object({ nodeId: id, port: z.enum(["goal", "reference", "constraint", "candidate", "source"]) })).max(20),
-  newObjective: z.string().trim().min(1).max(4_000).nullable(),
+  inputs: z.array(z.object({ nodeId: id, port: z.enum(["reference", "source"]) })).max(20),
+  newObjective: z.null(),
 });
 export const workflowPlannerResponseSchema = z.object({
   kind: z.enum(["reply", "clarify", "propose"]),
@@ -42,7 +42,7 @@ export function parseWorkflowPlannerResponse(value: unknown): WorkflowPlannerRes
   return workflowPlannerResponseSchema.parse(normalized);
 }
 
-const bindingSchema = z.object({ nodeId: id, port: z.enum(["goal", "reference", "constraint", "candidate", "source"]) }).strict();
+const bindingSchema = z.object({ nodeId: id, port: z.enum(["reference", "source"]) }).strict();
 export const workflowActionSchema = z.object({
   type: z.enum(["create_tool", "configure_tool", "fork_tool"]),
   toolKey: workflowToolKeySchema,
@@ -52,14 +52,13 @@ export const workflowActionSchema = z.object({
   title: z.string().trim().min(1).max(120),
   parameters: z.record(z.string(), z.unknown()),
   inputs: z.array(bindingSchema).max(20),
-  newObjective: z.string().trim().min(1).max(4_000).nullable().default(null),
+  newObjective: z.null().default(null),
   rationale: z.string().trim().min(1).max(1_000),
   preserve: z.array(z.string().trim().min(1).max(500)).max(20).default([]),
   evidenceRefs: z.array(id).max(30).default([]),
 }).strict().superRefine((value, context) => {
   if (value.type === "create_tool" && (value.targetNodeId || value.targetNodeVersionId)) context.addIssue({ code: "custom", message: "创建工具不能指定被修改的节点版本" });
   if (value.type !== "create_tool" && (!value.targetNodeId || !value.targetNodeVersionId)) context.addIssue({ code: "custom", message: "修改或派生工具必须指定实际节点及不可变版本" });
-  if (value.newObjective && (value.type !== "create_tool" || value.toolKey !== "analyze_brief")) context.addIssue({ code: "custom", path: ["newObjective"], message: "新目标只能创建新的需求分析工具" });
 });
 export type WorkflowAction = z.infer<typeof workflowActionSchema>;
 export const plannerReadSchema = z.object({
@@ -166,7 +165,7 @@ export const WORKFLOW_PLANNER_INSTRUCTIONS = [
   "计划状态必须反映真实进度：提出建议或等待用户确认的阶段应为active，不能写成已经应用或completed。activeMilestoneId必须引用status='active'的阶段；若所有阶段实际完成、没有活动阶段，activeMilestoneId必须为null。只有真实执行结果或已记录的人工确认支持完成状态。",
   "工具与输入由你根据上下文选择，只使用tools描述的能力和实际nodeId。输入必须是已就绪资产，不得把整个认知上下文全部连入执行节点。",
   "显式引用和focus限定本次讨论重点，保持不同分支的约束/母图/选择理由独立；来源有歧义就clarify，不按同名节点或最新创建时间猜测。",
-  "analyze_brief和evaluate_design已退役，历史记录只作上下文。需求整理、比较和评价直接用reply回答，不创建分析、约束或评估节点；新action.newObjective必须null。generate_design仅表示直接图片生成，不包含设计方案规划或提示词增强。",
+  "需求整理、比较和评价直接用reply回答。图片生成只使用本次确认的提示词和明确引用。",
   "仅当当前用户明确设定或更正整个项目目标时输出objectiveUpdate，并逐字引用当前请求sourceQuote。讨论某个分支或假设方案不能更改项目目标；否则objectiveUpdate为null。",
   "附图imageBindings明确标注图片对应的节点。视觉摘要只是索引；未附图的细节、待处理/失败图片和截断信息要说明。不能声称观察了未提供的图片。尺寸、真实成分、克重、合体、性能或可生产性无法仅凭图片确认。不要从图片或旧视觉摘要列举可能的纤维成分候选；只描述可见的光泽、纹理、褶皱等外观，成分一律标为未知。",
   "imageIndex从0开始，多个画布对象可绑定同一张图片。每次请求最多附带8张不同图片，images补读按ids顺序优先；当前imageBindings只对应当前请求，前一请求图片不会全部自动保留。需要比较细节时补读对应图片；范围超过实际附图时说明限制，不声称已逐图看完。",
@@ -176,69 +175,32 @@ export const WORKFLOW_PLANNER_INSTRUCTIONS = [
   "不执行工具、不采用/否决候选，不声称生成已经发生。建议需用户确认加入画布，生图需再主动执行。",
 ].join("\n");
 
-/** Nearest constraints are found per branch; an unrelated global constraint is never substituted. */
-export function upstreamConstraintIds(graph: Graph, start: string): string[] {
-  const visited = new Set([start]);
-  let frontier = [start];
-  while (frontier.length) {
-    const parents = [...new Set(graph.edges.filter((edge) => frontier.includes(edge.targetNodeId) && !visited.has(edge.sourceNodeId)).map((edge) => edge.sourceNodeId))];
-    const constraints = graph.nodes.filter((node) => parents.includes(node.id) && node.type === "constraint");
-    if (constraints.length) return constraints.map((node) => node.id);
-    parents.forEach((nodeId) => visited.add(nodeId));
-    frontier = parents;
-  }
-  return [];
-}
-
 /** Compile only additive operations. The model never supplies executable code or arbitrary graph mutations. */
 export function compileWorkflowProposal(graph: Graph, raw: WorkflowToolPlan, explicitNodeIds: readonly string[], preparedParameters?: Record<string, unknown>): Operation[] {
   const plan = workflowToolPlanSchema.parse(raw);
   const nodeId = randomUUID();
   const inputs = [...plan.inputs];
   const operations: Operation[] = [];
-  if (plan.newObjective) {
-    if (plan.tool !== "analyze_brief" || inputs.some((input) => input.port === "goal")) throw new Error("新目标只能作为需求分析的唯一目标");
-    const goalId = randomUUID();
-    operations.push({ type: "add_node", node: { id: goalId, kind: "asset", type: "brief", title: "设计需求", payload: { text: plan.newObjective }, x: 80, y: nextY(graph, 80), status: "ready" } });
-    inputs.push({ nodeId: goalId, port: "goal" });
-  }
-  const createdGoals = new Set(operations.flatMap((operation) => operation.type === "add_node" ? [operation.node.id] : []));
   const seen = new Set<string>();
   const edges: Array<{ sourceNodeId: string; targetNodeId: string; targetPort: string }> = [];
   for (const input of inputs) {
     const node = graph.nodes.find((item) => item.id === input.nodeId);
-    if (!node && !createdGoals.has(input.nodeId)) throw new Error("建议引用了不存在或其他项目的节点");
-    if (node && (node.kind !== "asset" || !["ready", "completed"].includes(node.status))) throw new Error("工具输入必须是当前项目已就绪的素材");
+    if (!node) throw new Error("建议引用了不存在或其他项目的节点");
+    if (node.kind !== "asset" || !["ready", "completed"].includes(node.status)) throw new Error("工具输入必须是当前项目已就绪的素材");
     const key = `${input.nodeId}:${input.port}`;
     if (seen.has(key)) throw new Error("建议包含重复输入");
     seen.add(key);
     const edge = { sourceNodeId: input.nodeId, targetNodeId: nodeId, targetPort: input.port };
-    const error = workflowInputConnectionError(node?.type ?? "brief", plan.tool, edge, edges);
+    const error = workflowInputConnectionError(node.type, plan.tool, edge, edges);
     if (error) throw new Error(error);
     edges.push(edge);
   }
   const at = (port: string) => inputs.filter((input) => input.port === port);
-  if (plan.tool === "analyze_brief" && at("goal").length !== 1) throw new Error("需求分析需要唯一的设计目标");
-  if (plan.tool !== "analyze_brief" && at("goal").length) throw new Error("只有需求分析接受goal输入");
-  if (at("constraint").length > 1) throw new Error("请明确本次使用的一条设计约束");
-  if (["generate_design", "evaluate_design"].includes(plan.tool) && !at("constraint").length && !plan.prompt.trim()) throw new Error("请填写本次创作或评估要求");
   if (["edit_design", "transform_image"].includes(plan.tool) && at("source").length !== 1) throw new Error("修改需要唯一的实际母图，可使用候选图或上传的参考图片");
   if (!["edit_design", "transform_image"].includes(plan.tool) && at("source").length) throw new Error("只有修改接受source母图");
-  if (plan.tool === "evaluate_design" && (at("candidate").length < 1 || at("candidate").length > 4)) throw new Error("评估需要一至四个候选");
-  if (plan.tool !== "evaluate_design" && at("candidate").length) throw new Error("candidate槽位仅用于评估");
-  if (plan.tool === "evaluate_design" && at("reference").length) throw new Error("评估只能连接候选与约束");
   const selectedCandidates = [...new Set(explicitNodeIds)].filter((value) => graph.nodes.some((node) => node.id === value && node.type === "candidate"));
   const sourceId = at("source")[0]?.nodeId;
   if (plan.tool === "edit_design" && selectedCandidates.length && !selectedCandidates.includes(sourceId ?? "") && !explicitNodeIds.includes(sourceId ?? "")) throw new Error("修改母图必须与明确引用的图片一致");
-  if (plan.tool === "evaluate_design" && selectedCandidates.length && (at("candidate").length !== selectedCandidates.length || selectedCandidates.some((id) => !at("candidate").some((input) => input.nodeId === id)))) throw new Error("评估候选必须与明确引用的候选一致");
-  const evaluated = [...at("source"), ...at("candidate")];
-  const constraintId = at("constraint")[0]?.nodeId;
-  if (evaluated.length && constraintId && !explicitNodeIds.includes(constraintId)) {
-    for (const candidate of evaluated) {
-      const lineage = upstreamConstraintIds(graph, candidate.nodeId);
-      if (lineage.length !== 1 || lineage[0] !== constraintId) throw new Error("候选分支约束不同或不完整，请明确引用本次使用的约束");
-    }
-  }
   const inputNodes = graph.nodes.filter((node) => inputs.some((input) => input.nodeId === node.id));
   const x = Math.max(80, ...inputNodes.map((node) => node.x)) + 340;
   operations.push({ type: "add_node", node: { id: nodeId, kind: "tool", type: plan.tool, title: plan.title, payload: { toolKey: plan.tool, toolVersion: getWorkflowToolContract(plan.tool).version, params: preparedParameters ?? parseWorkflowToolParameters(plan.tool, { ...getWorkflowToolContract(plan.tool).defaults, prompt: plan.prompt }), rationale: plan.rationale }, x, y: nextY(graph, x), status: "ready" } });
@@ -263,7 +225,7 @@ export function compileWorkflowAction(graph: Graph, raw: WorkflowAction, explici
     if (action.type === "fork_tool" && state.attemptCount < 1 && !(state.copiedSnapshot && target.status === "completed" && graph.edges.some((edge) => edge.sourceNodeId === target.id && graph.nodes.some((node) => node.id === edge.targetNodeId && node.status === "completed")))) throw new Error("派生必须引用已有真实执行记录或已完成复制快照的工具");
   }
   for (const slot of contract.inputSlots) {
-    const count = action.inputs.filter((input) => input.port === slot.port).length + (slot.port === "goal" && action.newObjective ? 1 : 0);
+    const count = action.inputs.filter((input) => input.port === slot.port).length;
     if (count < slot.min || count > slot.max) throw new Error(`${slot.port} 输入数量应为 ${slot.min} 至 ${slot.max}`);
   }
   const oldPayload = asObject(target?.payload);
@@ -275,17 +237,10 @@ export function compileWorkflowAction(graph: Graph, raw: WorkflowAction, explici
     if (referenceIds.has(nodeId) || !action.inputs.some((input) => ["reference", "source"].includes(input.port) && input.nodeId === nodeId)) throw new Error("引用顺序必须对应唯一且明确连接的实际输入");
     referenceIds.add(nodeId);
   }
-  // Reuse the established ownership, status, slot, branch and explicit-selection invariants.
-  // An existing target's unchanged constraint binding was already confirmed on the canvas.
-  // This also covers imported candidates whose producing branch is genuinely unavailable.
-  const retainedConstraintIds = target ? graph.edges
-    .filter((edge) => edge.targetNodeId === target.id && edge.targetPort === "constraint"
-      && action.inputs.some((input) => input.port === "constraint" && input.nodeId === edge.sourceNodeId))
-    .map((edge) => edge.sourceNodeId) : [];
   const compiled = compileWorkflowProposal(graph, {
     tool: action.toolKey, title: action.title, prompt: String(parameters.prompt), rationale: action.rationale,
     inputs: action.inputs, newObjective: action.newObjective,
-  }, [...new Set([...explicitNodeIds, ...retainedConstraintIds])], parameters);
+  }, explicitNodeIds, parameters);
   const toolOperation = compiled.find((operation) => operation.type === "add_node" && operation.node.kind === "tool");
   if (!toolOperation || toolOperation.type !== "add_node") throw new Error("工具动作未能编译");
   const payload = {

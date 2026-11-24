@@ -35,7 +35,6 @@ function exportRecord(overrides: Record<string, unknown> = {}) {
 describe("ExportsService", () => {
   const database = {
     project: { findUnique: vi.fn().mockResolvedValue({ deletedAt: null, workspace: { ownerId: "user-a" } }) },
-    workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
     $transaction: vi.fn(),
     workflowOutbox: { upsert: vi.fn() },
     collection: { findUnique: vi.fn() },
@@ -208,28 +207,6 @@ describe("ExportsService", () => {
     });
   });
 
-  it("保存明确选择的品牌修订并让导出历史携带该快照", async () => {
-    const result = await service.create("user-a", {
-      assetId: "asset-a",
-      brandRevisionId: "brand-r1",
-      format: "png",
-      quality: "standard",
-      sourceType: "asset",
-    });
-
-    expect(result).toMatchObject({ brandRevisionId: "brand-r1" });
-    expect(database.studioDocument.findFirst).toHaveBeenCalledWith({ where: { id: "brand-r1", projectId: "project-a", type: "BRAND_PROFILE", ownerId: "user-a" }, select: { id: true } });
-    expect(database.exportJob.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ brandRevisionId: "brand-r1" }),
-    });
-  });
-
-  it("同项目其他成员的私有品牌不能被引用到导出任务", async () => {
-    database.studioDocument.findFirst.mockImplementation(async ({ where }) => where.ownerId === "user-a" ? null : { id: "private-brand" });
-    await expect(service.create("user-a", { sourceType: "asset", assetId: "asset-a", brandRevisionId: "private-brand", format: "pdf", quality: "standard" })).rejects.toThrow("品牌资料修订不存在或不属于当前项目");
-    expect(database.exportJob.create).not.toHaveBeenCalled();
-    expect(jobs.enqueue).not.toHaveBeenCalled();
-  });
 
   it("系列 PDF 统一不加水印", async () => {
     const result = await service.create("user-a", {
@@ -298,7 +275,7 @@ describe("ExportsService", () => {
   });
 
   it("已取得的认证入口在成员撤销后不能签出新下载地址", async () => {
-    const access = { require: vi.fn().mockResolvedValue({ role: "VIEWER" }) };
+    const access = { require: vi.fn().mockResolvedValue({}) };
     const team = new ExportsService(
       database as never,
       jobs,
@@ -323,7 +300,6 @@ describe("ExportsService", () => {
     expect(access.require).toHaveBeenLastCalledWith(
       "member",
       "project-a",
-      "read",
     );
     expect(storage.createDownloadUrl).not.toHaveBeenCalled();
   });

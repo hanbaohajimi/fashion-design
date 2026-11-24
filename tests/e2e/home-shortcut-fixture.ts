@@ -1,3 +1,4 @@
+import { seedFittingRoom } from "./fitting-room-fixture";
 import type { Page } from "@playwright/test";
 import { prepareZhiya } from "./zhiya-fixture";
 import { PROJECT, NOW } from "../visual/fixtures";
@@ -49,7 +50,7 @@ export async function prepareHomeShortcut(page: Page, width = 1440) {
     if (!value) {
       value = {
         projectId: id,
-        mode: "canvas",
+
         revision: 0,
         formatVersion: 1,
         initializedFrom: "workflow",
@@ -93,41 +94,7 @@ export async function prepareHomeShortcut(page: Page, width = 1440) {
   await page.route(/\/api\/projects\/[^/]+\/experiments(?:\?.*)?$/, (route) =>
     route.fulfill({ json: [] }),
   );
-  await page.route(/\/api\/projects\/[^/]+\/wardrobe$/, (route) =>
-    route.fulfill({
-      json: {
-        projectId: new URL(route.request().url()).pathname.split("/")[3],
-        canEdit: true,
-        items: [],
-        outfits: [],
-        preparations: [],
-        tryOns: [],
-        capabilities: {
-          enabled: true,
-          preparationEnabled: true,
-          staticTryOnEnabled: true,
-          realtimeOutfitEnabled: true,
-          realtimeMultiItemVerified: true,
-          realtimeCategories: ["top"],
-        },
-      },
-    }),
-  );
-  await page.route("**/api/realtime-tryon/capabilities", (route) =>
-    route.fulfill({
-      json: {
-        enabled: false,
-        configured: false,
-        accessMode: "internal",
-        provider: "decart",
-        modelId: "lucy-vton-3.6",
-        maxSessionSeconds: 60,
-        maxGarmentBytes: 5242880,
-        estimatedUsdPerSecond: null,
-        priceVerifiedAt: null,
-      },
-    }),
-  );
+  await seedFittingRoom(page);
   await page.route(/\/api\/projects\/[^/]+\/runway\/capabilities$/, (route) =>
     route.fulfill({
       json: {

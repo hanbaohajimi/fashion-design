@@ -5,11 +5,10 @@ import type { AssetCursor, AssetQuery } from "./asset-library.schemas";
 export function assetLibraryCte(userId: string): Prisma.Sql {
   return Prisma.sql`WITH readable_projects AS (
     SELECT p.id, p.name, p.archived FROM projects p JOIN workspaces w ON w.id = p.ws_id
-    WHERE p.deleted_at IS NULL AND (w.owner_id = ${userId} OR EXISTS (
-      SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = w.id AND wm.user_id = ${userId}
-    ))
+    WHERE p.deleted_at IS NULL AND w.owner_id = ${userId}
   ), visible_assets AS (
-    SELECT a.*, ds.intent FROM design_assets a JOIN readable_projects p ON p.id = a.project_id
+    SELECT a.id, a.project_id, a.source_file_id, a.archived_at, a.operation, a.created_at, a.url, a.width, a.height, ds.intent
+    FROM design_assets a JOIN readable_projects p ON p.id = a.project_id
     LEFT JOIN design_steps ds ON ds.output_asset_id = a.id LEFT JOIN generation_tasks gt ON gt.id = a.generation_task_id
     WHERE (ds.tool IS NULL OR ds.tool NOT IN ('wardrobe-material-mask', 'wardrobe-material-detail', 'wardrobe-correction-guide'))
       AND NOT COALESCE((gt.compiled_prompt->'notes') @> '["wardrobe-material-alpha-probe:v1"]'::jsonb, false)
@@ -28,7 +27,7 @@ export function assetLibraryCte(userId: string): Prisma.Sql {
       a.created_at, ARRAY[a.project_id]::text[] AS project_ids, a.archived_at IS NOT NULL AS archived,
       'ready'::text AS status, NULL::text AS mime_type, a.width, a.height, NULL::int AS duration_ms,
       NULL::bigint AS size_bytes, NULL::timestamp AS expires_at, a.url AS object_key,
-      '/' || a.project_id || '/studio?tab=styles&assetId=' || a.id AS source_href
+      '/' || a.project_id || '?assetId=' || a.id AS source_href
     FROM visible_assets a WHERE a.operation != 'IMPORTED' OR a.source_file_id IS NULL
     UNION ALL
     SELECT 'file', f.id, CASE WHEN f.mime_type LIKE 'image/%' THEN 'image' WHEN f.mime_type LIKE 'video/%' THEN 'video' WHEN f.mime_type LIKE 'audio/%' THEN 'audio' ELSE 'document' END,
@@ -47,10 +46,9 @@ export function assetLibraryCte(userId: string): Prisma.Sql {
       COALESCE(e.file_name, e.format::text || ' 导出文件'), e.created_at, ARRAY[e.project_id]::text[], false,
       CASE WHEN e.status = 'EXPIRED' OR e.expires_at <= CURRENT_TIMESTAMP THEN 'expired' WHEN e.object_key IS NULL OR e.expires_at IS NULL OR e.file_name IS NULL THEN 'unavailable' ELSE 'ready' END,
       e.mime_type, NULL::int, NULL::int, NULL::int, e.size_bytes::bigint, e.expires_at, e.object_key,
-      CASE WHEN d.id IS NOT NULL THEN '/' || e.project_id || '/studio?tab=' || CASE WHEN d.type = 'TECH_PACK' THEN 'tech' ELSE 'presentation' END || '&documentId=' || d.document_id || '&documentRevisionId=' || d.id || CASE WHEN d.style_revision_id IS NULL THEN '' ELSE '&styleRevisionId=' || d.style_revision_id END
-        WHEN e.design_asset_id IS NOT NULL THEN '/' || e.project_id || '/studio?tab=styles&assetId=' || e.design_asset_id
+      CASE WHEN e.design_asset_id IS NOT NULL THEN '/' || e.project_id || '?assetId=' || e.design_asset_id
         WHEN e.collection_id IS NOT NULL THEN '/' || e.project_id || '?collectionId=' || e.collection_id ELSE NULL END
-    FROM export_jobs e JOIN readable_projects p ON p.id = e.project_id LEFT JOIN studio_documents d ON d.id = e.studio_revision_id
+    FROM export_jobs e JOIN readable_projects p ON p.id = e.project_id
     WHERE e.status IN ('SUCCEEDED', 'EXPIRED')
   ), rated AS (
     SELECT l.*, r.rating FROM library l LEFT JOIN asset_ratings r ON r.user_id = ${userId} AND r.domain = l.domain AND r.resource_id = l.resource_id

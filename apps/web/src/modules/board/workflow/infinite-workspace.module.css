@@ -23,8 +23,7 @@
   pointer-events: none;
 }
 .selectionBar,
-.drawingSettings,
-.tips {
+.drawingSettings {
   position: absolute;
   left: 16px;
   max-width: calc(100% - 32px);
@@ -42,12 +41,23 @@
   padding-inline-start: 6px;
   border-inline-start: var(--border-hairline) solid var(--color-border);
 }
-.railExtras > [data-warm-tooltip-trigger] > button,
+.assistantEntry {
+  position: absolute;
+  /* Absolute positioning starts inside the tool rail's border. */
+  inset-inline-start: calc(100% + var(--tool-rail-border-width) + var(--space-3));
+  inset-block-start: calc(-1 * var(--tool-rail-border-width));
+  block-size: calc(100% + 2 * var(--tool-rail-border-width));
+  aspect-ratio: 1;
+}
+.assistantEntry > [data-warm-tooltip-trigger] {
+  inline-size: 100%;
+  block-size: 100%;
+}
+:is(.railExtras, .assistantEntry) > [data-warm-tooltip-trigger] > button,
 .railExtras summary,
 .selectionBar button,
 .selectionBar summary,
 .drawingSettings button,
-.tips button,
 .status button {
   display: inline-flex;
   align-items: center;
@@ -65,7 +75,17 @@
   font-size: 12px;
   white-space: nowrap;
 }
+.assistantEntry > [data-warm-tooltip-trigger] > button {
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-paper);
+  box-shadow: var(--shadow-ui);
+}
 .railExtras > [data-warm-tooltip-trigger] > button:hover:not(:disabled),
+.assistantEntry > [data-warm-tooltip-trigger] > button[aria-expanded="false"]:hover:not(:disabled),
 .selectionBar button:hover:not(:disabled),
 .selectionBar summary:hover,
 .drawingSettings button:hover:not(:disabled),
@@ -75,6 +95,10 @@
 .drawingSettings button[aria-pressed="true"],
 .railExtras > [data-warm-tooltip-trigger] > button[aria-expanded="true"] {
   background: var(--color-navigation-selected);
+  color: var(--color-action);
+}
+.assistantEntry > [data-warm-tooltip-trigger] > button[aria-expanded="true"] {
+  background: var(--color-action-subtle);
   color: var(--color-action);
 }
 .controls button:disabled {
@@ -94,7 +118,7 @@
 }
 .railExtras > [data-warm-tooltip-trigger] > button,
 .railExtras summary { width: 44px; height: 44px; padding: 0; border-radius: 10px; }
-.railExtras svg[data-bottom-toolbar-icon] { width: 22px; height: 22px; }
+:is(.railExtras, .assistantEntry) svg[data-bottom-toolbar-icon] { width: 22px; height: 22px; }
 .selectionBar {
   top: calc(116px + env(safe-area-inset-top, 0px));
   display: flex;
@@ -160,24 +184,6 @@
 .sizeOptions button {
   min-width: 36px;
 }
-.tips {
-  top: calc(116px + env(safe-area-inset-top, 0px));
-  width: 340px;
-  padding: 16px;
-  font-size: 14px;
-}
-.tips > button {
-  float: right;
-  margin: -8px -8px 0 8px;
-}
-.tips strong {
-  font-weight: 600;
-}
-.tips p {
-  color: var(--color-ink-secondary);
-  line-height: 1.6;
-  margin: 8px 0 0;
-}
 .loadState {
   position: absolute;
   z-index: 300;
@@ -208,8 +214,8 @@
   font-size: 14px;
   border: 0;
   border-radius: 8px;
-  color: var(--color-action-on);
-  background: var(--color-action);
+  color: var(--color-on-primary-fill);
+  background: var(--color-primary-fill);
   cursor: pointer;
 }
 .status {
@@ -235,8 +241,7 @@
 }
 @media (max-width: 640px) {
   .selectionBar,
-  .drawingSettings,
-  .tips {
+  .drawingSettings {
     left: 8px;
     max-width: calc(100% - 16px);
   }
@@ -244,14 +249,12 @@
   .railExtras summary,
   .selectionBar button,
   .selectionBar summary,
-  .drawingSettings button,
-  .tips button {
+  .drawingSettings button {
     min-height: 44px;
     min-width: 44px;
   }
   .selectionBar,
-  .drawingSettings,
-  .tips {
+  .drawingSettings {
     top: calc(116px + env(safe-area-inset-top, 0px));
   }
   .drawingSettings[data-with-selection="true"] {

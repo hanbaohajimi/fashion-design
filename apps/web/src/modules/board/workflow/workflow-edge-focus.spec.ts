@@ -33,7 +33,7 @@ const graph: WorkflowGraph = {
   projectId: "focus",
   revision: 1,
   layoutRevision: 0,
-  legacyAvailable: false,
+
   nodes: [
     node("source"),
     node("tool", "tool"),
@@ -64,11 +64,6 @@ describe("连线语义与聚焦", () => {
     expect(
       edgeRelation(node("ref"), edge("e", "ref", "tool", "reference")),
     ).toBe("reference");
-    for (const port of ["goal", "constraint", "candidate"] as const) {
-      expect(
-        edgeRelation(node("input"), edge("e", "input", "tool", port)),
-      ).toBe("input");
-    }
   });
 
   it("保留上下游，但不经共享祖先或下游汇合点扩散到旁支", () => {

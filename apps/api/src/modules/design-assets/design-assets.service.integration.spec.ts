@@ -6,7 +6,6 @@ import {
 } from "@fashion/db";
 import { HttpStatus } from "@nestjs/common";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { BillingService } from "../billing/billing.service";
 import { ContextCompilerService } from "../generation/compiler/context-compiler.service";
 import { GenerationService } from "../generation/generation.service";
 import { WorkflowsService } from "../workflows/workflows.service";
@@ -32,22 +31,22 @@ describe("DesignAssetsService lineage integration", () => {
       await workflows.patch(fixture.userId, fixture.projectId, {
         mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 0,
         operations: [
-          { type: "add_node", node: { id: goalId, kind: "asset", type: "constraint", title: "原要求", payload: { text: "保留藏蓝色" }, x: 0, y: 0 } },
+          { type: "add_node", node: { id: goalId, kind: "asset", type: "reference_text", title: "原要求", payload: { text: "保留藏蓝色" }, x: 0, y: 0 } },
           { type: "add_node", node: { id: toolId, kind: "tool", type: "generate_design", title: "初稿", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "保留廓形", count: 1 } }, x: 340, y: 0 } },
-          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: goalId, targetNodeId: toolId, sourcePort: "out", targetPort: "constraint" } },
+          { type: "add_edge", edge: { id: crypto.randomUUID(), sourceNodeId: goalId, targetNodeId: toolId, sourcePort: "out", targetPort: "reference" } },
         ],
       });
       const version = await prisma.workflowNodeVersion.findFirstOrThrow({ where: { nodeId: toolId } });
       const goalVersion = await prisma.workflowNodeVersion.findFirstOrThrow({ where: { nodeId: goalId } });
       const task = await prisma.generationTask.create({ data: { userId: fixture.userId, projectId: fixture.projectId, status: "SUCCEEDED", taskType: "t2i", input: {} } });
       const output = await prisma.designAsset.create({ data: { projectId: fixture.projectId, rootAssetId: crypto.randomUUID(), generationTaskId: task.id, operation: "GENERATED", url: "s3://generated/frozen.png" } });
-      const conversation = await prisma.agentConversation.create({ data: { projectId: fixture.projectId, createdById: fixture.userId, title: "发起会话", mode: "workflow" } });
+      const conversation = await prisma.agentConversation.create({ data: { projectId: fixture.projectId, createdById: fixture.userId, title: "发起会话" } });
       const execution = await prisma.workflowExecution.create({ data: { projectId: fixture.projectId, userId: fixture.userId, toolNodeId: toolId, nodeVersionId: version.id,
         conversationId: conversation.id, executionKey: crypto.randomUUID(), status: "completed", requestSnapshot: {} } });
       const attempt = await prisma.workflowAttempt.create({ data: { projectId: fixture.projectId, toolNodeId: toolId, nodeVersionId: version.id, executionId: execution.id,
         generationTaskId: task.id, ordinal: 1, executionKey: crypto.randomUUID(), status: "completed", requestSnapshot: {
           params: { prompt: "保留廓形", count: 1 }, inputBindings: version.inputBindings,
-          inputSnapshot: [{ id: goalId, nodeVersionId: goalVersion.id, type: "constraint", title: "原要求", payload: { text: "保留藏蓝色" } }],
+          inputSnapshot: [{ id: goalId, nodeVersionId: goalVersion.id, type: "reference_text", title: "原要求", payload: { text: "保留藏蓝色" } }],
           request: { prompt: "保留廓形\n保留藏蓝色", width: 1024, referenceImageUrl: "https://signed.test/private?token=secret" }, toolVersion: "1",
         } } });
       await workflows.applySystemMutation(fixture.projectId, { mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 1, operations: [
@@ -62,7 +61,7 @@ describe("DesignAssetsService lineage integration", () => {
       expect(path.incomplete).toBe(false);
       expect(path.steps).toHaveLength(1);
       expect(path.steps[0]).toMatchObject({ id: execution.id, conversationId: conversation.id, snapshotAvailable: true,
-        parameters: { prompt: "保留廓形\n保留藏蓝色", width: 1024 }, sources: [{ elementId: goalId, role: "constraint", text: "保留藏蓝色" }],
+        parameters: { prompt: "保留廓形\n保留藏蓝色", width: 1024 }, sources: [{ elementId: goalId, role: "reference", text: "保留藏蓝色" }],
         outputs: [{ id: output.id, url: `/api/design-assets/${output.id}/content` }] });
       expect(JSON.stringify(path)).not.toContain("当前银色分支");
       expect(JSON.stringify(path)).not.toContain("signed.test");
@@ -71,7 +70,7 @@ describe("DesignAssetsService lineage integration", () => {
     }
   });
 
-  it("已否决产物仍保留原执行快照和会话关联，即使节点已开始下一次尝试", async () => {
+  it("已否决产物仍保留原执行快照和会话关联", async () => {
     const fixture = await createImportFixture();
     try {
       const conversation = await prisma.agentConversation.create({
@@ -109,40 +108,13 @@ describe("DesignAssetsService lineage integration", () => {
           },
         },
       });
-      const run = await prisma.agentRun.create({
+      await prisma.agentMessage.create({
         data: {
-          userId: fixture.userId,
-          projectId: fixture.projectId,
           conversationId: conversation.id,
-          clientRequestId: crypto.randomUUID(),
-          intent: "调整衣领",
-          contextSnapshot: {},
-          status: "running",
-          steps: {
-            create: {
-              key: "draft",
-              ordinal: 0,
-              tool: "generate_design",
-              title: "衣领方案",
-              instruction: "调整衣领",
-              prompt: "重新设计更窄的衣领",
-              negativePrompt: "",
-              status: "running",
-              attempt: 2,
-              attempts: {
-                create: {
-                  ordinal: 1,
-                  executionKey: crypto.randomUUID(),
-                  requestSnapshot: { prompt: "初次设计" },
-                  status: "rejected",
-                  error: "衣领过宽",
-                  leaseToken: crypto.randomUUID(),
-                  leaseExpiresAt: new Date(),
-                  generationTaskId: task.id,
-                },
-              },
-            },
-          },
+          role: "ASSISTANT",
+          kind: "execution_result",
+          content: "初次设计已完成",
+          generationTaskId: task.id,
         },
       });
       const asset = await prisma.designAsset.create({
@@ -152,14 +124,6 @@ describe("DesignAssetsService lineage integration", () => {
           generationTaskId: task.id,
           operation: DesignAssetOperation.GENERATED,
           url: "s3://generated/old-attempt.png",
-          decisions: {
-            create: {
-              userId: fixture.userId,
-              kind: "rejected",
-              reason: "衣领过宽",
-              clientRequestId: `${run.id}:attempt-1:reject`,
-            },
-          },
         },
       });
       const path = await service.path(fixture.userId, asset.id);
@@ -171,9 +135,7 @@ describe("DesignAssetsService lineage integration", () => {
           { id: asset.id, url: `/api/design-assets/${asset.id}/content` },
         ],
       });
-      expect(path.decisions).toEqual([
-        expect.objectContaining({ kind: "rejected", reason: "衣领过宽" }),
-      ]);
+      expect(path).not.toHaveProperty("decisions");
       expect(JSON.stringify(path)).not.toContain("重新设计更窄的衣领");
       expect(JSON.stringify(path)).not.toContain("s3://");
     } finally {
@@ -193,8 +155,7 @@ describe("DesignAssetsService lineage integration", () => {
         data: {
           projectId: fixture.projectId,
           shapeId: "shape:note",
-          shapeType: "fashion-note",
-          role: "note",
+          shapeType: "fashion-text",
           record: { props: { text: "保留袖口" } },
         },
       });
@@ -205,7 +166,6 @@ describe("DesignAssetsService lineage integration", () => {
       const generation = new GenerationService(
         prisma,
         { enqueue: vi.fn(), cancel: vi.fn() },
-        new BillingService(prisma),
         new ContextCompilerService(prisma, model, storage),
         storage as never,
       );
@@ -480,39 +440,6 @@ describe("DesignAssetsService lineage integration", () => {
     }
   });
 
-  it("明确选择幂等追加，刷新路径可读到选择历史", async () => {
-    const fixture = await createFixture();
-    try {
-      const input = {
-        kind: "selected" as const,
-        reason: "面料更合适",
-        clientRequestId: crypto.randomUUID(),
-      };
-      const [first, replay] = await Promise.all([
-        service.decide(fixture.userId, fixture.currentId, input),
-        service.decide(fixture.userId, fixture.currentId, input),
-      ]);
-      expect(replay.id).toBe(first.id);
-      await service.decide(fixture.userId, fixture.currentId, {
-        kind: "compare",
-        reason: "继续比较袖型",
-        clientRequestId: crypto.randomUUID(),
-      });
-      const path = await service.path(fixture.userId, fixture.currentId);
-      expect(path.decisions).toHaveLength(2);
-      expect(path.decisions[0]).toMatchObject({
-        kind: "compare",
-        reason: "继续比较袖型",
-      });
-      await expect(
-        prisma.designAsset.findUniqueOrThrow({
-          where: { id: fixture.currentId },
-        }),
-      ).resolves.toMatchObject({ operation: DesignAssetOperation.INPAINT });
-    } finally {
-      await prisma.user.delete({ where: { id: fixture.userId } });
-    }
-  });
 });
 
 async function createImportFixture(): Promise<{

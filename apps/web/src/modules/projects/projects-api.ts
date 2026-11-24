@@ -52,11 +52,12 @@ export function fetchProjects(
   return requestJson<ProjectPage>(`/api/projects?${params.toString()}`, signal ? { signal } : undefined);
 }
 
-export function fetchProject(projectId: string): Promise<Project> {
+export function fetchProject(projectId: string, signal?: AbortSignal): Promise<Project> {
   return requestJson<Project>(
     `/api/projects/${encodeURIComponent(projectId)}`,
     {
       cache: "no-store",
+      ...(signal ? { signal } : {}),
     },
   );
 }

@@ -5,6 +5,7 @@ import {
   openZhiya,
   prepareZhiya,
   elementBox,
+  assistantTool,
 } from "./zhiya-fixture";
 import { assistantResultsFixture } from "./assistant-results-fixture";
 import {
@@ -75,7 +76,8 @@ for (const width of [1440, 390])
     await expect(
       chips.first().locator("[data-reference-preview]"),
     ).toBeFocused();
-    await expect(input(page)).toHaveValue("保留图1的领口，参考图2的面料。");
+    await expect(input(page)).toHaveValue("保留【待补引用】的领口，参考图1的面料。");
+    await expect(page.getByRole("button", { name: "发送需求", exact: true })).toBeDisabled();
     await chips.first().locator("[data-reference-preview]").press("Delete");
     await expect(chips).toHaveCount(1);
     expect(state.placements).toEqual([]);
@@ -242,14 +244,11 @@ test("技能预览追加与替换保留引用，管理能力退出主菜单", as
   expect(state.mutations).toEqual([]);
 });
 
-test("历史任务可查看且不再创建委托或计划", async ({ page }) => {
+test("历史任务只展示现行设计委托", async ({ page }) => {
   await prepareZhiya(page, { realClock: true });
   await page.route(
     `**/api/projects/${PROJECT}/assistant-delegations`,
     (route) => route.fulfill({ json: [] }),
-  );
-  await page.route("**/api/agent-conversations/visual-chat/plans*", (route) =>
-    route.fulfill({ json: { items: [], nextCursor: null } }),
   );
   await loadZhiya(page);
   await openZhiya(page);
@@ -258,11 +257,11 @@ test("历史任务可查看且不再创建委托或计划", async ({ page }) => 
   const tasks = page.getByRole("dialog", { name: "历史任务", exact: true });
   await expect(tasks).toBeVisible();
   await expect(tasks.getByRole("button", { name: "保存委托" })).toHaveCount(0);
-  await tasks.getByRole("button", { name: "分步计划", exact: true }).click();
+  await expect(tasks.getByRole("button", { name: "分步计划", exact: true })).toHaveCount(0);
   await expect(tasks.getByRole("button", { name: "规划设计步骤" })).toHaveCount(
     0,
   );
-  await expect(tasks.getByText("这段对话还没有历史计划。")).toBeVisible();
+  await expect(tasks.getByText("本项目没有历史委托。")).toBeVisible();
 });
 
 for (const width of [1920, 1440, 1366, 390, 320]) {
@@ -422,11 +421,9 @@ test("已有委托仍可恢复，暂停项目在输入区恢复", async ({ page 
     return route.fulfill({ json: item });
   });
   await loadZhiya(page);
-  await page.locator("[data-zhiya] .pp-hit").click();
-  await expect(
-    page.getByRole("button", { name: "恢复设计助手", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "恢复设计助手", exact: true }).click();
+  const resumeAssistant = page.getByRole("button", { name: "恢复设计助手", exact: true });
+  if (!await resumeAssistant.isVisible()) await assistantTool(page).click();
+  await resumeAssistant.click();
   await expect(input(page)).toBeVisible();
   await page.getByRole("button", { name: "助手设置", exact: true }).click();
   await page.getByRole("button", { name: "历史任务", exact: true }).click();

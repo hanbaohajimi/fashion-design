@@ -1,4 +1,5 @@
 .toolRail {
+  --tool-rail-border-width: 1px;
   position: fixed;
   z-index: 1050;
   top: auto;
@@ -11,16 +12,16 @@
   align-items: center;
   /* v4：玻璃感浮条——半透明底 + backdrop-blur，轻盈悬浮在画布上。
      border 改用 hairline，box-shadow 用 float 投影表达高度。 */
-  border: 1px solid var(--border-thin, color-mix(in oklab, var(--color-ink) 7%, transparent));
+  border: var(--tool-rail-border-width) solid var(--border-thin, color-mix(in oklab, var(--color-ink) 7%, transparent));
   border-radius: 14px;
   padding: 5px;
   background: color-mix(in srgb, var(--color-paper) 88%, transparent);
   backdrop-filter: blur(16px) saturate(1.3);
   -webkit-backdrop-filter: blur(16px) saturate(1.3);
   box-shadow: var(--shadow-float,
-    0 2px 4px rgba(28,43,38,.05),
-    0 8px 24px -8px rgba(28,43,38,.14),
-    0 16px 40px -16px rgba(28,43,38,.10));
+    0 2px 4px rgba(24,29,36,.05),
+    0 8px 24px -8px rgba(24,29,36,.14),
+    0 16px 40px -16px rgba(24,29,36,.10));
   transform: translateX(-50%);
   pointer-events: all;
   transition:
@@ -101,22 +102,22 @@
 }
 
 .toolButton[aria-pressed="true"] {
-  border-color: var(--color-action);
-  background: var(--color-action);
-  color: var(--color-action-on);
+  border-color: var(--color-primary-fill);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   /* 选中胶囊：用投影表达凸起感 */
-  box-shadow: 0 1px 3px rgba(28,43,38,.18), 0 1px 1px rgba(28,43,38,.1);
+  box-shadow: 0 1px 3px rgba(24,29,36,.18), 0 1px 1px rgba(24,29,36,.1);
 }
 
 .toolButton[aria-pressed="true"]:hover:not(:disabled) {
-  background: var(--color-action-hover);
-  border-color: var(--color-action-hover);
+  background: var(--color-primary-fill-hover);
+  border-color: var(--color-primary-fill-hover);
 }
 
 .toolButton:active:not(:disabled) {
-  background: var(--color-action);
-  border-color: var(--color-action);
-  color: var(--color-action-on);
+  background: var(--color-primary-fill);
+  border-color: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
   box-shadow: none;
   transform: scale(0.93);
 }

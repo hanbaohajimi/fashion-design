@@ -16,6 +16,11 @@ from .config import Settings
 register_heif_opener()
 
 
+def file_sha256(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
 def run_tool(arguments: list[str], timeout: float = 300) -> None:
     result = subprocess.run(arguments, capture_output=True, timeout=timeout, check=False)
     if result.returncode:
@@ -71,6 +76,10 @@ class MediaTools:
         if self.probe(destination)["duration_ms"] <= 0:
             raise ValueError("INVALID_COMPOSED_VIDEO")
 
+    def encode_music(self, source: Path, destination: Path) -> None:
+        run_tool([self.settings.ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(source),
+                  "-map", "0:a:0", "-c:a", "libmp3lame", "-ar", "44100", "-b:a", "256k", str(destination)])
+
     def mix(self, video: Path, audio: Path, destination: Path) -> None:
         duration = self.probe(video)["duration_ms"] / 1000
         run_tool([self.settings.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(video), "-stream_loop", "-1", "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0", "-t", str(duration), "-c:v", "copy", "-c:a", "aac", "-af", f"afade=t=out:st={max(0, duration - 1)}:d=1", "-movflags", "+faststart", str(destination)])
@@ -96,11 +105,7 @@ class ObjectStorage:
         return self._client
 
     def upload(self, path: Path, project_id: str, run_id: str, media_id: str, content_type: str) -> tuple[str, str, int]:
-        checksum = hashlib.sha256()
-        with path.open("rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                checksum.update(chunk)
-        digest = checksum.hexdigest()
+        digest = file_sha256(path)
         key = f"runway/{project_id}/{run_id}/{media_id}{path.suffix}"
         self.client.upload_file(str(path), self.settings.s3_bucket, key, ExtraArgs={"ContentType": content_type})
         return key, digest, path.stat().st_size

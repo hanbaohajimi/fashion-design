@@ -6,11 +6,9 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { createRef, Profiler } from "react";
-import Link from "next/link";
+import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Button } from "../ui";
-import { useMagnetic, usePointerSpotlight } from "./pointer-effects";
 
 const media = new Map<
   string,
@@ -248,41 +246,4 @@ describe("explicit button interactions", () => {
     fireEvent.pointerMove(button, { clientX: 200 });
     expect(frames.size).toBe(0);
   });
-});
-
-function Card() {
-  const { hostRef, ...spotlight } = usePointerSpotlight();
-  const { visualRef, ...magnetic } = useMagnetic();
-  return (
-    <section ref={hostRef} {...spotlight} aria-label="继续创作">
-      <Link href="/project/studio?tab=styles" {...magnetic}>
-        <span ref={visualRef}>继续创作</span>
-      </Link>
-    </section>
-  );
-}
-
-it("keeps spotlight coordinates on leave and preserves the magnetic link", () => {
-  const commit = vi.fn();
-  const { unmount } = render(
-    <Profiler id="card" onRender={commit}>
-      <Card />
-    </Profiler>,
-  );
-  const card = screen.getByRole("region");
-  const link = screen.getByRole("link");
-  const initialCommits = commit.mock.calls.length;
-  bounds(card);
-  fireEvent.pointerMove(card, { clientX: 80, clientY: 20 });
-  flushFrame();
-  expect(card.style.getPropertyValue("--spot-x")).toBe("80px");
-  expect(card.dataset.spotlightActive).toBe("true");
-  fireEvent.pointerLeave(card);
-  expect(card.dataset.spotlightActive).toBeUndefined();
-  expect(card.style.getPropertyValue("--spot-x")).toBe("80px");
-  expect(link.getAttribute("href")).toBe("/project/studio?tab=styles");
-  expect(commit).toHaveBeenCalledTimes(initialCommits);
-  fireEvent.pointerMove(card, { clientX: 90 });
-  unmount();
-  expect(frames.size).toBe(0);
 });

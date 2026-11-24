@@ -1,4 +1,5 @@
 "use client";
+import { executionRecoveryCopy } from "./execution-recovery-copy";
 
 import type {
   AssistantDelegationCadence,
@@ -58,6 +59,7 @@ function replaceItem(
 }
 
 interface Props {
+  readonly onOpenConversation?: (id: string) => void;
   readonly allowCreate?: boolean;
   readonly canEdit: boolean;
   readonly conversationId: string;
@@ -66,6 +68,7 @@ interface Props {
 }
 
 export function AssistantDelegationsPanel({
+  onOpenConversation,
   allowCreate = true,
   canEdit,
   conversationId,
@@ -212,7 +215,8 @@ export function AssistantDelegationsPanel({
                 <time dateTime={item.nextRunAt}>{item.status === "COMPLETED" ? "已完成" : `下次 ${formatDate(item.nextRunAt)}`}</time>
               </div>
               <p>{item.prompt}</p>
-              {item.lastError ? <small className={ui.delegationError} role="alert">{item.lastError}</small> : null}
+              {item.lastError ? <><small className={ui.delegationError} role="alert">{executionRecoveryCopy(item.lastError)}</small>
+                {onOpenConversation ? <Button variant="ghost" size="small" onClick={() => onOpenConversation(item.conversationId)}>打开设计对话</Button> : null}</> : null}
               {canEdit ? (
                 <div className={ui.delegationActions}>
                   <Button disabled={busy === item.id || item.status === "RUNNING"} onClick={() => void mutate(item, "run")} size="small">

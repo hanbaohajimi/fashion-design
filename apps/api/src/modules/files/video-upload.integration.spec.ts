@@ -15,10 +15,9 @@ it("真实私有存储的视频直传、确认、项目导入与目标版本关�
   const user = await prisma.user.create({ data: { email: `video-import-${randomUUID()}@test.local`, ownedWorkspaces: { create: { name: "Video import", projects: { create: { name: "Video" } } } } }, include: { ownedWorkspaces: { include: { projects: true } } } });
   const workspace = user.ownedWorkspaces[0], project = workspace?.projects[0]; if (!workspace || !project) throw new Error("No fixture project");
   const viewer = await prisma.user.create({ data: { email: `video-viewer-${randomUUID()}@test.local` } });
-  await prisma.workspaceMember.create({ data: { workspaceId: workspace.id, userId: viewer.id, role: "VIEWER" } });
   const storage = new S3FileStorage(), access = new ProjectAccessPolicy(prisma), jobs = { enqueue: vi.fn() };
   const files = new FilesService(prisma, storage, jobs, access);
-  const workflows = new WorkflowsService(prisma, access), canvas = new CanvasService(prisma, access, workflows);
+  const workflows = new WorkflowsService(prisma, access), canvas = new CanvasService(prisma, access);
   const commands = new CanvasCommandService(canvas, workflows, {} as never, storage), creations = new CanvasCreationsService(canvas, commands, workflows, access);
   let key: string | undefined;
   try {
@@ -34,7 +33,8 @@ it("真实私有存储的视频直传、确认、项目导入与目标版本关�
     const command = canvasCommandSchema.parse({ type: "import_reference_video", mutationId: randomUUID(), fileId: signed.file.id, placement: "reference" });
     const imported = await commands.execute(user.id, project.id, command);
     const replay = await commands.execute(user.id, project.id, command); expect(replay.nodeId).toBe(imported.nodeId);
-    const range = await fetch(await files.contentUrl(viewer.id, signed.file.id), { headers: { Range: "bytes=0-31" } });
+    await expect(files.contentUrl(viewer.id, signed.file.id)).rejects.toMatchObject({ status: 403 });
+    const range = await fetch(await files.contentUrl(user.id, signed.file.id), { headers: { Range: "bytes=0-31" } });
     expect(range.status).toBe(206); expect(Buffer.from(await range.arrayBuffer())).toEqual(generatedVideoBytes.subarray(0,32));
     const target = await creations.create(user.id, project.id, createCanvasCreationSchema.parse({ id: randomUUID(), mutationId: randomUUID(), module: "video", draft: emptyCanvasCreationDraft() }));
     const packet = { mutationId: randomUUID(), expectedRevision: target.revision, mediaNodeId: imported.nodeId };

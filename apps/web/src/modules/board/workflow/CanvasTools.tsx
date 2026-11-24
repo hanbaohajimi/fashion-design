@@ -19,9 +19,7 @@ import { CanvasObjectsPanel } from "./CanvasObjectsPanel";
 import { CanvasOverview } from "./CanvasOverview";
 import { CanvasObjectHistory, type CanvasHistoryTarget } from "./CanvasObjectHistory";
 import { fitCanvasContents, selectedMaterialShapes } from "./canvas-placements";
-import { canvasImageFitBounds, fitCanvasImageToSource } from "./canvas-image-sizing";
-import { imageToolEntries, type ImageToolEntry } from "./image-tool-entry";
-import { WorkspaceIcon } from "./WorkspaceIcon";
+import type { ImageToolEntry } from "./image-tool-entry";
 import styles from "./infinite-workspace.module.css";
 import { CreationWorkspaceContext } from "./creation-context";
 import WarmTooltip from "../../../components/WarmTooltip";
@@ -81,20 +79,19 @@ export interface CanvasToolActions {
   collectionsOpen: boolean;
   onOpenCollections: () => void;
   onOpenFabrics: () => void;
-  onOpenTrends: () => void;
   onOpenSketch: () => void;
   onUpload: () => void;
   onUseTools: () => void;
   onReference?: () => void;
-  onReferenceNodeIds?: (ids: readonly string[]) => void;
   referencesPreparing?: boolean;
   onStartConversation?: (focusInput: boolean) => void;
   assistantOpen?: boolean;
+  assistantPanelId?: string;
+  onToggleAssistant?: () => void;
+  onAssistantLauncher?: (element: HTMLButtonElement | null) => void;
   onCanvasPanelOpenChange?: (open: boolean) => void;
-  onCreationPanelOpenChange?: (open: boolean) => void;
   onObjectHistoryOpenChange?: (open: boolean) => void;
   onOpenAssetHistory?: (nodeId: string, assetId: string) => boolean;
-  imageToolNodeIds?: readonly string[];
   onOpenImageTool?: (nodeId: string, assetId: string, action: ImageToolEntry) => void;
 }
 
@@ -124,7 +121,10 @@ export function CanvasTools({
     return () => window.removeEventListener("keydown", retireNoteShortcut, true);
   }, [editor]);
   const creation = useContext(CreationWorkspaceContext);
-  const [showTips, setShowTips] = useState(false);
+  const onAssistantLauncher = actions.onAssistantLauncher;
+  const attachAssistantLauncher = useCallback((element: HTMLButtonElement | null) => {
+    onAssistantLauncher?.(element);
+  }, [onAssistantLauncher]);
   const [showObjects, setShowObjects] = useState(false);
   const [showOverview, setShowOverview] = useState(false);
   const [history, setHistory] = useState<CanvasHistoryTarget | null>(null);
@@ -133,9 +133,10 @@ export function CanvasTools({
   useEffect(() => { onObjectHistoryOpenChange?.(history !== null); }, [history, onObjectHistoryOpenChange]);
   useEffect(() => () => onObjectHistoryOpenChange?.(false), [onObjectHistoryOpenChange]);
   const objectsId = useId();
+  const referenceLimitId = useId();
   const objectsButton = useRef<HTMLButtonElement>(null);
   const registerObjects = creation?.registerObjects;
-  useEffect(() => registerObjects?.(() => { setShowObjects(true); setShowTips(false); setShowOverview(false); }), [registerObjects]);
+  useEffect(() => registerObjects?.(() => { setShowObjects(true); setShowOverview(false); }), [registerObjects]);
   const moreButton = useRef<HTMLElement>(null);
   const closeObjects = useCallback(() => { setShowObjects(false); objectsButton.current?.focus(); }, []);
   const closeOverview = useCallback(() => { setShowOverview(false); moreButton.current?.focus(); }, []);
@@ -166,11 +167,7 @@ export function CanvasTools({
         ids,
         hasGroup: selected.some((shape) => shape.type === "group"),
         hasLocked: selected.some((shape) => editor.isShapeOrAncestorLocked(shape)),
-        imageToFit: selected.length === 1 && selected[0]?.type === "fashion-image" ? selected[0].id : null,
-        canFitImage: selected.length === 1 && selected[0]?.type === "fashion-image" && Boolean(canvasImageFitBounds(selected[0])),
-        history: selected.length === 1 && selected[0]?.type === "fashion-image" && typeof selected[0].props.assetId === "string" && selected[0].props.assetId ? {
-          assetId: selected[0].props.assetId, title: String(selected[0].props.title || "图片"), nodeId: typeof selected[0].meta.canvasNodeId === "string" ? selected[0].meta.canvasNodeId : null,
-        } : null,
+        singleImageOrCreation: selected.length === 1 && (selected[0]?.type === "fashion-image" || selected[0]?.type === "fashion-creation"),
         canUndo: editor.canUndo(),
         canRedo: editor.canRedo(),
         hasShapes: editor.getCurrentPageShapes().length > 0,
@@ -247,7 +244,7 @@ export function CanvasTools({
               align="start"
               guideAnchor="workspace-materials"
             >
-              <button disabled={!ready} aria-expanded={showOverview} onClick={() => { setShowOverview(value => !value); setShowObjects(false); setShowTips(false); }}>画布总览</button>
+              <button disabled={!ready} aria-expanded={showOverview} onClick={() => { setShowOverview(value => !value); setShowObjects(false); }}>画布总览</button>
               <button disabled={!editable} onClick={onAddMaterial}>
                 添加设计素材
               </button>
@@ -355,33 +352,43 @@ export function CanvasTools({
               <button disabled={!ready} onClick={() => editor.zoomIn()}>
                 放大画布
               </button>
-              <button onClick={() => { setShowTips(value => !value); setShowObjects(false); setShowOverview(false); }}>
-                白板操作提示
-              </button>
             </Menu></WarmTooltip>
           </div>
+          {actions.assistantPanelId && actions.onToggleAssistant ? (
+            <div className={styles.assistantEntry}>
+              <WarmTooltip content={actions.assistantOpen ? "收起设计助手" : "设计助手"}>
+                <button
+                  type="button"
+                  aria-label="设计助手"
+                  aria-controls={actions.assistantPanelId}
+                  aria-expanded={Boolean(actions.assistantOpen)}
+                  ref={attachAssistantLauncher}
+                  data-canvas-assistant-entry
+                  data-canvas-assistant-toggle
+                  data-guide={actions.assistantOpen ? undefined : "workspace-assistant"}
+                  data-guide-variant="toolbar"
+                  onClick={actions.onToggleAssistant}
+                >
+                  <BottomToolbarIcon name="assistant" />
+                </button>
+              </WarmTooltip>
+            </div>
+          ) : null}
         </ToolRail>
       </BoardProjectContext.Provider>
       {ready && showObjects ? <CanvasObjectsPanel id={objectsId} editable={editable} onClose={closeObjects} onHistory={openHistory} /> : null}
       {history ? <CanvasObjectHistory key={history.assetId} target={history} onClose={() => setHistory(null)} onOpenWorkspace={editable && actions.onOpenAssetHistory ? () => actions.onOpenAssetHistory?.(history.nodeId ?? "", history.assetId) ?? false : undefined} /> : null}
       {ready && showOverview ? <CanvasOverview onClose={closeOverview} /> : null}
-      {ready && state.count > 0 && !(creation && state.count === 1 && (state.imageToFit || editor.getOnlySelectedShape()?.type === "fashion-creation")) && !showTips && !showObjects && !showOverview ? (
+      {ready && state.count > 0 && !state.singleImageOrCreation && !showObjects && !showOverview ? (
         <div
           className={styles.selectionBar}
           role="toolbar"
+          data-canvas-selection-tools
           aria-label="所选对象操作"
         >
           <span className={styles.selectionCount}>已选 {state.count} 项</span>
-          {actions.onReference ? <CanvasAction label={actions.referencesPreparing ? "正在准备引用…" : "引用到助手"} icon="comment" disabled={!state.referenceCount || state.referenceCount > 16 || actions.referencesPreparing} onClick={actions.onReference} /> : null}
-          {state.history?.nodeId && editable && !state.hasLocked && actions.imageToolNodeIds?.includes(state.history.nodeId) && actions.onOpenImageTool ? <div data-canvas-image-tools><Menu key={`${state.history.nodeId}:${state.history.assetId}`} label="图片工具" align="start" trigger={<><WorkspaceIcon name="inpaint" />图片工具<WorkspaceIcon name="chevron" /></>}>
-            {imageToolEntries.map(entry => <button type="button" key={entry.action} onClick={() => {
-              const target = state.history;
-              if (!target?.nodeId) return;
-              const selected = editor.getOnlySelectedShape();
-              if (!selected || editor.getIsReadonly() || editor.isShapeOrAncestorLocked(selected) || editor.isShapeHidden(selected)) return;
-              if (selected.meta.canvasNodeId === target.nodeId && "assetId" in selected.props && selected.props.assetId === target.assetId) actions.onOpenImageTool?.(target.nodeId, target.assetId, entry.action);
-            }}>{entry.label}</button>)}
-          </Menu></div> : null}
+          {actions.onReference ? <CanvasAction label={actions.referencesPreparing ? "正在准备引用…" : "引用到助手"} icon="comment" aria-describedby={state.referenceCount > 16 ? referenceLimitId : undefined} disabled={!state.referenceCount || state.referenceCount > 16 || actions.referencesPreparing} onClick={actions.onReference} /> : null}
+          {actions.onReference && state.referenceCount > 16 ? <span id={referenceLimitId}>助手一次最多引用 16 项</span> : null}
           <CanvasAction
             label="查看详情" icon="results"
             disabled={state.ids.length !== 1}
@@ -389,10 +396,6 @@ export function CanvasTools({
               if (state.ids[0]) onOpen(state.ids[0]);
             }}
           />
-          {state.history ? <CanvasAction label="查看历史" icon="history" onClick={() => { if (state.history) openHistory(state.history); }} /> : null}
-          {state.imageToFit ? <CanvasAction label="匹配图片比例" icon="frame" disabled={!editableSelection || !state.canFitImage} onClick={() => {
-            if (state.imageToFit) fitCanvasImageToSource(editor, state.imageToFit);
-          }} /> : null}
           {state.count >= 2 ? <CanvasAction
             label="分组" icon="group_objects"
             disabled={!editableSelection || state.count < 2}
@@ -417,7 +420,7 @@ export function CanvasTools({
           />
         </div>
       ) : null}
-      {showStyles && !showTips && !showObjects && !showOverview && !state.hasLocked ? (
+      {showStyles && !showObjects && !showOverview && !state.hasLocked ? (
         <div
           className={styles.drawingSettings}
           data-with-selection={state.count > 0}
@@ -465,25 +468,6 @@ export function CanvasTools({
               ))}
             </div>
           </fieldset>
-        </div>
-      ) : null}
-      {showTips ? (
-        <div className={styles.tips} role="region" aria-label="白板操作提示">
-          <button
-            type="button"
-            aria-label="关闭白板操作提示"
-            onClick={() => setShowTips(false)}
-          >
-            <Icon name="close" />
-          </button>
-          <strong>自由整理，随时继续创作</strong>
-          <p>
-            按住空格拖动画布；Shift
-            加选，拖动空白处框选。选好素材后，点击“引用到助手”加入对话参考。
-          </p>
-          <p>
-            画框和分组只用于整理。移除摆放不删除作品，撤销白板操作不取消生成任务。
-          </p>
         </div>
       ) : null}
       {ready && !state.hasShapes && state.tool === "select" ? (

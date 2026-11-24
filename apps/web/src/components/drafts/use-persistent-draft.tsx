@@ -18,8 +18,10 @@ export function DraftScopeProvider({ scope, children }: { scope: DraftScope | nu
   </Reports.Provider></Scope.Provider>;
 }
 
-export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline, objectKey = "new", enabled = true }: {
+export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline, objectKey = "new", enabled = true, notifyOnRestore = true, migrate }: {
   value: T; restore: (value: T) => void; baseline: string; objectKey?: string; enabled?: boolean;
+  notifyOnRestore?: boolean;
+  migrate?: (() => Promise<{ value: T; finish: () => Promise<void> } | undefined>) | undefined;
 }) {
   const baseline = normalizeDraftBaseline(serverBaseline);
   const scope = useContext(Scope);
@@ -28,8 +30,8 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
   const hydrationOwner = useMemo(() => ({ key }), [key]);
   const [loadedOwner, setLoadedOwner] = useState<typeof hydrationOwner | null>(null);
   const ready = !key || loadedOwner === hydrationOwner;
-  const live = useRef({ value, restore, baseline, key });
-  useLayoutEffect(() => { live.current = { value, restore, baseline, key }; }, [value, restore, baseline, key]);
+  const live = useRef({ value, restore, baseline, key, migrate });
+  useLayoutEffect(() => { live.current = { value, restore, baseline, key, migrate }; }, [value, restore, baseline, key, migrate]);
   const [notice, setNotice] = useState<string | null>(null);
   const [conflict, setConflict] = useState<DraftRecord<T> | null>(null);
   const [showDiff, setShowDiff] = useState(false);
@@ -65,13 +67,28 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
       if (!sameDraftBaseline(record.baseline, live.current.baseline) || serializeDraft(live.current.value) !== initial) {
         blocked = true; setConflict(record); setNotice("本机草稿与当前资料存在差异，请核对后继续。");
       } else {
-        base = record.baseline; restoring = saved; live.current.restore(record.value); setNotice("已恢复本机草稿，尚未保存到项目。");
+        base = record.baseline; restoring = saved; live.current.restore(record.value);
+        setNotice(notifyOnRestore ? "已恢复本机草稿，尚未保存到项目。" : null);
       }
     };
-    const initialization = Promise.all([draftRepository.read<T>(key), draftRepository.conflicts<T>(key)]).then(([record, copies]) => {
+    const initialization = Promise.all([draftRepository.read<T>(key), draftRepository.conflicts<T>(key)]).then(async ([record, copies]) => {
       if (!active) return;
       const cached = draftRepository.memory<T>(key);
-      const latest = cached && cached.updatedAt > (record?.updatedAt ?? 0) ? cached : record;
+      let latest = cached && cached.updatedAt > (record?.updatedAt ?? 0) ? cached : record;
+      if (!latest && !copies.length && live.current.migrate) {
+        const migration = await live.current.migrate();
+        if (!active) return;
+        if (migration && serializeDraft(live.current.value) === initial) {
+          try {
+            latest = await draftRepository.write({ key, accountId, value: migration.value, baseline: live.current.baseline }, 0, { preserveConflict: false });
+            await migration.finish().catch(() => undefined);
+          } catch (error) {
+            if (!(error instanceof DraftConflict) || !error.current.revision) throw error;
+            latest = error.current as DraftRecord<T>;
+          }
+        }
+      }
+      if (!active) return;
       if (latest) restoreRecord(latest);
       else saved = initial;
       if (copies[0]) { conflictCopy = copies[0]; blocked = true; setConflict(copies[0]); setNotice("另一个版本的本机草稿已保留，请核对差异。"); }
@@ -163,7 +180,7 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
       document.removeEventListener("visibilitychange", hidden);
       if (controller.current?.key === key) controller.current = null;
     };
-  }, [key, accountId, hydrationOwner]);
+  }, [key, accountId, hydrationOwner, notifyOnRestore]);
   useLayoutEffect(() => { if (controller.current?.key === key) controller.current.capture(value, baseline); }, [key, value, baseline]);
   const signature = serializeDraft(value);
   useEffect(() => {

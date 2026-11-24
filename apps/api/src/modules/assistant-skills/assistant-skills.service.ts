@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { AssistantSkillScope, type PrismaClient } from "@fashion/db";
+import type { PrismaClient } from "@fashion/db";
 import {
   assistantSkillViewSchema,
   type AssistantSkillInput,
@@ -20,7 +20,6 @@ type Database = Pick<PrismaClient, "assistantSkill">;
 type SkillRecord = Awaited<ReturnType<Database["assistantSkill"]["findUnique"]>>;
 
 const PERSONAL_LIMIT = 24;
-const WORKSPACE_LIMIT = 48;
 
 function fingerprint(input: AssistantSkillInput): string {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -34,9 +33,8 @@ function view(record: NonNullable<SkillRecord>): AssistantSkillView {
     name: record.name,
     ownerId: record.ownerId,
     prompt: record.prompt,
-    scope: record.scope,
+    scope: "PERSONAL",
     updatedAt: record.updatedAt.toISOString(),
-    workspaceId: record.workspaceId,
   });
 }
 
@@ -49,18 +47,10 @@ export class AssistantSkillsService {
   ) {}
 
   async list(userId: string, projectId: string): Promise<AssistantSkillView[]> {
-    const permission = await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     const records = await this.database.assistantSkill.findMany({
-      where: {
-        OR: [
-          { ownerId: userId, scope: AssistantSkillScope.PERSONAL },
-          {
-            scope: AssistantSkillScope.WORKSPACE,
-            workspaceId: permission.workspaceId,
-          },
-        ],
-      },
-      orderBy: [{ scope: "asc" }, { updatedAt: "desc" }, { id: "desc" }],
+      where: { ownerId: userId },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
     });
     return records.map(view);
   }
@@ -71,15 +61,7 @@ export class AssistantSkillsService {
     input: AssistantSkillInput,
     requestKey: string,
   ): Promise<AssistantSkillView> {
-    const scope =
-      input.scope === "WORKSPACE"
-        ? AssistantSkillScope.WORKSPACE
-        : AssistantSkillScope.PERSONAL;
-    const permission = await this.access.require(
-      userId,
-      projectId,
-      scope === AssistantSkillScope.WORKSPACE ? "edit" : "read",
-    );
+    await this.access.require(userId, projectId);
     const requestFingerprint = fingerprint(input);
     const existing = await this.database.assistantSkill.findUnique({
       where: { ownerId_requestKey: { ownerId: userId, requestKey } },
@@ -94,19 +76,12 @@ export class AssistantSkillsService {
     }
 
     const count = await this.database.assistantSkill.count({
-      where:
-        scope === AssistantSkillScope.WORKSPACE
-          ? { scope, workspaceId: permission.workspaceId }
-          : { scope, ownerId: userId },
+      where: { ownerId: userId },
     });
-    const limit =
-      scope === AssistantSkillScope.WORKSPACE
-        ? WORKSPACE_LIMIT
-        : PERSONAL_LIMIT;
-    if (count >= limit)
+    if (count >= PERSONAL_LIMIT)
       throw new ConflictException({
         code: "ASSISTANT_SKILL_LIMIT_REACHED",
-        message: `技能数量已达到上限 ${limit}`,
+        message: `技能数量已达到上限 ${PERSONAL_LIMIT}`,
       });
 
     const record = await this.database.assistantSkill.create({
@@ -117,31 +92,21 @@ export class AssistantSkillsService {
         ownerId: userId,
         prompt: input.prompt,
         requestKey,
-        scope,
-        ...(scope === AssistantSkillScope.WORKSPACE
-          ? { workspaceId: permission.workspaceId }
-          : {}),
       },
     });
     return view(record);
   }
 
   async remove(userId: string, projectId: string, skillId: string) {
+    await this.access.require(userId, projectId);
     const skill = await this.database.assistantSkill.findUnique({
       where: { id: skillId },
     });
-    if (!skill) throw new NotFoundException("技能不存在");
-    const permission = await this.access.require(userId, projectId, "read");
-    if (skill.scope === AssistantSkillScope.PERSONAL) {
-      if (skill.ownerId !== userId)
-        throw new ForbiddenException("不能删除其他账号的个人技能");
-    } else {
-      if (skill.workspaceId !== permission.workspaceId)
-        throw new ForbiddenException("不能删除其他工作区的技能");
-      await this.access.require(userId, projectId, "edit");
-    }
+    if (!skill)
+      throw new NotFoundException("技能不存在");
+    if (skill.ownerId !== userId)
+      throw new ForbiddenException("不能删除其他账号的个人技能");
     await this.database.assistantSkill.delete({ where: { id: skillId } });
     return { ok: true };
   }
 }
-

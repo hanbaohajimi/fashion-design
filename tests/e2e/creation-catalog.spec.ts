@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { useCanvasPhotograph } from "./canvas-photo-fixture";
+import { PROJECT } from "../visual/fixtures";
 
 for (const viewport of [
   { width: 1440, height: 900 },
@@ -44,10 +45,8 @@ for (const viewport of [
     await expect(
       dialog.getByRole("searchbox", { name: "搜索功能" }),
     ).toBeFocused();
-    for (const name of ["图片", "实验", "工作台", "研究", "画布管理"])
-      await expect(
-        dialog.getByRole("heading", { name, exact: true }),
-      ).toBeAttached();
+    await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(["图片", "工作台", "项目资料", "画布管理"]);
+    await expect(dialog.getByRole("region").getByRole("button")).toHaveCount(15);
     const items = dialog
       .getByRole("region", { name: "图片", exact: true })
       .getByRole("button");
@@ -91,7 +90,47 @@ for (const viewport of [
   });
 }
 
-test("现有描述和画布关键词继续可搜索，最近记录来自原有偏好", async ({
+test("桌面功能目录支持方向键选择、回车打开和 Esc 返回", async ({ page }) => {
+  const state = await prepareZhiya(page, { realClock: true, viewport: { width: 960, height: 780 } });
+  await loadZhiya(page);
+  const trigger = page.getByRole("button", { name: "全部功能模块", exact: true });
+  const dialog = page.getByRole("dialog", { name: "全部功能模块", exact: true });
+  const search = dialog.getByRole("searchbox", { name: "搜索功能" });
+  await trigger.press("Enter");
+  await expect(search).toBeFocused();
+  await expect(dialog.getByText("Enter", { exact: true })).toBeVisible();
+
+  await search.dispatchEvent("compositionstart");
+  await search.fill("画布对象");
+  await search.press("Enter");
+  await expect(search).toBeFocused();
+  await search.dispatchEvent("compositionend");
+  const result = dialog.getByRole("button", { name: "画布对象", exact: true });
+  await expect(result).toHaveCount(1);
+  await search.press("ArrowDown");
+  await expect(result).toBeFocused();
+  await result.press("ArrowUp");
+  await expect(search).toBeFocused();
+  await search.press("Enter");
+  await expect(dialog).toBeHidden();
+  const objects = page.getByRole("region", { name: "画布对象", exact: true });
+  await expect(objects).toBeVisible();
+  await objects.getByRole("button", { name: "关闭画布对象" }).click();
+  await expect(trigger).toBeFocused();
+
+  await trigger.press("Enter");
+  await expect(search).toBeFocused();
+  await search.fill("无匹配命令");
+  await search.press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText("没有找到相关功能");
+  await search.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  expect(state.mutations).toEqual([]);
+  expect(state.errors).toEqual([]);
+});
+
+test("历史偏好和搜索不会恢复已停用入口", async ({
   page,
 }) => {
   const state = await prepareZhiya(page, { realClock: true });
@@ -107,15 +146,15 @@ test("现有描述和画布关键词继续可搜索，最近记录来自原有�
   const recent = dialog.getByRole("region", { name: "最近使用", exact: true });
   await expect(
     recent.getByRole("button", { name: "换色实验", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     recent.getByRole("button", { name: "裁剪图片", exact: true }),
   ).toBeVisible();
   const search = dialog.getByRole("searchbox", { name: "搜索功能" });
-  await search.fill("材质效果");
-  await expect(
-    dialog.getByRole("button", { name: "换面料", exact: true }),
-  ).toBeVisible();
+  for (const name of ["生成变体", "修改文字", "换色实验", "换面料", "改款实验", "印花工作台", "商品展示", "款式档案", "品牌资料", "技术包", "样衣反馈", "团队评审", "项目任务", "重命名项目"]) {
+    await search.fill(name);
+    await expect(dialog.getByRole("status")).toHaveText("没有找到相关功能");
+  }
   await search.fill("锁定");
   await expect(
     dialog.getByRole("button", { name: "画布对象", exact: true }),
@@ -138,7 +177,7 @@ test("只读项目保留原有功能权限和画布对象入口", async ({ page 
     dialog.getByRole("button", { name: "图片创作", exact: true }),
   ).toBeDisabled();
   await expect(
-    dialog.getByRole("button", { name: "时尚趋势", exact: true }),
+    dialog.getByRole("button", { name: "系列工作台", exact: true }),
   ).toBeEnabled();
   await expect(
     dialog.getByRole("button", { name: "画布对象", exact: true }),
@@ -150,4 +189,19 @@ test("只读项目保留原有功能权限和画布对象入口", async ({ page 
   ).toBeVisible();
   expect(state.mutations).toEqual([]);
   expect(state.errors).toEqual([]);
+});
+
+test("旧工作室快捷链接回到画布，分享、评审及原型路由已移除", async ({ page }) => {
+  test.setTimeout(90_000);
+  const state = await prepareZhiya(page, { realClock: true, count: 0 });
+  await loadZhiya(page, `/${PROJECT}/studio?tab=tech`);
+  await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
+  await loadZhiya(page, `/${PROJECT}?openTool=patterns`);
+  await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
+  await expect(page.getByRole("dialog", { name: "印花工作台" })).toHaveCount(0);
+  expect(state.mutations).toEqual([]);
+
+  for (const path of ["/review/old-review-token", "/share/old-image-token", "/prototypes/desktop-agent-ui", "/prototypes/result-selection"]) {
+    expect((await page.request.get(path)).status()).toBe(404);
+  }
 });

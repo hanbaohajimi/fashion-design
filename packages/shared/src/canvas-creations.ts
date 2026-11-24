@@ -5,7 +5,7 @@ const id = z.string().trim().min(1).max(200);
 const point = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 
 export const CANVAS_CREATION_MODULES = [
-  "image", "text", "video", "experiments", "patterns", "presentation", "collections", "trends", "analysis", "evaluation",
+  "image", "text", "video", "patterns", "collections",
 ] as const;
 export const canvasCreationModuleSchema = z.enum(CANVAS_CREATION_MODULES);
 export type CanvasCreationModule = z.infer<typeof canvasCreationModuleSchema>;
@@ -22,6 +22,7 @@ export type CreationInputBinding = z.infer<typeof creationInputBindingSchema>;
 
 export const canvasCreationDraftSchema = z.object({
   prompt: z.string().max(4_000).default(""),
+  promptReferences: z.record(z.string().regex(/^(?:图|素材)(?:[1-9]|1[0-6])$/u), id).optional(),
   textMode: z.enum(["manual", "ai"]).optional(),
   textContent: z.string().max(12000).optional(),
   textBaseNodeId: id.optional(),
@@ -66,12 +67,15 @@ export const updateCanvasCreationSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
   draft: canvasCreationDraftSchema.optional(),
   currentResultNodeId: id.nullable().optional(),
+  restoreRunDraft: z.boolean().optional(),
   removed: z.boolean().optional(),
   publishText: z.boolean().optional(),
   mediaNodeId: id.optional(),
-  resource: z.object({ kind: z.enum(["experiment", "pattern", "presentation", "collection", "trend"]), id }).strict().nullable().optional(),
+  resource: z.object({ kind: z.enum(["pattern", "collection"]), id }).strict().nullable().optional(),
   conversationId: id.optional(),
-}).strict();
+}).strict()
+  .refine(input => !input.currentResultNodeId || !input.draft, "采用历史结果与保存草稿请分别操作")
+  .refine(input => !input.restoreRunDraft || Boolean(input.currentResultNodeId), "恢复本轮要求须选择历史结果");
 export type UpdateCanvasCreationInput = z.infer<typeof updateCanvasCreationSchema>;
 
 export const runCanvasCreationSchema = z.object({
@@ -80,6 +84,7 @@ export const runCanvasCreationSchema = z.object({
   conversationId: id.optional(),
 }).strict();
 export type RunCanvasCreationInput = z.infer<typeof runCanvasCreationSchema>;
+export const CANVAS_CREATION_RUN_NOT_ACCEPTED = "CANVAS_CREATION_RUN_NOT_ACCEPTED";
 
 export interface CreationResultView {
   readonly sourceNodeId?: string;
@@ -126,7 +131,7 @@ export interface CanvasCreation {
   readonly currentResultNodeId: string | null;
   readonly currentResult: CreationResultView | null;
   readonly runs: readonly CreationRunView[];
-  readonly resource: { readonly kind: "experiment" | "pattern" | "presentation" | "collection" | "trend"; readonly id: string } | null;
+  readonly resource: { readonly kind: "pattern" | "collection"; readonly id: string } | null;
   readonly removed: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;

@@ -1,4 +1,4 @@
-# AI 服装设计平台
+# Atelier · AI 服装设计平台
 
 当前开发线为 `canvas-workspace`：设计师在无限白板创作，后台节点保存语义与执行历史，流程画布只读。现有助手、工具、任务和其他页面继续复用。升级需运行 `pnpm db:deploy` 并重新构建、重启服务；详细边界和验证记录见[无限白板迁移](doc/plans/canvas-workspace/README.md)。
 
@@ -14,6 +14,12 @@
 - [目录整理记录与回退说明](doc/history/仓库目录整理-2026-10-25.md)。本地生成成果保存在忽略的 `output/`。
 
 根目录保留启动入口及工程配置；`apps/` 为应用、`packages/` 为共享包、`tests/` 为跨应用测试。下文带日期的实施说明保留历史上下文，最新行为以源码和对应现行文档为准。
+
+## 「发现」与趋势分析退役（2026-11-18）
+
+侧栏「发现」及趋势占位页已移除。现行导航可打开面料库。此次旧功能下线见[清理记录](doc/history/旧版系统留存清单-2026-11-21.md)。
+
+升级时停止旧版 API 与 Worker，备份数据库，再运行 `pnpm db:deploy`。新迁移移除旧趋势条目、周报和从旧趋势功能加入画布的资料，保留普通项目素材和已生成的设计结果。构建后重启 API、Web 与 Worker。旧版 Redis 中如仍有周报调度，可在卸载旧 Worker 后对 `trend-digest` 队列调用 `removeJobScheduler("weekly-trend-digest")`。
 
 ## 创作体验（2026-10-23）
 
@@ -32,10 +38,17 @@
 显示过期状态。升级仅需重新构建并重启 API，无新增环境变量或数据库迁移。
 行为说明及验收记录见 [运行稳定性补强](doc/history/运行稳定性补强-2026-10-23.md)。
 
+## 生成与项目访问
+
+平台按任务记录生成进度与结果。第三方模型服务的实际费用由供应商结算。
+工作区项目仅对所有者开放。归档项目可以查看。
+
+升级时先停止旧版服务，执行 `pnpm db:deploy` 应用 `20261121210000_remove_billing_and_workspace_members`，再启动新版 API、Web 和 Worker。迁移移除旧账号套餐、生成计数、实时试穿费率字段和成员记录。
+
 ## 设计工作室（2026-10-21）
 
 在项目画布顶部选择“款式与交付”，进入 `/[projectId]/studio`。
-工作室沿用现有项目、生成额度、私有存储和异步任务。
+工作室沿用现有项目、私有存储和异步任务。
 
 - 任务入口：草图效果图、多参考组合、改色、细节改款和需求梳理，直接建立并运行对应工作流。
 - 款式档案：稳定款式编号、不可变修订、正背/细节视图、2–4 款比较；候选详情可直接保存为款式。
@@ -46,11 +59,6 @@
 - 技术包：手工维护视图、定位标注、BOM、POM、公差和配色；通过人工复核后发布，后台输出绑定修订的中文 PDF。
 - 样衣与评审：按技术包修订建立打样轮次，问题锚定本轮照片，记录责任人、处理依据与复核状态；评论和评审保留原记录。
 - 商品展示：展示候选沿用实验任务生成，人工选图组成绑定款式修订的展示组，逐图核对后标记可交付，并输出 PDF 或下载原图。
-- 趋势简报：保留原文、已知发布日期、抓取时间与摘要，设计探索方向单独填写；缺失日期显示未知，不生成虚构热度。
-
-工作区成员采用所有者、编辑、评审、只读四种角色。只有所有者管理成员；编辑负责设计写入，
-评审负责发布和复核，只读不会触发新的图片或视觉分析任务。成员的助手对话仍保持个人归属。
-新增成员需先注册账号；本轮未接入真实外发邮件邀请。
 
 升级运行 `pnpm db:deploy`，应用 `20261021000100_design_studio`、
 `20261021000200_trend_unknown_dates`、`20261021000300_presentation_sets`，
@@ -102,7 +110,7 @@ pnpm exec playwright test tests/e2e/agent-workspace-flow.spec.ts --output=output
 会话切换、新对话和协作设置统一收进输入框底部“更多”菜单；暂停及只读状态保留该入口。
 候选图及系列中的导出是工作区子视图，选择“返回工作区”继续编辑，关闭窗口后任务仍在后台执行。
 图片与系列使用共享标签页，方向键、Home 和 End 移动焦点，Enter 或空格确认切换。
-草图、历史白板、面料管理、趋势存入和导出复用同一套对话框焦点管理。
+草图、历史白板、面料管理和导出复用同一套对话框焦点管理。
 画布工具组的“工作室帮助”可查看操作说明，提示支持鼠标悬停、键盘聚焦和 Esc 关闭。
 
 组件状态覆盖默认、聚焦、禁用、加载、成功与失败。验证命令为
@@ -131,10 +139,10 @@ pnpm exec playwright test tests/e2e/agent-workspace-flow.spec.ts --output=output
 | `pnpm test:e2e:real` | 1/1；真实认证、上传、执行、刷新、复制继续设计、系列扩展与后台导出通过 |
 | 中文 PDF 内容检查 | pypdf 提取中文与 Look 编号，PyMuPDF 检查 Look 页的两张图片；Poppler 逐页渲染并人工复核，两页完整 |
 
-最终交互回归使用：
+侧栏「发现」的定向浏览器回归命令如下。
 
 ```bash
-pnpm exec playwright test tests/e2e/workflow-trend-library.spec.ts tests/e2e/workflow-canvas.spec.ts tests/e2e/collection-consistency-flow.spec.ts tests/e2e/generation-flow.spec.ts tests/e2e/workflow-export.spec.ts tests/e2e/version-history-flow.spec.ts --grep '趋势档案保留|趋势主题筛选|统一工作区|打开系列|帮助提示|工作流 PNG|独立面料库|候选的大图|版本'
+pnpm exec playwright test tests/e2e/unified-navigation.spec.ts --grep '侧栏「发现」'
 ```
 
 基线整理前截图位于 `output/playwright/atelier-before/`，最终基线位于
@@ -169,6 +177,12 @@ PDF 样本保存在 `output/playwright/real-results/`，文本检查为
 生成和导出通过数据库持久化派发，后台每 15 秒对账，Redis 记录丢失时恢复排队任务；
 无法安全恢复的生成明确报告中断，避免无期限等待或重复生成。
 
+升级生成文件回收功能时，先运行 `pnpm db:deploy` 应用 `20261124090000_generation_output_batches`，
+再运行 `pnpm build:packages`、`pnpm --filter @fashion/worker build` 并重启所有生成 Worker。
+新版 Worker 在上传前登记本次生成的图片批次，发布成功时在同一数据库事务内移除登记。
+后台从 PostgreSQL 重读未完成的登记，重试清理失效尝试的原图和缩略图，并保留仍被资产引用的文件。
+回收范围从新版 Worker 创建的登记开始。
+
 导出窗口可以随时关闭，重新打开可从服务端查回最近任务；相同幂等键只创建一次。
 Lookbook 缺图、空系列或中文字体不可用均明确失败。Worker 启动时检查中文字体，
 Windows 自动探测系统字体，Linux 需配置 `EXPORT_PDF_FONT_PATH`，TTC 字体还可配置
@@ -199,7 +213,6 @@ apps/
   worker/    BullMQ Worker
 packages/
   ai/        AI Provider 抽象、重试与成本估算
-  billing/   生成额度与计费原子操作
   shared/    跨应用共享类型与常量
   db/        Prisma schema 与迁移
 ```
@@ -277,45 +290,31 @@ pnpm dev
 - 本地邮件箱：http://127.0.0.1:54324
 
 `pnpm dev` 会构建内部包并同时启动 Web、API、Worker 与包级 watch。修改
-`packages/shared`、`packages/ai` 或 `packages/billing` 后，依赖应用会自动
+`packages/shared` 或 `packages/ai` 后，依赖应用会自动
 重新编译或重启。仓库根 `.env` 会由 API、Worker、Prisma 与 Web 配置统一加载。
 
-## Amux 模型渠道配置
+运行 `pnpm dev`、`pnpm build` 等 Turborepo 任务时，Turborepo 会在后台清理
+本地 `.turbo/cache` 中超过 14 天未更新的缓存。保留期由根 `turbo.json` 配置。
 
-系统不再依赖 fal.ai，也不再需要单独的 OpenAI Key。图片理解与生图使用同一个
-Amux 令牌，但按模型明确分工：
+## 模型渠道配置
 
-- `anthropic/claude-sonnet-4-6`：图片角色识别、提示词增强、系列 DNA、生成结果内容审核及工作流 Agent。
-- `openai/gpt-image-2.5-sunburst`：实际生成与编辑图片，可通过 `AMUX_IMAGE_MODEL` 覆盖。
-
-首次配置只需要在 `.env` 中填写：
+在根目录 `.env` 配置方舟与 Amux 的凭证。
 
 ```env
-AI_PRIMARY_PROVIDER=amux
+ARK_API_KEY=
 AMUX_API_KEY=在这里填写你的令牌
 AMUX_BASE_URL=https://gateway.amux.ai/v1
-AMUX_CLAUDE_MODEL=anthropic/claude-sonnet-4-6
+AMUX_CLAUDE_MODEL=anthropic/claude-opus-5-5
 AMUX_CLAUDE_TIMEOUT_MS=600000
-AMUX_IMAGE_MODEL=openai/gpt-image-2.5-sunburst
 AI_PROVIDER_TIMEOUT_MS=600000
 GENERATION_TIMEOUT_MS=720000
 ```
 
-Amux 令牌需要有上述两个模型的调用权限。Claude 通过原生 Anthropic `/messages` 接口，并使用强制
-`tool_choice` 与 `strict input_schema` 返回结构化结果；系统使用 `/images/generations` 生成图片，使用
-`/images/edits` 处理参考图和透明蒙版。`openai/gpt-image-2.5-sunburst` 按原生格式返回
-`b64_json`；Worker 只在内存中短暂接收并立即写入私有 MinIO，不会把 Base64 图片写入
-任务数据库。送审时，系统会把该 Data URL 转换为 Anthropic 原生 `base64` 图片源，
-避免 Amux 静默忽略图片并返回普通文字。
+- 火山方舟 `doubao-seedream-5-5-261028` 用于生成和编辑图片，包括正面试穿和服装秀素材。Worker 直接提交参考图数据，将返回图片保存到私有 MinIO。局部重绘用蒙版指导生成，由 Worker 将编辑区域合成回原图。
+- 火山方舟 `doubao-seedance-2-5-flash-261115` 用于服装秀镜头和试衣间 360° 视频。两者都使用 `ARK_API_KEY`。
+- Amux Claude 用于图片理解、提示词、内容审核和工作流助手。服装秀使用同一个 `AMUX_API_KEY` 整理需求。Opus 5.5 使用原生 Messages 接口的结构化输出或自动工具选择。
 
-Amux 在平台侧按模型权限路由，请求体不额外发送渠道字段。Provider 最长等待 10 分钟，
-Worker 总任务最长等待 12 分钟，额外两分钟用于内容审核、对象存储和缩略图处理。
-带参考图的文生图、图片编辑与局部重绘使用 `/images/edits`，调用失败时保留错误，
-不会改为无参考图的生成。Provider 内不再叠加重试，队列层仍会重试一次。
-
-当前画布只向用户展示 GPT Image 2 支持的尺寸、质量和输出格式。`CFG`、采样步数与
-原生 `strength` 不会作为 Amux 参数发送；它们继续保留在通用生成契约中，供后续接入
-Stable Diffusion Provider。参考图“变化程度”会转换成文字约束并写入编辑提示词。
+开通方舟的两款模型后重新启动 API 和 Worker。服装秀设置 `RUNWAY_ENABLED=true` 与 `RUNWAY_PROVIDER_MODE=live`，配乐默认关闭。详细配置见[服装秀运行手册](doc/plans/fashion-show-migration/OPERATIONS.md)。
 
 参考图片只允许从受信任的对象存储来源下载。系统会自动允许 `S3_ENDPOINT` 和
 `ASSET_CDN_ORIGIN`；生产环境如使用其他签名图片域名，可追加：
@@ -324,19 +323,11 @@ Stable Diffusion Provider。参考图“变化程度”会转换成文字约束�
 AI_REFERENCE_IMAGE_ALLOWED_ORIGINS=https://assets.example.com
 ```
 
-百炼 Provider 已注册但默认不启用。取得北京地域 API Key 和业务空间 ID 后，可填写：
+## 邮箱和密码登录
 
-```env
-AI_FALLBACK_PROVIDER=dashscope
-DASHSCOPE_API_KEY=在这里填写百炼密钥
-DASHSCOPE_BASE_URL=https://你的WorkspaceId.cn-beijing.maas.aliyuncs.com
-DASHSCOPE_IMAGE_MODEL=wan2.7-image-pro
-```
+已有账号在登录页选择「首次设密或忘记密码」，使用原邮箱完成一次设密。之后直接输入邮箱和密码登录，继续使用原账号的项目。新用户选择「创建账号」，验证邮箱后设置密码。邮箱链接用于注册和设密。
 
-备用渠道只在主渠道限流、超时或持续不可用时触发，不会绕过内容审核。当前百炼适配器
-支持文生图和参考图编辑；精确蒙版重绘仍固定由 Amux 处理。
-
-## 本地邮箱登录
+尚未关联 Supabase 的历史账号可从「创建账号」验证原邮箱，设密时会接回原有项目。
 
 首次启动 Supabase 后，运行 `pnpm auth:status`，把输出中的 API URL 与
 publishable/anon key 写入 `.env` 的 `SUPABASE_URL` 和
@@ -345,18 +336,18 @@ HttpOnly Cookie，浏览器脚本不会读取或持久化 JWT。
 登录、会话与退出响应均使用 `Cache-Control: private, no-store`；项目库的
 “退出登录”会调用 `POST /auth/logout` 并同时清除两枚会话 Cookie。
 
-魔法链接邮件模板需要把一次性 TokenHash 发回平台确认页。在 Supabase
-Dashboard 的 Authentication → Email Templates → Magic Link 中使用：
+本地用 `pnpm auth:stop` 和 `pnpm auth:start` 重启 Supabase 以加载新模板。
+在 `http://127.0.0.1:54324` 的本地邮件箱可查看注册和设密邮件。
 
-```html
-<a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=email">
-  登录 AI 服装设计平台
-</a>
-```
+已有部署沿用原 Supabase 项目和应用数据库。发布新版 API 和 Web 前，
+在 Supabase 中启用邮箱注册确认，将 `APP_ORIGIN/auth/confirm` 加入允许的重定向地址，
+并在 Authentication → Email Templates 中更新两份模板。
 
-本地邮件不会真实发送，可在 `http://127.0.0.1:54324` 查看并打开链接。
-线上环境必须把 `APP_ORIGIN` 设置为固定 HTTPS 域名，并设置
-`SESSION_COOKIE_SECURE=true`。
+- Confirm signup 使用 [注册确认模板](supabase/templates/confirmation.html)。
+- Reset password 使用 [设密模板](supabase/templates/recovery.html)。
+
+两个模板都把一次性凭证放在 URL 片段里，提醒用户进入平台后再提交密码。
+线上环境使用固定 HTTPS 的 `APP_ORIGIN`、`SESSION_COOKIE_SECURE=true` 和可发送认证邮件的 SMTP 配置。
 
 ## 端口冲突
 
@@ -403,7 +394,8 @@ Windows 一键启动会自动避让；手动启动也可先执行 `node scripts/
 后台建议；已有图、资产和历史保留，待审新版提案失效。传 `{ "version": 2 }` 恢复。
 该开关不会恢复旧关键词规划或旧六步计划的新建路径。
 
-真实持续协作验收（调用已配置模型，使用隔离测试项目和视觉队列，不生成新图片）：
+真实助手验收使用临时项目和一张已有服装图片，调用已配置的对话模型。脚本检查图片引用、
+会话回读、重复请求和项目目标继承，并确认对话未提交图片任务。
 
 ```bash
 node --env-file=.env.example --env-file-if-exists=.env apps/api/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json scripts/verify-workflow-assistant.ts
@@ -425,10 +417,10 @@ node --env-file=.env.example --env-file-if-exists=.env apps/api/node_modules/tsx
 
 项目现在默认打开节点设计工作流：中央画布显示“素材 → 工具 → 结果”，底部提供
 素材与工具菜单，右侧设计助手根据当前图和明确引用的节点提出下一步。
-可以手动添加需求、参考文字、色卡、上传图片或绘制草图，也可以引用趋势和面料库。
+可以手动添加需求、参考文字、色卡、上传图片或绘制草图，也可以引用面料库。
 每条输入连线有明确槽位；非法连接、循环、跨项目引用与过期保存会由 API 拒绝。
 上传图与草图沿用视觉角色识别，设计师可手动指定角色；角色仅表示参考用途，不成为
-硬性设计要求。独立趋势档案保留周报、主题、原文与摘要，可以直接加入当前工作流。
+硬性设计要求。
 
 推荐体验路径：添加设计需求和参考 → 请求下一步建议 → 查看虚线节点及理由 → 确认加入
 画布 → 主动执行需求分析 → 查看设计约束 → 生成候选 → 连接约束与候选进行评估 →
@@ -446,13 +438,13 @@ node --env-file=.env.example --env-file-if-exists=.env apps/api/node_modules/tsx
 写入旧白板快照。旧来源缺失时保持不完整标记。
 
 图、提案和每次执行尝试保存在服务端，刷新可恢复。重复提交和结果回填按请求与资产 ID
-去重；失败重试保留旧尝试。生成仍使用现有额度、队列、Worker 和私有图片存储。
+去重；失败重试保留旧尝试。生成使用队列、Worker 和私有图片存储。
 需要执行 `pnpm db:deploy` 应用 `20261013000000_workflow_graph`，并重启 API、Web 和 Worker。
 主要接口位于 `/projects/:projectId/workflow`：读取／图变更、`sync` 结果恢复、提案接受／拒绝、
-节点执行、历史和决策。候选设计路径也优先读取此图的真实来源。
+节点执行与历史。设计路径通过节点版本追溯图片的输入来源。
 
-真实模型与队列验收脚本会创建独立临时项目，分析需求与参考、实际生成 A/B、逐候选评价、
-确认修改建议并生成新分支，检查母图与重复执行，完成后清理测试记录：
+真实模型与队列验收脚本使用当前画布创作入口，在临时项目中直接生成图片、以原图为母图修改，
+随后恢复旧版并检查版本关系与重复请求。完成后清理测试记录。
 
 ```bash
 pnpm --filter @fashion/worker exec tsx src/index.ts
@@ -462,9 +454,9 @@ node --env-file=.env apps/api/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/
 结果图片和脱敏图记录保存在 `output/workflow-verification`。该检查会消耗已配置模型的调用额度；
 模型不可用、基础设施中断或内容审核失败都会明确报错并以失败状态退出。
 
-## 设计路径与选择记录
+## 图片来源与设计路径
 
-在候选详情中点击“设计路径”，可查看“输入来源 → 设计操作 → 输出结果”。
+在图片工作区点击「来源」，可查看输入素材、设计操作和输出结果。对象历史和生成文件也提供设计路径。
 主工作流路径沿不可变节点版本及输入绑定追溯，使用当时的执行快照和实际生产尝试，
 不会借用当前卡片或最新重试解释旧候选。新建生成任务保存便签、色卡、素材角色、
 面料描述和执行提示词的副本；导入与版本恢复也记录独立步骤。历史缺失或读取达到
@@ -474,52 +466,13 @@ node --env-file=.env apps/api/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/
 执行记录与终态回执同事务保存。重复回填或重试保留原有事实，不重复创建结果。
 
 Agent 修改选中的设计时会绑定来源资产，创建图片编辑任务；生成新方案时仍使用文生图。
-“选定此方案”“否决此方案”“保留比较”会追加选择与理由记录；结果在工作流中投影一次，
-候选中的设计路径用于回溯输入、操作和选择。
+图片来源由 `GET /design-assets/:id/path` 提供。历史选稿记录继续存放在原数据库表中，应用已停止读写。
 
-新增接口：`GET /design-assets/:id/path`、`POST /design-assets/:id/decisions`。
-升级后需执行 `pnpm db:deploy` 应用 `20261010000000_design_process` 迁移。
+## 助手会话与任务
 
-## 历史 Agent 设计工作流
+当前对话使用 `POST /agent-conversations/:id/workflow-messages`，已有消息由 `GET /agent-conversations/:id/messages` 读取。对话中的创作卡片用于查看生成结果、处理失败和停止生成。模板按账号保存为个人技能。
 
-以下描述保留旧版运行的机制与接口。新版项目通过上述节点设计工作台执行，旧运行记录
-继续可查，不与主画布形成第二套可编辑图。
-
-旧串行 `AgentRun` 把目标规划成最多六个生成或编辑步骤，要求前序候选经人工采用后
-进入下一步。它的简报、步骤提示词、尝试、领域报告、采用与否决记录继续保留。
-主工作流不再用旧编辑弹窗建立新计划，也不会把旧绘图箭头解释成执行依赖。
-
-计划、执行状态和采用记录保存在服务端，刷新后可恢复。运行时保存每次执行的请求
-与编译快照；入队失败可用原执行编号恢复，生成失败后重试则保留旧尝试并创建新尝试。
-计划支持暂停与取消，并通过版本号拒绝过期修改。暂停不会中断已经提交的图片生成；
-取消会请求停止当前任务。当前依赖可以形成多个分支，但仍按节点顺序逐步执行；
-尚不支持并行执行或自动运行整个计划。
-
-历史读取接口为 `GET /agent-conversations/:id/plans`；旧 `POST` 只允许已有请求编号
-重放，新请求返回 `410 LEGACY_AGENT_PLAN_RETIRED`，请使用 `workflow-messages`。
-读取、修改、执行和确认接口
-位于 `/agent-runs/:id` 下。升级需执行 `pnpm db:deploy`，应用
-`20261010010000_agent_runs` 迁移，然后重启 API、Web 与 Worker。
-节点图保存使用 `PATCH /agent-runs/:id/plan`，结果否决使用
-`POST /agent-runs/:id/reject`；本次节点编辑与执行历史更新无需额外数据库迁移。
-
-旧计划曾由上下文整理 Agent 提取带来源的服装设计简报，再由规划 Agent 生成节点
-及验收项。简报区分明确要求、解释性偏好和未知项；节点显示处理哪些约束，未绑定项
-会提示。历史决策只读取本次选中设计的记录，不能自动变成跨项目偏好。
-
-候选等待审核时可主动发起领域 Agent 检查，对实际图片逐条件给出“符合、存在问题、
-无法判断”。尺寸、真实面料成分等需要测量或规格资料的条件不能仅凭图片判定。
-否决或失败后可请求修订建议，先查看修改与保留项，再应用到已保存的节点提示词，
-最后主动执行新尝试；建议不会自动生成或替用户采用结果。
-
-领域动作使用 `POST /agent-runs/:id/agent-actions`，应用修订使用
-`POST /agent-runs/:id/agent-actions/:actionId/apply`。动作与报告持久化并校验版本，
-人工操作会使正在分析的动作失效，旧报告不能覆盖新输入。本轮无需额外数据库迁移。
-具体职责、论文依据、权限边界和技术壁垒的验证方案见 [Agent 架构设计](./doc/architecture/AGENT_ARCHITECTURE.md)。
-
-新项目请使用上方“节点设计工作台”的体验路径。升级前的运行可能没有领域简报，
-历史记录按实际保存的信息展示；不能补造旧执行来源或评价。浏览器加载新版代码需要
-重新启动 API 与 Web。
+旧会话、分步计划和工作区共享技能已移除。升级时先停止旧版服务，再执行 `pnpm db:deploy` 并启动新版。迁移保留现行对话、消息、个人技能和已提交的生成任务。 [清理记录](doc/history/旧版系统留存清单-2026-11-21.md)
 
 ## 质量检查
 

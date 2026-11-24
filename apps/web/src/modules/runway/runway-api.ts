@@ -163,6 +163,7 @@ export async function watchRunway(
   runId: string,
   signal: AbortSignal,
   onChange: () => void,
+  onDisconnect?: () => void,
 ) {
   let cursor = "";
   while (!signal.aborted) {
@@ -176,33 +177,37 @@ export async function watchRunway(
           headers: cursor ? { "Last-Event-ID": cursor } : {},
         },
       );
-      if (!response.ok || !response.body) throw new Error("进度连接中断");
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      try {
-        while (!signal.aborted) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          buffer += decoder
-            .decode(chunk.value, { stream: true })
-            .replace(/\r\n/g, "\n");
-          let end: number;
-          while ((end = buffer.indexOf("\n\n")) >= 0) {
-            const packet = buffer.slice(0, end);
-            buffer = buffer.slice(end + 2);
-            const id = /^id:\s*(.+)$/m.exec(packet)?.[1];
-            if (id) cursor = id;
-            if (/^data:/m.test(packet) && !/^event:\s*heartbeat$/m.test(packet))
-              onChange();
+      if (response.status !== 204 && (!response.ok || !response.body)) throw new Error("进度连接中断");
+      if (response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        try {
+          while (!signal.aborted) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            buffer += decoder
+              .decode(chunk.value, { stream: true })
+              .replace(/\r\n/g, "\n");
+            let end: number;
+            while ((end = buffer.indexOf("\n\n")) >= 0) {
+              const packet = buffer.slice(0, end);
+              buffer = buffer.slice(end + 2);
+              const id = /^id:\s*(.+)$/m.exec(packet)?.[1];
+              if (id) cursor = id;
+              if (/^data:/m.test(packet) && !/^event:\s*heartbeat$/m.test(packet))
+                onChange();
+            }
           }
+        } finally {
+          await reader.cancel().catch(() => undefined);
         }
-      } finally {
-        await reader.cancel().catch(() => undefined);
       }
     } catch {
       if (signal.aborted) return;
+      onDisconnect?.();
     }
+    if (signal.aborted) return;
     onChange();
     await new Promise<void>((resolve) => {
       const done = () => {

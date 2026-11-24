@@ -192,8 +192,8 @@
 
 .actionStack .primary,
 .primary {
-  background: var(--color-action);
-  color: var(--color-paper);
+  background: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
 }
 
 .actionStack button:hover:not(:disabled) {
@@ -202,8 +202,8 @@
 }
 .actionStack .primary:hover:not(:disabled),
 .primary:hover:not(:disabled) {
-  background: var(--color-action-hover);
-  color: var(--color-action-on);
+  background: var(--color-primary-fill-hover);
+  color: var(--color-on-primary-fill);
 }
 
 .notice,

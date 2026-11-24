@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { WorkflowsService } from "../workflows/workflows.service";
 import {
-  contextContainsQuote, contextObject, contextText, graphTrajectory, projectAttempt, projectGraphRequirements, projectNode,
+  contextContainsQuote, contextObject, graphTrajectory, projectAttempt, projectNode,
   relatedNodeIds, safeContextText, stringIds, type ContextGraph,
 } from "./design-context.projector";
 import {
@@ -15,7 +15,7 @@ import {
 import { mergeDialogSummary, summaryCorrectionMetadata } from "./design-context.summary";
 
 export const DESIGN_CONTEXT_DB = Symbol("DESIGN_CONTEXT_DB");
-const LIMITS = { detailedNodes: 40, nodeCharacters: 45_000, attempts: 30, attemptCharacters: 24_000, decisions: 100, decisionCharacters: 12_000, dialog: 40, dialogCharacters: 18_000, historyScan: 200, summaryCharacters: 12_000, memoryCharacters: 16_000 } as const;
+const LIMITS = { detailedNodes: 40, nodeCharacters: 45_000, attempts: 30, attemptCharacters: 24_000, dialog: 40, dialogCharacters: 18_000, historyScan: 200, summaryCharacters: 12_000, memoryCharacters: 16_000 } as const;
 type BuildOptions = { conversationId?: string; referencedNodeIds?: readonly string[]; focusNodeIds?: readonly string[] };
 export interface ContextSummaryRecord {
   conversationId: string;
@@ -33,6 +33,13 @@ function stateFrom(value: unknown): ProjectDesignContextState {
   const parsed = projectDesignContextStateSchema.safeParse(value);
   if (!parsed.success) throw new BadRequestException("项目设计上下文格式不完整，请从修订记录恢复");
   return parsed.data;
+}
+
+function activeStateFrom(value: unknown): ProjectDesignContextState {
+  const state = stateFrom(value);
+  // Earlier builds promoted a text node to a goal without an explicit settings change.
+  if (!state.objectiveSourceNodeIds.length) return state;
+  return { ...emptyProjectDesignContext(), requirements: state.requirements, preferences: state.preferences };
 }
 
 function hashRequest(value: unknown): string {
@@ -67,7 +74,7 @@ export class DesignContextService {
     ]);
     return {
       projectId, revision: current?.revision ?? 0,
-      state: current ? stateFrom(current.state) : emptyProjectDesignContext(),
+      state: current ? activeStateFrom(current.state) : emptyProjectDesignContext(),
       history: history.map((entry) => ({ revision: entry.revision, state: stateFrom(entry.state), sourceMessageId: entry.sourceMessageId, createdAt: entry.createdAt.toISOString() })),
     };
   }
@@ -100,7 +107,7 @@ export class DesignContextService {
   /** Caller may hold the active-turn lease; this method never starts a nested transaction. */
   async patchInTransaction(userId: string, projectId: string, raw: PatchProjectDesignContextInput, transaction: Prisma.TransactionClient, suppliedGraph?: ContextGraph) {
     const input = patchProjectDesignContextSchema.parse(raw);
-    await this.access.require(userId, projectId, "edit", transaction);
+    await this.access.require(userId, projectId, transaction);
     const project = await transaction.project.findFirst({ where: { id: projectId, deletedAt: null }, select: { id: true, archived: true } });
     if (!project) throw new NotFoundException("项目不存在或无权访问");
     if (project.archived) throw new BadRequestException("已归档项目不能修改设计上下文");
@@ -116,11 +123,11 @@ export class DesignContextService {
     if (replay) {
       if (replay.requestHash !== requestHash) throw new ConflictException("该请求编号已用于其他设计上下文更新");
       const latest = await transaction.projectDesignContext.findUniqueOrThrow({ where: { projectId } });
-      return { revision: latest.revision, state: stateFrom(latest.state) };
+      return { revision: latest.revision, state: activeStateFrom(latest.state) };
     }
-    const current = await transaction.projectDesignContext.upsert({ where: { projectId }, update: {}, create: { projectId, state: asJson(this.bootstrapState(graph)) } });
+    const current = await transaction.projectDesignContext.upsert({ where: { projectId }, update: {}, create: { projectId, state: asJson(emptyProjectDesignContext()) } });
     if (current.revision !== input.baseRevision) throw new ConflictException("设计上下文已变化，请刷新后重新修改");
-    let state = stateFrom(current.state);
+    let state = activeStateFrom(current.state);
     if (input.sourceMessageId) await this.assertMessage(transaction, userId, projectId, input.sourceMessageId);
     for (const operation of input.operations) {
       if (operation.type === "set_objective") {
@@ -158,44 +165,33 @@ export class DesignContextService {
   async build(userId: string, projectId: string, options: BuildOptions = {}) {
     const graph = await this.workflows.get(userId, projectId);
     if (options.conversationId) await this.assertConversation(userId, projectId, options.conversationId);
-    const [initialStored, summary, attemptCount, recentDecisions, dialogData] = await Promise.all([
-      this.database.projectDesignContext.upsert({ where: { projectId }, update: {}, create: { projectId, state: asJson(this.bootstrapState(graph)) } }),
+    const [stored, summary, attemptCount, dialogData] = await Promise.all([
+      this.database.projectDesignContext.upsert({ where: { projectId }, update: {}, create: { projectId, state: asJson(emptyProjectDesignContext()) } }),
       options.conversationId ? this.database.agentContextSummary.findUnique({ where: { conversationId: options.conversationId } }) : null,
       this.database.workflowAttempt.count({ where: { projectId } }),
-      this.database.designAssetDecision.findMany({ where: { userId, asset: { projectId, archivedAt: null } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: LIMITS.decisions + 1, select: { id: true, assetId: true, kind: true, reason: true, createdAt: true } }),
       options.conversationId ? this.dialog(options.conversationId) : { messages: [], count: 0 },
     ]);
-    const stored = await this.captureInitialObjective(projectId, graph, initialStored);
-    const state = stored ? stateFrom(stored.state) : emptyProjectDesignContext();
+    const state = activeStateFrom(stored.state);
     const ids = new Set(graph.nodes.map((node) => node.id));
     const references = [...new Set(options.referencedNodeIds ?? [])];
     if (references.some((id) => !ids.has(id))) throw new BadRequestException("引用节点必须属于当前画布");
     const focusNodeIds = [...new Set(options.focusNodeIds ?? (references.length ? references : summary?.focusNodeIds ?? []))].filter((id) => ids.has(id)).slice(0, 16);
     const related = relatedNodeIds(graph, focusNodeIds);
     const relatedToolIds = graph.nodes.filter((node) => node.kind === "tool" && related.has(node.id)).map((node) => node.id);
-    const focusedAssetIds = new Set(graph.nodes.filter((node) => related.has(node.id)).map((node) => contextText(contextObject(node.payload).assetId, 128)).filter(Boolean));
-    const [branchAttempts, recentAttempts, relatedAttemptCount, branchDecisions] = await Promise.all([
+    const [branchAttempts, recentAttempts, relatedAttemptCount] = await Promise.all([
       relatedToolIds.length ? this.database.workflowAttempt.findMany({ where: { projectId, toolNodeId: { in: relatedToolIds } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: LIMITS.attempts }) : [],
       this.database.workflowAttempt.findMany({ where: { projectId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: LIMITS.attempts }),
       relatedToolIds.length ? this.database.workflowAttempt.count({ where: { projectId, toolNodeId: { in: relatedToolIds } } }) : 0,
-      focusedAssetIds.size ? this.database.designAssetDecision.findMany({ where: { userId, assetId: { in: [...focusedAssetIds] }, asset: { projectId, archivedAt: null } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: LIMITS.decisions + 1, select: { id: true, assetId: true, kind: true, reason: true, createdAt: true } }) : [],
     ]);
     const attempts = [...new Map([...branchAttempts, ...recentAttempts].map((attempt) => [attempt.id, attempt])).values()];
-    const decisions = [...new Map([...branchDecisions, ...recentDecisions].map((decision) => [decision.id, decision])).values()];
-    const detailOrder = [...graph.nodes].sort((a, b) => Number(references.includes(b.id)) - Number(references.includes(a.id)) || Number(related.has(b.id)) - Number(related.has(a.id)) || Number(b.type === "brief" || b.type === "constraint") - Number(a.type === "brief" || a.type === "constraint"));
+    const detailOrder = [...graph.nodes].sort((a, b) => Number(references.includes(b.id)) - Number(references.includes(a.id)) || Number(related.has(b.id)) - Number(related.has(a.id)));
     const detailed = withinBudget(detailOrder.slice(0, LIMITS.detailedNodes).map((node) => projectNode(node, true)), LIMITS.nodeCharacters);
     const detailById = new Map(detailed.items.map((node) => [node.id, node]));
     const nodes = graph.nodes.map((node) => detailById.get(node.id) ?? projectNode(node, false));
     const attemptProjection = withinBudget(attempts.sort((a, b) => Number(related.has(b.toolNodeId)) - Number(related.has(a.toolNodeId))).map(projectAttempt), LIMITS.attemptCharacters);
     const applicable = (item: ContextItem) => item.status === "active" && (item.scope === "project" || item.branchNodeIds.some((id) => related.has(id)));
     const storedItems = [...state.requirements, ...state.preferences].map((item) => ({ ...item, text: safeContextText(item.text, 2_000), sourceQuote: safeContextText(item.sourceQuote, 2_000) || null }));
-    const storedIds = new Set(storedItems.map((item) => item.id));
-    const graphRequirements = projectGraphRequirements(graph, related, focusNodeIds.length > 0).filter((item) => !storedIds.has(item.id));
-    const memory = withinBudget([...storedItems.filter(applicable), ...graphRequirements].sort((a, b) => Number(b.priority === "must") - Number(a.priority === "must")), LIMITS.memoryCharacters);
-    const decisionProjection = withinBudget(decisions.slice(0, LIMITS.decisions).sort((a, b) => {
-      return Number(focusedAssetIds.has(b.assetId)) - Number(focusedAssetIds.has(a.assetId));
-    }).map((decision) => ({ ...decision, reason: safeContextText(decision.reason, 1_000), createdAt: decision.createdAt.toISOString() })), LIMITS.decisionCharacters);
-    const projectedDecisions = decisionProjection.items;
+    const memory = withinBudget(storedItems.filter(applicable).sort((a, b) => Number(b.priority === "must") - Number(a.priority === "must")), LIMITS.memoryCharacters);
     const orderedMessages = dialogData.messages.slice().reverse();
     const dialog = withinBudget(orderedMessages.slice(-LIMITS.dialog).map((message) => {
       const source = safeContextText(message.content, message.content.length);
@@ -213,22 +209,18 @@ export class DesignContextService {
     const summarized = mergeDialogSummary(summary?.summary, historical);
     const semanticMessageIds = [...new Set(summarized.semanticMemory.evidenceRefs.map((ref) => ref.messageId))];
     const includedDialogIds = new Set([...dialog.map((message) => message.id), ...summarized.sourceMessageIds, ...semanticMessageIds]);
-    const goalNodes = graph.nodes.filter((node) => node.type === "brief");
-    const unambiguousGoal = goalNodes.length === 1 ? contextText(contextObject(goalNodes[0]?.payload).text, 4_000) || null : null;
-    const initialObjective = state.initialObjective ?? unambiguousGoal;
-    const ambiguities = !state.currentObjective && goalNodes.length > 1 ? ["画布存在多个设计需求，尚未确认项目当前目标；请依据引用分支或向设计师澄清，不能擅自沿用第一条需求。"] : [];
     const context = {
       version: "design-context/1" as const, projectId, graphRevision: graph.revision, contextRevision: stored?.revision ?? 0, summaryRevision: summary?.revision ?? 0,
-      initialObjective, currentObjective: state.currentObjective ?? initialObjective,
+      initialObjective: state.initialObjective, currentObjective: state.currentObjective,
       objectiveSourceMessageId: state.objectiveSourceMessageId, objectiveSourceNodeIds: state.objectiveSourceNodeIds, objectiveSourceQuote: safeContextText(state.objectiveSourceQuote, 2_000) || null,
       objectiveOrigin: state.objectiveOrigin, currentTask: summary?.currentTask ?? null,
-      goals: goalNodes.map((node) => ({ id: node.id, title: safeContextText(node.title, 120), text: safeContextText(contextObject(node.payload).text, Math.max(80, Math.floor(8_000 / Math.max(1, goalNodes.length)))) })),
-      ambiguities,
+      goals: [],
+      ambiguities: [],
       conversationId: options.conversationId ?? null, focusNodeIds, referencedNodeIds: references,
       requirements: memory.items.filter((item) => item.kind === "requirement"), preferences: memory.items.filter((item) => item.kind === "preference"),
       scopedMemory: [...state.requirements, ...state.preferences].filter((item) => item.status === "active" && item.scope === "branch").map((item) => ({ id: item.id, text: safeContextText(item.text, 300), branchNodeIds: item.branchNodeIds, applicable: applicable(item) })),
       nodes, edges: graph.edges.map(({ id, sourceNodeId, targetNodeId, sourcePort, targetPort }) => ({ id, sourceNodeId, targetNodeId, sourcePort, targetPort })),
-      trajectory: graphTrajectory(graph), attempts: attemptProjection.items, decisions: projectedDecisions, dialog,
+      trajectory: graphTrajectory(graph), attempts: attemptProjection.items, dialog,
       dialogSummary: {
         text: summarized.text, sourceMessageIds: summarized.sourceMessageIds, entries: summarized.entries,
         legacyText: summarized.legacyText, legacySourceMessageIds: summarized.legacySourceMessageIds,
@@ -240,10 +232,9 @@ export class DesignContextService {
       coverage: {
         graph: { totalNodes: graph.nodes.length, includedNodes: nodes.length, totalEdges: graph.edges.length, includedEdges: graph.edges.length, detailedNodeIds: [...detailById.keys()], omittedDetailNodeIds: graph.nodes.filter((node) => !detailById.has(node.id)).map((node) => node.id) },
         attempts: { total: attemptCount, included: attemptProjection.items.length, omitted: attemptCount - attemptProjection.items.length, relevantTotal: relatedAttemptCount, relevantIncluded: attemptProjection.items.filter((attempt) => relatedToolIds.includes(attempt.toolNodeId)).length },
-        decisions: { included: projectedDecisions.length, hasMore: decisions.length > LIMITS.decisions || decisionProjection.omitted > 0 },
         dialog: { total: dialogData.count, included: dialog.length, summarized: [...new Set([...summarized.sourceMessageIds, ...semanticMessageIds])].filter((id) => !dialog.some((message) => message.id === id)).length, semanticallyIndexed: semanticMessageIds.length, omitted: Math.max(0, dialogData.count - includedDialogIds.size), truncatedMessages: summarized.truncatedMessageCount + dialog.filter((message) => message.contentTruncated).length, truncatedMessageIds: dialog.filter((message) => message.contentTruncated).map((message) => message.id), pendingSummaryMessages: summarized.pendingMessageCount },
-        memory: { included: memory.items.length, omitted: memory.omitted, graphRequirements: graphRequirements.length, includedGraphRequirements: memory.items.filter((item) => graphRequirements.some((requirement) => requirement.id === item.id)).length },
-        note: "全图目录和端口关系完整；详情、历史、图片按预算读取。未包含的信息不能据此视为不存在。历史否决和分支推断不能自动成为项目级要求。",
+        memory: { included: memory.items.length, omitted: memory.omitted },
+        note: "全图目录和端口关系完整；详情、历史、图片按预算读取。未包含的信息不能据此视为不存在。提案拒绝理由和分支推断不能自动成为项目级要求。",
       },
     };
     return { graph, context };
@@ -319,36 +310,8 @@ export class DesignContextService {
     });
   }
 
-  private bootstrapState(graph: ContextGraph): ProjectDesignContextState {
-    const state = emptyProjectDesignContext();
-    const briefs = graph.nodes.filter((node) => node.type === "brief");
-    const brief = briefs.length === 1 ? briefs[0] : undefined;
-    const objective = brief ? contextText(contextObject(brief.payload).text, 4_000) : "";
-    return objective && brief ? { ...state, initialObjective: objective, currentObjective: objective, objectiveOrigin: "explicit", objectiveSourceNodeIds: [brief.id], objectiveSourceQuote: objective.slice(0, 2_000) } : state;
-  }
-
-  /** An assistant opened on an empty canvas must still remember its first unambiguous brief later. */
-  private async captureInitialObjective(projectId: string, graph: ContextGraph, stored: { projectId: string; revision: number; state: Prisma.JsonValue }) {
-    const state = stateFrom(stored.state);
-    const initial = this.bootstrapState(graph);
-    if (state.initialObjective || state.currentObjective || !initial.initialObjective) return stored;
-    const next = { ...state, initialObjective: initial.initialObjective, currentObjective: initial.currentObjective,
-      objectiveOrigin: initial.objectiveOrigin, objectiveSourceNodeIds: initial.objectiveSourceNodeIds, objectiveSourceQuote: initial.objectiveSourceQuote };
-    return this.database.$transaction(async (transaction) => {
-      const updated = await transaction.projectDesignContext.updateMany({ where: { projectId, revision: stored.revision },
-        data: { state: asJson(next), revision: { increment: 1 } } });
-      if (!updated.count) return transaction.projectDesignContext.findUniqueOrThrow({ where: { projectId } });
-      const graphLock = await transaction.workflowGraph.updateMany({ where: { projectId, revision: graph.revision }, data: { updatedAt: new Date() } });
-      if (!graphLock.count) throw new ConflictException("画布已变化，请重新读取初始设计目标");
-      await transaction.projectDesignContextRevision.create({ data: { projectId, revision: stored.revision + 1, state: asJson(next),
-        requestHash: hashRequest({ initialObjective: initial.initialObjective, sourceNodeIds: initial.objectiveSourceNodeIds, graphRevision: graph.revision }) } });
-      await transaction.workflowProposal.updateMany({ where: { projectId, status: "pending" }, data: { status: "superseded" } });
-      return { ...stored, revision: stored.revision + 1, state: asJson(next) as Prisma.JsonValue };
-    });
-  }
-
   private async assertProject(userId: string, projectId: string, writing = false) {
-    await this.access.require(userId, projectId, writing ? "edit" : "read");
+    await this.access.require(userId, projectId);
     const project = await this.database.project.findFirst({ where: { id: projectId, deletedAt: null }, select: { id: true, archived: true } });
     if (!project) throw new NotFoundException("项目不存在或无权访问");
     if (writing && project.archived) throw new BadRequestException("已归档项目不能修改设计上下文");
@@ -356,7 +319,7 @@ export class DesignContextService {
   }
 
   private async assertConversation(userId: string, projectId: string, conversationId: string) {
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     const conversation = await this.database.agentConversation.findFirst({ where: { id: conversationId, projectId, createdById: userId, project: { deletedAt: null } } });
     if (!conversation) throw new NotFoundException("会话不存在或不属于当前项目");
     return conversation;

@@ -21,7 +21,7 @@ const assets = new DesignAssetsService(prisma, storage, access);
 const workflows = new WorkflowsService(prisma, access);
 const paidCall = vi.fn(() => { throw new Error("历史恢复不得调用模型或生成任务"); });
 const runtime = new WorkflowRuntimeService(prisma, workflows, { createFromAgent: paidCall } as never, { generate: paidCall } as never, storage, assets, undefined, undefined, access);
-const canvas = new CanvasService(prisma, access, workflows);
+const canvas = new CanvasService(prisma, access);
 let app: INestApplication;
 beforeAll(async () => {
   const module = await Test.createTestingModule({ controllers: [DesignAssetsController, WorkflowRuntimeController], providers: [
@@ -33,19 +33,18 @@ beforeAll(async () => {
 });
 afterAll(async () => { await app?.close(); expect(paidCall).not.toHaveBeenCalled(); });
 
-async function fixture() {
+async function fixture(sourceType: "candidate" | "reference_image" = "candidate") {
   const owner = await prisma.user.create({ data: { email: `restore-pipeline-${randomUUID()}@example.test`, ownedWorkspaces: { create: { name: "恢复链路验收", projects: { create: { name: "历史图片" } } } } }, include: { ownedWorkspaces: { include: { projects: true } } } });
   const workspace = owner.ownedWorkspaces[0], project = workspace?.projects[0];
   if (!workspace || !project) throw new Error("测试项目不存在");
   const viewer = await prisma.user.create({ data: { email: `restore-viewer-${randomUUID()}@example.test` } });
-  await prisma.workspaceMember.create({ data: { workspaceId: workspace.id, userId: viewer.id, role: "VIEWER" } });
   const root = randomUUID(), current = randomUUID(), node = randomUUID();
   const key = `integration/asset-restore/${randomUUID()}/original.png`;
   const bytes = await sharp({ create: { width: 32, height: 48, channels: 4, background: { r: 30, g: 65, b: 95, alpha: .75 } } }).png().toBuffer();
   await storage.uploadBuffer(key, bytes, "image/png", createHash("sha256").update(bytes).digest("base64"));
   await prisma.designAsset.create({ data: { id: root, rootAssetId: root, projectId: project.id, operation: "GENERATED", url: `s3://${key}`, width: 32, height: 48, archivedAt: new Date(), createdAt: new Date("2026-10-01T00:00:00Z"), designStep: { create: { projectId: project.id, actor: "test", tool: "t2i", intent: "历史藏蓝外套", inputSnapshot: {} } } } });
   await prisma.designAsset.create({ data: { id: current, rootAssetId: root, parentAssetId: root, projectId: project.id, operation: "TRANSFORM", url: `s3://${key}`, width: 32, height: 48, createdAt: new Date("2026-10-02T00:00:00Z") } });
-  await workflows.applySystemMutation(project.id, { mode: "semantic", mutationId: randomUUID(), baseRevision: 0, operations: [{ type: "add_node", node: { id: node, type: "candidate", kind: "asset", title: "当前外套", payload: { assetId: current, imageUrl: `/api/design-assets/${current}/content` }, status: "completed", x: 0, y: 0 } }] });
+  await workflows.applySystemMutation(project.id, { mode: "semantic", mutationId: randomUUID(), baseRevision: 0, operations: [{ type: "add_node", node: { id: node, type: sourceType, kind: "asset", title: "当前外套", payload: { assetId: current, imageUrl: `/api/design-assets/${current}/content` }, status: "completed", x: 0, y: 0 } }] });
   await canvas.initialize(owner.id, project.id);
   const restore = (user = owner.id, requestId = randomUUID()) => request(app.getHttpServer()).post(`/design-assets/${root}/restore`).set("x-test-user", user).send({ currentAssetId: current, clientRequestId: requestId });
   const attach = (assetId: string, mutationId = randomUUID(), user = owner.id) => request(app.getHttpServer()).post(`/projects/${project.id}/workflow/import-asset`).set("x-test-user", user).send({ sourceNodeId: node, assetId, operation: "restore", mutationId });
@@ -53,8 +52,8 @@ async function fixture() {
     cleanup: async () => { await storage.delete(key); await prisma.workspace.delete({ where: { id: workspace.id } }); await prisma.user.deleteMany({ where: { id: { in: [owner.id, viewer.id] } } }); } };
 }
 
-it("真实HTTP恢复归档历史并接入白板，原文件字节和两个来源均保留", async () => {
-  const f = await fixture();
+it.each(["candidate", "reference_image"] as const)("%s 经真实HTTP恢复归档历史并接入白板，原文件字节和两个来源均保留", async (sourceType) => {
+  const f = await fixture(sourceType);
   try {
     const restored = await f.restore().expect(201); const id = restored.body.id as string;
     expect(restored.body).toMatchObject({ operation: "restore", parentAssetId: f.current, restoredFromAssetId: f.root, archivedAt: null });
@@ -94,16 +93,17 @@ it("两步重复提交只保留一个恢复产物、执行回执和白板摆放"
   } finally { await f.cleanup(); }
 }, 30000);
 
-it("只读成员能读历史但不能恢复，权限撤销阻止接入且不丢恢复记录", async () => {
+it("历史成员无法读取、恢复或接入版本，所有者的恢复记录仍可读取", async () => {
   const f = await fixture();
   try {
-    await request(app.getHttpServer()).get(`/design-assets/${f.current}/versions`).set("x-test-user", f.viewer).expect(200);
+    await request(app.getHttpServer()).get(`/design-assets/${f.current}/versions`).set("x-test-user", f.viewer).expect(403);
     await f.restore(f.viewer).expect(403);
-    await prisma.workspaceMember.update({ where: { workspaceId_userId: { workspaceId: f.workspace, userId: f.viewer } }, data: { role: "EDITOR" } });
-    const restored = await f.restore(f.viewer).expect(201);
-    await prisma.workspaceMember.delete({ where: { workspaceId_userId: { workspaceId: f.workspace, userId: f.viewer } } });
+    await f.restore(f.viewer).expect(403);
+    const restored = await f.restore().expect(201);
+    await f.attach(restored.body.id, randomUUID(), f.viewer).expect(403);
     await f.attach(restored.body.id, randomUUID(), f.viewer).expect(403);
     await request(app.getHttpServer()).get(`/design-assets/${f.current}/versions`).set("x-test-user", f.viewer).expect(403);
+    await request(app.getHttpServer()).get(`/design-assets/${f.current}/versions`).set("x-test-user", f.owner).expect(200);
     expect(await prisma.designAsset.findUnique({ where: { id: restored.body.id } })).not.toBeNull();
     expect(await prisma.workflowAttempt.count({ where: { projectId: f.project } })).toBe(0);
   } finally { await f.cleanup(); }

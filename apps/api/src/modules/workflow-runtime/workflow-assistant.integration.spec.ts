@@ -19,21 +19,21 @@ async function harness() {
   cleanup.push(user.id);
   const project = user.ownedWorkspaces[0]?.projects[0];
   if (!project) throw new Error("Test project missing");
-  const conversation = await prisma.agentConversation.create({ data: { createdById: user.id, projectId: project.id, title: "新的设计对话", mode: "workflow" } });
+  const conversation = await prisma.agentConversation.create({ data: { createdById: user.id, projectId: project.id, title: "新的设计对话" } });
   const ids = Object.fromEntries(["brief", "c1", "c2", "g1", "g2", "a", "b", "orphan"].map((key) => [key, crypto.randomUUID()])) as Record<"brief" | "c1" | "c2" | "g1" | "g2" | "a" | "b" | "orphan", string>;
   const nodes = [
-    { id: ids.brief, kind: "asset" as const, type: "brief" as const, title: "风衣目标", payload: { text: "设计藏蓝色立领风衣" } },
-    { id: ids.c1, kind: "asset" as const, type: "constraint" as const, title: "利落肩线", payload: { text: "保持立领和藏蓝色" } },
-    { id: ids.c2, kind: "asset" as const, type: "constraint" as const, title: "宽松肩线", payload: { text: "运动分支宽松肩线" } },
+    { id: ids.brief, kind: "asset" as const, type: "reference_text" as const, title: "风衣目标", payload: { text: "设计藏蓝色立领风衣" } },
+    { id: ids.c1, kind: "asset" as const, type: "reference_text" as const, title: "利落肩线", payload: { text: "保持立领和藏蓝色" } },
+    { id: ids.c2, kind: "asset" as const, type: "reference_text" as const, title: "宽松肩线", payload: { text: "运动分支宽松肩线" } },
     { id: ids.g1, kind: "tool" as const, type: "generate_design" as const, title: "通勤生成", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "navy standing collar" } } },
     { id: ids.g2, kind: "tool" as const, type: "generate_design" as const, title: "运动生成", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "sport loose shoulder" } } },
-    { id: ids.a, kind: "asset" as const, type: "candidate" as const, title: "同名候选", payload: { text: "通勤候选", decision: { kind: "rejected", reason: "袖子仍然太宽" } } },
+    { id: ids.a, kind: "asset" as const, type: "candidate" as const, title: "同名候选", payload: { text: "通勤候选，下一版收窄袖口", decision: { kind: "rejected", reason: "袖子仍然太宽" } } },
     { id: ids.b, kind: "asset" as const, type: "candidate" as const, title: "同名候选", payload: { text: "运动候选" } },
     { id: ids.orphan, kind: "asset" as const, type: "reference_text" as const, title: "未连接参考", payload: { text: "独立素材，不是所有工具的输入" } },
   ];
   await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 0, operations: [
     ...nodes.map((node, index) => ({ type: "add_node" as const, node: { ...node, x: index * 300, y: 100, status: "ready" as const } })),
-    ...([[ids.c1, ids.g1, "constraint"], [ids.g1, ids.a, "source"], [ids.c2, ids.g2, "constraint"], [ids.g2, ids.b, "source"]] as const).map(([sourceNodeId, targetNodeId, targetPort]) => ({ type: "add_edge" as const, edge: { id: crypto.randomUUID(), sourceNodeId, targetNodeId, sourcePort: "out" as const, targetPort } })),
+    ...([[ids.c1, ids.g1, "reference"], [ids.g1, ids.a, "source"], [ids.c2, ids.g2, "reference"], [ids.g2, ids.b, "source"]] as const).map(([sourceNodeId, targetNodeId, targetPort]) => ({ type: "add_edge" as const, edge: { id: crypto.randomUUID(), sourceNodeId, targetNodeId, sourcePort: "out" as const, targetPort } })),
   ] });
   const model = { generateJson: vi.fn(async (request: { parse: (value: unknown) => unknown }) => request.parse(reply)) };
   const generation = { createFromAgent: vi.fn(), get: vi.fn(async () => ({ status: "queued" })) };
@@ -65,12 +65,12 @@ describe("persistent workflow collaboration", () => {
   it("rejects retired analysis decisions without generating or reserving attempts", async () => {
     const h = await harness();
     const access = new ProjectAccessPolicy(prisma);
-    const canvas = new CanvasService(prisma, access, workflows);
+    const canvas = new CanvasService(prisma, access);
     await canvas.initialize(h.user.id, h.project.id);
     const commands = new CanvasCommandService(canvas, workflows, h.runtime);
     const assistant = new WorkflowAssistantService(prisma, workflows, h.runtime, contexts, h.visual as never, h.model as never, undefined, access, commands);
     const content = "请根据这份需求生成两张风衣方案";
-    const decision = { ...parsePlannerDecision(reply), kind: "propose", message: "先整理需求并生成两张方案", execution: { requested: true, operation: "generate_design", sourceQuote: content, parameters: { prompt: content, count: 2 } }, action: { type: "create_tool", toolKey: "analyze_brief", toolVersion: "1", title: "分析风衣需求", parameters: { prompt: "保留藏蓝色立领" }, inputs: [{ nodeId: h.ids.brief, port: "goal" }], rationale: "生成前完成必要分析" } };
+    const decision = { ...parsePlannerDecision(reply), kind: "propose", message: "先整理需求并生成两张方案", execution: { requested: true, operation: "generate_design", sourceQuote: content, parameters: { prompt: content, count: 2 } }, action: { type: "create_tool", toolKey: "analyze_brief", toolVersion: "1", title: "分析风衣需求", parameters: { prompt: "保留藏蓝色立领" }, inputs: [{ nodeId: h.ids.brief, port: "reference" }], rationale: "生成前完成必要分析" } };
     h.model.generateJson.mockImplementation(async request => {
       const schema = (request as { schemaName?: string }).schemaName;
       return request.parse(schema === "fashion_design_brief" ? { summary: "藏蓝色立领风衣", garmentType: "风衣", constraints: [{ id: "collar", dimension: "structure", requirement: "保持立领", mode: "preserve", priority: "must", origin: "explicit", verification: "visual", evidenceIds: [h.ids.brief], sourceQuote: "立领" }], unknowns: [] } : decision);
@@ -90,10 +90,10 @@ describe("persistent workflow collaboration", () => {
   it.each(["不要生成图片", "如果生成三张方案会怎样", "先比较这两份约束"])("never executes an unsupported planner intent for %s", async content => {
     const h = await harness();
     const access = new ProjectAccessPolicy(prisma);
-    const canvas = new CanvasService(prisma, access, workflows);
+    const canvas = new CanvasService(prisma, access);
     await canvas.initialize(h.user.id, h.project.id);
     const assistant = new WorkflowAssistantService(prisma, workflows, h.runtime, contexts, h.visual as never, h.model as never, undefined, access, new CanvasCommandService(canvas, workflows, h.runtime));
-    h.model.generateJson.mockImplementation(async request => request.parse({ ...parsePlannerDecision(reply), kind: "propose", execution: { requested: true, operation: "generate_design", sourceQuote: content, parameters: { prompt: content } }, action: { type: "create_tool", toolKey: "generate_design", toolVersion: "1", title: "生成", parameters: { prompt: content }, inputs: [{ nodeId: h.ids.c1, port: "constraint" }], rationale: "模拟不正确的自动执行建议" } }));
+    h.model.generateJson.mockImplementation(async request => request.parse({ ...parsePlannerDecision(reply), kind: "propose", execution: { requested: true, operation: "generate_design", sourceQuote: content, parameters: { prompt: content } }, action: { type: "create_tool", toolKey: "generate_design", toolVersion: "1", title: "生成", parameters: { prompt: content }, inputs: [{ nodeId: h.ids.c1, port: "reference" }], rationale: "模拟不正确的自动执行建议" } }));
     const before = await workflows.get(h.user.id, h.project.id);
     const result = await assistant.send(h.user.id, h.conversation.id, { clientRequestId: crypto.randomUUID(), content, referencedNodeIds: [h.ids.c1] });
     expect(result.assistantMessage.proposal).toBeNull();
@@ -104,13 +104,13 @@ describe("persistent workflow collaboration", () => {
   it("executes an explicit canvas request once and freezes its inputs without proposal confirmation", async () => {
     const h = await harness();
     const access = new ProjectAccessPolicy(prisma);
-    const canvas = new CanvasService(prisma, access, workflows);
+    const canvas = new CanvasService(prisma, access);
     await canvas.initialize(h.user.id, h.project.id);
     const commands = new CanvasCommandService(canvas, workflows, h.runtime);
     const assistant = new WorkflowAssistantService(prisma, workflows, h.runtime, contexts, h.visual as never, h.model as never, undefined, access, commands);
     const content = "请生成三张藏蓝色风衣方案";
     const decision = { ...parsePlannerDecision(reply), kind: "propose", message: "正在筹备三张方案。", execution: { requested: true, operation: "generate_design", sourceQuote: content, parameters: { prompt: content, count: 3 } },
-      action: { type: "create_tool", toolKey: "generate_design", toolVersion: "1", title: "生成风衣", parameters: { prompt: content, count: 3 }, inputs: [{ nodeId: h.ids.c1, port: "constraint" }], rationale: "明确生成请求" } };
+      action: { type: "create_tool", toolKey: "generate_design", toolVersion: "1", title: "生成风衣", parameters: { prompt: content, count: 3 }, inputs: [{ nodeId: h.ids.c1, port: "reference" }], rationale: "明确生成请求" } };
     h.model.generateJson.mockImplementation(async request => request.parse(decision));
     h.generation.createFromAgent.mockImplementation(async () => {
       const task = await prisma.generationTask.create({ data: { userId: h.user.id, projectId: h.project.id, taskType: "t2i", input: {} } });
@@ -129,6 +129,35 @@ describe("persistent workflow collaboration", () => {
     expect(attempts).toHaveLength(3);
     expect(attempts[0]?.requestSnapshot).toMatchObject({ inputSnapshot: [{ id: h.ids.c1, nodeVersionId: expect.any(String) }] });
     expect(await prisma.workflowExecution.count({ where: { projectId: h.project.id } })).toBe(1);
+  });
+
+  it.each([false, true])("preserves discussion snapshots and revalidates changes to a plan (writes plan: %s)", async (writesPlan) => {
+    const h = await harness();
+    const before = await workflows.get(h.user.id, h.project.id);
+    h.model.generateJson.mockImplementationOnce(async request => {
+      await workflows.patch(h.user.id, h.project.id, {
+        mode: "semantic",
+        mutationId: crypto.randomUUID(),
+        baseRevision: before.revision,
+        operations: [{ type: "update_node", nodeId: h.ids.orphan, title: "异步更新的参考素材" }],
+      });
+      return request.parse(writesPlan ? planningReply("确认修改范围") : reply);
+    });
+
+    const result = await h.assistant.send(h.user.id, h.conversation.id, {
+      clientRequestId: crypto.randomUUID(),
+      content: "讨论选中设计的肩线",
+      referencedNodeIds: [h.ids.a],
+    });
+    expect(result.assistantMessage.status).toBe(writesPlan ? "failed" : "completed");
+    if (writesPlan) {
+      expect(result.assistantMessage.content).toContain("画布设计内容已更新");
+      expect((await h.assistant.currentPlan(h.user.id, h.conversation.id)).revision).toBe(0);
+    } else {
+      expect(result.assistantMessage.kind).toBe("reply");
+      expect(result.assistantMessage.context?.referenceSummary).toMatchObject({ explicit: [{ nodeId: h.ids.a }] });
+    }
+    expect(h.generation.createFromAgent).not.toHaveBeenCalled();
   });
 
   it("keeps turn-time reference names after renaming or deleting nodes and after reloading messages", async () => {
@@ -240,7 +269,8 @@ describe("persistent workflow collaboration", () => {
     const input = JSON.parse(modelInput.prompt);
     expect(input.context.nodes.map((node: { id: string }) => node.id)).toEqual(expect.arrayContaining(Object.values(h.ids)));
     expect(input.context.edges).toHaveLength(4);
-    expect(modelInput.prompt).toContain("袖子仍然太宽");
+    expect(input.context.nodes.find((node: { id: string }) => node.id === h.ids.a)).toMatchObject({ content: "通勤候选，下一版收窄袖口" });
+    expect(modelInput.prompt).not.toContain("袖子仍然太宽");
     expect(await prisma.workflowProposal.count({ where: { projectId: h.project.id } })).toBe(0);
     expect(await prisma.workflowAttempt.count({ where: { projectId: h.project.id } })).toBe(0);
     expect(h.generation.createFromAgent).not.toHaveBeenCalled();
@@ -252,19 +282,15 @@ describe("persistent workflow collaboration", () => {
     expect((await h.assistant.messages(h.user.id, h.conversation.id, { limit: 50 })).items).toHaveLength(2);
   });
 
-  it("persists a model-chosen proposal; acceptance adds only its explicit inputs and never generates", async () => {
+  it("keeps a suggested edit in discussion until the designer explicitly requests execution", async () => {
     const h = await harness();
-    h.model.generateJson.mockImplementation(async (request) => request.parse({ ...reply, kind: "propose", message: "建议只收窄通勤候选袖子", plan: { tool: "edit_design", title: "收窄袖子", prompt: "保持立领和藏蓝色，只收窄袖子", rationale: "候选被否决是因为袖子太宽", newObjective: null, inputs: [{ nodeId: h.ids.a, port: "source" }, { nodeId: h.ids.c1, port: "constraint" }] } }));
+    h.model.generateJson.mockImplementation(async (request) => request.parse({ ...reply, kind: "propose", message: "建议只收窄通勤候选袖子", plan: { tool: "edit_design", title: "收窄袖子", prompt: "保持立领和藏蓝色，只收窄袖子", rationale: "候选被否决是因为袖子太宽", newObjective: null, inputs: [{ nodeId: h.ids.a, port: "source" }, { nodeId: h.ids.c1, port: "reference" }] } }));
     const result = await h.assistant.send(h.user.id, h.conversation.id, { clientRequestId: "edit-request-123", content: "收窄这件风衣的袖子", referencedNodeIds: [h.ids.a] });
     expect(result.assistantMessage.status).toBe("completed");
-    const proposal = result.assistantMessage.proposal;
-    if (!proposal) throw new Error(`Expected proposal: ${JSON.stringify(result.assistantMessage)}`);
-    const updated = await h.runtime.accept(h.user.id, h.project.id, proposal.id, { mutationId: crypto.randomUUID(), baseRevision: proposal.baseRevision });
-    expect(updated.nodes).toHaveLength(9);
-    expect(updated.edges).toHaveLength(6);
+    expect(result.assistantMessage).toMatchObject({ kind: "reply", proposal: null });
+    expect(await workflows.get(h.user.id, h.project.id)).toMatchObject({ revision: 1 });
+    expect(await prisma.workflowProposal.count({ where: { projectId: h.project.id } })).toBe(0);
     expect(h.generation.createFromAgent).not.toHaveBeenCalled();
-    const messages = await h.assistant.messages(h.user.id, h.conversation.id, { limit: 50 });
-    expect(messages.items.find((item) => item.id === result.assistantMessage.id)?.proposal?.status).toBe("accepted");
   });
 
   it("corrects a project goal across conversations while preserving history and invalidating older proposals", async () => {
@@ -272,7 +298,7 @@ describe("persistent workflow collaboration", () => {
     const current = await h.assistant.getContext(h.user.id, h.conversation.id);
     const pending = await prisma.workflowProposal.create({ data: { userId: h.user.id, projectId: h.project.id, conversationId: h.conversation.id, contextRevision: current.revision, baseRevision: current.graphRevision, diff: [], evidence: {}, mutationId: crypto.randomUUID() } });
     await h.assistant.correctContext(h.user.id, h.conversation.id, { baseRevision: current.revision, summaryRevision: current.summaryRevision, mutationId: crypto.randomUUID(), currentObjective: "改为银色立领外套系列", focusNodeIds: [h.ids.a] });
-    const other = await prisma.agentConversation.create({ data: { createdById: h.user.id, projectId: h.project.id, title: "另一个会话", mode: "workflow" } });
+    const other = await prisma.agentConversation.create({ data: { createdById: h.user.id, projectId: h.project.id, title: "另一个会话" } });
     const otherContext = await h.assistant.getContext(h.user.id, other.id);
     expect(otherContext.currentObjective).toBe("改为银色立领外套系列");
     expect(otherContext.focusNodeIds).toEqual([]);
@@ -339,7 +365,7 @@ describe("persistent workflow collaboration", () => {
     await h.assistant.correctContext(h.user.id, h.conversation.id, { baseRevision: context.revision, summaryRevision: context.summaryRevision, mutationId: crypto.randomUUID(), focusNodeIds: [h.ids.b] });
     finish({ ...reply, objectiveUpdate: { text: "银色外套", sourceQuote: "项目目标改成银色外套" } });
     expect((await waiting).assistantMessage.status).toBe("failed");
-    expect((await contexts.get(h.user.id, h.project.id)).state.currentObjective).toBe("设计藏蓝色立领风衣");
+    expect((await contexts.get(h.user.id, h.project.id)).state.currentObjective).toBeNull();
     expect(await prisma.projectDesignContextRevision.count({ where: { projectId: h.project.id } })).toBe(0);
   });
 
@@ -358,7 +384,7 @@ describe("persistent workflow collaboration", () => {
     expect(replacement.assistantMessage.status).toBe("completed");
     finish({ ...reply, objectiveUpdate: { text: "银色外套", sourceQuote: "项目目标改成银色外套" } });
     expect((await old).assistantMessage.status).toBe("failed");
-    expect((await contexts.get(h.user.id, h.project.id)).state.currentObjective).toBe("设计藏蓝色立领风衣");
+    expect((await contexts.get(h.user.id, h.project.id)).state.currentObjective).toBeNull();
   });
 
   it("does not fail a same-request retry when the older timed-out model response arrives first", async () => {
@@ -416,10 +442,18 @@ describe("persistent workflow collaboration", () => {
 
   it("keeps proposal state and graph atomic when accept races reject", async () => {
     const h = await harness();
-    h.model.generateJson.mockImplementation(async (request) => request.parse({ ...reply, kind: "propose", plan: { tool: "edit_design", title: "收窄袖子", prompt: "保留立领和藏蓝色，收窄袖子", rationale: "修复袖宽", newObjective: null, inputs: [{ nodeId: h.ids.a, port: "source" }, { nodeId: h.ids.c1, port: "constraint" }] } }));
-    const result = await h.assistant.send(h.user.id, h.conversation.id, { clientRequestId: "decision-race-123", content: "收窄袖子", referencedNodeIds: [h.ids.a] });
-    const proposal = result.assistantMessage.proposal;
-    if (!proposal) throw new Error("Expected proposal");
+    const { action } = parsePlannerDecision({ ...reply, kind: "propose", plan: {
+      tool: "edit_design", title: "收窄袖子", prompt: "保留立领和藏蓝色，收窄袖子", rationale: "修复袖宽",
+      newObjective: null, inputs: [{ nodeId: h.ids.a, port: "source" }, { nodeId: h.ids.c1, port: "reference" }],
+    } });
+    if (!action) throw new Error("缺少内部执行操作");
+    const graph = await workflows.get(h.user.id, h.project.id);
+    const context = await contexts.get(h.user.id, h.project.id);
+    const proposal = await h.runtime.prepareAction(h.user.id, h.project.id, {
+      action, graphRevision: graph.revision, contextRevision: context.revision,
+      content: "收窄袖子", referencedNodeIds: [h.ids.a], mutationId: crypto.randomUUID(),
+      conversationId: h.conversation.id,
+    });
     await Promise.allSettled([
       h.runtime.accept(h.user.id, h.project.id, proposal.id, { mutationId: crypto.randomUUID(), baseRevision: proposal.baseRevision }),
       h.runtime.reject(h.user.id, h.project.id, proposal.id, { mutationId: crypto.randomUUID() }),
@@ -455,7 +489,7 @@ describe("persistent workflow collaboration", () => {
     expect((await h.assistant.messages(h.user.id, h.conversation.id, { limit: 50 })).items.find((item) => item.role === "assistant")?.status).toBe("failed");
     finish({ ...reply, objectiveUpdate: { text: "银色外套", sourceQuote: "项目目标改成银色外套" } });
     expect((await running).assistantMessage.status).toBe("failed");
-    expect((await contexts.get(h.user.id, h.project.id)).state.currentObjective).toBe("设计藏蓝色立领风衣");
+    expect((await contexts.get(h.user.id, h.project.id)).state.currentObjective).toBeNull();
     expect(await prisma.projectDesignContextRevision.count({ where: { projectId: h.project.id } })).toBe(0);
   });
 

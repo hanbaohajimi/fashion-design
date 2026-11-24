@@ -1,7 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { useCanvasPhotograph } from "./canvas-photo-fixture";
-import { emptyCanvasCreationDraft, type CanvasCreation, type CreateCanvasCreationInput, type UpdateCanvasCreationInput } from "../../packages/shared/src/canvas-creations";
+import { canvasAction } from "./canvas-workspace-controls";
+import { openCanvasFunction } from "./canvas-function-navigation";
+import { canvasCreationDraftSchema, emptyCanvasCreationDraft, type CanvasCreation, type CanvasCreationDraft, type CreateCanvasCreationInput, type UpdateCanvasCreationInput } from "../../packages/shared/src/canvas-creations";
 import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
 import { PROJECT, NOW } from "../visual/fixtures";
 import { studioFixture } from "../../apps/web/src/modules/studio/studio-test-fixtures";
@@ -38,7 +40,7 @@ async function prepare(page: Page, width = 1440, canEdit = true, count = 2) {
       const input = route.request().postDataJSON() as UpdateCanvasCreationInput;
       if (input.expectedRevision !== item.revision) return route.fulfill({ status: 409, json: { message: "创作要求已更新" } });
       const adoptedRun = item.runs.find((run) => run.results.some((result) => result.nodeId === input.currentResultNodeId));
-      items[index] = { ...item, revision: item.revision + 1, draft: adoptedRun?.draft ?? input.draft ?? item.draft,
+      items[index] = { ...item, revision: item.revision + 1, draft: canvasCreationDraftSchema.parse((input.restoreRunDraft ? adoptedRun?.draft : undefined) ?? input.draft ?? item.draft),
         ...(adoptedRun ? { currentResultNodeId: input.currentResultNodeId ?? null, currentResult: adoptedRun.results.find((result) => result.nodeId === input.currentResultNodeId) ?? null } : {}) };
     } else {
       const { mutationId } = route.request().postDataJSON() as { mutationId: string };
@@ -62,9 +64,138 @@ async function selectImage(page: Page) {
   await expect(page.getByRole("region", { name: "图片创作框" })).toBeVisible();
 }
 
-for (const width of [1440, 1280, 390]) test(`${width}px 单一画布、图片上下工具与功能目录`, async ({ page }) => {
+function designTarget(module: "text" | "image", draft: CanvasCreationDraft): CanvasCreation {
+  return { id: crypto.randomUUID(), projectId: PROJECT, title: module === "text" ? "设计说明" : "外套创作", module, draft,
+    position: { x: 0, y: 0 }, revision: 1, currentResult: null, currentResultNodeId: null, runs: [],
+    resource: null, removed: false, createdAt: NOW, updatedAt: NOW };
+}
+
+async function selectTarget(page: Page, id: string) {
+  await openCanvasFunction(page, "画布对象");
+  const objects = page.getByRole("region", { name: "画布对象", exact: true });
+  const row = objects.locator(`[data-canvas-object-id="shape:creation-${id}"]`);
+  await row.getByRole("button", { name: /^选择/ }).click();
+  await expect(row).toHaveAttribute("data-selected", "true");
+  await objects.getByRole("button", { name: "关闭画布对象" }).click();
+}
+
+test("图号跟随素材重排，移除正文引用后须补选才能生成", async ({ page }) => {
+  const state = await prepare(page, 1440, true, 3);
+  state.setCanvasDocument({ ...state.getCanvasDocument(), bindings: [] });
+  const inputs = state.graph.nodes.map((node, i) => ({ id: `ref-${i}`, nodeId: node.id, assetId: String(node.payload.assetId) }));
+  const item = designTarget("image", { ...emptyCanvasCreationDraft(), inputs });
+  state.items.push(item);
+  await loadZhiya(page);
+  await page.getByRole("button", { name: "描述画面" }).click();
+  const prompt = page.getByRole("textbox", { name: "本次创作要求" });
+  await prompt.fill("保留");
+  await page.getByRole("button", { name: "图2 通勤外套 2", exact: true }).hover();
+  await page.getByRole("button", { name: "插入图2引用" }).click();
+  await prompt.press("End");
+  await prompt.pressSequentially("的领型");
+  await page.getByRole("button", { name: "图1 通勤外套 1", exact: true }).hover();
+  await page.getByRole("button", { name: "移除图1" }).click();
+  await expect(prompt).toHaveValue("保留图1的领型");
+  await expect(page.getByRole("button", { name: "图1 通勤外套 2", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "保存要求" }).click();
+  await expect.poll(() => state.items[0]?.draft.promptReferences).toEqual({ 图1: "ref-1" });
+  await page.reload();
+  await page.getByRole("button", { name: "描述画面" }).click();
+  await expect(prompt).toHaveValue("保留图1的领型");
+  await page.getByRole("button", { name: "图1 通勤外套 2", exact: true }).hover();
+  await page.getByRole("button", { name: "移除图1" }).click();
+  await expect(prompt).toHaveValue("保留【待补引用】的领型");
+  const generate = page.getByRole("button", { name: "生成", exact: true });
+  await expect(generate).toBeDisabled();
+  const field = page.getByRole("region", { name: "图片创作框" });
+  await expect.poll(async () => {
+    const bounds = required(await field.boundingBox()), tool = required(await page.getByRole("button", { name: "选择工具", exact: true }).boundingBox());
+    return bounds.y + bounds.height <= tool.y;
+  }).toBe(true);
+  await mkdir("output/playwright/system-design-fixes", { recursive: true });
+  await field.screenshot({ path: "output/playwright/system-design-fixes/reference-repair.png" });
+  await page.getByRole("button", { name: "补选引用" }).click();
+  await page.getByRole("option", { name: /通勤外套 3/ }).click();
+  await expect(prompt).toHaveValue("保留图1的领型");
+  await generate.click();
+  await expect.poll(() => state.runs.length).toBe(1);
+  expect(state.items[0]?.runs[0]?.draft).toMatchObject({ prompt: "保留图1的领型", promptReferences: { 图1: "ref-2" }, inputs: [{ nodeId: "material-2" }] });
+});
+
+test("历史采用保留已存和本机草稿，只有显式恢复才替换要求", async ({ page }) => {
+  const state = await prepare(page, 1440, true, 0);
+  const item = designTarget("text", { ...emptyCanvasCreationDraft(), prompt: "服务端的第三轮", textMode: "ai" });
+  const runs: CanvasCreation["runs"] = [2, 1].map(i => ({ id: `run-${i}`, creationId: item.id, executionId: null, toolNodeId: null, conversationId: null, status: "completed",
+    draft: { ...item.draft, prompt: `第${i}轮的要求` }, inputSnapshot: [], error: null, createdAt: NOW,
+    results: [{ nodeId: `words-${i}`, assetId: null, title: "设计说明", text: `第${i}版正文`, imageUrl: null, width: null, height: null }] }));
+  state.items.push({ ...item, runs, currentResult: required(required(runs[0]).results[0]), currentResultNodeId: "words-2" });
+  await loadZhiya(page);
+  const target = page.getByRole("group", { name: "设计说明", exact: true });
+  await expect(target).toBeVisible();
+  await selectTarget(page, item.id);
+  const prompt = page.getByRole("textbox", { name: "本次创作要求" });
+  await prompt.fill("保留未提交的铜扣草稿");
+  const history = page.getByRole("dialog", { name: "创作历史" });
+  await page.getByRole("button", { name: "历史", exact: true }).click();
+  await history.getByRole("button", { name: "采用此结果" }).click();
+  await expect.poll(() => state.items[0]?.currentResultNodeId).toBe("words-1");
+  await history.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(prompt).toHaveValue("保留未提交的铜扣草稿");
+  expect(state.items[0]?.draft.prompt).toBe("服务端的第三轮");
+  await page.reload();
+  await expect(target).toBeVisible();
+  await selectTarget(page, item.id);
+  await expect(prompt).toHaveValue("保留未提交的铜扣草稿");
+  await page.getByRole("button", { name: "历史", exact: true }).click();
+  await history.getByRole("checkbox", { name: /同时恢复/ }).check();
+  const resume = state.holdNextUpdate();
+  await mkdir("output/playwright/system-design-fixes", { recursive: true });
+  await history.screenshot({ path: "output/playwright/system-design-fixes/history-options.png" });
+  await history.locator("section").filter({ hasText: "第1轮的要求" }).getByRole("button", { name: "采用并恢复本轮要求" }).click();
+  await history.getByRole("button", { name: "关闭", exact: true }).click();
+  await prompt.fill("确认恢复后又输入的新要求");
+  resume();
+  await expect.poll(() => state.items[0]?.draft.prompt).toBe("第1轮的要求");
+  await expect(prompt).toHaveValue("确认恢复后又输入的新要求");
+  await page.getByRole("button", { name: "历史", exact: true }).click();
+  await history.getByRole("checkbox", { name: /同时恢复/ }).check();
+  await history.locator("section").filter({ hasText: "第1轮的要求" }).getByRole("button", { name: "采用并恢复本轮要求" }).click();
+  await expect(history.getByRole("checkbox", { name: /同时恢复/ })).not.toBeChecked();
+  await history.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(prompt).toHaveValue("第1轮的要求");
+});
+
+test("选区和画框可单独下载 PNG，范围外的未完成节点不会阻断", async ({ page }) => {
+  const state = await prepare(page, 1440, true, 0);
+  const text = designTarget("text", { ...emptyCanvasCreationDraft(), textMode: "ai" });
+  state.items.push({ ...text, currentResultNodeId: "finished-text", currentResult: {
+    nodeId: "finished-text", assetId: null, title: "设计说明", text: "已完成的交付文字", imageUrl: null, width: null, height: null,
+  } }, { ...designTarget("image", emptyCanvasCreationDraft()), position: { x: 600, y: 0 } });
+  await loadZhiya(page);
+  const target = page.getByRole("group", { name: "设计说明", exact: true });
+  await expect(target).toBeVisible();
+  await selectTarget(page, text.id);
+  await openCanvasFunction(page, "导出画布 PNG");
+  await expect(page.getByRole("alert").filter({ hasText: "尚未产生结果" })).toBeVisible();
+  for (const scope of ["所选对象", "画框"] as const) {
+    if (scope === "画框") await canvasAction(page, "放入画框");
+    await openCanvasFunction(page, "导出画布 PNG", "选择范围");
+    const options = page.getByRole("dialog", { name: "导出画布 PNG", exact: true });
+    await options.getByRole("radio", { name: scope, exact: true }).click();
+    await expect(options.getByRole("status")).toContainText(`${scope === "画框" ? 2 : 1} 个可见对象`);
+    await mkdir("output/playwright/system-design-fixes", { recursive: true });
+    await options.screenshot({ path: `output/playwright/system-design-fixes/export-${scope}.png` });
+    const file = page.waitForEvent("download");
+    await options.getByRole("button", { name: "下载 PNG" }).click();
+    const data = await readFile(required(await (await file).path()));
+    expect(data.subarray(1, 4).toString()).toBe("PNG");
+    await expect(page.getByRole("group", { name: "外套创作", exact: true })).toBeAttached();
+  }
+});
+
+for (const width of [1440, 1280, 390]) test(`${width}px 单一画布、图下创作框与功能目录`, async ({ page }) => {
   const state = await prepare(page, width); await useCanvasPhotograph(page); await loadZhiya(page); await selectImage(page);
-  await expect(page.getByRole("toolbar", { name: "常用图片工具" })).toBeVisible();
+  await expect(page.getByRole("toolbar", { name: "常用图片工具" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "抓手工具", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "文本工具", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "固定素材", exact: true })).toHaveCount(0);
@@ -86,7 +217,7 @@ for (const width of [1440, 1280, 390]) test(`${width}px 单一画布、图片上
   await page.getByRole("button", { name: "全部功能模块", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "全部功能模块", exact: true }); await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("button", { name: /系列工作台/ })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: /时尚趋势/ })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /时尚趋势/ })).toHaveCount(0);
   await page.screenshot({ path: `output/unified-canvas/catalog-${width}.png` });
   await dialog.getByRole("button", { name: "关闭全部功能" }).click();
   await expect(prompt).toHaveValue("保留图1版型，将主色改为墨绿");
@@ -120,19 +251,25 @@ test("空创作节点不执行，中文组合输入和快速连续提交只产�
   expect(state.errors).toEqual([]);
 });
 
-test("重跑保持目标，历史预览不采用，继续创作绑定准确结果版本", async ({ page }) => {
+test("直接修改选中的成品图，重新生成沿用原目标和要求", async ({ page }) => {
   const state = await prepare(page); state.completeRuns(); await useCanvasPhotograph(page); await loadZhiya(page); await selectImage(page);
-  await page.getByRole("textbox", { name: "本次创作要求" }).fill("将袖口改成窄袖口");
+  const prompt = page.getByRole("textbox", { name: "本次创作要求" });
+  await prompt.fill("生成藏蓝色立领夹克");
   await page.getByRole("button", { name: "生成", exact: true }).click();
   await expect.poll(() => state.runs.length).toBe(1);
   const id = required(state.items[0]).id, first = required(required(state.items[0]).currentResult);
+  const initialDraft = structuredClone(required(state.items[0]).draft);
   const shape = page.locator(`[data-creation-id="${id}"]`); const position = required(state.items[0]).position;
   await expect(shape).toBeVisible();
-  await page.getByRole("textbox", { name: "本次创作要求" }).fill("将袖口改成宽袖口");
+  await expect(page.getByText("新的设计方案已到达", { exact: true })).toHaveCount(0);
+  await expect(prompt).toHaveValue("");
   await page.getByRole("button", { name: "重新生成", exact: true }).click();
   await expect.poll(() => state.runs.length).toBe(2); expect(state.items).toHaveLength(1); expect(required(state.items[0]).position).toEqual(position);
+  expect(state.items[0]?.runs[0]?.draft).toEqual(initialDraft);
   const current = required(state.items[0]).currentResultNodeId;
-  await page.getByRole("toolbar", { name: "常用图片工具" }).getByRole("button", { name: "历史", exact: true }).click();
+  await expect(page.getByRole("button", { name: "重新生成", exact: true })).toBeEnabled();
+  await prompt.fill("只用于第二张成品图的修改要求");
+  await openCanvasFunction(page, "创作历史");
   const history = page.getByRole("dialog", { name: "创作历史", exact: true });
   await expect(history.getByRole("heading", { name: /的历史$/ })).toBeVisible();
   await page.screenshot({ path: "output/unified-canvas/history-initial-1440.png" });
@@ -142,10 +279,36 @@ test("重跑保持目标，历史预览不采用，继续创作绑定准确结�
   await history.getByRole("button", { name: "采用此结果", exact: true }).click();
   await expect.poll(() => required(state.items[0]).currentResultNodeId).toBe(first.nodeId);
   await page.screenshot({ path: "output/unified-canvas/history-1440.png" });
-  await history.getByRole("button", { name: "继续创作", exact: true }).last().click();
-  await expect.poll(() => state.items.length).toBe(2);
-  expect(state.items[1]?.draft.inputs[0]).toMatchObject({ creationId: id, nodeId: first.nodeId, assetId: first.assetId });
-  expect(state.runs).toHaveLength(2); expect(state.errors).toEqual([]);
+  await history.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(prompt).toHaveValue("");
+  await expect(page.getByRole("button", { name: "基于此图继续", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "更多图片操作", exact: true })).toHaveCount(0);
+
+  const submit = await page.getByRole("button", { name: "重新生成", exact: true }).elementHandle();
+  await prompt.fill("保留领口和颜色，把袖口再收窄一点");
+  await expect(page.getByRole("button", { name: "修改图片", exact: true })).toBeEnabled();
+  expect(await submit?.getAttribute("aria-label")).toBe("修改图片");
+  await page.screenshot({ path: "output/unified-canvas/result-edit-1440.png" });
+  expect(state.runs).toHaveLength(2);
+  state.loseNextResponse();
+  await prompt.press("Control+Enter");
+  const confirm = page.getByRole("button", { name: "确认上次提交", exact: true });
+  await expect(confirm).toBeVisible();
+  await confirm.click();
+  await expect.poll(() => state.runKeys.length).toBe(4);
+  await expect.poll(() => state.runs.length).toBe(3);
+  expect(state.runKeys[3]).toBe(state.runKeys[2]);
+  expect(state.items).toHaveLength(2);
+  const edit = required(state.items[1]);
+  const [base] = edit.runs[0]?.inputSnapshot ?? [];
+  expect(edit.runs[0]?.draft.prompt).toBe("保留领口和颜色，把袖口再收窄一点");
+  expect(edit.runs[0]?.draft.basedOnInputId).toBe(base?.id);
+  expect(base).toMatchObject({ creationId: id, nodeId: first.nodeId, assetId: first.assetId });
+  expect(state.runs).toEqual([id, id, edit.id]);
+  expect(state.items[0]?.draft).toEqual(initialDraft);
+  await expect(page.locator(`[data-creation-id="${edit.id}"][data-canvas-node-id="${edit.currentResultNodeId}"]`)).toBeVisible();
+  await expect(page.getByText("新的设计方案已到达", { exact: true })).toHaveCount(0);
+  expect(state.errors).toEqual([]);
 });
 
 test("390px 横向空图片节点自动打开创作框，推荐入口只准备草稿", async ({ page }) => {
@@ -160,6 +323,50 @@ test("390px 横向空图片节点自动打开创作框，推荐入口只准备�
   await expect(page.getByRole("button", { name: "生成", exact: true })).toBeInViewport();
   await page.screenshot({ path: "output/add-nodes/empty-image-390.png", animations: "disabled" });
   expect(state.runs).toEqual([]); expect(state.errors).toEqual([]);
+});
+
+test("创作副本同步同一目标，点击副本仍选中当前摆放", async ({ page }) => {
+  const state = await prepare(page, 1440, true, 0);
+  await loadZhiya(page);
+  await page.getByRole("button", { name: "全部功能模块", exact: true }).click();
+  await page.getByRole("dialog", { name: "全部功能模块" }).getByRole("button", { name: /图片创作/ }).click();
+  await expect.poll(() => state.items.length).toBe(1);
+  const item = required(state.items[0]);
+  const originalId = `shape:creation-${item.id}`;
+  await canvasAction(page, "复制所选对象");
+  const copies = page.locator('.tl-shape[data-shape-type="fashion-creation"]');
+  await expect(copies).toHaveCount(2);
+  const copy = page.locator(`.tl-shape[data-shape-type="fashion-creation"]:not([data-shape-id="${originalId}"])`);
+  await copy.getByRole("button", { name: "描述画面", exact: true }).click();
+  await expect(copy.locator("[data-selected]")).toHaveAttribute("data-selected", "true");
+  state.items[0] = { ...item, title: "副本共用的新标题", revision: item.revision + 1 };
+  await page.evaluate(() => window.dispatchEvent(new Event("fashion-creations:refresh")));
+  await expect(page.getByRole("group", { name: "副本共用的新标题", exact: true })).toHaveCount(2);
+});
+
+test("受理前的生成冲突保留输入，核对后可重新生成", async ({ page }) => {
+  const state = await prepare(page, 1440, true, 0);
+  await loadZhiya(page);
+  await page.getByRole("button", { name: "全部功能模块", exact: true }).click();
+  await page.getByRole("dialog", { name: "全部功能模块" }).getByRole("button", { name: /图片创作/ }).click();
+  const prompt = page.getByRole("textbox", { name: "本次创作要求" });
+  await prompt.fill("我的短款外套要求");
+  let declinedId: string | undefined;
+  await page.route("**/canvas/creations/*/runs", route => {
+    const item = required(state.items[0]);
+    declinedId = (route.request().postDataJSON() as { mutationId: string }).mutationId;
+    state.items[0] = { ...item, revision: item.revision + 1, draft: { ...item.draft, prompt: "另一个窗口的要求" } };
+    return route.fulfill({ status: 409, json: { code: "CANVAS_CREATION_RUN_NOT_ACCEPTED", message: "创作要求已变化，请重新核对后生成" } });
+  }, { times: 1 });
+  const submit = page.getByRole("button", { name: "生成", exact: true });
+  await submit.click();
+  await expect(page.getByRole("alert").filter({ hasText: "请重新核对后生成" }).first()).toBeVisible();
+  await expect(prompt).toHaveValue("我的短款外套要求");
+  await expect(page.getByRole("button", { name: "确认上次提交" })).toHaveCount(0);
+  await submit.click();
+  await expect.poll(() => state.runs.length).toBe(1);
+  expect(state.runKeys[0]).not.toBe(declinedId);
+  expect(state.items[0]?.runs[0]?.draft.prompt).toBe("我的短款外套要求");
 });
 
 test("未知生成回执复用原编号，后来输入的要求在刷新后保留", async ({ page }) => {
@@ -200,37 +407,17 @@ test("端口连接只修改真实输入，隐藏关系不改变连接或素材�
   expect(state.errors).toEqual([]);
 });
 
-for (const width of [1440, 390]) test(`${width}px 功能模块捕获所选图片，不预填生成要求`, async ({ page }) => {
-  const state = await prepare(page, width); await useCanvasPhotograph(page); await loadZhiya(page); await selectImage(page);
+for (const width of [1440, 390]) test(`${width}px 图片创作引用当前图片并等待设计要求`, async ({ page }) => {
+  const state = await prepare(page, width);
+  await loadZhiya(page);
+  await selectImage(page);
   await page.getByRole("button", { name: "全部功能模块", exact: true }).click();
-  await page.getByRole("dialog", { name: "全部功能模块" }).getByRole("button", { name: /换色实验/ }).click();
-  const module = page.getByRole("dialog", { name: "换色实验", exact: true }); await expect(module).toBeVisible();
-  await expect(module.getByRole("button", { name: "查看大图：设计图片 look-0", exact: true })).toBeVisible();
-  await expect(module.getByLabel("本轮目标", { exact: true })).toHaveValue("");
-  await expect(module.getByLabel("需要保留的内容（可选）", { exact: true })).toHaveValue("");
-  await expect(module.getByRole("img", { name: "本轮实验母图", exact: true })).toBeVisible();
-  await module.getByRole("img", { name: "本轮实验母图", exact: true }).evaluate((image: HTMLImageElement) => image.decode());
-  await expect(module.getByRole("img", { name: "本轮实验母图", exact: true })).toHaveCSS("opacity", "1");
-  await page.screenshot({ path: `output/unified-canvas/color-module-${width}.png`, animations: "disabled" });
-  await module.getByRole("button", { name: "返回画布" }).click();
+  await page.getByRole("dialog", { name: "全部功能模块" }).getByRole("button", { name: "图片创作", exact: true }).click();
+  await expect.poll(() => state.items.length).toBe(1);
+  const draft = required(state.items[0]).draft;
+  expect(draft.inputs[0]?.nodeId).toBe("material-0");
+  expect(draft.basedOnInputId).toBe(draft.inputs[0]?.id);
+  expect(draft.prompt).toBe("");
   expect(state.runs).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(state.errors).toEqual([]);
-});
-
-test("独立打开实验不自动选母图，新目标不继承其他目标的草稿", async ({ page }) => {
-  const state = await prepare(page); await loadZhiya(page);
-  const open = async () => {
-    await page.getByRole("button", { name: "全部功能模块", exact: true }).click();
-    await page.getByRole("dialog", { name: "全部功能模块" }).getByRole("region", { name: "实验", exact: true }).getByRole("button", { name: "换色实验", exact: true }).click();
-    return page.getByRole("dialog", { name: "换色实验", exact: true });
-  };
-  const first = await open();
-  await expect(first.getByText("从项目图片中选择母图，再设置修改目标。", { exact: true })).toBeVisible();
-  await first.getByLabel("本轮目标", { exact: true }).fill("只属于这个实验的要求");
-  await first.getByRole("button", { name: "返回画布" }).click();
-  await page.keyboard.press("Escape");
-  const second = await open();
-  await expect(second.getByLabel("本轮目标", { exact: true })).toHaveValue("");
-  expect(state.items).toHaveLength(2); expect(state.runs).toEqual([]); expect(state.errors).toEqual([]);
 });

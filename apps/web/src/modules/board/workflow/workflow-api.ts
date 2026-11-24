@@ -4,15 +4,11 @@ import type { WorkflowToolKey, WorkflowProposalExecution } from "@fashion/shared
 export type WorkflowNodeKind = "asset" | "tool";
 
 export type WorkflowAssetType =
-  | "brief"
   | "reference_text"
   | "reference_image"
   | "swatch"
   | "sketch"
-  | "constraint"
   | "candidate"
-  | "evaluation"
-  | "trend"
   | "fabric"
   | "media"
   | "legacy";
@@ -20,18 +16,11 @@ export type WorkflowAssetType =
 export type WorkflowToolType =
   | "generate_text"
   | "transform_image"
-  | "analyze_brief"
   | "generate_design"
-  | "evaluate_design"
   | "edit_design"
   | "restore_version";
 
-export type WorkflowInputPort =
-  | "goal"
-  | "reference"
-  | "constraint"
-  | "candidate"
-  | "source";
+export type WorkflowInputPort = "reference" | "source";
 
 export interface WorkflowNode {
   readonly id: string;
@@ -64,7 +53,6 @@ export interface WorkflowGraph {
   readonly layoutRevision: number;
   readonly nodes: readonly WorkflowNode[];
   readonly edges: readonly WorkflowEdge[];
-  readonly legacyAvailable: boolean;
   readonly proposals?: readonly WorkflowProposal[];
 }
 
@@ -163,36 +151,6 @@ export async function fetchWorkflow(projectId: string, signal?: AbortSignal): Pr
   return (await response.json()) as WorkflowGraph;
 }
 
-export async function patchWorkflow(
-  projectId: string,
-  input:
-    | {
-        readonly mode: "semantic";
-        readonly mutationId: string;
-        readonly baseRevision: number;
-        readonly operations: readonly WorkflowOperation[];
-      }
-    | {
-        readonly mode: "layout";
-        readonly mutationId: string;
-        readonly baseLayoutRevision: number;
-        readonly positions: readonly {
-          readonly nodeId: string;
-          readonly x: number;
-          readonly y: number;
-        }[];
-      },
-): Promise<WorkflowGraph> {
-  const response = await fetch(graphUrl(projectId), {
-    body: JSON.stringify(input),
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    method: "PATCH",
-  });
-  if (!response.ok) throw await responseError(response, "设计工作流保存失败");
-  return (await response.json()) as WorkflowGraph;
-}
-
 async function runtimePost<T>(projectId: string, path: string, body: unknown): Promise<T> {
   const response = await fetch(`${graphUrl(projectId)}${path}`, {
     body: JSON.stringify(body),
@@ -202,18 +160,6 @@ async function runtimePost<T>(projectId: string, path: string, body: unknown): P
   });
   if (!response.ok) throw await responseError(response, "工作流操作失败");
   return (await response.json()) as T;
-}
-
-export function proposeWorkflowStep(
-  projectId: string,
-  content: string,
-  referencedNodeIds: readonly string[],
-): Promise<WorkflowProposal> {
-  return runtimePost(projectId, "/proposals", {
-    content,
-    referencedNodeIds,
-    mutationId: crypto.randomUUID(),
-  });
 }
 
 export function decideWorkflowProposal(
@@ -273,21 +219,6 @@ export async function fetchWorkflowNodeHistory(
   );
   if (!response.ok) throw await responseError(response, "执行历史读取失败");
   return (await response.json()) as { readonly items: readonly WorkflowAttempt[] };
-}
-
-export function decideWorkflowCandidate(
-  projectId: string,
-  nodeId: string,
-  assetId: string,
-  kind: "selected" | "rejected" | "compare",
-  reason: string,
-): Promise<WorkflowGraph> {
-  return runtimePost(projectId, `/nodes/${encodeURIComponent(nodeId)}/decisions`, {
-    assetId,
-    kind,
-    reason,
-    mutationId: crypto.randomUUID(),
-  });
 }
 
 export function assetPayload(node: WorkflowNode): {

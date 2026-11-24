@@ -1,5 +1,6 @@
 import { privateFetch as fetch, privateRequestSignal } from "../auth/private-fetch";
 import { readErrorMessage } from "../auth/auth-api";
+import { abortableDelay } from "../abortable-delay";
 
 export const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 export const ACCEPTED_IMAGE_TYPES = new Set([
@@ -44,21 +45,6 @@ function canRetryUploadSignature(response: Response): boolean {
     response.status === 500 &&
     !response.headers.get("Content-Type")?.toLowerCase().includes("json")
   );
-}
-
-function waitForUploadRetry(delayMs: number, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const abort = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", abort);
-      resolve();
-    }, delayMs);
-    signal.addEventListener("abort", abort, { once: true });
-  });
 }
 
 export function imageMimeType(file: File): string {
@@ -135,7 +121,7 @@ export async function signImageUpload(
       if (delayMs === undefined) {
         throw new Error(UPLOAD_SERVICE_UNAVAILABLE, { cause: error });
       }
-      await waitForUploadRetry(delayMs, requestSignal);
+      await abortableDelay(delayMs, requestSignal);
       continue;
     }
     if (response.ok) return (await response.json()) as SignUploadResponse;
@@ -149,7 +135,7 @@ export async function signImageUpload(
       ));
     }
     await response.body?.cancel();
-    await waitForUploadRetry(delayMs, requestSignal);
+    await abortableDelay(delayMs, requestSignal);
   }
 }
 
@@ -233,25 +219,29 @@ export async function waitForThumbnail(
   timeoutMs = 60_000,
   signal?: AbortSignal,
 ): Promise<UploadedFile> {
-  const startedAt = Date.now();
-  let current = initial;
-
-  while (Date.now() - startedAt < timeoutMs) {
-    signal?.throwIfAborted();
-    current ??= await fetchUploadedFile(fileId, signal);
-    if (current.status === "READY") {
-      return current;
+  const deadline = new AbortController();
+  const requestSignal = AbortSignal.any([privateRequestSignal(signal), deadline.signal]);
+  requestSignal.throwIfAborted();
+  const timeoutError = new Error("缩略图生成超时，请稍后重试");
+  if (!(timeoutMs > 0)) throw timeoutError;
+  const timer = Number.isFinite(timeoutMs)
+    ? setTimeout(() => deadline.abort(timeoutError), timeoutMs)
+    : undefined;
+  try {
+    let current = initial ?? await fetchUploadedFile(fileId, requestSignal);
+    while (current.status !== "READY") {
+      if (current.status === "FAILED") {
+        throw new Error(current.error || "缩略图生成失败，请重试");
+      }
+      await abortableDelay(350, requestSignal);
+      current = await fetchUploadedFile(fileId, requestSignal);
     }
-    if (current.status === "FAILED") {
-      throw new Error(current.error || "缩略图生成失败，请重试");
-    }
-    await new Promise<void>((resolve, reject) => {
-      const abort = () => { window.clearTimeout(timer); reject(signal?.reason); };
-      const timer = window.setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, 350);
-      signal?.addEventListener("abort", abort, { once: true });
-      if (signal?.aborted) abort();
-    });
-    current = await fetchUploadedFile(fileId, signal);
+    requestSignal.throwIfAborted();
+    return current;
+  } catch (error) {
+    requestSignal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  throw new Error("缩略图生成超时，请稍后重试");
 }

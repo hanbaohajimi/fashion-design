@@ -1,18 +1,28 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
 import type { GeneratedFileFilter, ProjectGeneratedFile } from "@fashion/shared";
-import { Dialog, ImagePreview } from "../../../components/ui";
+import { Button, Dialog, EmptyState, ImagePreview, Notice, SegmentedControl, Skeleton } from "../../../components/ui";
+import { SearchField } from "../../../components/SearchField";
 import { useAuth } from "../../auth/AuthProvider";
 import { DesignPathPanel } from "../generation/DesignPathPanel";
-import { downloadGeneratedFile, fetchGeneratedFiles, generatedFileSize } from "./generated-files-api";
+import { FittingRoomSourceActions } from "../../studio/fitting-room/FittingRoomSourceActions";
+import { downloadGeneratedFile, generatedFileSize } from "./generated-files-api";
+import { useGeneratedFiles } from "./use-generated-files";
 import { WorkspaceIcon } from "./WorkspaceIcon";
+import { CanvasPanelHeader } from "./CanvasPanelHeader";
+import panel from "./canvas-panel.module.css";
 import styles from "./generated-files.module.css";
 import { useGeneratedFilePlacement } from "./use-generated-file-placement";
 import type { runCanvasCommand } from "./canvas-api";
 
-const filters: readonly [GeneratedFileFilter, string][] = [["all", "全部"], ["image", "图片"], ["video", "视频"], ["audio", "音频"], ["document", "文档"]];
+const filters = [
+  { value: "all", label: "全部" },
+  { value: "image", label: "图片" },
+  { value: "video", label: "视频" },
+  { value: "audio", label: "音频" },
+  { value: "document", label: "文档" },
+] as const;
 const kindLabels = { image: "图片", video: "视频", audio: "音频", document: "文档" };
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 type Props = {
@@ -54,12 +64,7 @@ function GeneratedFilesContent({ projectId, accountId, onClose, onLocate, canPla
   const list = useRef<HTMLDivElement>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const active = useRef(true);
-  const query = useInfiniteQuery({
-    queryKey: ["project-generated-files", accountId, projectId, kind, q],
-    queryFn: ({ pageParam, signal }) => fetchGeneratedFiles(projectId, kind, q, pageParam, signal),
-    initialPageParam: undefined as string | undefined, getNextPageParam: page => page.nextCursor ?? undefined,
-    staleTime: 0, retry: false, refetchOnWindowFocus: false, gcTime: 0,
-  });
+  const query = useGeneratedFiles(accountId, projectId, kind, q);
   useEffect(() => { const timer = setTimeout(() => setQuery(search.trim()), 250); return () => clearTimeout(timer); }, [search]);
   useEffect(() => { if (list.current) list.current.scrollTop = 0; }, [kind, q]);
   useEffect(() => {
@@ -122,9 +127,9 @@ function GeneratedFilesContent({ projectId, accountId, onClose, onLocate, canPla
     }}>查看已放入的{file.domain === "runway" ? "媒体" : "版本"}</button> : canPlace && ((file.domain === "asset" && file.kind === "image") || (file.domain === "runway" && ["video", "audio"].includes(file.kind))) && !isPlaced?.(file.resourceId, file.domain as "asset" | "runway") ? <button type="button" disabled={!placement.ready || placementPreparing || placement.busy || Boolean(placement.pending) || file.status !== "ready"} onClick={() => void place(file)}>{file.domain === "asset" && file.archived ? "以新版本放入画布" : "放入画布"}</button> : null}
     {file.sourceHref ? <a href={file.sourceHref} onClick={close}>{expired(file) ? "回到来源重新导出" : "查看来源"}</a> : null}
   </div>;
-  return <Dialog label="生成文件" onClose={() => selected ? back() : close()} returnFocusSelector='[data-guide="workspace-functions"]' className={styles.dialog}>
+  return <Dialog label="生成文件" onClose={() => selected ? back() : close()} returnFocusSelector='[data-guide="workspace-functions"]' className={panel.picker}>
     <div className={styles.shell} data-generated-files>
-      <header className={styles.header}><div><h2>生成文件</h2><p>项目中的图片、媒体和导出记录</p></div><button type="button" aria-label="关闭生成文件" onClick={close}><WorkspaceIcon name="close" /></button></header>
+      <CanvasPanelHeader title="生成文件" closeLabel="关闭生成文件" onClose={close} />
       {placement.pending || placement.error || placementError || placementPreparing || placedNode ? <section className={styles.placement} aria-label="文件放置状态">
         {placement.pending ? <><span>{placement.pending.title} 的放置尚待确认</span>{canPlace ? <button type="button" disabled={placement.busy || placementPreparing} onClick={() => void place()}>{placement.busy || placementPreparing ? "正在放入画布…" : "继续确认放置"}</button> : <span>当前只能查看，请恢复编辑权限后继续。</span>}</> : placementPreparing ? <span role="status">正在准备白板…</span> : null}
         {placement.error || placementError ? <p role="alert">{placement.error ?? placementError}</p> : null}
@@ -132,14 +137,28 @@ function GeneratedFilesContent({ projectId, accountId, onClose, onLocate, canPla
         {placedNode && !placement.pending ? <><span role="status">已放入白板</span><button type="button" onClick={() => { if (placedMedia) close(); else if (onLocate(placedNode)) close(); }}>{placedMedia ? "返回白板" : "查看已放入的图片"}</button></> : null}
       </section> : null}
       <div hidden={Boolean(selected)} className={styles.listView} inert={Boolean(selected)}>
-        <div className={styles.controls}><label className={styles.search}>查找<input type="search" value={search} maxLength={120} onChange={event => setSearch(event.target.value)} placeholder="名称、操作或文件编号" aria-label="查找生成文件" /></label>
-          <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>刷新文件</button>
+        <div className={styles.controls}>
+          <SearchField className={styles.search} value={search} maxLength={120}
+            onChange={event => setSearch(event.target.value)} placeholder="名称、操作或文件编号" aria-label="查找生成文件" />
+          <Button loading={query.isFetching} onClick={() => void query.refetch()}>刷新文件</Button>
         </div>
-        <div className={styles.filters} role="group" aria-label="生成文件类型">{filters.map(([value, label]) => <button type="button" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>{label}</button>)}</div>
+        <div className={styles.filters}>
+          <SegmentedControl label="生成文件类型" options={filters} value={kind} onChange={setKind} />
+        </div>
         <div ref={list} className={styles.list} aria-label="生成文件列表" aria-busy={query.isFetching}>
-          {query.isPending ? <p role="status" className={styles.empty}>正在读取生成文件…</p> : null}
-          {query.isError ? <div role="alert" className={styles.error}><span>{query.error.message}</span><button type="button" disabled={query.isFetching} onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}>重试读取文件</button></div> : null}
-          {!query.isPending && !query.isError && !files.length ? <p className={styles.empty}>{q ? "没有找到匹配的生成文件" : kind === "all" ? "项目还没有生成文件" : `暂无${kindLabels[kind as keyof typeof kindLabels]}文件`}</p> : null}
+          {query.isPending ? <Skeleton label="正在读取生成文件" className={styles.loading} /> : null}
+          {query.isError ? (
+            <Notice tone="error" action={
+              <Button loading={query.isFetching} onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}>
+                重试读取文件
+              </Button>
+            }>{query.error.message}</Notice>
+          ) : null}
+          {!query.isPending && !query.isError && !files.length ? (
+            <EmptyState title={q ? "没有找到匹配的生成文件" : kind === "all" ? "项目还没有生成文件" : `暂无${kindLabels[kind]}文件`}>
+              {!q && kind === "all" ? "画布 PNG 下载到本机。" : null}
+            </EmptyState>
+          ) : null}
           {files.map(file => <article key={file.id} className={styles.row} data-generated-file-id={file.id}>
             <button type="button" className={styles.previewButton} data-file-preview={file.id} aria-label={`预览 ${file.title}`} onClick={() => { setSelected(file); setPathOpen(false); }}>
               {file.previewUrl ? <ImagePreview src={file.previewUrl} alt="" retryable={false} revealOnLoad={false} /> : <span className={styles.fileKind}>{kindLabels[file.kind]}</span>}
@@ -154,17 +173,43 @@ function GeneratedFilesContent({ projectId, accountId, onClose, onLocate, canPla
           </article>)}
           {query.hasNextPage && !query.isFetchNextPageError ? <button type="button" className={styles.more} disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? "正在读取…" : "加载更多文件"}</button> : null}
         </div>
-        <footer className={styles.footer}><span>已读取 {files.length} 项{query.hasNextPage ? "，还有更多" : ""}</span><span role="status">{notice}</span></footer>
+        <div className={styles.footer} role="status">{notice}</div>
       </div>
       {selected ? <div className={styles.detail}>
-        <button type="button" className={styles.back} onClick={back}>返回文件列表</button>
+        <Button variant="ghost" onClick={back}><WorkspaceIcon name="back" />返回文件列表</Button>
         <h3 ref={previewHeading} tabIndex={-1}>{selected.title}</h3>
-        <div className={styles.metadata}><span>{selected.operation}</span><time dateTime={selected.createdAt}>{dateFormatter.format(new Date(selected.createdAt))}</time>{selected.archived ? <span>已归档</span> : null}</div>
-        {selected.status !== "ready" || expired(selected) ? <p>{expired(selected) ? selected.sourceHref ? "文件已过期，生成记录仍保留。请回到来源重新导出。" : "文件已过期，原来源已不可用，导出记录仍保留。" : "文件暂不可用，生成记录仍保留。"}</p> : selected.kind === "image" ? <div className={styles.largePreview}><ImagePreview src={selected.contentUrl ?? undefined} alt={selected.title} revealOnLoad={false} /></div> : selected.kind === "video" || selected.kind === "audio" ? <GeneratedMedia key={selected.id} file={selected} /> : <p>文档可下载后查看。</p>}
-        {actions(selected)}
-        {downloadError?.id === selected.id ? <p role="alert" className={styles.rowError}>{downloadError.message}</p> : null}
-        <p role="status">{notice}</p>
-        {selected.domain === "asset" ? <><button type="button" aria-expanded={pathOpen} onClick={() => setPathOpen(value => !value)}>{pathOpen ? "收起设计路径" : "查看设计路径"}</button>{pathOpen ? <DesignPathPanel assetId={selected.resourceId} readOnly embedded /> : null}</> : null}
+        <div className={styles.detailLayout}>
+          <div className={styles.previewStage}>
+            {selected.status !== "ready" || expired(selected) ? (
+              <p>{expired(selected) ? selected.sourceHref ? "文件已过期，生成记录仍保留。请回到来源重新导出。" : "文件已过期，原来源已不可用，导出记录仍保留。" : "文件暂不可用，生成记录仍保留。"}</p>
+            ) : selected.kind === "image" ? (
+              <div className={styles.largePreview}><ImagePreview src={selected.contentUrl ?? undefined} alt={selected.title} revealOnLoad={false} /></div>
+            ) : selected.kind === "video" || selected.kind === "audio" ? (
+              <GeneratedMedia key={selected.id} file={selected} />
+            ) : (
+              <p>文档可下载后查看。</p>
+            )}
+          </div>
+          <div className={styles.previewInfo}>
+            <div className={styles.metadata}><span>{selected.operation}</span><time dateTime={selected.createdAt}>{dateFormatter.format(new Date(selected.createdAt))}</time>{selected.archived ? <span>已归档</span> : null}</div>
+            {actions(selected)}
+            {canPlace && selected.kind === "image" && selected.status === "ready" && !selected.archived &&
+              (selected.domain === "asset" || selected.domain === "runway" && ["模特图", "服装图"].includes(selected.operation))
+              ? <FittingRoomSourceActions projectId={projectId} canEdit
+                source={{ kind: selected.domain, id: selected.resourceId }}
+                garment={selected.domain === "asset" || selected.operation === "服装图"}
+                model={selected.domain === "asset" || selected.operation === "模特图"} />
+              : null}
+            {downloadError?.id === selected.id ? <p role="alert" className={styles.rowError}>{downloadError.message}</p> : null}
+            <p className={styles.previewStatus} role="status">{notice}</p>
+            {selected.domain === "asset" ? (
+              <Button variant="ghost" aria-expanded={pathOpen} onClick={() => setPathOpen(value => !value)}>
+                {pathOpen ? "收起设计路径" : "查看设计路径"}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+        {selected.domain === "asset" && pathOpen ? <DesignPathPanel assetId={selected.resourceId} embedded /> : null}
       </div> : null}
     </div>
   </Dialog>;

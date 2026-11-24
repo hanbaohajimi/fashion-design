@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import type { ContextItem } from "./design-context.schemas";
 
 /** A prompt projection deliberately never serializes arbitrary node payloads. */
 export interface ContextGraphNode {
@@ -65,70 +63,6 @@ export function projectParameters(value: unknown) {
   return result;
 }
 
-export function projectBrief(value: unknown) {
-  const brief = contextObject(value);
-  return {
-    summary: safeContextText(brief.summary),
-    garmentType: safeContextText(brief.garmentType, 120) || null,
-    constraints: (Array.isArray(brief.constraints) ? brief.constraints : []).slice(0, 24).map((item) => {
-      const constraint = contextObject(item);
-      return {
-        id: contextText(constraint.id, 128), requirement: safeContextText(constraint.requirement, 600),
-        dimension: contextText(constraint.dimension, 40), mode: contextText(constraint.mode, 40),
-        priority: contextText(constraint.priority, 40), origin: contextText(constraint.origin, 40),
-        verification: contextText(constraint.verification, 40),
-        evidenceIds: stringIds(constraint.evidenceIds), sourceQuote: safeContextText(constraint.sourceQuote, 600) || null,
-      };
-    }),
-    unknowns: textList(brief.unknowns, 24, 300),
-  };
-}
-
-/** Graph constraints remain attached to their producing branch, including in a global overview. */
-export function projectGraphRequirements(graph: ContextGraph, related: ReadonlySet<string>, hasFocus: boolean): ContextItem[] {
-  const modes: Record<string, string> = { require: "要求", preserve: "保留", change: "修改", avoid: "避免" };
-  const verification: Record<string, string> = { visual: "视觉观察", requires_measurement: "需要测量或试穿资料", requires_specification: "需要规格或性能资料" };
-  return graph.nodes.filter((node) => node.type === "constraint" && (!hasFocus || related.has(node.id))).flatMap((node) => {
-    const brief = contextObject(contextObject(node.payload).brief);
-    return (Array.isArray(brief.constraints) ? brief.constraints : []).slice(0, 24).flatMap((value, index) => {
-      const constraint = contextObject(value);
-      const requirement = safeContextText(constraint.requirement, 1_500);
-      if (!requirement) return [];
-      const origin = constraint.origin === "explicit" ? "explicit" as const : "inferred" as const;
-      const label = modes[contextText(constraint.mode, 40)] ?? "要求";
-      const check = verification[contextText(constraint.verification, 40)];
-      return [{
-        id: `graph_${createHash("sha256").update(`${node.id}\0${contextText(constraint.id, 128) || index}`).digest("hex").slice(0, 32)}`,
-        kind: "requirement" as const,
-        text: `${label}：${requirement}${check ? `（验证：${check}）` : ""}`,
-        origin, priority: origin === "explicit" && constraint.priority === "must" ? "must" as const : "prefer" as const,
-        status: "active" as const, scope: "branch" as const, branchNodeIds: [node.id],
-        sourceMessageId: null, sourceNodeIds: [node.id], sourceQuote: safeContextText(constraint.sourceQuote, 2_000) || requirement,
-      }];
-    });
-  });
-}
-
-export function projectEvaluation(value: unknown) {
-  const report = contextObject(value);
-  return {
-    constraintNodeId: contextText(report.constraintNodeId, 128),
-    inputNodeIds: stringIds(report.inputNodeIds),
-    evaluations: (Array.isArray(report.evaluations) ? report.evaluations : []).slice(0, 4).map((value) => {
-      const evaluation = contextObject(value);
-      return {
-        assetId: contextText(evaluation.assetId, 128), attemptId: contextText(evaluation.attemptId, 128),
-        summary: safeContextText(evaluation.summary, 800),
-        checks: (Array.isArray(evaluation.checks) ? evaluation.checks : []).slice(0, 24).map((value) => {
-          const check = contextObject(value);
-          return { constraintId: contextText(check.constraintId, 128), status: contextText(check.status, 40), observation: safeContextText(check.observation, 500) };
-        }),
-        nextActions: textList(evaluation.nextActions, 8, 300),
-      };
-    }),
-  };
-}
-
 function textList(value: unknown, count: number, length: number): string[] {
   return (Array.isArray(value) ? value : []).map((item) => safeContextText(item, length)).filter(Boolean).slice(0, count);
 }
@@ -150,21 +84,16 @@ export function projectNode(node: ContextGraphNode, detailed: boolean) {
   const payload = contextObject(node.payload);
   const base = { id: node.id, kind: node.kind, type: node.type, title: safeContextText(node.title, 200), status: node.status };
   if (!detailed) return { ...base, detailIncluded: false as const };
-  const decision = contextObject(payload.decision);
   return {
     ...base, detailIncluded: true as const,
-    content: safeContextText(payload.text, 2_000),
+    content: safeContextText(payload.text ?? payload.summary, 2_000),
     assetId: contextText(payload.assetId, 128) || null,
     fileAssetId: contextText(payload.fileAssetId, 128) || null,
     fabricId: contextText(payload.fabricId, 128) || null,
-    trendItemId: contextText(payload.trendItemId, 128) || null,
     color: contextText(payload.color, 40), colors: projectColors(payload.colors),
     tags: textList(payload.tags ?? payload.fabricTags, 30, 120),
     rationale: safeContextText(payload.rationale, 800),
     ...(node.kind === "tool" ? { parameters: projectParameters(payload.params), toolVersion: contextText(payload.toolVersion, 40) } : {}),
-    ...(node.type === "constraint" ? { brief: projectBrief(payload.brief) } : {}),
-    ...(node.type === "evaluation" ? { report: projectEvaluation(payload.report) } : {}),
-    ...(decision.kind ? { decision: { id: contextText(decision.id, 128), kind: contextText(decision.kind, 40), reason: safeContextText(decision.reason, 1_000) } } : {}),
   };
 }
 

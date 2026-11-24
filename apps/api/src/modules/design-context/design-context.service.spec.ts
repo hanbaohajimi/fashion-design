@@ -4,20 +4,21 @@ import type { WorkflowsService } from "../workflows/workflows.service";
 import { DesignContextService } from "./design-context.service";
 import { graphTrajectory, relatedNodeIds } from "./design-context.projector";
 import { mergeDialogSummary } from "./design-context.summary";
+import { emptyProjectDesignContext } from "./design-context.schemas";
 
 const node = (id: string, type: string, payload: unknown = {}, kind = "asset") => ({ id, kind, type, title: id, status: "completed", payload });
 const edge = (sourceNodeId: string, targetNodeId: string, targetPort = "source") => ({ id: `${sourceNodeId}-${targetNodeId}`, sourceNodeId, targetNodeId, sourcePort: "out", targetPort });
 const graph = () => ({
   projectId: "project", revision: 7,
   nodes: [
-    node("goal", "brief", { text: "设计藏蓝色通勤风衣" }),
-    node("constraint-a", "constraint", { brief: { summary: "保持藏蓝色", constraints: [{ id: "c1", requirement: "保持藏蓝色", mode: "preserve", verification: "visual" }] } }),
+    node("goal", "reference_text", { text: "设计藏蓝色通勤风衣" }),
+    node("reference-a", "reference_text", { text: "保持藏蓝色" }),
     node("generator-a", "generate_design", { params: { prompt: "当前新草稿", maskImageUrl: "https://private.example/mask?token=secret" } }, "tool"),
-    node("candidate-a", "candidate", { assetId: "asset-a", imageUrl: "https://private.example/candidate?token=secret", decision: { id: "decision-a", kind: "rejected", reason: "袖口太宽" } }),
+    node("candidate-a", "candidate", { assetId: "asset-a", text: "收窄袖口", imageUrl: "https://private.example/candidate?token=secret", decision: { id: "decision-a", kind: "rejected", reason: "袖口太宽" } }),
     node("generator-b", "generate_design", {}, "tool"), node("candidate-b", "candidate", { assetId: "asset-b" }),
-    node("evaluation-a", "evaluation", { report: { constraintNodeId: "constraint-a", evaluations: [{ assetId: "asset-a", checks: [{ constraintId: "c1", status: "concern", observation: "颜色偏亮" }] }] } }),
+    node("draft-a", "generate_text", { params: { prompt: "总结颜色" } }, "tool"),
   ],
-  edges: [edge("goal", "generator-a", "goal"), edge("constraint-a", "generator-a", "constraint"), edge("generator-a", "candidate-a"), edge("goal", "generator-b", "goal"), edge("generator-b", "candidate-b"), edge("candidate-a", "evaluation-a", "candidate")],
+  edges: [edge("goal", "generator-a", "reference"), edge("reference-a", "generator-a", "reference"), edge("generator-a", "candidate-a"), edge("goal", "generator-b", "reference"), edge("generator-b", "candidate-b"), edge("candidate-a", "draft-a", "reference")],
 });
 
 function fixture() {
@@ -25,7 +26,7 @@ function fixture() {
   const revisions: Array<{ projectId: string; revision: number; state: unknown; sourceMessageId: string | null; mutationId: string | null; requestHash: string; createdAt: Date }> = [];
   let summary: null | { conversationId: string; revision: number; summary: unknown; focusNodeIds: string[]; currentTask: string | null; graphRevision: number; throughMessageId: string | null } = null;
   const messages: Array<{ id: string; role: string; kind: string | null; status: string; content: string; context: unknown; createdAt: Date }> = [{ id: "user-current", role: "USER", kind: null, status: "COMPLETED", content: "请保留藏蓝色，只修改袖口", context: { referencedNodeIds: ["candidate-a"] }, createdAt: new Date("2026-10-15T08:01:00Z") }];
-  const attempts: Array<{ id: string; toolNodeId: string; ordinal: number; status: string; error: string | null; createdAt: Date; requestSnapshot: unknown }> = [{ id: "attempt-a", toolNodeId: "generator-a", ordinal: 1, status: "completed", error: null, createdAt: new Date("2026-10-15T08:00:00Z"), requestSnapshot: { graphRevision: 3, inputNodeIds: ["goal"], request: { prompt: "原冻结提示词", negativePrompt: "禁止红色", referenceImageUrl: "https://private.example/frozen?token=secret" }, inputSnapshot: [{ id: "goal", type: "brief", title: "旧目标", payload: { text: "原冻结输入", url: "https://private.example/source" } }] } }];
+  const attempts: Array<{ id: string; toolNodeId: string; ordinal: number; status: string; error: string | null; createdAt: Date; requestSnapshot: unknown }> = [{ id: "attempt-a", toolNodeId: "generator-a", ordinal: 1, status: "completed", error: null, createdAt: new Date("2026-10-15T08:00:00Z"), requestSnapshot: { graphRevision: 3, inputNodeIds: ["goal"], request: { prompt: "原冻结提示词", negativePrompt: "禁止红色", referenceImageUrl: "https://private.example/frozen?token=secret" }, inputSnapshot: [{ id: "goal", type: "reference_text", title: "旧目标", payload: { text: "原冻结输入", url: "https://private.example/source" } }] } }];
   const db = {
     project: { findUnique: vi.fn().mockResolvedValue({ id: "project", archived: false, deletedAt: null, workspace: { ownerId: "user" } }), findFirst: vi.fn(async () => ({ id: "project", archived: false })) },
     workflowGraph: { findUnique: vi.fn(async () => ({ revision: 7 })), updateMany: vi.fn(async () => ({ count: 1 })) },
@@ -60,7 +61,6 @@ function fixture() {
     },
     workflowAttempt: { findMany: vi.fn(async () => attempts), count: vi.fn(async () => attempts.length) },
     workflowNodeVersion: { findMany: vi.fn(async () => [{ id: "version-a", nodeId: "generator-a", kind: "tool", type: "generate_design", title: "生成方案", payload: { params: { prompt: "银色窄袖口" } } }]) },
-    designAssetDecision: { findMany: vi.fn(async () => [{ id: "decision-a", assetId: "asset-a", kind: "rejected", reason: "袖口太宽", createdAt: new Date() }]) },
     workflowProposal: { updateMany: vi.fn(async () => ({ count: 0 })) },
     $transaction: async <T>(run: (transaction: unknown) => Promise<T>) => run(db),
   };
@@ -73,7 +73,7 @@ describe("DesignContextService", () => {
     const { service, revisions } = fixture();
     await service.patch("user", "project", { baseRevision: 0, operations: [{ type: "set_objective", text: "设计通勤风衣" }, { type: "upsert_item", item: { id: "color", kind: "requirement", text: "保持藏蓝色", priority: "must" } }] });
     const corrected = await service.patch("user", "project", { baseRevision: 1, operations: [{ type: "set_objective", text: "设计轻量通勤风衣" }, { type: "deactivate_item", id: "color" }] });
-    expect(corrected.state).toMatchObject({ initialObjective: "设计藏蓝色通勤风衣", currentObjective: "设计轻量通勤风衣", requirements: [{ id: "color", status: "inactive" }] });
+    expect(corrected.state).toMatchObject({ initialObjective: "设计通勤风衣", currentObjective: "设计轻量通勤风衣", requirements: [{ id: "color", status: "inactive" }] });
     expect(revisions).toHaveLength(2);
     expect((await service.build("user", "project", { conversationId: "another-conversation" })).context.currentObjective).toBe("设计轻量通勤风衣");
   });
@@ -93,54 +93,31 @@ describe("DesignContextService", () => {
     const nested = vi.spyOn(db, "$transaction");
     const result = await service.patchInTransaction("user", "project", { baseRevision: 0, sourceMessageId: "user-current", operations: [{ type: "set_objective", text: "轻量化通勤风衣" }] }, db as unknown as Parameters<DesignContextService["patchInTransaction"]>[3], graph());
     expect(nested).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ revision: 1, state: { initialObjective: "设计藏蓝色通勤风衣", currentObjective: "轻量化通勤风衣" } });
+    expect(result).toMatchObject({ revision: 1, state: { initialObjective: "轻量化通勤风衣", currentObjective: "轻量化通勤风衣" } });
     expect(db.workflowProposal.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "pending" }), data: { status: "superseded" } }));
   });
 
   it("推断降为prefer，分支偏好不污染兄弟分支，必须保留真实来源", async () => {
     const { service } = fixture();
-    await service.patch("user", "project", { baseRevision: 0, operations: [{ type: "upsert_item", item: { id: "sleeve", kind: "preference", text: "这个方案尝试窄袖口", origin: "inferred", priority: "must", scope: "branch", branchNodeIds: ["candidate-a"], sourceNodeIds: ["candidate-a"], sourceQuote: "袖口太宽" } }] });
+    await service.patch("user", "project", { baseRevision: 0, operations: [{ type: "upsert_item", item: { id: "sleeve", kind: "preference", text: "这个方案尝试窄袖口", origin: "inferred", priority: "must", scope: "branch", branchNodeIds: ["candidate-a"], sourceNodeIds: ["candidate-a"], sourceQuote: "收窄袖口" } }] });
     expect((await service.build("user", "project", { referencedNodeIds: ["candidate-a"] })).context.preferences).toMatchObject([{ id: "sleeve", priority: "prefer" }]);
     expect((await service.build("user", "project", { referencedNodeIds: ["candidate-b"] })).context.preferences).toEqual([]);
     await expect(service.patch("user", "project", { baseRevision: 1, operations: [{ type: "upsert_item", item: { id: "fake", kind: "preference", text: "不存在的偏好", origin: "inferred" } }] })).rejects.toThrow("真实消息或节点来源");
     await expect(service.patch("user", "project", { baseRevision: 1, operations: [{ type: "upsert_item", item: { id: "fake", kind: "preference", text: "不存在的偏好", sourceNodeIds: ["outside-project"] } }] })).rejects.toThrow("当前项目");
   });
 
-  it("真实约束进入顶层要求并保留分支来源、保留方式和验证限制，推断不得升为must", async () => {
-    const { service, workflows } = fixture();
-    const branched = graph();
-    const constraintA = branched.nodes.find((item) => item.id === "constraint-a");
-    if (!constraintA) throw new Error("test constraint missing");
-    constraintA.payload = { brief: { constraints: [
-      { id: "explicit-a", requirement: "保持藏蓝色", mode: "preserve", origin: "explicit", priority: "must", verification: "visual", sourceQuote: "保留藏蓝色" },
-      { id: "inferred-a", requirement: "袖口可能需要更窄", mode: "change", origin: "interpretation", priority: "must", verification: "requires_measurement" },
-    ] } };
-    branched.nodes.push(node("constraint-b", "constraint", { brief: { constraints: [{ id: "explicit-b", requirement: "避免红色", mode: "avoid", origin: "explicit", priority: "must", verification: "visual" }] } }));
-    branched.edges.push(edge("constraint-b", "generator-b", "constraint"));
-    workflows.get.mockResolvedValue(branched);
-    await service.patch("user", "project", { baseRevision: 0, operations: [{ type: "upsert_item", item: { id: "project-item", kind: "requirement", text: "项目共同要求" } }] });
-    const focused = (await service.build("user", "project", { referencedNodeIds: ["candidate-a"] })).context;
-    expect(focused.requirements).toHaveLength(3);
-    expect(focused.requirements).toContainEqual(expect.objectContaining({ text: "保留：保持藏蓝色（验证：视觉观察）", origin: "explicit", priority: "must", scope: "branch", branchNodeIds: ["constraint-a"], sourceNodeIds: ["constraint-a"], sourceQuote: "保留藏蓝色" }));
-    expect(focused.requirements).toContainEqual(expect.objectContaining({ text: "修改：袖口可能需要更窄（验证：需要测量或试穿资料）", origin: "inferred", priority: "prefer" }));
-    expect(focused.requirements.some((item) => item.sourceNodeIds.includes("constraint-b"))).toBe(false);
-    const overview = (await service.build("user", "project")).context;
-    expect(overview.requirements.filter((item) => item.scope === "branch")).toHaveLength(3);
-    expect(overview.coverage.memory.graphRequirements).toBe(3);
-    const otherBranch = (await service.build("user", "project", { referencedNodeIds: ["candidate-b"] })).context;
-    expect(otherBranch.requirements.filter((item) => item.scope === "branch")).toMatchObject([{ text: "避免：避免红色（验证：视觉观察）", branchNodeIds: ["constraint-b"] }]);
-    expect((await service.get("user", "project")).state.requirements).toHaveLength(1);
-  });
 
-  it("保留端口图、自然语言分支、冻结尝试、评价和具体否决；不传图片地址", async () => {
+  it("投影端口图、分支、冻结尝试与文字起草", async () => {
     const { service } = fixture();
     const { context } = await service.build("user", "project", { conversationId: "conversation", referencedNodeIds: ["candidate-a"] });
     expect(context.nodes).toHaveLength(7);
-    expect(context.edges).toContainEqual(expect.objectContaining({ sourceNodeId: "constraint-a", targetNodeId: "generator-a", targetPort: "constraint" }));
-    expect(context.trajectory.branches[0]?.description).toContain("constraint-a[constraint]");
+    expect(context.edges).toContainEqual(expect.objectContaining({ sourceNodeId: "reference-a", targetNodeId: "generator-a", targetPort: "reference" }));
+    expect(context.trajectory.branches[0]?.description).toContain("reference-a[reference]");
     expect(context.attempts[0]).toMatchObject({ parameters: { prompt: "原冻结提示词" }, frozenInputs: [{ content: "原冻结输入" }] });
-    expect(context.nodes.find((item) => item.id === "evaluation-a")).toMatchObject({ report: { evaluations: [{ checks: [{ observation: "颜色偏亮" }] }] } });
-    expect(context.decisions[0]).toMatchObject({ assetId: "asset-a", reason: "袖口太宽" });
+    expect(context.nodes.find((item) => item.id === "draft-a")).toMatchObject({ parameters: { prompt: "总结颜色" } });
+    expect(context).not.toHaveProperty("decisions");
+    expect(context.nodes.find((entry) => entry.id === "candidate-a")).not.toHaveProperty("decision");
+    expect(JSON.stringify(context)).not.toContain("袖口太宽");
     expect(context.dialog).toContainEqual(expect.objectContaining({ id: "user-current", content: "请保留藏蓝色，只修改袖口" }));
     expect(JSON.stringify(context)).not.toContain("private.example");
     expect(JSON.stringify(context)).not.toContain("token=secret");
@@ -201,30 +178,30 @@ describe("DesignContextService", () => {
     await expect(service.patch("user", "project", { baseRevision: 2, operations: [{ type: "upsert_item", item: { ...item, sourceQuote: "不存在的版本文字" } }] })).rejects.toThrow("真实版本快照");
   });
 
-  it("多个需求不会被擅自压成第一条，首次读取会初始化可供CAS校验的项目上下文", async () => {
+  it("旧文字可引用且不会自动成为项目目标，首次读取仍初始化上下文版本", async () => {
     const { service, workflows, db } = fixture();
     const multiple = graph();
     multiple.nodes.push(node("goal-b", "brief", { text: "运动夹克方案" }));
     workflows.get.mockResolvedValue(multiple);
-    const { context } = await service.build("user", "project");
+    const { context } = await service.build("user", "project", { referencedNodeIds: ["goal"] });
     expect(context.currentObjective).toBeNull();
-    expect(context.goals).toHaveLength(2);
-    expect(context.ambiguities[0]).toContain("多个设计需求");
+    expect(context.goals).toEqual([]);
+    expect(context.ambiguities).toEqual([]);
+    expect(context.referencedNodeIds).toEqual(["goal"]);
     expect(db.projectDesignContext.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ projectId: "project" }) }));
   });
 
-  it("先打开空画布后补充的唯一初始需求会持久保存，后续多个分支不丢失初始目标", async () => {
-    const { service, workflows } = fixture();
-    workflows.get.mockResolvedValue({ ...graph(), nodes: [], edges: [] });
-    expect((await service.build("user", "project")).context.initialObjective).toBeNull();
-    workflows.get.mockResolvedValue(graph());
-    const initialized = await service.build("user", "project");
-    expect(initialized.context.contextRevision).toBe(1);
-    const multiple = graph();
-    multiple.nodes.push(node("goal-b", "brief", { text: "运动夹克方案" }));
-    workflows.get.mockResolvedValue(multiple);
-    expect((await service.build("user", "project")).context).toMatchObject({ initialObjective: "设计藏蓝色通勤风衣", currentObjective: "设计藏蓝色通勤风衣" });
-    expect((await service.get("user", "project")).state.objectiveSourceNodeIds).toEqual(["goal"]);
+  it("老版本由文字节点自动保存的目标退出当前上下文，保留存档", async () => {
+    const { service, db } = fixture();
+    const saved = { ...emptyProjectDesignContext(), initialObjective: "旧的自动目标",
+      currentObjective: "旧的自动目标", objectiveOrigin: "explicit", objectiveSourceNodeIds: ["goal"] };
+    await db.projectDesignContext.upsert({ create: { state: saved } });
+    expect((await service.build("user", "project")).context).toMatchObject({
+      contextRevision: 0, initialObjective: null, currentObjective: null,
+    });
+    expect((await service.get("user", "project")).state.currentObjective).toBeNull();
+    expect(await db.projectDesignContext.findUnique()).toMatchObject({ state: saved });
+    expect(db.projectDesignContext.updateMany).not.toHaveBeenCalled();
   });
 
   it("焦点分支历史独立检索，旧尝试不会被全项目近期尝试挤掉", async () => {
@@ -233,7 +210,7 @@ describe("DesignContextService", () => {
     db.workflowAttempt.findMany.mockResolvedValueOnce([old]).mockResolvedValueOnce([{ ...old, id: "new-unrelated", toolNodeId: "generator-b", createdAt: new Date() }]);
     const { context } = await service.build("user", "project", { referencedNodeIds: ["candidate-a"] });
     expect(context.attempts[0]).toMatchObject({ id: "old-focused", parameters: { prompt: "旧焦点真实输入" } });
-    expect(db.workflowAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ toolNodeId: { in: ["generator-a"] } }) }));
+    expect(db.workflowAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ toolNodeId: { in: ["generator-a", "draft-a"] } }) }));
   });
 
   it("会话摘要只推进实际处理的游标，保留会话任务与焦点", async () => {
@@ -264,10 +241,10 @@ describe("DesignContextService", () => {
 describe("design graph traversal", () => {
   it("共享祖先不会使一个候选的焦点遍历扩散到兄弟分支", () => {
     const related = relatedNodeIds(graph(), ["candidate-a"]);
-    expect([...related]).toEqual(expect.arrayContaining(["goal", "generator-a", "constraint-a", "evaluation-a"]));
+    expect([...related]).toEqual(expect.arrayContaining(["goal", "generator-a", "reference-a", "draft-a"]));
     expect(related.has("candidate-b")).toBe(false);
     expect(related.has("generator-b")).toBe(false);
-    expect(graphTrajectory(graph()).branches).toHaveLength(2);
+    expect(graphTrajectory(graph()).branches).toHaveLength(3);
   });
 });
 

@@ -27,21 +27,6 @@ describe("WarmTooltip adapted canvas behavior", () => {
     expect(first.getAttribute("aria-describedby")).toBe("original");
     fireEvent.keyDown(document, { key: "Escape" }); expect(screen.queryByRole("tooltip")).toBeNull();
   });
-  it("long press explains without executing; movement cancels and ordinary tap still executes", () => {
-    const click = vi.fn();
-    render(<WarmTooltip content="生成"><button onClick={click}>开始</button></WarmTooltip>);
-    const button = screen.getByRole("button", { name: "开始" });
-    fireEvent.pointerDown(button, { pointerType: "touch", clientX: 10, clientY: 10 }); advance(500);
-    expect(screen.getByRole("tooltip").textContent).toBe("生成");
-    fireEvent.pointerUp(button, { pointerType: "touch" }); fireEvent.click(button); fireEvent.pointerLeave(button, { pointerType: "touch" }); advance(500);
-    expect(click).not.toHaveBeenCalled(); expect(screen.getByRole("tooltip").textContent).toBe("生成");
-    fireEvent.pointerDown(button, { pointerType: "touch", clientX: 10, clientY: 10 });
-    fireEvent.pointerMove(button, { pointerType: "touch", clientX: 30, clientY: 10 }); advance(600);
-    expect(screen.queryByRole("tooltip")).toBeNull();
-    fireEvent.pointerUp(button, { pointerType: "touch" });
-    fireEvent.pointerDown(button, { pointerType: "touch" }); fireEvent.pointerUp(button, { pointerType: "touch" }); fireEvent.click(button);
-    expect(click).toHaveBeenCalledTimes(1);
-  });
   it("leaving before delay and unmounting cancel timers and leave no stale portal", () => {
     const view = render(<WarmTooltip content="删除"><button>删除</button></WarmTooltip>);
     const button = screen.getByRole("button", { name: "删除" });

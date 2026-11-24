@@ -60,9 +60,8 @@ export function FabricStructuredFilters({ onApply }: { readonly onApply: (query:
       <Button variant="primary" type="submit">应用筛选</Button>
       <Button onClick={clear}>重置</Button>
       {mobile ? <Button onClick={() => setOpen(false)}>取消</Button> : null}
-      <span>仅筛选已填写的规格，图片标签不会作为成分或克重依据。</span>
     </div>
-    <p role={error ? "alert" : undefined} className={styles.filterError}>{error}</p>
+    {error ? <p role="alert" className={styles.filterError}>{error}</p> : null}
   </form>;
   return <>
     <div className={styles.filterChips} aria-label="已启用的规格筛选">

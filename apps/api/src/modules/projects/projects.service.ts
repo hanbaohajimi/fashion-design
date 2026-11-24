@@ -7,29 +7,25 @@ import {
 } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 
-import {
-  isRetiredBoardShapeType,
-  RETIRED_BOARD_SHAPE_TYPE,
-  stripRetiredBoardShapes,
-} from "../boards/boards.schemas";
 import type {
   CreateProjectInput,
   ListProjectsInput,
   UpdateProjectInput,
 } from "./projects.schemas";
 
-import { ProjectAccessPolicy, type ProjectAction } from "../studio/project-access.policy";
+import { ProjectAccessPolicy } from "../studio/project-access.policy";
 
 export const PROJECTS_DB = Symbol("PROJECTS_DB");
 
 type ProjectsDatabase = Pick<
   PrismaClient,
-  "$transaction" | "designAsset" | "project" | "workspace" | "workspaceMember"
+  "$transaction" | "designAsset" | "project" | "workspace"
 >;
 
 interface ProjectRecord {
   readonly _count?: {
     readonly designAssets: number;
+    readonly canvasCreations?: number;
   };
   readonly archived: boolean;
   readonly coverAssetId: string | null;
@@ -41,7 +37,15 @@ interface ProjectRecord {
     readonly id: string;
   }[];
   readonly updatedAt: Date;
+  readonly lastEditedAt?: Date;
+  readonly canvasDocument?: { readonly objectCount: number } | null;
 }
+
+const projectSummary = {
+  _count: { select: { designAssets: true, canvasCreations: true } },
+  canvasDocument: { select: { objectCount: true } },
+  designAssets: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true }, take: 1 },
+} satisfies Prisma.ProjectInclude;
 
 function toProjectResponse(project: ProjectRecord) {
   const coverAssetId =
@@ -49,6 +53,8 @@ function toProjectResponse(project: ProjectRecord) {
   return {
     archived: project.archived,
     assetCount: project._count?.designAssets ?? 0,
+    canvasObjectCount: project.canvasDocument?.objectCount ?? 0,
+    creationCount: project._count?.canvasCreations ?? 0,
     coverAssetId,
     coverUrl: coverAssetId
       ? `/api/design-assets/${encodeURIComponent(coverAssetId)}/thumbnail`
@@ -57,6 +63,7 @@ function toProjectResponse(project: ProjectRecord) {
     id: project.id,
     name: project.name,
     updatedAt: project.updatedAt,
+    lastEditedAt: project.lastEditedAt ?? project.updatedAt,
   };
 }
 
@@ -90,16 +97,9 @@ export class ProjectsService {
     const [projects, total, activeProjects, totalAssets, projectsWithAssets] =
       await Promise.all([
         this.database.project.findMany({
-          include: {
-            _count: { select: { designAssets: true } },
-            designAssets: {
-              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-              select: { id: true },
-              take: 1,
-            },
-          },
+          include: projectSummary,
           where,
-          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          orderBy: [{ lastEditedAt: "desc" }, { id: "desc" }],
           skip,
           take: input.limit,
         }),
@@ -134,7 +134,7 @@ export class ProjectsService {
   }
 
   async get(userId: string, projectId: string) {
-    return toProjectResponse(await this.assertOwnership(userId, projectId, false, "read"));
+    return toProjectResponse(await this.assertOwnership(userId, projectId));
   }
 
   async create(
@@ -156,6 +156,7 @@ export class ProjectsService {
     }
 
     const existing = await this.database.project.findFirst({
+      include: projectSummary,
       where: {
         idempotencyKey,
         wsId: workspace.id,
@@ -175,10 +176,12 @@ export class ProjectsService {
 
     try {
       const project = await this.database.project.create({
+        include: projectSummary,
         data: {
           idempotencyKey,
           name: input.name,
           wsId: workspace.id,
+          canvasDocument: { create: { snapshot: {}, initializedFrom: "empty" } },
         },
       });
 
@@ -189,6 +192,7 @@ export class ProjectsService {
         error.code === "P2002"
       ) {
         const duplicated = await this.database.project.findFirst({
+          include: projectSummary,
           where: {
             idempotencyKey,
             wsId: workspace.id,
@@ -208,17 +212,10 @@ export class ProjectsService {
     await this.assertOwnership(userId, projectId);
     const project = await this.database.project.update({
       where: { id: projectId },
-      include: {
-        _count: { select: { designAssets: true } },
-        designAssets: {
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          select: { id: true },
-          take: 1,
-        },
-      },
+      include: projectSummary,
       data: {
         ...(input.archived === undefined ? {} : { archived: input.archived }),
-        ...(input.name === undefined ? {} : { name: input.name }),
+        ...(input.name === undefined ? {} : { name: input.name, lastEditedAt: new Date() }),
       },
     });
 
@@ -226,46 +223,31 @@ export class ProjectsService {
   }
 
   async duplicate(userId: string, projectId: string, idempotencyKey: string) {
-    const authorizedSource = await this.assertOwnership(userId, projectId);
+    const authorizedSource = await this.access.require(userId, projectId);
     try {
       const duplicated = await this.database.$transaction(async (transaction) => {
-    const source = await transaction.project.findUnique({
-      where: { id: projectId },
-      include: {
-        boardElements: {
-          where: { shapeType: { not: RETIRED_BOARD_SHAPE_TYPE } },
-        },
-        boardSnapshot: true,
-        canvasDocument: true,
-        canvasBindings: true,
-        canvasCreations: { include: { runs: true } },
-        collections: {
-          include: {
-            dna: true,
-            looks: true,
-            similarities: true,
-          },
-        },
-        designAssets: true,
-        workflowGraph: { include: { nodes: true, edges: true } },
-        designContext: true,
-        workspace: { select: { ownerId: true } },
-      },
-    });
-    if (!source || source.deletedAt) {
-      throw new NotFoundException({
-        code: "PROJECT_NOT_FOUND",
-        message: "项目不存在",
-      });
-    }
-    await this.access.require(userId, projectId, "edit", transaction);
-    const existing = await transaction.project.findFirst({
-      where: { idempotencyKey, wsId: source.wsId },
-    });
-    if (existing && !existing.deletedAt) {
-      return existing;
-    }
-    if (existing) throw new ConflictException("该幂等键已用于删除的项目");
+          const permission = await this.access.require(userId, projectId, transaction);
+          const existing = await transaction.project.findFirst({
+            include: projectSummary,
+            where: { idempotencyKey, wsId: permission.workspaceId },
+          });
+          if (existing && !existing.deletedAt) return existing;
+          if (existing) throw new ConflictException("该幂等键已用于删除的项目");
+          const source = await transaction.project.findUnique({
+            where: { id: projectId },
+            include: {
+              canvasDocument: true,
+              canvasBindings: true,
+              canvasCreations: { include: { runs: true } },
+              collections: { include: { dna: true, looks: true, similarities: true } },
+              designAssets: true,
+              workflowGraph: { include: { nodes: true, edges: true } },
+              designContext: true,
+            },
+          });
+          if (!source || source.deletedAt) {
+            throw new NotFoundException({ code: "PROJECT_NOT_FOUND", message: "项目不存在" });
+          }
           const assetIdMap = new Map(
             source.designAssets.map((asset) => [asset.id, randomUUID()]),
           );
@@ -277,7 +259,7 @@ export class ProjectsService {
             ids.set(`shape:creation-${creation.id}`, `shape:creation-${id}`);
             for (const run of creation.runs) ids.set(run.id, randomUUID());
           }
-          for (const item of [...source.collections, ...source.boardElements, ...(source.workflowGraph?.nodes ?? []), ...(source.workflowGraph?.edges ?? [])]) {
+          for (const item of [...source.collections, ...(source.workflowGraph?.nodes ?? []), ...(source.workflowGraph?.edges ?? [])]) {
             if (item.id) ids.set(item.id, randomUUID());
           }
           const remappedCoverAssetId = source.coverAssetId
@@ -290,7 +272,6 @@ export class ProjectsService {
               name: `${source.name} 副本`.slice(0, 80),
               wsId: source.wsId,
               workflowAgentVersion: source.workflowAgentVersion,
-              canvasInteractionMode: source.canvasInteractionMode,
             },
           });
           ids.set(source.id, project.id);
@@ -319,50 +300,6 @@ export class ProjectsService {
                   width: asset.width,
                 };
               }),
-            });
-          }
-          if (source.boardSnapshot) {
-            await transaction.boardSnapshot.create({
-              data: {
-                projectId: project.id,
-                revision: 0,
-                snapshot:
-                  source.boardSnapshot.snapshot === null
-                    ? Prisma.JsonNull
-                    : (remapStructuredValue(
-                        stripRetiredBoardShapes(
-                          source.boardSnapshot.snapshot,
-                        ),
-                        ids,
-                      ) as Prisma.InputJsonValue),
-              },
-            });
-          }
-          const copyableBoardElements = source.boardElements.filter(
-            (element) => !isRetiredBoardShapeType(element.shapeType),
-          );
-          if (copyableBoardElements.length > 0) {
-            await transaction.boardElement.createMany({
-              data: copyableBoardElements.map((element) => ({
-                ...(element.id ? { id: requiredMappedId(ids, element.id) } : {}),
-                deletedAt: element.deletedAt,
-                fileAssetId: element.fileAssetId,
-                projectId: project.id,
-                record:
-                  element.record === null
-                    ? Prisma.JsonNull
-                    : (remapStructuredValue(
-                        element.record,
-                        ids,
-                      ) as Prisma.InputJsonValue),
-                role: element.role,
-                roleConfidence: element.roleConfidence,
-                roleInferenceState: element.roleInferenceState,
-                roleLabel: element.roleLabel,
-                roleSource: element.roleSource,
-                shapeId: element.shapeId,
-                shapeType: element.shapeType,
-              })),
             });
           }
           for (const sourceCollection of source.collections) {
@@ -436,13 +373,27 @@ export class ProjectsService {
               });
             }
           }
+          const completedRunIds = new Set<string>();
           if (source.workflowGraph) {
             const sourceGraph = source.workflowGraph;
+            const completedNodeIds = new Set<string>();
+            for (const node of sourceGraph.nodes) {
+              if (node.status !== "completed") continue;
+              completedNodeIds.add(node.id);
+              if (node.kind === "asset" && node.payload && typeof node.payload === "object" && !Array.isArray(node.payload)) {
+                const runId = node.payload.canvasCreationRunId;
+                if (typeof runId === "string") completedRunIds.add(runId);
+              }
+            }
+            const nodesWithCompletedOutputs = new Set(sourceGraph.edges
+              .filter(edge => completedNodeIds.has(edge.targetNodeId))
+              .map(edge => edge.sourceNodeId));
             await transaction.workflowGraph.create({ data: { projectId: project.id } });
-            const nodes = source.workflowGraph.nodes.map((node) => ({
-              id: requiredMappedId(ids, node.id), projectId: project.id, kind: node.kind, type: node.type, title: node.title,
+            const nodes = sourceGraph.nodes.map((node) => ({
+              id: requiredMappedId(ids, node.id), projectId: project.id, kind: node.kind, title: node.title,
+              type: node.type,
               payload: remapStructuredValue(node.payload, ids, true) as Prisma.InputJsonValue,
-              status: node.status === "completed" && (node.kind === "asset" || sourceGraph.edges.some((edge) => edge.sourceNodeId === node.id && sourceGraph.nodes.some((output) => output.id === edge.targetNodeId && output.status === "completed"))) ? "completed" : "ready",
+              status: node.status === "completed" && (node.kind === "asset" || nodesWithCompletedOutputs.has(node.id)) ? "completed" : "ready",
               x: node.x, y: node.y,
             }));
             const edges = source.workflowGraph.edges.map((edge) => ({ id: requiredMappedId(ids, edge.id), projectId: project.id,
@@ -462,7 +413,7 @@ export class ProjectsService {
               currentResultNodeId: creation.currentResultNodeId ? ids.get(creation.currentResultNodeId) ?? null : null,
               removedAt: creation.removedAt, createdAt: creation.createdAt,
             } });
-            const completed = creation.runs.filter(run => source.workflowGraph?.nodes.some(node => node.kind === "asset" && node.status === "completed" && (node.payload as Record<string, unknown>).canvasCreationRunId === run.id));
+            const completed = creation.runs.filter(run => completedRunIds.has(run.id));
             if (completed.length) await transaction.canvasCreationRun.createMany({ data: completed.map(run => ({
               id: requiredMappedId(ids, run.id), projectId: project.id, creationId, actorId: userId,
               mutationId: randomUUID(), requestHash: run.requestHash, draftRevision: 0,
@@ -471,28 +422,35 @@ export class ProjectsService {
               state: "manual", createdAt: run.createdAt,
             })) });
           }
-          if (source.canvasDocument) {
-            await transaction.canvasDocument.create({ data: { projectId: project.id, snapshot: remapStructuredValue(source.canvasDocument.snapshot, ids, true) as Prisma.InputJsonValue, formatVersion: source.canvasDocument.formatVersion, initializedFrom: "project_copy" } });
-            const bindings = source.canvasBindings.filter((binding) => ids.has(binding.nodeId)).map((binding) => ({ projectId: project.id, shapeId: binding.shapeId, nodeId: requiredMappedId(ids, binding.nodeId), removedAt: binding.removedAt }));
-            if (bindings.length) await transaction.canvasObjectBinding.createMany({ data: bindings });
-          }
+          await transaction.canvasDocument.create({
+            data: {
+              projectId: project.id,
+              snapshot: source.canvasDocument
+                ? remapStructuredValue(source.canvasDocument.snapshot, ids, true) as Prisma.InputJsonValue
+                : {},
+              formatVersion: source.canvasDocument?.formatVersion ?? 1,
+              initializedFrom: "project_copy",
+            },
+          });
+          const bindings = source.canvasBindings.filter((binding) => ids.has(binding.nodeId)).map((binding) => ({
+            projectId: project.id,
+            shapeId: ids.get(binding.shapeId) ?? binding.shapeId,
+            nodeId: requiredMappedId(ids, binding.nodeId),
+            removedAt: binding.removedAt,
+          }));
+          if (bindings.length) await transaction.canvasObjectBinding.createMany({ data: bindings });
           if (source.designContext) {
             const state = source.designContext.state as Record<string, Prisma.JsonValue>;
+            const objective = Array.isArray(state.objectiveSourceNodeIds) && state.objectiveSourceNodeIds.length
+              ? null : state.currentObjective ?? null;
             await transaction.projectDesignContext.create({ data: { projectId: project.id, state: {
-              version: "project-design-context/1", initialObjective: state.currentObjective ?? null, currentObjective: state.currentObjective ?? null,
-              objectiveOrigin: state.currentObjective ? "explicit" : null, objectiveSourceMessageId: null, objectiveSourceNodeIds: [], objectiveSourceQuote: null, requirements: [], preferences: [],
+              version: "project-design-context/1", initialObjective: objective, currentObjective: objective,
+              objectiveOrigin: objective ? "explicit" : null, objectiveSourceMessageId: null, objectiveSourceNodeIds: [], objectiveSourceQuote: null, requirements: [], preferences: [],
             } } });
           }
           return transaction.project.findUniqueOrThrow({
             where: { id: project.id },
-            include: {
-              _count: { select: { designAssets: true } },
-              designAssets: {
-                orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-                select: { id: true },
-                take: 1,
-              },
-            },
+            include: projectSummary,
           });
         }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
       return toProjectResponse(duplicated);
@@ -502,7 +460,8 @@ export class ProjectsService {
         error.code === "P2002"
       ) {
         const concurrent = await this.database.project.findFirst({
-          where: { idempotencyKey, wsId: authorizedSource.wsId, deletedAt: null },
+          include: projectSummary,
+          where: { idempotencyKey, wsId: authorizedSource.workspaceId, deletedAt: null },
         });
         if (concurrent && !concurrent.deletedAt) {
           return toProjectResponse(concurrent);
@@ -513,7 +472,7 @@ export class ProjectsService {
   }
 
   async remove(userId: string, projectId: string): Promise<void> {
-    const project = await this.assertOwnership(userId, projectId, true, "manage");
+    const project = await this.assertOwnership(userId, projectId, true);
 
     if (project.deletedAt) {
       return;
@@ -529,17 +488,11 @@ export class ProjectsService {
     userId: string,
     projectId: string,
     allowDeleted = false,
-    action: ProjectAction = "edit",
   ) {
     const project = await this.database.project.findUnique({
       where: { id: projectId },
       include: {
-        _count: { select: { designAssets: true } },
-        designAssets: {
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          select: { id: true },
-          take: 1,
-        },
+        ...projectSummary,
         workspace: {
           select: { ownerId: true },
         },
@@ -554,7 +507,7 @@ export class ProjectsService {
     }
 
     if (!(allowDeleted && project.deletedAt && project.workspace.ownerId === userId)) {
-      await this.access.require(userId, projectId, action);
+      await this.access.require(userId, projectId);
     }
 
     if (project.deletedAt && !allowDeleted) {

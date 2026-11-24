@@ -19,9 +19,6 @@ const config: AmuxAdapterConfig = {
   baseUrl: "https://api.amux.ai/v1",
   imageModel: "gpt-image-2",
   quality: "high",
-  imageCostUsd: 0.08,
-  editCostUsd: 0.12,
-  creditsPerUsd: 100,
 };
 
 const t2iRequest: AiGenerationRequest = {
@@ -85,13 +82,6 @@ describe("AmuxAdapter", () => {
       model: "gpt-image-2",
       completedResult: {
         images: [{ url: "data:image/png;base64,iVBORw0KGgo=" }],
-      },
-      cost: {
-        rawCost: 0.08,
-        credits: 8,
-        currency: "USD",
-        billableMegapixels: 2,
-        estimated: true,
       },
     });
     await expect(adapter.getStatus(job)).resolves.toEqual({
@@ -158,7 +148,7 @@ describe("AmuxAdapter", () => {
       data: [{ b64_json: "iVBORw0KGgo=" }],
     });
 
-    const job = await adapter.submit(
+    await adapter.submit(
       {
         taskType: "inpaint",
         prompt: "replace collar with a narrow lapel",
@@ -191,7 +181,6 @@ describe("AmuxAdapter", () => {
     expect(form?.get("mask")).toBeInstanceOf(Blob);
     expect(form?.get("response_format")).toBeNull();
     expect(form?.get("output_format")).toBe("png");
-    expect(job.cost).toMatchObject({ rawCost: 0.12, credits: 12 });
   });
 
   it("局部重绘按母图、细节参考的顺序上传两张图，蒙版单独绑定第一张", async () => {

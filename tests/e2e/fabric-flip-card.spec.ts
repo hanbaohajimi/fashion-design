@@ -159,8 +159,8 @@ for (const width of [1440, 1280, 390]) {
   test.describe(`面料双面卡片 ${width}`, () => {
     test.use({
       viewport: { width, height: width < 768 ? 844 : 900 },
-      hasTouch: width < 768,
-      isMobile: width < 768,
+
+
     });
 
     test("纯图、规格、键盘及档案往返保持布局和焦点", async ({
@@ -370,85 +370,4 @@ test("普通动态可连续打断并收敛到目标面，减弱动态立即切�
   expect(
     await rotor.evaluate((element) => getComputedStyle(element).transform),
   ).toBe("none");
-});
-
-test.describe("手机长资料与原生滚动", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("卡片内部滑动只滚动规格，操作保持可见且只读档案不能编辑", async ({
-    page,
-  }) => {
-    await seedFabrics(page);
-    await page.goto("/fabrics");
-    const name = "长名称棉麻混纺面料".repeat(8);
-    const card = page.getByRole("article", {
-      name: `${name}，面料卡片`,
-      exact: true,
-    });
-    await expect(
-      page.getByRole("button", { name: "查看面料规格：棉麻斜纹" }),
-    ).toBeVisible();
-    await page.evaluate(() => window.scrollTo(0, 1000));
-    await card.scrollIntoViewIfNeeded();
-    await card.getByRole("button", { name: `查看面料规格：${name}` }).tap();
-    const back = card.getByRole("button", { name: `返回面料图片：${name}` });
-    const specs = back.locator("[id]");
-    const box = await specs.boundingBox();
-    if (!box) throw new Error("规格区不可见");
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height - 12;
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchStart",
-      touchPoints: [{ x, y }],
-    });
-    for (let i = 1; i <= 6; i += 1) {
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        touchPoints: [{ x, y: y - i * 18 }],
-      });
-      await page.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => resolve()),
-          ),
-      );
-    }
-    // Hold before lifting so this checks a deliberate scroll, without fling.
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          let frames = 0;
-          const hold = () => {
-            if (++frames === 8) resolve();
-            else requestAnimationFrame(hold);
-          };
-          requestAnimationFrame(hold);
-        }),
-    );
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchEnd",
-      touchPoints: [],
-    });
-    await cdp.detach();
-    await expect
-      .poll(() => specs.evaluate((element) => element.scrollTop))
-      .toBeGreaterThan(0);
-    await expect(back).toBeVisible();
-    await expect(
-      card.getByRole("button", { name: `完整档案：${name}` }),
-    ).toBeInViewport();
-    await card.getByRole("button", { name: `完整档案：${name}` }).tap();
-    const dialog = page.getByRole("dialog", { name: "面料档案", exact: true });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "编辑档案" })).toHaveCount(
-      0,
-    );
-    await expect(dialog.getByRole("button", { name: "删除" })).toHaveCount(0);
-    await expect(dialog.getByText("此面料为只读资料")).toBeVisible();
-  });
 });

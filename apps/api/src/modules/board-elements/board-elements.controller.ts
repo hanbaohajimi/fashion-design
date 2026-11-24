@@ -2,11 +2,8 @@ import {
   BadRequestException,
   Body,
   Controller,
-  Get,
-  GoneException,
   Inject,
   Param,
-  Patch,
   Post,
 } from "@nestjs/common";
 import { z } from "zod";
@@ -25,7 +22,7 @@ function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
   if (!result.success) {
     throw new BadRequestException({
       code: "VALIDATION_ERROR",
-      message: result.error.issues[0]?.message ?? "元素角色请求无效",
+      message: result.error.issues[0]?.message ?? "草图引用请求无效",
     });
   }
   return result.data;
@@ -37,9 +34,6 @@ export class BoardElementsController {
     @Inject(BoardElementsService)
     private readonly boardElementsService: BoardElementsService,
   ) {}
-
-  @Post(":shapeId/infer")
-  infer() { throw new GoneException("素材用途标签已停用，请在创作框中说明本次要求"); }
 
   @Post(":shapeId/sketch-reference")
   bindSketchReference(
@@ -57,19 +51,4 @@ export class BoardElementsController {
     );
   }
 
-  @Get(":shapeId/role")
-  getRole(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param("projectId") projectId: string,
-    @Param("shapeId") shapeId: string,
-  ) {
-    return this.boardElementsService.getRole(
-      user.userId,
-      parseOrThrow(projectIdSchema, projectId),
-      parseOrThrow(shapeIdSchema, shapeId),
-    );
-  }
-
-  @Patch("roles")
-  setRoles() { throw new GoneException("素材用途标签已停用，请在创作框中说明本次要求"); }
 }

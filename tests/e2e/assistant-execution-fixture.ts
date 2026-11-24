@@ -26,19 +26,9 @@ export async function assistantExecutionFixture(
     version: 1,
     executionId: base.result.executionId,
     toolNodeId: "generation-tool",
-    title: "藏蓝风衣方案",
     operation: "image",
-    status: "queued",
+    status: "active",
     updatedAt: new Date().toISOString(),
-    counts: {
-      total: 2,
-      preparing: 0,
-      queued: 2,
-      running: 0,
-      completed: 0,
-      failed: 0,
-      canceled: 0,
-    },
     cancelTaskIds: options.canEdit === false ? [] : ["task-1", "task-2"],
   };
   const binding: WorkflowProposalExecution = {
@@ -148,10 +138,6 @@ export async function assistantExecutionFixture(
           }
         : {}),
     };
-    state.activity.preparing =
-      progress.counts.queued + progress.counts.preparing;
-    state.activity.queued = progress.counts.queued;
-    state.activity.executing = progress.counts.running;
   };
   update();
   await page.route(
@@ -160,7 +146,7 @@ export async function assistantExecutionFixture(
       state.messageReads++;
       if (state.holdMessages) await state.holdMessages;
       return state.failMessages
-        ? route.fulfill({ status: 503, json: { message: "执行状态暂不可用" } })
+        ? route.fulfill({ status: 503, json: { message: "暂时无法刷新对话" } })
         : route.fulfill({ json: { items: state.messages, nextCursor: null } });
     },
   );
@@ -178,11 +164,6 @@ export async function assistantExecutionFixture(
       progress.cancelTaskIds = progress.cancelTaskIds.filter(
         (value) => value !== id,
       );
-      if (progress.counts.queued) progress.counts.queued--;
-      else if (progress.counts.running) progress.counts.running--;
-      progress.counts.canceled++;
-      if (!progress.counts.queued && !progress.counts.running)
-        progress.status = "processing";
       update();
     }
     return route.fulfill({ json: { id, status: "canceled" } });
@@ -194,62 +175,12 @@ export async function assistantExecutionFixture(
       return route.fulfill({ json: state.getGraph() });
     },
   );
-  await page.route(`**/api/projects/${PROJECT}/tasks**`, (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          {
-            id: `workflow:${progress.executionId}`,
-            domain: "workflow",
-            title: progress.title,
-            rawStatus: progress.status,
-            status: progress.status,
-            group: ["queued", "running", "processing", "preparing"].includes(
-              progress.status,
-            )
-              ? "running"
-              : "ended",
-            createdAt: NOW,
-            updatedAt: progress.updatedAt,
-            objectId: progress.toolNodeId,
-            conversationId: "visual-chat",
-            href: `/${PROJECT}?conversationId=visual-chat`,
-            actions: progress.cancelTaskIds.map((id) => ({
-              kind: "cancel_generation",
-              targetId: id,
-            })),
-          },
-        ],
-        nextCursor: null,
-        counts: {
-          running:
-            progress.counts.queued +
-            progress.counts.running +
-            progress.counts.preparing
-              ? 1
-              : 0,
-          attention: 0,
-        },
-        activity: state.activity,
-      },
-    }),
-  );
   const finish = (
     status: "completed" | "partial_failed" | "failed" | "canceled",
     images = status === "completed" ? 2 : 0,
     receipt = true,
   ) => {
     progress.status = status;
-    progress.counts = {
-      total: 2,
-      queued: 0,
-      running: 0,
-      preparing: 0,
-      completed: images,
-      failed:
-        status === "failed" || status === "partial_failed" ? 2 - images : 0,
-      canceled: status === "canceled" ? 2 - images : 0,
-    };
     progress.cancelTaskIds = [];
     const result = {
       ...state.result,
@@ -257,8 +188,8 @@ export async function assistantExecutionFixture(
       images: state.result.images.slice(0, images),
       attempts: {
         completed: images,
-        failed: progress.counts.failed,
-        canceled: progress.counts.canceled,
+        failed: status === "failed" || status === "partial_failed" ? 2 - images : 0,
+        canceled: status === "canceled" ? 2 - images : 0,
       },
     };
     binding.result = result;

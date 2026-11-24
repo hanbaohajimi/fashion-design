@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { canvasCreationDraftSchema, createCanvasCreationSchema, creationInputBindingSchema, stripCanvasTransientDrafts } from "@fashion/shared";
+import { canvasCreationDraftSchema, canvasTextBody, createCanvasCreationSchema, creationInputBindingSchema, stripCanvasTransientDrafts } from "@fashion/shared";
+
+describe("画布文字正文", () => {
+  it.each([
+    [{ text: "第一行\n第二行", summary: "摘要" }, "第一行\n第二行"],
+    [{ text: "", brief: { summary: "旧摘要" } }, ""],
+    [{ summary: "原摘要" }, "原摘要"],
+    [{ brief: { summary: "旧简报正文", intent: "意图" } }, "旧简报正文"],
+    [{ brief: { intent: "保留落肩袖" } }, "保留落肩袖"],
+    [{ summary: "", brief: { summary: " ", intent: "保留落肩袖" } }, "保留落肩袖"],
+    [{ text: { value: 1 }, title: "设计约束" }, ""],
+  ] as const)("读取正文而不补写标题 %#", (payload, expected) => {
+    expect(canvasTextBody(payload)).toBe(expected);
+  });
+});
 
 describe("无用途标签的创作输入契约", () => {
   it("共享快照去除本机文本草稿，保留已保存正文、位置和其他对象", () => {

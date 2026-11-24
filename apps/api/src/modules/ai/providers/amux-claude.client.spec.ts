@@ -3,6 +3,27 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 describe("AmuxClaudeClient", () => {
+  it("Opus 5.5 使用自动工具选择，并关闭旧的采样参数", async () => {
+    const transport = vi.fn().mockResolvedValue({ stop_reason: "tool_use", content: [
+      { type: "thinking" },
+      { type: "tool_use", name: "brief", input: { summary: "linen" } },
+    ] });
+    const client = new AmuxClaudeClient({
+      apiKey: () => "test", baseUrl: "https://gateway.amux.ai/v1",
+      model: "anthropic/claude-opus-5-5", timeoutMs: 1000,
+    }, transport);
+    const result = await client.generateJson({
+      instructions: "Return a summary", prompt: "test", maxTokens: 500, schemaName: "brief",
+      jsonSchema: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"], additionalProperties: false },
+      parse: (value) => value,
+    });
+    expect(result).toEqual({ summary: "linen" });
+    const body = transport.mock.calls[0]?.[1].body;
+    expect(body.tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });
+    expect(body.system).toContain("using the brief tool");
+    expect(body).not.toHaveProperty("temperature");
+  });
+
   it("decodes schema-declared JSON containers without changing ordinary text", async () => {
     const schema = z.object({ checks: z.array(z.object({ text: z.string() })), note: z.string() }).strict();
     const transport = vi.fn().mockResolvedValue({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "evaluation", input: {

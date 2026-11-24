@@ -1,10 +1,6 @@
 import { privateFetch as fetch } from "../../auth/private-fetch";
 import { markMotion } from "../../../components/motion/events";
-import type {
-  DesignDecisionKind,
-  DesignDecisionView,
-  DesignPathView,
-} from "@fashion/shared";
+import type { DesignPathView } from "@fashion/shared";
 import type {
   DesignAssetVersion,
   GenerationPaletteColor,
@@ -38,25 +34,6 @@ export async function fetchDesignPath(
   );
   if (!response.ok) throw await apiError(response, "设计路径读取失败");
   return (await response.json()) as DesignPathView;
-}
-
-export async function recordDesignDecision(
-  assetId: string,
-  kind: DesignDecisionKind,
-  reason: string,
-  clientRequestId: string,
-): Promise<DesignDecisionView> {
-  const response = await fetch(
-    `/api/design-assets/${encodeURIComponent(assetId)}/decisions`,
-    {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind, reason, clientRequestId }),
-    },
-  );
-  if (!response.ok) throw await apiError(response, "设计选择保存失败");
-  return (await response.json()) as DesignDecisionView;
 }
 
 export async function fetchAssetVersions(
@@ -105,14 +82,12 @@ export async function restoreAssetVersion(
 interface ErrorBody {
   readonly code?: string;
   readonly message?: string;
-  readonly remaining?: number;
 }
 
 export class GenerationApiError extends Error {
   constructor(
     message: string,
     readonly code: string,
-    readonly remaining?: number,
   ) {
     super(message);
     this.name = "GenerationApiError";
@@ -128,7 +103,6 @@ async function apiError(
     return new GenerationApiError(
       body.message ?? fallback,
       body.code ?? "GENERATION_REQUEST_FAILED",
-      body.remaining,
     );
   } catch {
     return new GenerationApiError(fallback, "GENERATION_REQUEST_FAILED");

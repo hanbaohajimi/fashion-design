@@ -1,5 +1,6 @@
 """The platform migration owns all business tables; this worker only consumes them."""
 
+import threading
 import uuid
 from contextlib import contextmanager
 
@@ -23,6 +24,7 @@ class Repository:
         self.settings = settings
         self.connection = psycopg.connect(settings.database_url, autocommit=True, row_factory=dict_row)
         self.command = None
+        self._lease_lock = threading.Lock()
 
     def close(self):
         self.connection.close()
@@ -35,9 +37,9 @@ class Repository:
             candidates = self.connection.execute("""SELECT c.* FROM runway_commands c
                 JOIN runway_runs r ON r.id=c.run_id
                 WHERE (c.status='QUEUED' OR (c.status='RUNNING' AND c.lease_until < CURRENT_TIMESTAMP))
-                AND COALESCE(r.model_snapshot->>'mode',%s)=%s
+                AND COALESCE(r.model_snapshot->>'mode','mock')=%s
                 ORDER BY c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 32""",
-                (self.settings.mode, self.settings.mode)).fetchall()
+                (self.settings.mode,)).fetchall()
             for candidate in candidates:
                 locked = self.one("SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS locked", (candidate["run_id"],))["locked"]
                 if not locked:
@@ -45,24 +47,28 @@ class Repository:
                 command = self.one("""UPDATE runway_commands SET status='RUNNING', lease_owner=%s,
                     lease_until=CURRENT_TIMESTAMP + interval '60 seconds', execution_epoch=execution_epoch+1,
                     updated_at=CURRENT_TIMESTAMP WHERE id=%s RETURNING *""", (self.settings.worker_id, candidate["id"]))
-                self.command = command
+                with self._lease_lock:
+                    self.command = command
                 return command
         return None
 
     def release(self):
-        if self.command:
-            self.connection.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (self.command["run_id"],))
-            self.command = None
+        with self._lease_lock:
+            if self.command:
+                self.connection.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (self.command["run_id"],))
+                self.command = None
 
     def heartbeat(self):
         with psycopg.connect(self.settings.database_url, autocommit=True) as connection:
             connection.execute("""INSERT INTO runway_worker_heartbeats(id,mode,capabilities,updated_at) VALUES(%s,%s,%s,CURRENT_TIMESTAMP)
                 ON CONFLICT(id) DO UPDATE SET mode=EXCLUDED.mode,capabilities=EXCLUDED.capabilities,updated_at=CURRENT_TIMESTAMP""",
                                (self.settings.worker_id, self.settings.mode, Jsonb(self.settings.capabilities())))
-            if self.command:
-                connection.execute("""UPDATE runway_commands SET lease_until=CURRENT_TIMESTAMP+interval '60 seconds',updated_at=CURRENT_TIMESTAMP
-                    WHERE id=%s AND status='RUNNING' AND lease_owner=%s AND execution_epoch=%s""",
-                                   (self.command["id"], self.settings.worker_id, self.command["execution_epoch"]))
+            with self._lease_lock:
+                command = self.command
+                if command:
+                    connection.execute("""UPDATE runway_commands SET lease_until=CURRENT_TIMESTAMP+interval '60 seconds',updated_at=CURRENT_TIMESTAMP
+                        WHERE id=%s AND status='RUNNING' AND lease_owner=%s AND execution_epoch=%s""",
+                                       (command["id"], self.settings.worker_id, command["execution_epoch"]))
 
     def run(self, run_id: str):
         run = self.one("SELECT * FROM runway_runs WHERE id=%s", (run_id,))
@@ -74,23 +80,23 @@ class Repository:
         command = self.command
         if not command:
             raise LostLease("NO_COMMAND_LEASE")
-        valid = self.one("""SELECT id FROM runway_commands WHERE id=%s AND status='RUNNING'
-            AND lease_owner=%s AND execution_epoch=%s AND lease_until>CURRENT_TIMESTAMP""",
-                         (command["id"], self.settings.worker_id, command["execution_epoch"]))
-        if not valid:
+        run = self.one("""SELECT r.*, EXISTS (
+                SELECT 1 FROM projects p
+                JOIN workspaces w ON w.id=p.ws_id
+                JOIN users u ON u.id=w.owner_id AND u.deleted_at IS NULL
+                JOIN runway_shows s ON s.project_id=p.id AND s.id=r.show_id AND s.archived=false
+                WHERE p.id=r.project_id AND p.deleted_at IS NULL AND p.archived=false
+                  AND to_jsonb(w.owner_id)=COALESCE(c.payload->'actorUserId',to_jsonb(r.user_id))
+            ) AS actor_allowed
+            FROM runway_commands c JOIN runway_runs r ON r.id=c.run_id
+            WHERE c.id=%s AND c.status='RUNNING' AND c.lease_owner=%s
+              AND c.execution_epoch=%s AND c.lease_until>CURRENT_TIMESTAMP""",
+            (command["id"], self.settings.worker_id, command["execution_epoch"]))
+        if not run:
             raise LostLease("COMMAND_LEASE_LOST")
-        run = self.run(command["run_id"])
         if run["cancel_requested_at"] or run["status"] == "CANCELED":
             raise ExecutionStopped("CANCEL_REQUESTED")
-        actor = command["payload"].get("actorUserId", run["user_id"])
-        allowed = self.one("""SELECT p.id FROM projects p JOIN workspaces w ON p.ws_id=w.id
-            JOIN users u ON u.id=%s AND u.deleted_at IS NULL
-            JOIN runway_shows s ON s.id=%s AND s.archived=false
-            WHERE p.id=%s AND p.deleted_at IS NULL AND p.archived=false
-            AND (w.owner_id=%s OR EXISTS(SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id
-                AND m.user_id=%s AND m.role IN ('OWNER','EDITOR')))""",
-                           (actor, run["show_id"], run["project_id"], actor, actor))
-        if not allowed:
+        if not run.pop("actor_allowed"):
             raise ExecutionStopped("PROJECT_ACCESS_REVOKED")
         return run
 
@@ -134,16 +140,29 @@ class Repository:
 
     def fail(self, error_code: str, attention=False, canceled=False):
         with self.fenced():
+            run_id = self.command["run_id"]
+            # The API can accept cancellation while a provider call is in flight.
+            run = self.one("SELECT cancel_requested_at FROM runway_runs WHERE id=%s FOR UPDATE", (run_id,))
+            if run["cancel_requested_at"] is not None:
+                canceled = True
+                error_code = "CANCEL_REQUESTED"
             status = "CANCELED" if canceled else "NEEDS_ATTENTION" if attention else "FAILED"
             self.connection.execute("""UPDATE runway_runs SET status=%s,version=version+1,updated_at=CURRENT_TIMESTAMP,
                 state=jsonb_set(state,'{errorCode}',to_jsonb(%s::text)),
-                finished_at=CASE WHEN %s='CANCELED' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=%s""", (status, error_code, status, self.command["run_id"]))
-            self.event(self.command["run_id"], "error", {"status": status, "code": error_code})
+                pending_input=CASE WHEN %s THEN NULL ELSE pending_input END,
+                finished_at=CASE WHEN %s THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=%s""",
+                (status, error_code, canceled, canceled, run_id))
+            self.event(run_id, "error", {"status": status, "code": error_code})
             self.connection.execute("""UPDATE runway_commands SET status=%s,error_code=%s,completed_at=CURRENT_TIMESTAMP,
                 lease_until=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=%s""", ("CANCELED" if canceled else "FAILED", error_code, self.command["id"]))
 
     def attempt(self, run_id: str, key: str):
         return self.one("SELECT * FROM runway_step_attempts WHERE run_id=%s AND operation_key=%s", (run_id, key))
+
+    def latest_attempt(self, run_id: str, key: str):
+        return self.one("""SELECT * FROM runway_step_attempts
+            WHERE run_id=%s AND (operation_key=%s OR starts_with(operation_key,%s))
+            ORDER BY created_at DESC, id DESC LIMIT 1""", (run_id, key, key + ":retry:"))
 
     def begin_attempt(self, run_id: str, key: str, stage: str, provider: str, inputs: dict):
         with self.fenced():

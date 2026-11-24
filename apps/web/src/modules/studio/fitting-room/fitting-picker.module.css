@@ -1,0 +1,225 @@
+.dialog[open] {
+  width: min(730px, calc(100vw - 36px));
+  max-height: min(790px, calc(100dvh - 40px));
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 19px;
+  background: var(--surface-menu);
+  color: var(--color-ink);
+}
+.dialog > header,
+.dialog > footer {
+  flex: none;
+}
+.browser,
+.selection {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px var(--dialog-inset) var(--dialog-inset);
+  scrollbar-gutter: stable;
+}
+.browser {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.sources > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+.sources button {
+  min-height: 37px;
+}
+.empty {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  min-height: clamp(204px, 27dvh, 270px);
+  padding: 22px 16px;
+  border: 1px dashed var(--color-border);
+  background: var(--color-paper);
+  border-radius: 12px;
+  text-align: center;
+}
+.emptyIcon {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 54px;
+  margin: 0 0 14px;
+  border: 1px solid var(--color-navigation-border);
+  color: var(--color-action);
+  background: var(--color-action-subtle);
+  border-radius: 16px;
+}
+.empty h3,
+.properties h3 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 17px;
+  font-weight: 620;
+  line-height: 1.45;
+}
+.empty p,
+.properties p {
+  margin: 6px 0 0;
+  color: var(--color-ink-secondary);
+  line-height: 1.65;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.empty > button {
+  margin-top: 16px;
+}
+.libraryTools {
+  display: flex;
+  justify-content: flex-end;
+}
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr));
+  gap: 12px;
+}
+.card {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  padding: 6px 6px 10px;
+  text-align: start;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  border: 1px solid var(--color-divider);
+  border-radius: 12px;
+}
+.card:hover:enabled,
+.card:focus-visible {
+  background: var(--color-action-subtle);
+  border-color: var(--color-action);
+}
+.card > span:last-child {
+  padding: 0 3px;
+  overflow-wrap: anywhere;
+  font-weight: 550;
+  font-size: 13px;
+}
+.thumb {
+  display: grid;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--surface-1);
+}
+.thumb > *,
+.preview > * {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.thumb img,
+.preview img {
+  display: block;
+  object-fit: contain;
+}
+.selection {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 22px;
+}
+.previewColumn,
+.properties {
+  min-width: 0;
+}
+.properties {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.properties > h3 + p {
+  margin: -7px 0 0;
+}
+.preview,
+.cropWrap {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: clamp(185px, 35dvh, 320px);
+  border: 1px solid var(--color-divider);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface-1);
+}
+.cropAction {
+  padding-top: 14px;
+  border-top: 1px solid var(--color-divider);
+}
+.cropAction button[aria-pressed="true"] {
+  color: var(--color-action);
+  border-color: var(--color-action);
+}
+.cropFields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 8px;
+}
+.cropFields label {
+  font-size: 12px;
+}
+.cropFields input {
+  min-width: 0;
+  padding-inline: 5px;
+}
+.cropWrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.cropImage {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  user-select: none;
+  touch-action: none;
+  cursor: crosshair;
+}
+.cropImage img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: clamp(183px, calc(35dvh - 2px), 318px);
+}
+.cropImage > span {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--color-action);
+  box-shadow: 0 0 0 1px white;
+  background: var(--color-selection-brush);
+  pointer-events: none;
+}
+@media (max-width: 570px) {
+  .selection {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .sources button {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+}
+@media (max-height: 570px) {
+  .browser,
+  .selection {
+    padding-block: 12px;
+  }
+  .empty {
+    min-height: 162px;
+  }
+}

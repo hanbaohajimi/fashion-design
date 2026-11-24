@@ -21,9 +21,10 @@ export function loginPathWithReturnTo(returnTo: string): string {
   return `/login?returnTo=${encodeURIComponent(safeAuthReturnTo(returnTo))}`;
 }
 
-export function rememberAuthReturnTo(returnTo: string): void {
+export function rememberAuthReturnTo(returnTo: string | null): void {
   try {
-    window.sessionStorage.setItem(AUTH_RETURN_TO_KEY, safeAuthReturnTo(returnTo));
+    if (returnTo) window.sessionStorage.setItem(AUTH_RETURN_TO_KEY, safeAuthReturnTo(returnTo));
+    else window.sessionStorage.removeItem(AUTH_RETURN_TO_KEY);
   } catch {
     // Authentication still works when sessionStorage is blocked.
   }

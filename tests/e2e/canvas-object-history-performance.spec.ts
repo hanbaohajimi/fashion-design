@@ -1,7 +1,7 @@
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { prepareZhiya, loadZhiya, zhiya } from "./zhiya-fixture";
+import { assistantTool, prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
 
 test.skip(process.env.OBJECT_HISTORY_PERF !== "1", "单独测量历史浏览与返回白板的响应");
@@ -62,11 +62,11 @@ test("100对象白板与60项图片历史浏览，关闭后恢复平移", async 
   const firstPageMs = Date.now() - start;
   for (const count of [20, 30, 40, 50, 60]) { await panel.getByRole("button", { name: "加载更多版本" }).click(); await expect(panel.getByRole("listitem")).toHaveCount(count); }
   await panel.locator('[data-object-history-scroll]').evaluate(element => { element.scrollTop = 0; });
-  await expect(zhiya(page)).toHaveAttribute("data-active", "false"); await page.waitForTimeout(800);
+  await page.waitForTimeout(800);
   const history = await sample(page, "history");
   await panel.getByRole("button", { name: "关闭对象历史" }).click();
   await page.getByRole("button", { name: "关闭画布对象" }).click();
-  await expect(zhiya(page)).toHaveAttribute("data-active", "true"); await canvasAction(page, "查看全图"); await page.waitForTimeout(1200);
+  await expect(assistantTool(page)).toBeVisible(); await canvasAction(page, "查看全图"); await page.waitForTimeout(1200);
   const after = await sample(page, "canvas");
   const report = { measuredAt: new Date().toISOString(), browser: browser.version(), headless: info.project.use.headless !== false,
     environment: await page.evaluate(() => ({ userAgent: navigator.userAgent, dpr: devicePixelRatio, cpuThreads: navigator.hardwareConcurrency })),

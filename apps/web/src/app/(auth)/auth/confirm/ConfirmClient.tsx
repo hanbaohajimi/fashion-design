@@ -1,85 +1,109 @@
 "use client";
 
+import { MIN_PASSWORD_LENGTH, newPasswordError, passwordLinkSchema, type PasswordLinkPurpose } from "@fashion/shared";
 import Link from "next/link";
-import styles from "../../../../components/feedback.module.css";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { readErrorMessage } from "../../../../modules/auth/auth-api";
-import { announceSessionChange } from "../../../../modules/auth/AuthProvider";
-import { consumeAuthReturnTo } from "../../../../modules/auth/auth-return";
+import { PageStatus } from "../../../../components/PageStatus";
+import { Button, Input } from "../../../../components/ui";
+import { readErrorMessage, submitAuth } from "../../../../modules/auth/auth-api";
+import { consumeAuthReturnTo, loginPathWithReturnTo } from "../../../../modules/auth/auth-return";
+import { AuthPageLayout } from "../../AuthPageLayout";
+import styles from "../../login/forest-login.module.css";
+
+type PasswordLink = { purpose: PasswordLinkPurpose; tokenHash: string };
 
 export function ConfirmClient() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const started = useRef(false);
-  const tokenHash = searchParams.get("token_hash");
-  const [error, setError] = useState<string | null>(
-    tokenHash ? null : "登录链接缺少验证信息，请重新发送。",
-  );
+  const [link, setLink] = useState<PasswordLink | null | undefined>(undefined);
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loginHref, setLoginHref] = useState<string | null>(null);
+  const flight = useRef(false);
 
   useEffect(() => {
-    if (started.current) {
-      return;
-    }
-    started.current = true;
-
-    if (!tokenHash) {
-      return;
-    }
-
-    async function confirm(): Promise<void> {
-      try {
-        const response = await fetch("/api/auth/login", {
-          method: "POST",
-          body: JSON.stringify({ action: "verify", tokenHash }),
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-          },
-        });
-
-        if (!response.ok) {
-          setError(
-            await readErrorMessage(
-              response,
-              "登录链接无效或已过期，请重新发送。",
-            ),
-          );
-          return;
-        }
-
-        const body = (await response.json()) as {
-          readonly projectId?: string;
-        };
-        announceSessionChange();
-        const returnTo = consumeAuthReturnTo();
-        router.replace(
-          returnTo ?? (body.projectId ? `/${encodeURIComponent(body.projectId)}` : "/"),
-        );
-        router.refresh();
-      } catch {
-        setError("无法连接认证服务，请检查网络后重试。");
+    const timer = window.setTimeout(() => {
+      const fragment = new URLSearchParams(window.location.hash.slice(1));
+      const parsed = passwordLinkSchema.safeParse({
+        purpose: fragment.get("type"),
+        tokenHash: fragment.get("token_hash"),
+      });
+      if (window.location.hash || window.location.search) {
+        window.history.replaceState(window.history.state, "", window.location.pathname);
       }
+      setLink(parsed.success ? parsed.data : null);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  async function savePassword(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!link || flight.current) return;
+    const validation = newPasswordError(password) ?? (
+      password !== confirmation ? "两次输入的密码不一致。" : null
+    );
+    if (validation) {
+      setError(validation);
+      return;
     }
 
-    void confirm();
-  }, [router, tokenHash]);
+    flight.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      const response = await submitAuth({ action: "set-password", ...link, password });
+      if (!response.ok) {
+        setError(await readErrorMessage(response, "暂时无法保存密码，请稍后重试。"));
+        if (response.status === 400 || response.status === 401) {
+          setPassword("");
+          setConfirmation("");
+          setLink(null);
+        }
+        return;
+      }
+      const returnTo = consumeAuthReturnTo();
+      setLoginHref(returnTo ? loginPathWithReturnTo(returnTo) : "/login");
+      setPassword("");
+      setConfirmation("");
+      setLink(null);
+    } catch {
+      setError("无法连接认证服务，请检查网络后重试。");
+    } finally {
+      flight.current = false;
+      setPending(false);
+    }
+  }
+
+  if (loginHref) {
+    return <PageStatus title="密码已设置" description="现在可以使用邮箱和新密码登录。" role="status"
+      returnLink={{ href: loginHref, label: "去登录" }} />;
+  }
+  if (link === undefined) return <PageStatus title="正在读取设密链接" role="status" />;
+  if (!link) {
+    return <PageStatus title="链接未能确认" description={error ?? "请回到登录页重新申请设密链接。"} role="alert"
+      returnLink={{ href: "/login", label: "返回登录" }} />;
+  }
 
   return (
-    <main className={styles.page}>
-      <section className={styles.card}>
-        <span className={styles.brand}>森织 设计工作室</span>
-        <h1>{error ? "链接未能确认" : "正在打开设计台…"}</h1>
-        <p
-          data-error={Boolean(error)}
-          role={error ? "alert" : "status"}
-          aria-live={error ? "assertive" : "polite"}
-        >
-          {error ?? "正在验证一次性登录链接，请勿关闭页面。"}
-        </p>
-        {error ? <Link href="/login">重新发送登录链接</Link> : null}
-      </section>
-    </main>
+    <AuthPageLayout title={link.purpose === "signup" ? "设置登录密码" : "设置新密码"}
+      intro="保存后，使用这个邮箱和新密码登录。">
+      <form aria-busy={pending} className={styles.form} method="post" onSubmit={savePassword}>
+        <label htmlFor="new-password">新密码</label>
+        <Input id="new-password" name="new-password" type="password" autoComplete="new-password"
+          aria-describedby="password-hint" required disabled={pending} value={password}
+          onChange={(event) => { setPassword(event.target.value); setError(null); }} />
+        <small id="password-hint" className={styles.hint}>至少 {MIN_PASSWORD_LENGTH} 个字符。</small>
+        <label htmlFor="confirm-password">确认新密码</label>
+        <Input id="confirm-password" name="confirm-password" type="password" autoComplete="new-password"
+          required disabled={pending} value={confirmation}
+          onChange={(event) => { setConfirmation(event.target.value); setError(null); }} />
+        <Button type="submit" variant="primary" loading={pending} disabled={pending}>
+          {pending ? "正在保存…" : "保存密码"}
+        </Button>
+      </form>
+      {error ? <p className={`${styles.message} ${styles.error}`} role="alert">{error}</p> : null}
+      <div className={styles.messageActions}><Link href="/login">返回登录</Link></div>
+    </AuthPageLayout>
   );
 }

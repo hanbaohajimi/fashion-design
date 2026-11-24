@@ -31,15 +31,6 @@ async function cleanupFixture(ownerId: string) {
 }
 afterEach(async () => { for (const ownerId of fixtures.keys()) await cleanupFixture(ownerId); });
 
-it("删除的便签引用不能进入新的生成任务", async () => {
-  const f = await fixture();
-  const retiredId = randomUUID();
-  await prisma.workflowNode.create({ data: { id: retiredId, projectId: f.project.id, kind: "asset", type: "legacy", title: "已删除便签", x: 0, y: 0, payload: { retiredNote: true, canvasPlacement: "manual" } } });
-  const target = await f.creations.create(f.user.id, f.project.id, createCanvasCreationSchema.parse({ id: randomUUID(), mutationId: randomUUID(), module: "image", draft: { prompt: "生成图片", inputs: [{ id: "old-note", nodeId: retiredId }] } }));
-  await expect(f.creations.run(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: target.revision })).rejects.toThrow("便签已删除");
-  expect(f.generation.createFromAgent).not.toHaveBeenCalled();
-});
-
 async function fixture() {
   const user = await prisma.user.create({ data: { email: `creation-${randomUUID()}@example.test`, ownedWorkspaces: { create: { name: "创作节点验收", projects: { create: { name: "统一画布" } } } } }, include: { ownedWorkspaces: { include: { projects: true } } } });
   const workspace = user.ownedWorkspaces[0];
@@ -49,10 +40,9 @@ async function fixture() {
   fixtures.set(user.id, cleanupEntry);
   const viewer = await prisma.user.create({ data: { email: `creation-viewer-${randomUUID()}@example.test` } });
   cleanupEntry.users.push(viewer.id);
-  await prisma.workspaceMember.create({ data: { workspaceId: workspace.id, userId: viewer.id, role: "VIEWER" } });
   const access = new ProjectAccessPolicy(prisma);
   const workflows = new WorkflowsService(prisma, access);
-  const canvas = new CanvasService(prisma, access, workflows);
+  const canvas = new CanvasService(prisma, access);
   const sourceId = randomUUID();
   const asset = await prisma.designAsset.create({ data: { projectId: project.id, rootAssetId: sourceId, operation: "IMPORTED", url: `https://assets.test/${sourceId}.png`, width: 768, height: 1024 } });
   const generation = {
@@ -92,7 +82,7 @@ async function fixture() {
 
 async function actionScene(f: Awaited<ReturnType<typeof fixture>>, extra: Record<string, unknown>[] = []) {
   const service = new AssistantCanvasActionsService(prisma, f.access, f.canvas, f.commands, f.creations, f.workflows);
-  const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, mode: "workflow", title: "画布操作验收" } });
+  const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "画布操作验收" } });
   const source = { id: "shape:source", typeName: "shape", type: "fashion-image", parentId: "page:page", x: 20, y: 30, rotation: 0, index: "a1", isLocked: false, props: { w: 300, h: 400, assetId: f.asset.id }, meta: { canvasNodeId: f.sourceId } };
   const records = Object.fromEntries([source, ...extra].map(record => [String(record.id), record]));
   const bindings = [{ shapeId: source.id, nodeId: f.sourceId }];
@@ -140,7 +130,6 @@ describe("真实数据库的创作目标与执行绑定", () => {
   });
   it("真实助手发送只保存待执行动作，屏蔽模型抢先宣称完成，重复发送复用原操作", async () => {
     const f = await fixture(); const scene = await actionScene(f);
-    await prisma.project.update({ where: { id: f.project.id }, data: { canvasInteractionMode: "canvas", workflowAgentVersion: 2 } });
     const content = "创建一张深绿与亚麻双色色卡";
     const decision = { kind: "canvas", message: "已经创建好了", canvasQuote: content, canvasAction: { type: "create_swatch", title: "通勤色卡", colors: [{ hex: "#205b43", name: "深绿" }, { hex: "#b09a78", name: "亚麻" }] } };
     const model = {
@@ -263,23 +252,14 @@ describe("真实数据库的创作目标与执行绑定", () => {
     expect(graph.nodes.some(node => ["analyze_brief", "evaluate_design", "constraint", "evaluation"].includes(node.type))).toBe(false);
     expect(f.generation.createFromAgent.mock.calls.map(call => call[1].prompt)).toEqual(["绿色夹克", "白色衬衫"]);
   });
-  it("退役工具拒绝新目标和新执行，已有分析结果及图片仍可读取", async () => {
-    const f = await fixture();
-    for (const module of ["analysis", "evaluation"]) await expect(f.create({ module })).rejects.toThrow("已退役");
-    for (const toolKey of ["analyze_brief", "evaluate_design"] as const) await expect(f.commands.execute(f.user.id, f.project.id, { type: "run_tool", mutationId: randomUUID(), toolKey, title: "旧工具", parameters: { prompt: "旧要求" }, inputs: [] })).rejects.toThrow("已退役");
-    const id = randomUUID(), runId = randomUUID(), nodeId = randomUUID();
-    await prisma.canvasCreation.create({ data: { id, projectId: f.project.id, createdById: f.user.id, title: "旧分析", module: "analysis", draft: json(f.draft), currentResultNodeId: nodeId } });
-    await prisma.canvasCreationRun.create({ data: { id: runId, projectId: f.project.id, creationId: id, actorId: f.user.id, mutationId: runId, requestHash: "legacy", draftRevision: 0, draftSnapshot: json(f.draft), command: {}, state: "manual" } });
-    await prisma.workflowNode.create({ data: { id: nodeId, projectId: f.project.id, kind: "asset", type: "constraint", title: "原设计约束", payload: { text: "旧的立领要求", canvasCreationId: id, canvasCreationRunId: runId }, x: 0, y: 0, status: "completed" } });
-    const saved = await f.creations.read(f.user.id, f.project.id, id);
-    expect(saved.currentResult?.text).toBe("旧的立领要求"); expect(saved.runs).toHaveLength(1);
-    await expect(f.creations.run(f.user.id, f.project.id, id, { mutationId: randomUUID(), expectedRevision: 0 })).rejects.toThrow("已退役");
-    expect(await prisma.designAsset.findUnique({ where: { id: f.asset.id } })).toBeTruthy();
-    expect(f.model.generateJson).not.toHaveBeenCalled(); expect(f.generation.createFromAgent).not.toHaveBeenCalled();
+  it("旧分析与评估节点类型退出创作协议", () => {
+    for (const module of ["analysis", "evaluation", "experiments", "presentation"]) {
+      expect(createCanvasCreationSchema.safeParse({ id: randomUUID(), mutationId: randomUUID(), module }).success).toBe(false);
+    }
   });
   it("助手明确生图直接复用创作命令，不启动旧分析或评估", async () => {
     const f = await fixture();
-    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, mode: "workflow", title: "直接生图" } });
+    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "直接生图" } });
     const request = "生成一张蓝色外套";
     const decision = plannerDecisionSchema.parse({ kind: "propose", message: "提交图片生成", action: { type: "create_tool", toolKey: "generate_design", toolVersion: "1", title: "图片生成", parameters: { prompt: request, count: 1 }, inputs: [], rationale: "用户明确生成" }, execution: { requested: true, operation: "generate_design", sourceQuote: request, parameters: { count: 1 } } });
     const result = await f.creations.executeAssistant(f.user.id, f.project.id, conversation.id, randomUUID(), decision, { intentEpoch: conversation.intentEpoch, nodeVersions: {} });
@@ -289,7 +269,7 @@ describe("真实数据库的创作目标与执行绑定", () => {
   });
   it("手动文本保存为真实版本，重放不重复，修改失败不覆盖正文", async () => {
     const f = await fixture();
-    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, mode: "workflow", title: "保存记录隔离" } });
+    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "保存记录隔离" } });
     const historical = await prisma.agentMessage.create({ data: { conversationId: conversation.id, role: "ASSISTANT", status: "COMPLETED", origin: "creative_activity", content: "原有保存历史" } });
     const draft = canvasCreationDraftSchema.parse({ textMode: "manual", textContent: "第一段手动文本" });
     const target = await f.create({ module: "text", draft });
@@ -305,7 +285,7 @@ describe("真实数据库的创作目标与执行绑定", () => {
 
   it("失败任务的完成回执携带真实失败状态，不伪装成创作成功", async () => {
     const f = await fixture();
-    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, mode: "workflow", title: "失败回执" } });
+    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "失败回执" } });
     await f.creations.executeToolCommand(f.user.id, f.project.id, { type: "run_tool", mutationId: randomUUID(), toolKey: "transform_image", title: "旋转图片", parameters: { width: 3000, height: 2000, rotate: 90 }, inputs: [{ nodeId: f.sourceId, port: "source" }], conversationId: conversation.id });
     const event = await prisma.workflowOutbox.findFirstOrThrow({ where: { projectId: f.project.id, eventType: "execution.terminal" } });
     const assistant = new WorkflowAssistantService(prisma, f.workflows, f.runtime, {} as never, {} as never, f.model as never, undefined, f.access, f.commands, f.creations);
@@ -319,7 +299,7 @@ describe("真实数据库的创作目标与执行绑定", () => {
 
   it("尚无执行回执的提交错误保持待确认，读取不重新发起任务", async () => {
     const f = await fixture();
-    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, mode: "workflow", title: "未知回执" } });
+    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "未知回执" } });
     const target = await f.create();
     const run = await prisma.canvasCreationRun.create({ data: { id: randomUUID(), projectId: f.project.id, creationId: target.id, actorId: f.user.id, mutationId: randomUUID(), requestHash: "unknown-receipt", draftRevision: target.revision, draftSnapshot: json(target.draft), command: {}, conversationId: conversation.id, error: "网络回执丢失" } });
     await prisma.agentMessage.create({ data: { conversationId: conversation.id, role: "ASSISTANT", status: "COMPLETED", origin: "creative_activity", content: "提交创作", context: json({ creationActivity: { creationId: target.id, runId: run.id, event: "submitted", title: target.title, prompt: target.draft.prompt, inputNodeIds: [], resultNodeId: null } }) } });
@@ -339,8 +319,31 @@ describe("真实数据库的创作目标与执行绑定", () => {
     expect(result.currentResult?.text).toBe("轻盈而克制的春夏系列文案。"); expect(result.runs[0]?.status).toBe("completed");
     await f.creations.run(f.user.id, f.project.id, target.id, packet);
     expect(f.model.generateJson).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(f.model.generateJson.mock.calls[0]?.[0].prompt ?? "{}")).toMatchObject({ request: "写一句春夏系列文案", references: [] });
+    expect(f.model.generateJson.mock.calls[0]?.[0].prompt).toBe("写一句春夏系列文案");
     expect(f.generation.createFromAgent).not.toHaveBeenCalled();
+  });
+
+  it("手动文本采用历史正文时保留当前其他草稿字段", async () => {
+    const f = await fixture();
+    const draft = canvasCreationDraftSchema.parse({ textMode: "manual", textContent: "已保存的第一版正文" });
+    const target = await f.create({ module: "text", draft });
+    const first = await f.creations.update(f.user.id, f.project.id, target.id, {
+      mutationId: randomUUID(), expectedRevision: target.revision, draft, publishText: true,
+    });
+    const firstResultId = first.currentResult?.nodeId;
+    if (!firstResultId) throw new Error("缺少首版文本结果");
+    const second = await f.creations.update(f.user.id, f.project.id, target.id, {
+      mutationId: randomUUID(), expectedRevision: first.revision,
+      draft: { ...first.draft, textContent: "第二版正文", prompt: "另存的新起草要求" }, publishText: true,
+    });
+    const restored = await f.creations.update(f.user.id, f.project.id, target.id, {
+      mutationId: randomUUID(), expectedRevision: second.revision, currentResultNodeId: firstResultId,
+    });
+    expect(restored.currentResult?.text).toBe("已保存的第一版正文");
+    expect(restored.draft).toMatchObject({
+      textContent: "已保存的第一版正文", textBaseNodeId: firstResultId, prompt: "另存的新起草要求",
+    });
+    expect(restored.runs).toHaveLength(2);
   });
 
   it("空节点可以预先连线，执行等待真实产物并冻结准确版本", async () => {
@@ -388,7 +391,7 @@ describe("真实数据库的创作目标与执行绑定", () => {
 
   it("纯文字目标直接生成，助手与手工共用目标执行，事实回执不触发模型回复", async () => {
     const f = await fixture();
-    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "创作记录", mode: "workflow" } });
+    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "创作记录" } });
     const draft = canvasCreationDraftSchema.parse({ prompt: "生成一件米白色外套" });
     const target = await f.create({ draft });
     const executed = await f.creations.run(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: target.revision, conversationId: conversation.id });
@@ -416,24 +419,38 @@ describe("真实数据库的创作目标与执行绑定", () => {
     expect(f.generation.createFromAgent).toHaveBeenCalledTimes(2);
   }, 30_000);
 
-  it("印花修订和实验任务适配真实成果，重复关联不重复创作记录", async () => {
+  it("旧印花成果仍可回读，新建印花返回 410", async () => {
     const f = await fixture();
-    const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, mode: "workflow", title: "资料保存隔离" } });
-    const target = await f.create({ module: "patterns", draft: {} });
-    const document = await prisma.studioDocument.create({ data: { projectId: f.project.id, ownerId: f.user.id, documentId: randomUUID(), type: "PRINT_PATTERN", revision: 1, payload: { name: "细密条纹", sourceAssetId: f.asset.id, scale: 1.2, rotation: 30, brightness: 1, notes: "保持原始色彩" } } });
-    const linked = await f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: target.revision, resource: { kind: "pattern", id: document.id }, conversationId: conversation.id });
-    expect(linked.runs).toHaveLength(1); expect(linked.runs[0]?.status).toBe("completed"); expect(linked.currentResult?.text).toContain("细密条纹");
-    const repeated = await f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: linked.revision, resource: { kind: "pattern", id: document.id } });
-    expect(repeated.runs).toHaveLength(1);
-    expect(await prisma.agentMessage.count({ where: { conversationId: conversation.id } })).toBe(0);
-    expect(f.generation.createFromAgent).not.toHaveBeenCalled();
-    const next = await f.create({ draft: { prompt: "使用这份印花资料生成外套", inputs: [{ id: "reference", creationId: target.id, nodeId: linked.currentResult?.nodeId }] } });
-    const generated = await f.creations.run(f.user.id, f.project.id, next.id, { mutationId: randomUUID(), expectedRevision: next.revision });
-    expect(generated.runs[0]?.status).toBe("completed");
-    expect(f.generation.createFromAgent.mock.calls[0]?.[1].prompt).toContain("细密条纹");
+    try {
+      await expect(f.create({ module: "patterns", draft: {} })).rejects.toMatchObject({ status: 410 });
+      const content = { name: "细密条纹", sourceAssetId: f.asset.id, scale: 1.2, rotation: 30, brightness: 1, notes: "保持原始色彩" };
+      const document = await prisma.studioDocument.create({
+        data: { projectId: f.project.id, ownerId: f.user.id, documentId: randomUUID(), type: "PRINT_PATTERN", revision: 1, payload: content },
+      });
+      const resource = { kind: "pattern", id: document.id };
+      const draft = json(canvasCreationDraftSchema.parse({}));
+      const target = await prisma.canvasCreation.create({
+        data: { id: randomUUID(), projectId: f.project.id, createdById: f.user.id, title: "旧印花", module: "patterns", draft, resource },
+      });
+      await prisma.canvasCreationRun.create({
+        data: {
+          id: randomUUID(), projectId: f.project.id, creationId: target.id, actorId: f.user.id, mutationId: randomUUID(),
+          requestHash: "historical-pattern", draftRevision: 0, draftSnapshot: draft, state: "domain",
+          command: { resourceSnapshot: { ...resource, revision: 1, title: content.name, assetIds: [], taskIds: [], content } },
+        },
+      });
+      const history = await f.creations.read(f.user.id, f.project.id, target.id);
+      expect(history.runs).toHaveLength(1);
+      expect(history.runs[0]?.moduleRecord).toMatchObject({ recordId: document.id, title: content.name });
+      expect(history.currentResult?.text).toContain(content.name);
+      await expect(f.creations.update(f.user.id, f.project.id, target.id, {
+        mutationId: randomUUID(), expectedRevision: target.revision, resource: { kind: "pattern", id: document.id },
+      })).rejects.toMatchObject({ status: 410 });
+      expect(f.generation.createFromAgent).not.toHaveBeenCalled();
+    } finally { await f.cleanup(); }
   }, 30_000);
 
-  it("空目标可持久化，修改有版本保护，只读成员不能写入", async () => {
+  it("空目标可持久化，修改有版本保护，其他账号不能读取或写入", async () => {
     const f = await fixture();
     try {
       const target = await f.create({ draft: {} });
@@ -446,8 +463,41 @@ describe("真实数据库的创作目标与执行绑定", () => {
       expect((await f.creations.update(f.user.id, f.project.id, target.id, update)).revision).toBe(1);
       await expect(f.creations.update(f.user.id, f.project.id, target.id, { ...update, mutationId: randomUUID() })).rejects.toMatchObject({ status: 409 });
       await expect(f.creations.update(f.viewer.id, f.project.id, target.id, { ...update, expectedRevision: 1, mutationId: randomUUID() })).rejects.toMatchObject({ status: 403 });
-      expect((await f.creations.read(f.viewer.id, f.project.id, target.id)).draft.prompt).toBe(f.draft.prompt);
+      await expect(f.creations.read(f.viewer.id, f.project.id, target.id)).rejects.toMatchObject({ status: 403 });
+      expect((await f.creations.read(f.user.id, f.project.id, target.id)).draft.prompt).toBe(f.draft.prompt);
     } finally { await f.cleanup(); }
+  });
+
+  it("引用移除后服务端同步编号，带缺失标记的草稿不会预留或派发任务", async () => {
+    const f = await fixture();
+    const a = await f.commands.execute(f.user.id, f.project.id, { type: "create_material", mutationId: randomUUID(), materialType: "reference_text", title: "面料说明", payload: { text: "棉" } });
+    const b = await f.commands.execute(f.user.id, f.project.id, { type: "create_material", mutationId: randomUUID(), materialType: "reference_text", title: "廓形说明", payload: { text: "短款" } });
+    const inputs = [{ id: "a", nodeId: a.nodeId }, { id: "b", nodeId: b.nodeId }];
+    const target = await f.create({ draft: { ...f.draft, prompt: "使用素材2", inputs, basedOnInputId: null } });
+    const kept = await f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: target.revision, draft: { ...target.draft, inputs: inputs.slice(1) } });
+    expect(kept.draft.prompt).toBe("使用素材1");
+    const missing = await f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: kept.revision, draft: { ...kept.draft, inputs: [] } });
+    expect(missing.draft.prompt).toBe("使用【待补引用】");
+    await expect(f.creations.run(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: missing.revision })).rejects.toThrow("待补引用");
+    expect(await prisma.canvasCreationRun.count({ where: { creationId: target.id } })).toBe(0);
+    const full = await f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: missing.revision,
+      draft: { ...f.draft, basedOnInputId: null, inputs, prompt: "衣".repeat(3997) + "素材2" } });
+    await expect(f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: full.revision,
+      draft: { ...full.draft, inputs: [] } })).rejects.toThrow("超过 4000");
+    expect((await f.creations.read(f.user.id, f.project.id, target.id)).draft).toEqual(full.draft);
+  });
+
+  it("过期草稿在预留生成任务前明确拒绝，新版本可以继续生成", async () => {
+    const f = await fixture();
+    const target = await f.create();
+    const saved = await f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: target.revision, draft: f.draft });
+    const stale = { mutationId: randomUUID(), expectedRevision: target.revision };
+    await expect(f.creations.run(f.user.id, f.project.id, target.id, stale)).rejects.toMatchObject({
+      status: 409, response: { code: "CANVAS_CREATION_RUN_NOT_ACCEPTED" },
+    });
+    expect(await prisma.canvasCreationRun.count({ where: { creationId: target.id } })).toBe(0);
+    const accepted = await f.creations.run(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: saved.revision });
+    expect(accepted.runs).toHaveLength(1);
   });
 
   it("重复提交只生成一次，重跑保持目标身份、位置与先前结果", async () => {
@@ -475,7 +525,10 @@ describe("真实数据库的创作目标与执行绑定", () => {
       expect(canvas.bindings.map((binding) => binding.nodeId)).toEqual([f.sourceId]);
       const adopted = await f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: second.revision, currentResultNodeId: first.currentResult?.nodeId });
       expect(adopted.currentResult?.assetId).toBe(first.currentResult?.assetId);
-      expect(adopted.draft.prompt).toBe(f.draft.prompt);
+      expect(adopted.draft).toEqual(second.draft);
+      const restored = await f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: adopted.revision, currentResultNodeId: first.currentResult?.nodeId, restoreRunDraft: true });
+      expect(restored.draft).toEqual(first.runs[0]?.draft);
+      expect(restored.runs).toHaveLength(2);
     } finally { await f.cleanup(); }
   }, 30_000);
 

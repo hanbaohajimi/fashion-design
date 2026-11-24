@@ -3,7 +3,6 @@ import {
   type AiGenerationRequest,
   type AiProviderJob,
 } from "@fashion/ai";
-import { BillingService } from "@fashion/billing";
 import { prisma, type Prisma } from "@fashion/db";
 import type { GenerationJobData } from "@fashion/shared";
 import { Queue, QueueEvents, Worker } from "bullmq";
@@ -55,7 +54,6 @@ async function prepareEdit(
   const user = await prisma.user.create({
     data: {
       email: `image-edit-${id}@example.com`,
-      generationLimit: 100,
       ownedWorkspaces: {
         create: {
           name: "图片编辑验证",
@@ -65,13 +63,7 @@ async function prepareEdit(
     },
     include: { ownedWorkspaces: { include: { projects: true } } },
   });
-  const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:16379");
-  const connection = {
-    host: redis.hostname,
-    port: Number(redis.port || 6379),
-    username: redis.username || undefined,
-    password: redis.password || undefined,
-  };
+  const connection = { url: process.env.REDIS_URL ?? "redis://127.0.0.1:16379" };
   const queueName = `image-edit-test-${id}`;
   const queue = new Queue<GenerationJobData>(queueName, { connection });
   const events = new QueueEvents(queueName, { connection });
@@ -94,6 +86,7 @@ async function prepareEdit(
     await queue.close();
     await cleanupQueue.close();
     await Promise.all([...keys].map((key) => storage.delete(key)));
+    await prisma.generationOutputBatch.deleteMany({ where: { userId: user.id } });
     await prisma.workspace.deleteMany({ where: { ownerId: user.id } });
     await prisma.user.delete({ where: { id: user.id } });
   };
@@ -181,13 +174,6 @@ async function prepareEdit(
       model: "local/image-edit-test",
       taskType: input.taskType,
       submittedAt: new Date().toISOString(),
-      cost: {
-        rawCost: 0,
-        credits: 0,
-        currency: "USD",
-        billableMegapixels: 1,
-        estimated: true,
-      },
       completedResult: {
         images: [
           {
@@ -204,12 +190,10 @@ async function prepareEdit(
       getResult: vi.fn(async () => ({
         job: remote,
         images: remote.completedResult?.images ?? [],
-        cost: remote.cost,
       })),
     };
     const processor = createGenerationProcessor({
       ai,
-      billing: new BillingService(prisma),
       database: prisma,
       storage: tracked,
       imageInputCleanup,
@@ -281,6 +265,47 @@ async function prepareEdit(
 
 describe("图片编辑真实保存链路", () => {
   afterAll(async () => prisma.$disconnect());
+
+  it("仅有一次尝试时，发布回执丢失与读库短暂中断后仍可自动重投并读取原图", async () => {
+    const bytes = await sharp({ create: { width: 64, height: 64, channels: 3, background: "green" } }).png().toBuffer();
+    await exerciseEdit("edit", { bytes, contentType: "image/png" }, async (f) => {
+      await f.stopGeneration();
+      let losePublicationAck = true;
+      const lostAck = {
+        designAsset: prisma.designAsset, fileAsset: prisma.fileAsset, collectionLook: prisma.collectionLook,
+        generationOutputBatch: prisma.generationOutputBatch,
+        generationTask: prisma.generationTask,
+        async $transaction(...args: Parameters<typeof prisma.$transaction>) {
+          const result = await prisma.$transaction(...args);
+          if (args[1] || !losePublicationAck) return result;
+          losePublicationAck = false;
+          throw new Error("提交回执丢失");
+        },
+        $queryRaw: vi.fn().mockRejectedValue(new Error("暂时无法查询提交结果")),
+      };
+      const offline = { generationTask: { findUnique: vi.fn().mockRejectedValue(new Error("数据库仍在恢复")) } };
+      const attempts: number[] = [];
+      const worker = new Worker<GenerationJobData>(f.queue.name, (job) => {
+        attempts.push(job.attemptsMade);
+        const database = job.attemptsStarted === 1 ? lostAck : job.attemptsStarted === 2 ? offline : prisma;
+        return createGenerationProcessor({
+          ai: f.ai, database: database as never, storage: f.tracked,
+          moderator: { moderate: async () => ({ status: "approved", categories: [] }) },
+        })(job);
+      }, { connection: { url: process.env.REDIS_URL ?? "redis://127.0.0.1:16379" } });
+      try {
+        await expect(f.run(f.task.id, 1)).resolves.toMatchObject({ status: "succeeded", skipped: true });
+        expect(attempts).toEqual([0, 0, 0]);
+        const asset = await prisma.designAsset.findFirstOrThrow({ where: { generationTaskId: f.task.id } });
+        if (!asset.thumbnailUrl) throw new Error("已发布的缩略图缺失");
+        expect(await f.storage.get(asset.url.slice(5))).toEqual(bytes);
+        expect((await f.storage.get(asset.thumbnailUrl.slice(5))).length).toBeGreaterThan(0);
+        expect(f.ai.submit).toHaveBeenCalledOnce();
+      } finally {
+        await worker.close();
+      }
+    });
+  });
 
   it("编号意见实际传递原图、标记图与面料参考，终态清理临时图且重放不重复提交", async () => {
     const bytes = await sharp({ create: { width: 16, height: 16, channels: 4, background: "blue" } }).png().toBuffer();
@@ -517,7 +542,7 @@ describe("图片编辑真实保存链路", () => {
     );
   }, 30_000);
 
-  it("删除暂不可用不改变成功结果，终态重放补偿清理且不重复计次", async () => {
+  it("删除暂不可用不改变成功结果，终态重放补偿清理", async () => {
     const bytes = await sharp({
       create: { width: 16, height: 16, channels: 4, background: "blue" },
     })
@@ -544,10 +569,6 @@ describe("图片编辑真实保存链路", () => {
           f.storage.get(`image-edit/${f.task.id}/inpaint-mask.png`),
         ).rejects.toMatchObject({ name: "NoSuchKey" });
         expect(f.ai.submit).toHaveBeenCalledOnce();
-        expect(
-          (await prisma.user.findUniqueOrThrow({ where: { id: f.user.id } }))
-            .generationCount,
-        ).toBe(1);
       },
     );
   }, 30_000);
@@ -662,10 +683,6 @@ describe("图片编辑真实保存链路", () => {
             })
           ).status,
         ).toBe("SUCCEEDED");
-        expect(
-          (await prisma.user.findUniqueOrThrow({ where: { id: f.user.id } }))
-            .generationCount,
-        ).toBe(1);
         expect(f.ai.submit).toHaveBeenCalledOnce();
         expect(await f.storage.get(f.sourceKey)).toEqual(f.source);
       },
@@ -802,17 +819,13 @@ describe("图片编辑真实保存链路", () => {
           await expect(f.run(`${f.task.id}-replay`)).rejects.toThrow();
           expect(f.ai.submit).toHaveBeenCalledOnce();
           expect(await f.storage.get(f.sourceKey)).toEqual(f.source);
-          expect(
-            (await prisma.user.findUniqueOrThrow({ where: { id: f.user.id } }))
-              .generationCount,
-          ).toBe(0);
         },
       );
     },
     30_000,
   );
 
-  it("生成期间取消会回收输入，取消后的返回不会创建资产或增加计次", async () => {
+  it("生成期间取消会回收输入，取消后的返回不会创建资产", async () => {
     const bytes = await sharp({
       create: { width: 16, height: 16, channels: 4, background: "blue" },
     })
@@ -839,10 +852,6 @@ describe("图片编辑真实保存链路", () => {
           f.storage.get(`image-edit/${f.task.id}/inpaint-mask.png`),
         ).rejects.toMatchObject({ name: "NoSuchKey" });
         expect(await f.storage.get(f.maskKey)).toEqual(f.mask);
-        expect(
-          (await prisma.user.findUniqueOrThrow({ where: { id: f.user.id } }))
-            .generationCount,
-        ).toBe(0);
       },
     );
   }, 30_000);
@@ -880,7 +889,7 @@ describe("图片编辑真实保存链路", () => {
     );
   }, 30_000);
 
-  it("扩图经过真实队列保存PNG，透明原图逐像素保留，重复作业不再生成或计次", async () => {
+  it("扩图经过真实队列保存PNG，透明原图逐像素保留，重复作业不再生成", async () => {
     const bytes = await sharp({
       create: { width: 1024, height: 1024, channels: 3, background: "blue" },
     })
@@ -938,10 +947,6 @@ describe("图片编辑真实保存链路", () => {
         });
         expect(f.ai.submit).toHaveBeenCalledOnce();
         expect(f.writes).toHaveLength(writes);
-        expect(
-          (await prisma.user.findUniqueOrThrow({ where: { id: f.user.id } }))
-            .generationCount,
-        ).toBe(1);
         const request = f.ai.submit.mock.calls[0];
         expect(request?.[0]).toMatchObject({
           taskType: "inpaint",
@@ -1007,10 +1012,6 @@ describe("图片编辑真实保存链路", () => {
         expect(f.writes).toEqual([
           { key: f.sourceKey, contentType: "image/png" },
         ]);
-        expect(
-          (await prisma.user.findUniqueOrThrow({ where: { id: f.user.id } }))
-            .generationCount,
-        ).toBe(0);
       },
     );
   }, 30_000);
@@ -1050,7 +1051,7 @@ describe("图片编辑真实保存链路", () => {
   }, 30_000);
 
   it.each(["opaque", "empty"] as const)(
-    "无效去背景结果%s不会保存为成功资产或计次",
+    "无效去背景结果%s不会保存为成功资产",
     async (kind) => {
       const bytes = await sharp({
         create: {
@@ -1089,10 +1090,6 @@ describe("图片编辑真实保存链路", () => {
             errorMessage: "去背景结果缺少有效透明区域或主体，请重试",
           });
           expect(f.ai.submit).toHaveBeenCalledOnce();
-          expect(
-            (await prisma.user.findUniqueOrThrow({ where: { id: f.user.id } }))
-              .generationCount,
-          ).toBe(0);
           expect(f.writes).toEqual([
             { key: f.sourceKey, contentType: "image/png" },
           ]);

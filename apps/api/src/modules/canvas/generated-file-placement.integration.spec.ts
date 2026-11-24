@@ -18,7 +18,7 @@ import { CanvasCreationsService } from "../workflow-runtime/canvas-creations.ser
 import { RateLimitGuard } from "../../security/rate-limit.guard";
 
 const storage = new S3FileStorage(), access = new ProjectAccessPolicy(prisma), workflows = new WorkflowsService(prisma, access);
-const canvas = new CanvasService(prisma, access, workflows);
+const canvas = new CanvasService(prisma, access);
 const commands = new CanvasCommandService(canvas, workflows, {} as never, storage);
 let app: INestApplication;
 beforeAll(async () => {
@@ -109,7 +109,6 @@ it("跨项目、只读和归档项目禁止放置，接口只接受真实资产�
   const f = await fixture(), other = await fixture();
   const viewer = await prisma.user.create({ data: { email: `place-viewer-${randomUUID()}@example.test` } });
   try {
-    await prisma.workspaceMember.create({ data: { workspaceId: f.workspace, userId: viewer.id, role: "VIEWER" } });
     await f.send(f.command, viewer.id).expect(403);
     await f.send({ ...f.command, assetId: other.assetId }).expect(400);
     await prisma.project.update({ where: { id: f.project }, data: { archived: true } });

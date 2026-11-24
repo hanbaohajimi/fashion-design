@@ -1,12 +1,8 @@
-import { renderTechPackPdf } from "./tech-pack-pdf";
-import { renderPresentationPdf } from "./presentation-pdf";
-import { studioBrandSchema, studioStyleSchema, studioTechPackSchema, studioPresentationSchema } from "@fashion/shared";
 import {
   ExportAspect,
   ExportFormat,
   ExportStatus,
   appendWorkflowOutbox,
-  readAuthorizedStudioBrand,
   type PrismaClient,
 } from "@fashion/db";
 import { EXPORT_RETENTION_MS, PLATFORM_NAME } from "@fashion/shared";
@@ -21,14 +17,6 @@ interface PaletteColor {
   readonly hex: string;
   readonly name: string;
 }
-interface BrandSnapshot {
-  readonly colors: readonly PaletteColor[];
-  readonly logo?: Buffer;
-  readonly logoAssetId?: string;
-  readonly name: string;
-  readonly revision: number;
-}
-
 interface ExportProcessorDependencies {
   readonly database: PrismaClient;
   readonly download?: (url: string) => Promise<Buffer>;
@@ -146,59 +134,11 @@ export function createExportProcessor({
       if (!exportJob) {
         throw exportFailure("EXPORT_NOT_FOUND", "导出任务不存在或已被清理");
       }
-      const brandRevisionId = (exportJob as { readonly brandRevisionId?: string | null }).brandRevisionId;
-      const brandRevision = brandRevisionId
-        ? await database.studioDocument.findUnique({
-            where: { id: brandRevisionId, projectId: exportJob.projectId, ownerId: exportJob.userId, type: "BRAND_PROFILE" },
-            select: { type: true, revision: true, payload: true },
-          })
-        : null;
-      if (brandRevisionId && !brandRevision)
-        throw exportFailure("EXPORT_BRAND_UNAVAILABLE", "品牌资料修订不存在或当前账号无权使用，请重新选择品牌资料。");
-      const parsedBrand = brandRevision?.type === "BRAND_PROFILE"
-        ? studioBrandSchema.safeParse(brandRevision.payload)
-        : null;
-      let brand: BrandSnapshot | null = parsedBrand?.success
-        ? {
-            colors: parsedBrand.data.colors.map((color) => ({ hex: color.hex, name: color.name })),
-            name: parsedBrand.data.name,
-            revision: brandRevision?.revision ?? 0,
-            ...( "logoAssetId" in parsedBrand.data && typeof parsedBrand.data.logoAssetId === "string"
-              ? { logoAssetId: parsedBrand.data.logoAssetId }
-              : {}),
-          }
-        : null;
-      if (brand?.logoAssetId) {
-        const logoAsset = await database.designAsset.findFirst({
-          where: { id: brand.logoAssetId, projectId: exportJob.projectId },
-          select: { url: true },
-        });
-        if (!logoAsset) throw exportFailure("EXPORT_BRAND_LOGO_MISSING", "品牌标识图片不存在或不属于当前项目");
-        brand = { ...brand, logo: await downloadStored(logoAsset.url, storage, download) };
-      }
-
-      const rendered = exportJob.studioRevisionId
-        ? await renderStudioTechPack(
-            exportJob.studioRevisionId,
-            exportJob.projectId,
-            database,
-            (stored) => downloadStored(stored, storage, download),
-          )
-        : exportJob.collection
-          ? await renderLookbook(exportJob, (stored) =>
-              downloadStored(stored, storage, download),
-            {
-              brand,
-              projectName: exportJob.project?.name,
-            },
-            )
-          : await renderImage(exportJob, (stored) =>
-              downloadStored(stored, storage, download),
-            {
-              brand,
-              projectName: exportJob.project?.name,
-            },
-            );
+      const downloadSource = (stored: string) => downloadStored(stored, storage, download);
+      const metadata = exportJob.project ? { projectName: exportJob.project.name } : {};
+      const rendered = exportJob.collection
+        ? await renderLookbook(exportJob, downloadSource, metadata)
+        : await renderImage(exportJob, downloadSource, metadata);
       const extension = exportJob.format.toLowerCase();
       if (leaseLost || now().getTime() >= deadline)
         throw exportFailure("EXPORT_TIMEOUT", "导出超过处理期限，请重试");
@@ -390,106 +330,6 @@ export async function markExportFailed(
   });
 }
 
-async function renderStudioTechPack(
-  revisionId: string,
-  projectId: string,
-  database: PrismaClient,
-  download: (url: string) => Promise<Buffer>,
-) {
-  const revision = await database.studioDocument.findUnique({
-    where: { id: revisionId },
-    include: { styleRevision: { include: { style: true } } },
-  });
-  if (
-    !revision ||
-    !["TECH_PACK", "PRESENTATION_SET"].includes(revision.type) ||
-    !revision.styleRevision ||
-    revision.projectId !== projectId ||
-    revision.styleRevision.style.projectId !== projectId
-  ) {
-    throw exportFailure("TECH_PACK_NOT_FOUND", "技术包修订或款式已不存在");
-  }
-  const presentation = revision.type === "PRESENTATION_SET";
-  const payload = presentation ? studioPresentationSchema.parse(revision.payload) : studioTechPackSchema.parse(revision.payload);
-  const brandRevisionId = "brandRevisionId" in payload && typeof payload.brandRevisionId === "string"
-    ? payload.brandRevisionId
-    : undefined;
-  const brandRevision = brandRevisionId
-    ? await readAuthorizedStudioBrand(database, {
-        projectId: revision.projectId, actorId: revision.createdById ?? revision.ownerId,
-        brandRevisionId, inherited: revision,
-      })
-    : null;
-  if (brandRevisionId && !brandRevision)
-    throw exportFailure("TECH_PACK_BRAND_UNAVAILABLE", "交付资料引用的品牌修订尚未获准使用，请先核对品牌资料。");
-  const parsedBrand = brandRevision?.type === "BRAND_PROFILE"
-    ? studioBrandSchema.safeParse(brandRevision.payload)
-    : null;
-  let brand: BrandSnapshot | null = parsedBrand?.success
-    ? {
-        colors: parsedBrand.data.colors.map((color) => ({ hex: color.hex, name: color.name })),
-        name: parsedBrand.data.name,
-        revision: brandRevision?.revision ?? 0,
-        ...( "logoAssetId" in parsedBrand.data && typeof parsedBrand.data.logoAssetId === "string"
-          ? { logoAssetId: parsedBrand.data.logoAssetId }
-          : {}),
-      }
-    : null;
-  if (brand?.logoAssetId) {
-    const logoAsset = await database.designAsset.findFirst({
-      where: { id: brand.logoAssetId, projectId: revision.projectId },
-      select: { url: true },
-    });
-    if (!logoAsset) throw exportFailure("TECH_PACK_BRAND_LOGO_MISSING", "品牌标识图片不存在或不属于当前项目");
-    brand = { ...brand, logo: await download(logoAsset.url) };
-  }
-  if (payload.styleRevisionId !== revision.styleRevision.id) {
-    throw exportFailure(
-      "TECH_PACK_REVISION_MISMATCH",
-      "技术包绑定的款式修订不一致",
-    );
-  }
-  // Historical exports use the immutable style snapshot, even after the style is renamed.
-  const style = studioStyleSchema.parse(revision.styleRevision.payload);
-  const items = "items" in payload ? payload.items : payload.views;
-  const ids = [...new Set(items.map((view) => view.assetId))];
-  const assets = await database.designAsset.findMany({
-    where: { id: { in: ids }, projectId: revision.projectId },
-  });
-  if (assets.length !== ids.length) {
-    throw exportFailure("TECH_PACK_IMAGE_MISSING", "技术包引用的图片不可用");
-  }
-  const images = await Promise.all(
-    assets.map(async (asset) => {
-      try {
-        return { id: asset.id, body: await download(asset.url) };
-      } catch {
-        throw exportFailure(
-          "TECH_PACK_IMAGE_UNAVAILABLE",
-          "技术包视图图片无法读取，请检查原图后重新导出",
-        );
-      }
-    }),
-  );
-  const body = await (presentation ? renderPresentationPdf : renderTechPackPdf)(
-    {
-      payload,
-      revision: revision.revision,
-      styleCode: style.code,
-      styleName: style.name,
-      images,
-      ...(brand ? { brand } : {}),
-    },
-    useCjkFont,
-  );
-  return {
-    body,
-    fileName:
-      safeFileName(style.code) + (presentation ? "-presentation-r" : "-tech-pack-r") + revision.revision + ".pdf",
-    mimeType: "application/pdf",
-  };
-}
-
 async function renderImage(
   exportJob: {
     readonly designAsset: { readonly url: string } | null;
@@ -501,7 +341,7 @@ async function renderImage(
   },
   download: (url: string) => Promise<Buffer>,
   metadata: {
-    readonly brand?: BrandSnapshot | null;
+
     readonly projectName?: string | null;
   } = {},
 ) {
@@ -567,17 +407,16 @@ async function renderSingleImagePdf(
   image: Buffer,
   exportId: string,
   metadata: {
-    readonly brand?: BrandSnapshot | null;
+
     readonly projectName?: string | null;
   } = {},
 ) {
   const imageMetadata = await sharp(image).metadata();
   const landscape = (imageMetadata.width ?? 1) >= (imageMetadata.height ?? 1);
   const info = {
-    Author: metadata.brand?.name || metadata.projectName || PLATFORM_NAME,
+    Author: metadata.projectName || PLATFORM_NAME,
     Creator: PLATFORM_NAME,
     Title: `${metadata.projectName || "Look"} ${exportId.slice(0, 8)}`,
-    ...(metadata.brand ? { Subject: `品牌资料 r${metadata.brand.revision}` } : {}),
   };
   const document = new PDFDocument({
     info,
@@ -590,21 +429,13 @@ async function renderSingleImagePdf(
     document.on("data", (chunk: Buffer) => chunks.push(chunk));
     document.on("end", () => resolve(Buffer.concat(chunks)));
     document.on("error", reject);
-    const label = [
-      metadata.projectName,
-      metadata.brand ? `${metadata.brand.name} r${metadata.brand.revision}` : null,
-    ].filter(Boolean).join(" · ");
-    const top = label ? (metadata.brand?.colors.length ? 126 : 54) : 36;
-    if (metadata.brand?.logo)
-      document.image(metadata.brand.logo, 36, 18, { fit: [28, 28] });
-    if (label) {
-      const headerX = metadata.brand?.logo ? 76 : 36;
-      document.fontSize(9).fillColor("#5e615e").text(label, headerX, 22, {
+    const top = metadata.projectName ? 54 : 36;
+    if (metadata.projectName) {
+      document.fontSize(9).fillColor("#5e615e").text(metadata.projectName, 36, 22, {
         align: "center",
-        width: document.page.width - headerX - 36,
+        width: document.page.width - 72,
       });
     }
-    if (metadata.brand?.colors.length) drawPalette(document, metadata.brand.colors, 36, 54);
     document.image(image, 36, top, {
       align: "center",
       fit: [document.page.width - 72, document.page.height - top - 36],
@@ -642,7 +473,7 @@ async function renderLookbook(
   },
   download: (url: string) => Promise<Buffer>,
   metadata: {
-    readonly brand?: BrandSnapshot | null;
+
     readonly projectName?: string | null;
   } = {},
 ) {
@@ -687,7 +518,6 @@ async function renderLookbook(
       ordinal: look.ordinal,
     })),
     palette: parsePalette(collection.dna?.palette),
-    ...(metadata.brand !== undefined ? { brand: metadata.brand } : {}),
     ...(metadata.projectName !== undefined ? { projectName: metadata.projectName } : {}),
   });
   return {
@@ -698,7 +528,7 @@ async function renderLookbook(
 }
 
 async function createLookbookPdf(input: {
-  readonly brand?: BrandSnapshot | null;
+
   readonly collectionName: string;
   readonly looks: readonly {
     readonly garmentTypeLabel: string | null;
@@ -712,8 +542,8 @@ async function createLookbookPdf(input: {
     autoFirstPage: false,
     bufferPages: true,
     info: {
-      Author: input.brand?.name || input.projectName || PLATFORM_NAME,
-      Subject: input.brand ? `品牌资料 r${input.brand.revision}` : "Collection Lookbook",
+      Author: input.projectName || PLATFORM_NAME,
+      Subject: "Collection Lookbook",
       Title: input.collectionName,
     },
     layout: "landscape",
@@ -740,11 +570,9 @@ async function createLookbookPdf(input: {
   document.fontSize(31).text(input.collectionName, 42, 88, {
     width: 650,
   });
-  const identity = [input.projectName, input.brand ? `${input.brand.name} r${input.brand.revision}` : null].filter(Boolean).join(" · ");
+  const identity = input.projectName;
   if (identity)
     document.fillColor("#66645f").fontSize(9).text(identity, 42, 132, { width: 650 });
-  if (input.brand?.logo)
-    document.image(input.brand.logo, document.page.width - 120, 36, { fit: [72, 72] });
   document
     .fillColor("#66645f")
     .fontSize(10)
@@ -754,13 +582,6 @@ async function createLookbookPdf(input: {
     .fillColor("#66645f")
     .fontSize(9)
     .text("DNA / COLOR PALETTE", 42, 276, { characterSpacing: 1.4 });
-  if (input.brand?.colors.length) {
-    drawPalette(document, input.brand.colors, 42, 330);
-    document
-      .fillColor("#66645f")
-      .fontSize(9)
-      .text("BRAND / COLOR PALETTE", 42, 408, { characterSpacing: 1.4 });
-  }
 
   const looksPerPage = 4;
   for (let start = 0; start < input.looks.length; start += looksPerPage) {

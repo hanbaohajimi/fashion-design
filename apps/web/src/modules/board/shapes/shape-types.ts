@@ -1,44 +1,12 @@
-import { BOARD_ELEMENT_ROLES, type BoardElementRole } from "@fashion/shared";
 import type { TLFrameShape, TLShape, TLShapeId } from "tldraw";
 import type { MaterialAppearance, Mount } from "./material-appearance";
 import type { SwatchColor } from "./swatch-colors";
 
 export const IMAGE_SHAPE_TYPE = "fashion-image";
-export const NOTE_SHAPE_TYPE = "fashion-note";
 export const SWATCH_SHAPE_TYPE = "fashion-swatch";
 export const FRAME_SHAPE_TYPE = "fashion-frame";
 export const FABRIC_SHAPE_TYPE = "fashion-fabric";
 export const MEDIA_SHAPE_TYPE = "fashion-media";
-
-export const BOARD_ROLES = BOARD_ELEMENT_ROLES;
-export type BoardRole = BoardElementRole;
-export type RoleInferenceState = "none" | "pending" | "ready" | "failed";
-export type RoleSource = "default" | "inferred" | "manual";
-
-type ImageOriginProps = Readonly<{
-  assetId?: string | undefined;
-  fileId?: string | undefined;
-  generationCandidateId?: string | undefined;
-  generationTaskId?: string | undefined;
-}>;
-
-export function isPlatformGeneratedImage(props: ImageOriginProps): boolean {
-  return Boolean(
-    props.generationCandidateId ||
-      props.generationTaskId ||
-      (props.assetId && !props.fileId),
-  );
-}
-
-export function normalizeImageRole(
-  role: string,
-  props: ImageOriginProps,
-): BoardRole {
-  const normalized = normalizeBoardRole(role);
-  return normalized === "garment_ref" && !isPlatformGeneratedImage(props)
-    ? "reference_garment"
-    : normalized;
-}
 
 declare module "tldraw" {
   interface TLGlobalShapePropsMap {
@@ -69,22 +37,9 @@ declare module "tldraw" {
       imageSource?: string;
       mounts?: readonly Mount[];
       role: string;
-      roleConfidence?: number | undefined;
-      roleInferenceState?: string | undefined;
-      roleLabel?: string | undefined;
-      roleSource?: string | undefined;
       title: string;
       uploadStatus?: string;
       url: string;
-      w: number;
-    };
-    [NOTE_SHAPE_TYPE]: {
-      appearance?: MaterialAppearance;
-      h: number;
-      mounts?: readonly Mount[];
-      role: string;
-      text: string;
-      tone: string;
       w: number;
     };
     [SWATCH_SHAPE_TYPE]: {
@@ -125,13 +80,12 @@ declare module "tldraw" {
 }
 
 export type ImageShape = TLShape<typeof IMAGE_SHAPE_TYPE>;
-export type NoteShape = TLShape<typeof NOTE_SHAPE_TYPE>;
 export type SwatchShape = TLShape<typeof SWATCH_SHAPE_TYPE>;
 export type FrameShape = TLShape<typeof FRAME_SHAPE_TYPE>;
 export type FabricShape = TLShape<typeof FABRIC_SHAPE_TYPE>;
 export type MediaShape = TLShape<typeof MEDIA_SHAPE_TYPE>;
 export type BoardShape =
-  ImageShape | NoteShape | SwatchShape | FrameShape | FabricShape;
+  ImageShape | SwatchShape | FrameShape | FabricShape;
 
 interface FinalizedSketchImageInput {
   readonly fileId: string;
@@ -189,31 +143,10 @@ export function createFinalizedSketchImageRecord(
 export function isBoardShape(shape: TLShape): shape is BoardShape {
   return (
     shape.type === IMAGE_SHAPE_TYPE ||
-    shape.type === NOTE_SHAPE_TYPE ||
     shape.type === SWATCH_SHAPE_TYPE ||
     shape.type === FRAME_SHAPE_TYPE ||
     shape.type === FABRIC_SHAPE_TYPE
   );
-}
-
-export function isRoleAssignableShape(
-  shape: TLShape,
-): shape is ImageShape | NoteShape | SwatchShape | FabricShape {
-  return (
-    shape.type === IMAGE_SHAPE_TYPE ||
-    shape.type === NOTE_SHAPE_TYPE ||
-    shape.type === SWATCH_SHAPE_TYPE ||
-    shape.type === FABRIC_SHAPE_TYPE
-  );
-}
-
-export function normalizeBoardRole(role: string): BoardRole {
-  if ((BOARD_ROLES as readonly string[]).includes(role)) {
-    return role as BoardRole;
-  }
-  if (role === "palette") return "palette";
-  if (role === "note" || role === "frame") return "note";
-  return "style_ref";
 }
 
 export function normalizeHexColor(value: string): string | null {

@@ -11,14 +11,12 @@ import {
   useState,
 } from "react";
 
-import { useAuth } from "../../auth/AuthProvider";
 import { BoardProjectContext } from "../board-context";
 import {
   cancelGeneration,
   createGeneration,
   fetchGenerationTask,
   fetchGenerationTasks,
-  GenerationApiError,
   setGenerationCandidateDisposition,
 } from "./generation-api";
 import type {
@@ -207,11 +205,9 @@ export function GenerationWorkspace({
 }: {
   readonly children: ReactNode;
 }) {
-  const auth = useAuth();
   const projectId = useContext(BoardProjectContext);
   const [tasks, setTasks] = useState<readonly GenerationTaskItem[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const settledQuota = useRef(new Set<string>());
   const submissionInFlight = useRef(false);
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -326,24 +322,12 @@ export function GenerationWorkspace({
             : task,
         ),
       );
-      if (
-        detail.status === "succeeded" &&
-        !settledQuota.current.has(detail.id)
-      ) {
-        settledQuota.current.add(detail.id);
-        void auth.refresh();
-      }
     },
-    [auth],
+    [],
   );
 
   const submit = useCallback(
     async (input: GenerationStartRequest): Promise<GenerationStartResult> => {
-      if ((auth.session?.credits.remaining ?? 1) <= 0) {
-        const message = "本月免费生成次数已用完，当前剩余 0 次";
-        setNotice(message);
-        return { error: message, ok: false };
-      }
       try {
         const taskId = await createGeneration({
           ...input.parameters,
@@ -393,18 +377,12 @@ export function GenerationWorkspace({
         }
         return { ok: true, taskId };
       } catch (cause) {
-        const message =
-          cause instanceof GenerationApiError &&
-          cause.code === "GEN_LIMIT_EXCEEDED"
-            ? `本月免费生成次数已用完，当前剩余 ${cause.remaining ?? 0} 次`
-            : cause instanceof Error
-              ? cause.message
-              : "生成任务创建失败";
+        const message = cause instanceof Error ? cause.message : "生成任务创建失败";
         setNotice(message);
         return { error: message, ok: false };
       }
     },
-    [auth.session?.credits.remaining],
+    [],
   );
 
   const start = useCallback(

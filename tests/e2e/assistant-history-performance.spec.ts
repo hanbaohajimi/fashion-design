@@ -75,7 +75,7 @@ test("100 对象白板中的 50 与 300 条消息实际滚动响应", async ({ p
     await page.getByRole("button", { name: "读取更早消息", exact: true }).click();
     await expect(page.locator("[data-message-id]")).toHaveCount(count);
   }
-  await page.getByRole("button", { name: "回到最新 ↓", exact: true }).click();
+  await page.getByRole("button", { name: "回到最新消息", exact: true }).click();
   await page.waitForTimeout(1000);
   const expanded = await sample(page);
   const report = { measuredAt: new Date().toISOString(), browser: browser.version(), headless: info.project.use.headless !== false,

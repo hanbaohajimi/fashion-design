@@ -34,7 +34,7 @@ export class HiddenIntentMiner {
     const skipped = (reason: string): IntentMiningResult => ({ status: "skipped", createdPreferenceIds: [], evidenceVersionIds: [], reason });
     try {
       if (!this.model) return skipped("model_unavailable");
-      const permission = await this.access.require(userId, projectId, "edit");
+      const permission = await this.access.require(userId, projectId);
       if (permission.archived) return skipped("project_unavailable");
       const foreground = await this.database.agentTurn.findFirst({ where: { projectId, userId, trigger: "user", status: { in: ["running", "committing"] }, leaseExpiresAt: { gt: new Date() } }, select: { id: true } });
       if (foreground) return skipped("foreground_user_turn_has_priority");
@@ -56,7 +56,7 @@ export class HiddenIntentMiner {
       }
       const { graph } = await this.contexts.build(userId, projectId);
       const profile = await this.contexts.get(userId, projectId);
-      const intentSnapshot = await this.database.agentConversation.findMany({ where: { projectId, createdById: userId, mode: "workflow" }, orderBy: { id: "asc" }, select: { id: true, intentEpoch: true } });
+      const intentSnapshot = await this.database.agentConversation.findMany({ where: { projectId, createdById: userId }, orderBy: { id: "asc" }, select: { id: true, intentEpoch: true } });
       const recent = await this.database.workflowNodeVersion.findMany({ where: { projectId, graphRevision: { lte: graph.revision } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 120 });
       const missing = [...new Set([...versionPredecessorIds(recent), ...(anchorVersionId ? [anchorVersionId] : [])])].filter((id) => !recent.some((version) => version.id === id));
       const predecessors = missing.length ? await this.database.workflowNodeVersion.findMany({ where: { projectId, graphRevision: { lte: graph.revision }, id: { in: missing } } }) : [];
@@ -100,7 +100,7 @@ export class HiddenIntentMiner {
       if (!operations.length) return skipped("no_verified_new_preference");
       const latestGraph = await this.database.workflowGraph.findUnique({ where: { projectId }, select: { revision: true } });
       if (latestGraph?.revision !== graph.revision) return { status: "stale", createdPreferenceIds: [], evidenceVersionIds: [], reason: "graph_changed_during_mining" };
-      const latestIntent = await this.database.agentConversation.findMany({ where: { projectId, createdById: userId, mode: "workflow" }, orderBy: { id: "asc" }, select: { id: true, intentEpoch: true } });
+      const latestIntent = await this.database.agentConversation.findMany({ where: { projectId, createdById: userId }, orderBy: { id: "asc" }, select: { id: true, intentEpoch: true } });
       if (JSON.stringify(latestIntent) !== JSON.stringify(intentSnapshot)) return { status: "stale", createdPreferenceIds: [], evidenceVersionIds: [], reason: "user_intent_changed_during_mining" };
       await this.database.$transaction(async (transaction) => {
         // Conversation -> context -> graph follows the same lock order as Coordinator commits.
@@ -108,7 +108,7 @@ export class HiddenIntentMiner {
           const locked = await transaction.agentConversation.updateMany({ where: { id: conversation.id, projectId, createdById: userId, intentEpoch: conversation.intentEpoch, activeTurnId: null }, data: { updatedAt: new Date() } });
           if (!locked.count) throw new ConflictException("用户意图已变化，舍弃旧偏好推断");
         }
-        const lockedIntent = await transaction.agentConversation.findMany({ where: { projectId, createdById: userId, mode: "workflow" }, orderBy: { id: "asc" }, select: { id: true, intentEpoch: true } });
+        const lockedIntent = await transaction.agentConversation.findMany({ where: { projectId, createdById: userId }, orderBy: { id: "asc" }, select: { id: true, intentEpoch: true } });
         if (JSON.stringify(lockedIntent) !== JSON.stringify(intentSnapshot)) throw new ConflictException("用户意图已变化，舍弃旧偏好推断");
         await this.contexts.patchInTransaction(userId, projectId, { baseRevision: profile.revision, mutationId: `hidden-intent:${digest({ event: trigger.eventId ?? trigger.executionId ?? null, createdPreferenceIds })}`, operations }, transaction, graph);
         const lockedGraph = await transaction.workflowGraph.updateMany({ where: { projectId, revision: graph.revision }, data: { updatedAt: new Date() } });

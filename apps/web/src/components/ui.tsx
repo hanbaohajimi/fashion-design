@@ -27,6 +27,7 @@ import { motionEase, motionTime, observeMotionCancellation } from "./interaction
 import { useAnimatedPresence } from "./interactions/use-animated-presence";
 import { Menu } from "./command-menu";
 export { Menu };
+export { DialogHeading, DialogBody, DialogFooter } from "./dialog-parts";
 import { afterSurfaceMotion, placeFloatingPanel } from "./interactions/floating-position";
 import { UI_TIMING } from "./ui-config";
 import { createPortal } from "react-dom";
@@ -298,15 +299,18 @@ export function Notice({
   children,
   tone = "info",
   onClose,
+  action,
 }: {
   readonly children: ReactNode;
   readonly tone?: "info" | "error" | "success" | "warning" | "running";
   readonly onClose?: () => void;
+  readonly action?: ReactNode;
 }) {
   return (
     <div
       className={styles.notice}
       data-tone={tone}
+      data-has-action={Boolean(action) || undefined}
       role={tone === "error" ? "alert" : "status"}
     >
       <StatusIcon tone={tone} />
@@ -315,6 +319,7 @@ export function Notice({
           ? userFacingError(children)
           : children}
       </div>
+      {action ? <div className={styles.noticeAction}>{action}</div> : null}
       {onClose ? (
         <IconButton label="关闭提示" onClick={onClose} variant="ghost">
           ×
@@ -372,10 +377,12 @@ export function EmptyState({
 export function UploadInput({
   label = "选择图片",
   hint,
+  showFileName = true,
   ...props
 }: InputHTMLAttributes<HTMLInputElement> & {
   readonly label?: string;
   readonly hint?: string;
+  readonly showFileName?: boolean;
 }) {
   const [fileName, setFileName] = useState("");
   return (
@@ -385,14 +392,14 @@ export function UploadInput({
           {...props}
           type="file"
           onChange={(event) => {
-            setFileName(event.currentTarget.files?.[0]?.name ?? "");
+            if (showFileName) setFileName(event.currentTarget.files?.[0]?.name ?? "");
             props.onChange?.(event);
           }}
         />
         <span aria-hidden="true">＋</span>
         <span>{label}</span>
       </label>
-      {fileName ? (
+      {showFileName && fileName ? (
         <span className={styles.uploadFile} role="status">
           {fileName}
         </span>
@@ -545,12 +552,14 @@ export function SegmentedControl<T extends string>({
   options,
   onChange,
   animated = false,
+  disabled = false,
 }: {
   readonly label: string;
   readonly value: T;
-  readonly options: readonly { value: T; label: string }[];
+  readonly options: readonly { value: T; label: string; icon?: ReactNode }[];
   readonly onChange: (value: T) => void;
   readonly animated?: boolean;
+  readonly disabled?: boolean;
 }) {
   const indicator = useSlidingIndicator(value, animated);
   return (
@@ -558,6 +567,7 @@ export function SegmentedControl<T extends string>({
       {options.map((option, index) => (
         <button
           aria-pressed={value === option.value}
+          disabled={disabled}
           key={option.value}
           data-indicator-value={option.value}
           onClick={() => onChange(option.value)}
@@ -579,7 +589,7 @@ export function SegmentedControl<T extends string>({
           }}
           type="button"
         >
-          {option.label}
+          {option.icon && <span aria-hidden="true">{option.icon}</span>}{option.label}
         </button>
       ))}
     </div>

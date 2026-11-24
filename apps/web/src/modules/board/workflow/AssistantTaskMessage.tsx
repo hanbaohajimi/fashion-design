@@ -1,14 +1,15 @@
 "use client";
 
-import type { WorkflowResultImage } from "@fashion/shared";
-import { StatusMark } from "../../../components/StatusMark";
-import { requestProjectTaskCenter } from "../../tasks/project-task-navigation";
-import type { WorkflowGraph } from "./workflow-api";
-import { AssistantExecutionStatus } from "./AssistantExecutionStatus";
+import { useRef, useState } from "react";
+import { activeWorkflowToolKeySchema, retiredImageEditMessage, type WorkflowResultImage } from "@fashion/shared";
+import { userFacingError } from "../../../components/user-facing-error";
+import { executeWorkflowNode, type WorkflowGraph } from "./workflow-api";
+import { AssistantStopGeneration } from "./AssistantStopGeneration";
 import { AssistantResultGallery } from "./AssistantResultGallery";
 import {
   assistantTaskState,
   imageDisplayTitle,
+  isActiveAssistantTask,
   type AssistantTask,
 } from "./assistant-transcript";
 import { resultImageNode } from "./assistant-result-data";
@@ -36,9 +37,44 @@ export function AssistantTaskMessage({
   onLocate: (id: string) => void;
 }) {
   const state = assistantTaskState(task);
-  const active = ["preparing", "queued", "running", "processing"].includes(
-    state,
-  );
+  const retryFlight = useRef(false);
+  const retryRequest = useRef<{ nodeId: string; mutationId: string } | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const toolId = task.progress?.toolNodeId ?? task.result?.toolNodeId;
+  const tool = state === "failed" && !disabled
+    ? graph.nodes.find(node => node.id === toolId && node.kind === "tool" && node.status === "failed")
+    : undefined;
+  const parameters = tool?.payload.params;
+  const retryable = tool && activeWorkflowToolKeySchema.safeParse(tool.type).success &&
+    !retiredImageEditMessage(tool.type, parameters && typeof parameters === "object" ? parameters as Record<string, unknown> : {}, tool.title);
+  const retry = async () => {
+    if (!tool || !retryable || retryFlight.current) return;
+    retryFlight.current = true;
+    setRetrying(true);
+    setRetryError(null);
+    if (retryRequest.current?.nodeId !== tool.id)
+      retryRequest.current = { nodeId: tool.id, mutationId: crypto.randomUUID() };
+    try {
+      await executeWorkflowNode(projectId, tool.id, undefined, retryRequest.current.mutationId);
+      retryRequest.current = null;
+      onRefresh();
+    } catch (error) {
+      setRetryError(error instanceof Error ? error.message : "暂时无法重试执行");
+    } finally {
+      retryFlight.current = false;
+      setRetrying(false);
+    }
+  };
+  const taskId = task.executionId ?? task.activity?.runId ?? task.id;
+  if (isActiveAssistantTask(task)) {
+    const ids = task.progress?.cancelTaskIds;
+    return ids?.length ? (
+      <section className={styles.root} data-assistant-task={taskId}>
+        <AssistantStopGeneration key={taskId} taskIds={ids} onRefresh={onRefresh} disabled={disabled} />
+      </section>
+    ) : null;
+  }
   const failed = ["failed", "moderation_failed", "partial_failed"].includes(
     state,
   );
@@ -98,82 +134,15 @@ export function AssistantTaskMessage({
     (node) =>
       node.type === "reference_text" && typeof node.payload.text === "string",
   );
-  const title = imageDisplayTitle(
-    task.progress?.title ?? task.activity?.title ?? "",
-  );
-  const named =
-    title &&
-    !/^(?:图片|文本|创作)节点\s*\d+$|^生成图(?:\s+[A-Z0-9]+)?$/u.test(title);
-  const name = named
-    ? `「${Array.from(title).slice(0, 36).join("")}${Array.from(title).length > 36 ? "…" : ""}」`
-    : "";
-  const summary =
-    state === "unconfirmed"
-      ? "结果尚未确认，请重新读取状态。"
-      : state === "partial_failed"
-        ? count
-          ? `已生成 ${count} 张图片，其余操作未完成。`
-          : `已有 ${nodeIds.length} 项成果，其余操作未完成。`
-        : state === "canceled"
-          ? count
-            ? `生成已停止，已完成的 ${count} 张图片已保留。`
-            : "生成已停止。"
-          : failed
-            ? "这次生成未完成，请查看任务详情后重试。"
-            : count
-              ? task.progress?.operation === "transform"
-                ? `已完成 ${count} 张图片的处理。`
-                : `已生成 ${count} 张${name}设计图。`
-              : textNode
-                ? `${name}文字已生成。`
-                : state === "completed"
-                  ? `${name}任务已完成。`
-                  : "结果尚未确认，请重新读取状态。";
+  const lastError = task.messages.findLast(message => message.error)?.error?.message;
+  const failure = failed
+    ? userFacingError(lastError, state === "partial_failed" ? "有些结果未能生成。" : "这次生成未能完成。")
+    : null;
+  const hasRequestDetails = Boolean(task.activity?.prompt || task.activity?.inputNodeIds.length);
   return (
-    <section
-      className={styles.root}
-      data-assistant-task={task.executionId ?? task.activity?.runId ?? task.id}
-      data-task-state={state}
-    >
-      {active && task.progress ? (
-        <AssistantExecutionStatus
-          progress={task.progress}
-          projectId={projectId}
-          onRefresh={onRefresh}
-          disabled={disabled}
-          compact
-        />
-      ) : active ? (
-        <div className={styles.status} role="status">
-          <StatusMark
-            status={state === "running" ? "running" : "pending"}
-            decorative
-          />
-          <span>{state === "running" ? "正在生成…" : "正在准备生成…"}</span>
-        </div>
-      ) : (
-        <p
-          className={styles.summary}
-          data-task-summary
-          role={failed ? "alert" : "status"}
-        >
-          <StatusMark
-            status={
-              failed
-                ? state === "partial_failed"
-                  ? "partial"
-                  : "failed"
-                : state === "canceled"
-                  ? "cancelled"
-                  : state === "unconfirmed"
-                    ? "unconfirmed"
-                    : "done"
-            }
-            decorative
-          />
-          <span title={named ? title : undefined}>{summary}</span>
-        </p>
-      )}
+    <section className={styles.root} data-assistant-task={taskId}>
+      {failure ? <p className={styles.failure} role="alert">{failure}</p> : null}
+      {state === "canceled" ? <p className={styles.outcome}>已停止生成。</p> : null}
       {result?.images.length ? (
         <AssistantResultGallery
           result={result}
@@ -182,7 +151,6 @@ export function AssistantTaskMessage({
           onOpen={onOpen}
           onContinue={onContinue}
           onCompare={onCompare}
-          showHeader={false}
           onLocate={(image) => {
             const node = resultImageNode(graph, image);
             if (node) onLocate(node.id);
@@ -220,46 +188,15 @@ export function AssistantTaskMessage({
           重新读取结果
         </button>
       ) : null}
-      {failed ? (
-        <button
-          type="button"
-          className={styles.textButton}
-          onClick={() => requestProjectTaskCenter(projectId)}
-        >
-          查看任务详情
+      {retryable ? (
+        <button type="button" className={styles.textButton} disabled={retrying} onClick={() => void retry()}>
+          {retrying ? "正在重试…" : "重试执行"}
         </button>
       ) : null}
-      <details className={styles.details}>
-        <summary>查看过程</summary>
-        {task.activity?.prompt ? (
-          <p className={styles.prompt}>{task.activity.prompt}</p>
-        ) : null}
-        <ol>
-          {task.messages.map((message) => (
-            <li key={message.id}>
-              <span>{message.content || "任务状态更新"}</span>
-              {message.error ? <p>{message.error.message}</p> : null}
-            </li>
-          ))}
-        </ol>
-        {task.progress ? (
-          <p>
-            已完成 {task.progress.counts.completed} /{" "}
-            {task.progress.counts.total} 项
-            {task.progress.counts.queued
-              ? `，排队 ${task.progress.counts.queued} 项`
-              : ""}
-            {task.progress.counts.running
-              ? `，处理中 ${task.progress.counts.running} 项`
-              : ""}
-            {task.progress.counts.failed
-              ? `，${task.progress.counts.failed} 项未完成`
-              : ""}
-            {task.progress.counts.canceled
-              ? `，已取消 ${task.progress.counts.canceled} 项`
-              : ""}
-          </p>
-        ) : null}
+      {retryError ? <p role="alert">{retryError}</p> : null}
+      {hasRequestDetails ? <details className={styles.details}>
+        <summary>查看原请求</summary>
+        {task.activity?.prompt ? <p className={styles.prompt}>{task.activity.prompt}</p> : null}
         {task.activity?.inputNodeIds.length ? (
           <div className={styles.references}>
             {task.activity.inputNodeIds
@@ -271,13 +208,7 @@ export function AssistantTaskMessage({
               ))}
           </div>
         ) : null}
-        <button
-          type="button"
-          onClick={() => requestProjectTaskCenter(projectId)}
-        >
-          打开任务记录
-        </button>
-      </details>
+      </details> : null}
     </section>
   );
 }

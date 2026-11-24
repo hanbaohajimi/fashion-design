@@ -32,8 +32,11 @@ async function integration() {
     RUNWAY_DATABASE_URL: "", RUNWAY_CONTAINER_DATABASE_URL: "",
     S3_ENDPOINT: "http://127.0.0.1:39000", ASSET_CDN_ORIGIN: "http://127.0.0.1:39000/fashion-assets",
     RUNWAY_ENABLED: "true", RUNWAY_PROVIDER_MODE: "mock", RUNWAY_INTEGRATION: "1", RUNWAY_PIPELINE_INTEGRATION: "1",
+    ARK_API_KEY: "", AMUX_API_KEY: "", RUNWAY_MUSIC_ENABLED: "true",
     RUNWAY_LLM_API_KEY: "", RUNWAY_IMAGE_API_KEY: "", RUNWAY_VISION_API_KEY: "",
     RUNWAY_VOLC_AK: "", RUNWAY_VOLC_SK: "", RUNWAY_MUSIC_API_KEY: "", LANGSMITH_TRACING: "false",
+    RUNWAY_MUSIC_VOLC_AK: "", RUNWAY_MUSIC_VOLC_SK: "",
+    RUNWAY_MUSIC_SEED_AUDIO_API_KEY: "",
   };
   const isolatedCompose = ["compose", "--project-name", "fashion-runway-test", "--env-file", ".env.example", "--profile", "runway-test"];
   try {

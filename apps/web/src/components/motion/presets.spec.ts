@@ -7,7 +7,6 @@ describe("real Mo.js preset compatibility", () => {
   it.each<CoutureEffect>([
     "archive",
     "signature",
-    "stitch",
     "material",
     "needle",
     "thread",

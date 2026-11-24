@@ -12,7 +12,7 @@ describe("User → Workspace → Project database relations", () => {
     await prisma.$disconnect();
   });
 
-  it("preserves image feedback and shares when an asset id changes and deletes them with the asset", async () => {
+  it("preserves image feedback when an asset id changes and deletes it with the asset", async () => {
     const user = await prisma.user.create({
       data: {
         email: `image-relations-${crypto.randomUUID()}@example.com`,
@@ -30,11 +30,7 @@ describe("User → Workspace → Project database relations", () => {
       const project = user.ownedWorkspaces[0]?.projects[0];
       if (!project) throw new Error("Expected the image relations project");
       const assetId = crypto.randomUUID();
-      const share = {
-        tokenHash: crypto.randomUUID(),
-        expiresAt: new Date(Date.now() + 60_000),
-      };
-      const asset = await prisma.designAsset.create({
+      await prisma.designAsset.create({
         data: {
           id: assetId,
           rootAssetId: assetId,
@@ -42,9 +38,7 @@ describe("User → Workspace → Project database relations", () => {
           operation: "IMPORTED",
           url: "https://example.com/image-relations.png",
           feedback: { create: { data: { note: "保留袖口" } } },
-          shares: { create: share },
         },
-        include: { shares: true },
       });
       const newAssetId = crypto.randomUUID();
       await prisma.designAsset.update({
@@ -61,25 +55,10 @@ describe("User → Workspace → Project database relations", () => {
         data: { note: "保留袖口" },
         revision: 0,
       });
-      await expect(
-        prisma.imageAssetShare.findUnique({
-          where: { tokenHash: share.tokenHash },
-        }),
-      ).resolves.toMatchObject({
-        id: asset.shares[0]?.id,
-        assetId: newAssetId,
-        tokenHash: share.tokenHash,
-      });
-
       await prisma.designAsset.delete({ where: { id: newAssetId } });
       await expect(
         prisma.imageAssetFeedback.findUnique({
           where: { assetId: newAssetId },
-        }),
-      ).resolves.toBeNull();
-      await expect(
-        prisma.imageAssetShare.findUnique({
-          where: { tokenHash: share.tokenHash },
         }),
       ).resolves.toBeNull();
     } finally {

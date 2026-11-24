@@ -13,7 +13,8 @@ import {
 import { randomUUID } from "node:crypto";
 
 import type { SignUploadInput } from "./files.schemas";
-import type { FileStorage } from "./storage.service";
+import { isObjectNotFoundError, type FileStorage } from "./storage.service";
+import { readPrivateRaster } from "./private-raster";
 import type { ThumbnailJobs } from "./thumbnail-queue.service";
 
 export const FILES_DB = Symbol("FILES_DB");
@@ -33,21 +34,6 @@ export function detectVideoMime(bytes: Uint8Array): string | null {
 
 function checksumSha256Base64(sha256: string): string {
   return Buffer.from(sha256, "hex").toString("base64");
-}
-
-function isObjectNotFoundError(error: unknown): boolean {
-  if (!error || typeof error !== "object") {
-    return false;
-  }
-  const candidate = error as {
-    readonly $metadata?: { readonly httpStatusCode?: number };
-    readonly name?: string;
-  };
-  return (
-    candidate.$metadata?.httpStatusCode === 404 ||
-    candidate.name === "NoSuchKey" ||
-    candidate.name === "NotFound"
-  );
 }
 
 export function detectImageMime(bytes: Uint8Array): string | null {
@@ -370,9 +356,13 @@ export class FilesService {
   }
 
   async contentUrl(userId: string, fileId: string) {
+    return this.storage.createDownloadUrl(await this.readyObjectKey(userId, fileId), 300);
+  }
+
+  private async readyObjectKey(userId: string, fileId: string) {
     const file = await requireProjectFile(this.database, this.access, userId, fileId);
     if (file.status !== FileStatus.READY) throw new BadRequestException("文件尚未就绪");
-    return this.storage.createDownloadUrl(file.objectKey, 300);
+    return file.objectKey;
   }
 
   async thumbnailUrl(
@@ -380,6 +370,15 @@ export class FilesService {
     fileId: string,
     size: "256" | "1024",
   ): Promise<string> {
+    return this.storage.createDownloadUrl(await this.thumbnailKey(userId, fileId, size), 60);
+  }
+
+  async inlineImage(userId: string, fileId: string, size?: "256" | "1024") {
+    const key = size ? await this.thumbnailKey(userId, fileId, size) : await this.readyObjectKey(userId, fileId);
+    return readPrivateRaster(this.storage, key);
+  }
+
+  private async thumbnailKey(userId: string, fileId: string, size: "256" | "1024") {
     const file = await requireProjectFile(this.database, this.access, userId, fileId);
     const objectKey =
       size === "1024" ? file.thumbnail1024Key : file.thumbnail256Key;
@@ -389,14 +388,14 @@ export class FilesService {
         message: "缩略图尚未生成",
       });
     }
-    return this.storage.createDownloadUrl(objectKey, 60);
+    return objectKey;
   }
 
   private async assertProjectOwnership(
     userId: string,
     projectId: string,
   ): Promise<void> {
-    await this.access.require(userId, projectId, "edit");
+    await this.access.require(userId, projectId);
   }
 
   private async assertFileOwnership(userId: string, fileId: string) {

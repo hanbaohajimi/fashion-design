@@ -2,7 +2,7 @@ import { openCanvasFunction } from "./canvas-function-navigation";
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { generatedFilesFixture } from "./generated-files-fixture";
-import { loadZhiya, zhiya } from "./zhiya-fixture";
+import { assistantTool, loadZhiya } from "./zhiya-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
 
 test.skip(process.env.GENERATED_FILES_PERF !== "1", "单独测量文件浏览和关闭后的白板响应");
@@ -58,10 +58,10 @@ test("100对象白板与120项生成文件浏览，关闭后恢复平移", async
   const firstPageMs = Date.now() - begin;
   for (const count of [60, 90, 120]) { await panel.getByRole("button", { name: "加载更多文件", exact: true }).click(); await expect(panel.locator("[data-generated-file-id]")).toHaveCount(count); }
   await panel.getByLabel("生成文件列表", { exact: true }).evaluate(element => { element.scrollTop = 0; });
-  await page.waitForTimeout(800); await expect(zhiya(page)).toHaveAttribute("data-active", "false");
+  await page.waitForTimeout(800);
   const list = await sample(page, "files");
   await panel.getByRole("button", { name: "关闭生成文件", exact: true }).click();
-  await expect(panel).toHaveCount(0); await expect(zhiya(page)).toHaveAttribute("data-active", "true");
+  await expect(panel).toHaveCount(0); await expect(assistantTool(page)).toBeVisible();
   await canvasAction(page, "查看全图"); await page.waitForTimeout(1200);
   const after = await sample(page, "canvas");
   const report = { measuredAt: new Date().toISOString(), browser: browser.version(), headless: info.project.use.headless !== false,

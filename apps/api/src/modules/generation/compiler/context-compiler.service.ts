@@ -3,14 +3,13 @@ import type { DesignSourceSnapshot } from "@fashion/shared";
 import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import type { CompiledGenInput, ContextModelGateway, ImageReference } from "./compiler.types";
 import { compilePaletteColor } from "./palette-channel";
-import { RETIRED_BOARD_SHAPE_TYPE } from "../../boards/boards.schemas";
 import { S3FileStorage } from "../../files/storage.service";
 import { ProjectAccessPolicy } from "../../studio/project-access.policy";
 
 export { compilePaletteColor } from "./palette-channel";
 export const COMPILER_DB = Symbol("COMPILER_DB");
 export const CONTEXT_MODEL = Symbol("CONTEXT_MODEL");
-type CompilerDatabase = Pick<PrismaClient, "designAsset" | "fabric" | "project" | "trendItem" | "workspaceMember" | "fileAsset">;
+type CompilerDatabase = Pick<PrismaClient, "designAsset" | "fabric" | "project" | "fileAsset">;
 type BoardElement = {
   id: string;
   shapeId?: string;
@@ -19,7 +18,7 @@ type BoardElement = {
   record: Prisma.JsonValue | null;
   fileAsset: { objectKey: string; status: FileStatus; thumbnail1024Key: string | null } | null;
 };
-export interface ContextCompilerOptions { readonly modelCalls?: "allow" | "skip"; readonly preserveLegacyPurpose?: boolean }
+export interface ContextCompilerOptions { readonly modelCalls?: "allow" | "skip" }
 const object = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string => typeof value === "string" ? value.trim() : "";
 const propsOf = (element: BoardElement) => object(object(element.record).props);
@@ -80,7 +79,6 @@ export class ContextCompilerService {
         ...(element.fileAssetId ? { fileAssetId: element.fileAssetId } : {}),
         ...(text(props.assetId) ? { assetId: text(props.assetId) } : {}),
         ...(text(props.fabricId) ? { fabricId: text(props.fabricId) } : {}),
-        ...(text(props.trendItemId) ? { trendItemId: text(props.trendItemId) } : {}),
         ...(content ? { text: content } : {}), ...(colors.length ? { colors } : {}),
       });
     }
@@ -96,11 +94,11 @@ export class ContextCompilerService {
   }
 
   private async loadOwnedElements(userId: string, projectId: string, shapeIds?: readonly string[]): Promise<BoardElement[]> {
-    await this.access.require(userId, projectId, "read");
+    await this.access.require(userId, projectId);
     if (!shapeIds?.length) return [];
     const project = await this.database.project.findUnique({ where: { id: projectId }, select: {
       deletedAt: true,
-      boardElements: { where: { deletedAt: null, shapeType: { not: RETIRED_BOARD_SHAPE_TYPE }, shapeId: { in: [...shapeIds] } }, select: {
+      boardElements: { where: { deletedAt: null, shapeId: { in: [...shapeIds] } }, select: {
         id: true, shapeId: true, fileAssetId: true, record: true, shapeType: true,
         fileAsset: { select: { objectKey: true, status: true, thumbnail1024Key: true } },
       } },
@@ -130,15 +128,10 @@ export class ContextCompilerService {
     }
     const fabricId = text(props.fabricId);
     if (fabricId && projectId) {
-      const permission = await this.access.require(userId, projectId, "read");
+      const permission = await this.access.require(userId, projectId);
       const fabric = await this.database.fabric.findFirst({ where: { id: fabricId, status: "active", OR: [{ scope: "PRESET" }, { ownerId: { in: [userId, permission.ownerId] } }] }, include: { mainFile: true } });
       if (!fabric || fabric.mainFile.status !== FileStatus.READY) throw new BadRequestException("面料图片不存在或不可用");
       return this.storage.createDownloadUrl(fabric.mainFile.objectKey, 24 * 60 * 60);
-    }
-    const trendId = text(props.trendItemId);
-    if (trendId) {
-      const trend = await this.database.trendItem.findFirst({ where: { id: trendId, status: "published" }, include: { coverFile: true } });
-      if (trend?.coverFile?.status === FileStatus.READY) return this.storage.createDownloadUrl(trend.coverFile.objectKey, 24 * 60 * 60);
     }
     return null;
   }

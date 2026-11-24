@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Inject,
   Injectable,
   NotFoundException,
@@ -13,6 +14,7 @@ import {
   ASSISTANT_CANVAS_ACTION_LABELS,
   ASSISTANT_CANVAS_PANEL_LABELS,
   canvasCreationDraftSchema,
+  isAvailableAssistantPanel,
   type CanvasCreation,
   type AssistantCanvasAction,
   type AssistantCanvasEnvelope,
@@ -86,8 +88,9 @@ export class AssistantCanvasActionsService {
     await this.access.require(
       userId,
       projectId,
-      action.type === "open_panel" ? "read" : "edit",
     );
+    if (action.type === "open_panel" && !isAvailableAssistantPanel(action.panel))
+      throw new GoneException("该功能已停用");
     const current = await readAssistantCanvasContext(
       this.database,
       userId,
@@ -205,7 +208,7 @@ export class AssistantCanvasActionsService {
       });
       if (
         !target ||
-        ["video", "analysis", "evaluation"].includes(target.module)
+        target.module === "video"
       )
         throw new BadRequestException("该创作目标不存在或不支持输入连接。");
       if (
@@ -286,7 +289,6 @@ export class AssistantCanvasActionsService {
     userId: string,
     conversationId: string,
     messageId: string,
-    readOnly = false,
   ) {
     const message = await this.database.agentMessage.findFirst({
       where: {
@@ -315,7 +317,6 @@ export class AssistantCanvasActionsService {
     await this.access.require(
       userId,
       parsed.data.projectId,
-      readOnly || parsed.data.action.type === "open_panel" ? "read" : "edit",
     );
     return {
       message,
@@ -621,7 +622,7 @@ export class AssistantCanvasActionsService {
           where: { id: messageId, conversationId },
           data: { updatedAt: new Date() },
         });
-        const value = await this.owned(userId, conversationId, messageId, true);
+        const value = await this.owned(userId, conversationId, messageId);
         const { envelope, data } = value;
         if (envelope.clientId !== clientId)
           throw new ConflictException("操作属于另一画布客户端。");

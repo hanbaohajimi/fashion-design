@@ -1,4 +1,5 @@
-import { prisma, type User } from "@fashion/db";
+import { Prisma, prisma, type User } from "@fashion/db";
+import type { PasswordLinkPurpose } from "@fashion/shared";
 import { Inject, Injectable } from "@nestjs/common";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
 
@@ -13,7 +14,6 @@ import type {
   VerifiedIdentity,
 } from "./auth.types";
 import { SupabaseAuthGateway } from "./supabase-auth.gateway";
-import { resolveDefaultGenerationLimit } from "../billing/billing.config";
 
 @Injectable()
 export class AuthService {
@@ -22,18 +22,24 @@ export class AuthService {
     private readonly supabase: SupabaseAuthGateway,
   ) {}
 
-  async sendMagicLink(email: string): Promise<void> {
-    await this.supabase.sendMagicLink(email, this.getConfirmUrl());
+  async sendPasswordLink(action: "register" | "recover", email: string): Promise<void> {
+    const redirectTo = `${this.getAppOrigin()}/auth/confirm`;
+    if (action === "register") {
+      await this.supabase.sendRegistrationLink(email, redirectTo);
+      return;
+    }
+    await this.supabase.sendRecoveryLink(email, redirectTo);
   }
 
-  async verifyMagicLink(tokenHash: string): Promise<AuthSession> {
-    const session = await this.supabase.verifyMagicLink(tokenHash);
-    const user = await this.syncLocalUser(this.toIdentity(session.user));
+  async setPasswordFromLink(purpose: PasswordLinkPurpose, tokenHash: string, password: string): Promise<void> {
+    const user = await this.supabase.setPasswordFromLink(purpose, tokenHash, password);
+    // Only the verified email flow can attach a provider identity to a legacy row.
+    await this.syncLocalUser(this.toIdentity(user), { allowLegacyLink: true });
+  }
 
-    return {
-      ...session,
-      user,
-    };
+  async signInWithPassword(email: string, password: string): Promise<AuthSession> {
+    const session = await this.supabase.signInWithPassword(email, password);
+    return { ...session, user: await this.syncLocalUser(this.toIdentity(session.user)) };
   }
 
   async refreshSession(refreshToken: string): Promise<AuthSession> {
@@ -44,6 +50,10 @@ export class AuthService {
       ...session,
       user,
     };
+  }
+
+  async revokeSession(accessToken?: string, refreshToken?: string): Promise<void> {
+    await this.supabase.revokeSession(accessToken, refreshToken);
   }
 
   async authenticate(accessToken: string): Promise<AuthenticatedUser> {
@@ -99,7 +109,24 @@ export class AuthService {
     }
   }
 
-  async syncLocalUser(identity: VerifiedIdentity): Promise<User> {
+  async syncLocalUser(
+    identity: VerifiedIdentity,
+    { allowLegacyLink = false }: { allowLegacyLink?: boolean } = {},
+  ): Promise<User> {
+    try {
+      return await this.persistIdentity(identity, allowLegacyLink);
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") {
+        throw error;
+      }
+      // A concurrent first login may have created this account after the lookup.
+      const account = await prisma.user.findUnique({ where: { authId: identity.authUserId } });
+      if (account?.email === identity.email && !account.deletedAt) return account;
+      throw this.identityConflict();
+    }
+  }
+
+  private async persistIdentity(identity: VerifiedIdentity, allowLegacyLink: boolean): Promise<User> {
     const existingByAuthId = await prisma.user.findUnique({
       where: { authId: identity.authUserId },
     });
@@ -112,19 +139,20 @@ export class AuthService {
     }
 
     if (existingByAuthId) {
-      return prisma.user.update({
-        where: { id: existingByAuthId.id },
-        data: {
-          email: identity.email,
-          ...(identity.avatar ? { avatar: identity.avatar } : {}),
-          ...(identity.name ? { name: identity.name } : {}),
-        },
-      });
+      const data = {
+        ...(existingByAuthId.email !== identity.email ? { email: identity.email } : {}),
+        ...(identity.avatar && existingByAuthId.avatar !== identity.avatar ? { avatar: identity.avatar } : {}),
+        ...(identity.name && existingByAuthId.name !== identity.name ? { name: identity.name } : {}),
+      };
+      if (Object.keys(data).length === 0) return existingByAuthId;
+      return prisma.user.update({ where: { id: existingByAuthId.id }, data });
     }
 
-    const existingByEmail = await prisma.user.findUnique({
-      where: { email: identity.email },
+    const [existingByEmail, otherMatch] = await prisma.user.findMany({
+      where: { email: { equals: identity.email, mode: "insensitive" } },
+      take: 2,
     });
+    if (otherMatch) throw this.identityConflict();
 
     if (existingByEmail?.deletedAt) {
       throw new AuthFlowError(
@@ -134,38 +162,18 @@ export class AuthService {
     }
 
     if (existingByEmail) {
-      const user = await prisma.user.update({
-        where: { id: existingByEmail.id },
-        data: {
-          authId: identity.authUserId,
-          ...(identity.avatar ? { avatar: identity.avatar } : {}),
-          ...(identity.name ? { name: identity.name } : {}),
-        },
-      });
-      const workspaceCount = await prisma.workspace.count({
-        where: { ownerId: user.id },
-      });
-
-      if (workspaceCount === 0) {
-        await prisma.workspace.create({
-          data: {
-            name: DEFAULT_WORKSPACE_NAME,
-            ownerId: user.id,
-            projects: {
-              create: { name: DEFAULT_PROJECT_NAME },
-            },
-          },
-        });
+      if (existingByEmail.authId === identity.authUserId) return existingByEmail;
+      if (existingByEmail.authId !== null) throw this.identityConflict();
+      if (!allowLegacyLink) {
+        throw new AuthFlowError("INVALID_TOKEN", "请通过原邮箱完成首次设密后再登录。");
       }
-
-      return user;
+      return this.linkLegacyIdentity(existingByEmail.id, identity);
     }
 
     return prisma.user.create({
       data: {
         authId: identity.authUserId,
         email: identity.email,
-        generationLimit: resolveDefaultGenerationLimit(),
         ...(identity.avatar ? { avatar: identity.avatar } : {}),
         ...(identity.name ? { name: identity.name } : {}),
         ownedWorkspaces: {
@@ -180,6 +188,41 @@ export class AuthService {
     });
   }
 
+  private async linkLegacyIdentity(userId: string, identity: VerifiedIdentity): Promise<User> {
+    return prisma.$transaction(async (transaction) => {
+      // Claim the unlinked account and provision its workspace together.
+      const linked = await transaction.user.updateMany({
+        where: { id: userId, authId: null, deletedAt: null },
+        data: {
+          authId: identity.authUserId,
+          email: identity.email,
+          ...(identity.avatar ? { avatar: identity.avatar } : {}),
+          ...(identity.name ? { name: identity.name } : {}),
+        },
+      });
+      const user = await transaction.user.findUnique({ where: { id: userId } });
+      if (!user || user.deletedAt) {
+        throw new AuthFlowError("ACCOUNT_DELETED", "该账户已被删除，无法继续登录。");
+      }
+      if (user.authId !== identity.authUserId) throw this.identityConflict();
+
+      if (linked.count && !(await transaction.workspace.count({ where: { ownerId: userId } }))) {
+        await transaction.workspace.create({
+          data: {
+            name: DEFAULT_WORKSPACE_NAME,
+            ownerId: userId,
+            projects: { create: { name: DEFAULT_PROJECT_NAME } },
+          },
+        });
+      }
+      return user;
+    });
+  }
+
+  private identityConflict(): AuthFlowError {
+    return new AuthFlowError("INVALID_TOKEN", "该邮箱已绑定其他登录身份，请使用原身份登录。");
+  }
+
   private getAppOrigin(): string {
     const appOrigin = process.env.APP_ORIGIN;
 
@@ -191,10 +234,6 @@ export class AuthService {
     }
 
     return appOrigin.replace(/\/$/u, "");
-  }
-
-  private getConfirmUrl(): string {
-    return `${this.getAppOrigin()}/auth/confirm`;
   }
 
   private isDevelopmentLoopbackAlias(

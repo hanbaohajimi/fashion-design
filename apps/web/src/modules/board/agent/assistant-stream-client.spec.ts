@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sendAssistantTurn } from "./assistant-stream-client";
 import { compareAssistantEventIds, type AssistantStreamEvent, type AssistantTurnView } from "@fashion/shared";
 import { setPrivateRequestUser } from "../../auth/private-fetch";
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 const message = { id: "assistant", role: "assistant", status: "completed", content: "完成", context: null, clientRequestId: null, replyToId: "user", generationTaskId: null, error: null, createdAt: "", updatedAt: "" } as const;
 const turn: AssistantTurnView = { userMessage: { ...message, id: "user", role: "user" }, assistantMessage: message };
 const encode = (event: AssistantStreamEvent) => `id: ${event.eventId}\nevent: assistant\ndata: ${JSON.stringify(event)}\n\n`;
@@ -38,6 +38,35 @@ describe("助手流请求", () => {
     const receive = vi.fn();
     await expect(sendAssistantTurn("/messages", "conversation", { clientRequestId: "request" }, receive)).resolves.toEqual(turn);
     expect(receive.mock.calls.map(call => call[0].eventId)).toEqual(["1-0", "2-0", "3-0", "5-0"]);
+  });
+  it("processes the final recovery response after repeated disconnects", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn().mockImplementation(async () => {
+      const body = fetch.mock.calls.length === 9 ? encode({
+        eventId: "2-0", messageId: "assistant", attemptId: "first", type: "snapshot",
+        turn, text: "完成", terminal: true,
+      }) : "";
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = sendAssistantTurn("/messages", "conversation", { clientRequestId: "request" });
+    const check = expect(result).resolves.toEqual(turn);
+    await Promise.all([check, vi.runAllTimersAsync()]);
+    expect(fetch).toHaveBeenCalledTimes(9);
+    expect(fetch.mock.calls.slice(1).every(call => call[1].method === undefined)).toBe(true);
+  });
+  it("keeps the cursor across a network error and a temporary proxy error during recovery", async () => {
+    vi.useFakeTimers();
+    const event = { eventId: "1-0", messageId: "assistant", attemptId: "first" };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(encode({ ...event, type: "accepted", turn }), { headers: { "content-type": "text/event-stream" } }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(new Response("Bad gateway", { status: 502 }))
+      .mockResolvedValueOnce(Response.json(turn));
+    vi.stubGlobal("fetch", fetch);
+    const check = expect(sendAssistantTurn("/messages", "conversation", { clientRequestId: "request" })).resolves.toEqual(turn);
+    await Promise.all([check, vi.runAllTimersAsync()]);
+    expect(fetch.mock.calls.slice(1).map(call => call[0])).toEqual(Array(3).fill("/api/agent-conversations/conversation/message-streams/request/events?after=1-0"));
   });
   it("accepts JSON fallback without synthetic delta events", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(turn), { headers: { "content-type": "application/json" } })));

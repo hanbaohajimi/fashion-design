@@ -30,23 +30,24 @@
   cursor: pointer;
   text-decoration: none;
 }
-.button:hover:enabled {
+.button:hover:is(:enabled, :any-link) {
   background: var(--color-surface);
   border-color: var(--color-border-strong);
 }
 .button[data-variant="primary"] {
   min-height: var(--control-height-primary);
-  background: var(--color-action);
-  border-color: var(--color-action);
-  color: var(--color-action-on);
+  border-radius: var(--radius-full);
+  background: var(--color-primary-fill);
+  border-color: var(--color-primary-fill);
+  color: var(--color-on-primary-fill);
 }
 .button[data-variant="primary"]:hover:enabled {
-  background: var(--color-action-hover);
-  border-color: var(--color-action-hover);
+  background: var(--color-primary-fill-hover);
+  border-color: var(--color-primary-fill-hover);
 }
 .button[data-variant="primary"]:active:enabled {
-  background: var(--color-action-active);
-  border-color: var(--color-action-active);
+  background: var(--color-primary-fill-active);
+  border-color: var(--color-primary-fill-active);
 }
 .button[data-variant="ghost"] {
   border-color: transparent;
@@ -74,7 +75,7 @@
   border-color: var(--color-disabled-border);
   cursor: not-allowed;
 }
-.button:active:enabled {
+.button:active:is(:enabled, :any-link) {
   transform: translateY(0.5px) scale(0.985);
   transition-duration: var(--motion-press, 90ms);
   transition-timing-function: var(--ease-snappy);
@@ -89,8 +90,8 @@
 .button[data-interaction="spring"] { padding: 0; border: 0; background: transparent; }
 .button[data-interaction="spring"][data-variant]:is(:hover, :active, :disabled) { background: transparent; }
 .button[data-interaction="spring"] > span { width: 100%; min-height: inherit; border-radius: inherit; }
-.button[data-interaction="spring"]:hover:enabled > span[data-variant="primary"] { background: var(--color-action-hover); border-color: var(--color-action-hover); }
-.button[data-interaction="spring"]:active:enabled > span[data-variant="primary"] { background: var(--color-action-active); border-color: var(--color-action-active); }
+.button[data-interaction="spring"]:hover:enabled > span[data-variant="primary"] { background: var(--color-primary-fill-hover); border-color: var(--color-primary-fill-hover); }
+.button[data-interaction="spring"]:active:enabled > span[data-variant="primary"] { background: var(--color-primary-fill-active); border-color: var(--color-primary-fill-active); }
 .button[data-interaction="spring"]:disabled > span { background: var(--color-disabled-bg); color: var(--color-disabled-ink); border-color: var(--color-disabled-border); }
 .inlineIcon { display: inline-flex; flex: none; translate: 0 0.125em; }
 .inlineIcon > svg { display: block; }
@@ -110,13 +111,13 @@
 }
 .button[data-interaction="magnetic"]:hover:enabled
   > span[data-variant="primary"] {
-  background: var(--color-action-hover);
-  border-color: var(--color-action-hover);
+  background: var(--color-primary-fill-hover);
+  border-color: var(--color-primary-fill-hover);
 }
 .button[data-interaction="magnetic"]:active:enabled
   > span[data-variant="primary"] {
-  background: var(--color-action-active);
-  border-color: var(--color-action-active);
+  background: var(--color-primary-fill-active);
+  border-color: var(--color-primary-fill-active);
 }
 .button[data-interaction="magnetic"]:disabled > span {
   background: var(--color-disabled-bg);
@@ -188,6 +189,78 @@ textarea.input {
   resize: vertical;
   line-height: 1.65;
 }
+
+.searchField {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--control-height-primary);
+  padding-inline-start: var(--space-3);
+  border: var(--border-hairline) solid var(--color-control-border);
+  border-radius: var(--radius-md);
+  color: var(--color-ink-secondary);
+  background: var(--color-paper);
+}
+
+.searchField > svg {
+  flex: none;
+  pointer-events: none;
+}
+
+.searchField > input {
+  --shadow-input-focus: none;
+  align-self: stretch;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+}
+
+.searchField:focus-within {
+  border-color: var(--color-focus-ring);
+}
+
+.searchField:has(> input:focus) {
+  box-shadow: var(--shadow-input-focus);
+}
+
+.searchField > input[data-clear-control]::-webkit-search-cancel-button {
+  display: none;
+}
+
+.searchField > button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--control-height-primary);
+  min-height: var(--control-height-primary);
+  margin-block: -1px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.searchField > button:hover {
+  background: var(--surface-1);
+}
+
+.searchField > button:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .searchField:has(> input:focus) {
+    outline: 2px solid Highlight;
+  }
+}
 .input[aria-invalid="true"] {
   border-color: var(--color-error);
 }
@@ -247,6 +320,9 @@ textarea.input {
   color: var(--color-ink-secondary);
   font-size: var(--text-base);
 }
+.field > label { font-weight: var(--font-semibold); color: var(--color-ink); }
+.input::placeholder { color: var(--color-ink-tertiary); opacity: 1; }
+.input:not(:disabled):hover:not(:focus), .searchField:hover:not(:focus-within) { border-color: var(--color-border-strong); }
 .field small {
   font-size: var(--text-sm);
   line-height: 1.5;
@@ -293,6 +369,19 @@ textarea.input {
 .notice > div {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notice > .noticeAction {
+  flex: none;
+}
+@media (max-width: 767px) {
+  .notice[data-has-action] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .noticeAction {
+    grid-column: 2;
+  }
 }
 .statusIcon {
   translate: 0 0.125em;
@@ -333,6 +422,8 @@ textarea.input {
   text-align: center;
 }
 .empty h2 {
+  color: var(--color-ink);
+  letter-spacing: -.025em;
   margin: 0;
   font-size: var(--text-xl);
   font-weight: 600;
@@ -386,12 +477,18 @@ textarea.input {
 .segments {
   position: relative;
   display: inline-flex;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  background: var(--color-surface);
+  align-items: stretch;
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface-1);
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-lg);
 }
 .segments button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   min-height: var(--control-height-compact);
   border: 0;
   border-radius: var(--radius-md);
@@ -400,10 +497,13 @@ textarea.input {
   background: transparent;
   cursor: pointer;
 }
+.segments button > span { display: inline-flex; flex: none; }
+.segments button:hover:enabled { color: var(--color-ink); background: var(--color-paper); }
 .segments button[aria-pressed="true"] {
-  background: var(--color-selection-bg);
-  color: var(--color-selection-ink);
-  box-shadow: inset 0 0 0 1px var(--color-selection-border);
+  background: var(--surface-menu);
+  color: var(--color-action);
+  font-weight: var(--font-semibold);
+  box-shadow: 0 1px 3px rgb(24 29 36 / 13%), inset 0 0 0 1px var(--color-navigation-border);
 }
 .menu {
   position: relative;
@@ -506,7 +606,8 @@ textarea.input {
   border: var(--border-hairline) solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: 6px;
-  background: var(--color-overlay);
+  background: var(--surface-menu);
+  color: var(--color-ink);
   box-shadow: var(--shadow-popup);
 }
 .menu:not([open]) > .menuPanel {
@@ -578,11 +679,11 @@ textarea.input {
   );
   margin: auto;
   padding: 0;
-  border: 1px solid var(--border-thin, color-mix(in oklab, var(--color-ink) 7%, transparent));
+  border: 1px solid var(--surface-menu-border);
   border-radius: var(--radius-xl);
-  background: var(--color-paper);
+  background: var(--surface-menu);
   color: var(--color-ink);
-  box-shadow: var(--shadow-panel-v3);
+  box-shadow: var(--shadow-modal);
   overflow: auto;
 }
 .dialog::backdrop {

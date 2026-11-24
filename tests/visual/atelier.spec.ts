@@ -27,17 +27,6 @@ for (const width of [1440]) {
     await settleImages(page);
     await expect(page).toHaveScreenshot(`asset-picker-${width}.png`);
   });
-  test(`分享失效 ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.route("**/api/image-shares/*", (route) =>
-      route.fulfill({ status: 410, json: {} }),
-    );
-    await page.goto(`/share/${"a".repeat(43)}`);
-    await expect(
-      page.getByRole("heading", { name: "暂时无法查看这份设计" }),
-    ).toBeVisible();
-    await expect(page).toHaveScreenshot(`share-expired-${width}.png`);
-  });
 }
 
 for (const viewport of [
@@ -47,8 +36,6 @@ for (const viewport of [
   test.describe(`workspace ${viewport.width}`, () => {
     test.use({
       viewport,
-      hasTouch: viewport.width < 768,
-      isMobile: viewport.width < 768,
     });
     for (const tab of [
       "tasks",
@@ -61,8 +48,6 @@ for (const viewport of [
       "planning",
       "tech",
       "samples",
-      "team",
-      "trends",
     ]) {
       test(`${tab} ${viewport.width}`, async ({ page }) => {
         await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
@@ -107,16 +92,12 @@ for (const viewport of [
   test.describe(`${viewport.width}`, () => {
     test.use({
       viewport,
-      hasTouch: viewport.width < 768,
-      isMobile: viewport.width < 768,
     });
     for (const screen of [
       "login",
       "projects",
       "fabrics",
-      "trends",
       "invalid-link",
-      "share",
     ]) {
       test(`${screen} ${viewport.width}`, async ({ page }) => {
         await page.setViewportSize(viewport);
@@ -125,21 +106,15 @@ for (const viewport of [
             ? "/projects"
             : screen === "invalid-link"
               ? "/auth/confirm"
-              : screen === "share"
-                ? `/share/${"a".repeat(43)}`
-                : `/${screen}`,
+              : `/${screen}`,
         );
         await expect(page.locator("main")).toBeVisible();
         if (screen === "projects")
           await expect(page.locator("article")).toHaveCount(2);
         if (screen === "projects") {
           if (viewport.width < 768) await page.getByRole("button", { name: "展开工作区目录" }).click();
-          await expect(
-            page.getByRole("link", { name: "发现", exact: true }),
-          ).toHaveAttribute("href", "/trends?from=projects");
-          await expect(
-            page.getByRole("link", { name: "面料库", exact: true }),
-          ).toHaveAttribute("href", "/fabrics?from=projects");
+          await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("link"))
+            .toHaveText(["首页", "项目", "资产库"]);
           if (viewport.width < 768) await page.getByRole("button", { name: "收起工作区目录" }).click();
         }
         if (screen === "fabrics")
@@ -147,10 +122,6 @@ for (const viewport of [
             page
               .getByRole("img", { name: "棉布、哑光、通勤", exact: true })
               .first(),
-          ).toBeVisible();
-        if (screen === "trends")
-          await expect(
-            page.getByRole("heading", { name: "克制的都市通勤廓形" }),
           ).toBeVisible();
         if (screen === "invalid-link")
           await expect(page.getByRole("link", { name: /登录/u })).toBeVisible();
@@ -207,34 +178,13 @@ for (const viewport of [
   });
 }
 
-test("trend destination keeps a single action and restores focus", async ({
-  page,
-}) => {
-  await page.goto("/trends");
-  const entry = page
-    .getByRole("button", { name: "加入工作流", exact: true })
-    .first();
-  await entry.click();
-  const dialog = page.getByRole("dialog", { name: "选择存入位置" });
-  await expect(
-    dialog.getByRole("button", { name: /秋冬通勤服装设计/u }),
-  ).toBeVisible();
-  await expect(
-    dialog.locator('button[data-variant="primary"]:enabled'),
-  ).toHaveCount(1);
-  expect(await contrastFailures(page, true)).toEqual([]);
-  await expect(page).toHaveScreenshot("trend-destination.png");
-  await page.keyboard.press("Escape");
-  await expect(entry).toBeFocused();
-});
-
 test("project empty and failure states", async ({ page }) => {
   await page.route("**/api/projects?*", (route) =>
     route.fulfill({ json: { items: [], total: 0, page: 1, hasMore: false } }),
   );
   await page.goto("/projects");
   await expect(
-    page.getByRole("heading", { name: "从第一个系列开始" }),
+    page.getByRole("heading", { name: "还没有项目" }),
   ).toBeVisible();
   await expect(page.locator('main button[data-variant="primary"]')).toHaveCount(
     1,
@@ -267,28 +217,6 @@ test("项目管理保留命名创建链接与对话框", async ({ page }) => {
   await expect(page).toHaveURL(/\/projects$/u);
 });
 
-test("readonly technical revision remains readable", async ({ page }) => {
-  const data = workspaceFixture();
-  await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-    route.fulfill({
-      json: {
-        ...data,
-        role: "VIEWER",
-        capabilities: { edit: false, review: false, manageMembers: false },
-      },
-    }),
-  );
-  await page.goto(`/${PROJECT}/studio?tab=tech`);
-  await expect(
-    page.getByText("只读工作区", { exact: true }).first(),
-  ).toBeVisible();
-  await expect(page.getByLabel("技术包名称", { exact: true })).toBeDisabled();
-  await settleImages(page);
-  expect(await contrastFailures(page, true)).toEqual([]);
-  await expect(page).toHaveScreenshot("workspace-tech-readonly.png", {
-    fullPage: true,
-  });
-});
 
 for (const tab of ["tasks", "experiments"]) {
   test(`${tab} readonly workspace`, async ({ page }) => {
@@ -297,8 +225,7 @@ for (const tab of ["tasks", "experiments"]) {
       route.fulfill({
         json: {
           ...data,
-          role: "VIEWER",
-          capabilities: { edit: false, review: false, manageMembers: false },
+          capabilities: { edit: false },
         },
       }),
     );
@@ -417,28 +344,6 @@ test("design preview failure keeps the editor and retry available", async ({
   });
 });
 
-test("experiment request failure retains configuration", async ({ page }) => {
-  await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-    route.fulfill({ json: workspaceFixture() }),
-  );
-  await page.route(`**/api/projects/${PROJECT}/experiments`, (route) =>
-    route.fulfill({
-      status: 503,
-      json: { message: "实验暂时无法读取，请重试" },
-    }),
-  );
-  await page.goto(`/${PROJECT}/studio?tab=experiments`);
-  await expect(
-    page.getByText("实验暂时无法读取，请重试", { exact: true }),
-  ).toBeVisible();
-  await settleImages(page);
-  expect(await controlFontFailures(page)).toEqual([]);
-  expect(await contrastFailures(page, true)).toEqual([]);
-  await expect(page).toHaveScreenshot(
-    "workspace-experiment-request-failure.png",
-    { fullPage: true },
-  );
-});
 
 test.describe("studio desktop", () => {
   test.use({
@@ -448,8 +353,6 @@ test.describe("studio desktop", () => {
     page,
   }) => {
     await page.goto(`/${PROJECT}`);
-    const open = page.getByRole("button", { name: "展开设计助手", exact: true });
-    if (await open.isVisible()) await open.click();
     const send = page.getByRole("button", { name: "发送需求", exact: true });
     await expect(send).toBeInViewport({ ratio: 1 });
     for (const target of [
@@ -464,49 +367,4 @@ test.describe("studio desktop", () => {
     await expect(page.getByRole("group", { name: "历史对话选项" })).toBeVisible();
     await expect(page).toHaveScreenshot("studio-menu-desktop.png");
   });
-});
-
-test("studio, sketch, asset and export", async ({ page }) => {
-  test.setTimeout(90_000);
-  await page.goto(`/${PROJECT}`);
-  await page.getByRole("button", { name: "流程画布", exact: true }).click();
-  await expect(page.locator('[data-type="candidate"]')).toHaveCount(1);
-  await page.getByRole("button", { name: "适合画布" }).click();
-  await expect(page.locator('[data-type="candidate"]')).toBeInViewport({
-    ratio: 0.999,
-  });
-  await settleImages(page);
-  await expect(page).toHaveScreenshot("studio-desktop.png");
-  await page.getByRole("button", { name: "＋ 添加素材", exact: true }).click();
-  await page
-    .getByRole("button", { name: "廓形草图 上传已绘制的草图", exact: true })
-    .click();
-  await expect(
-    page.getByRole("dialog", { name: "绘制廓形草图" }),
-  ).toBeVisible();
-  await expect(page).toHaveScreenshot("sketch.png");
-  expect(await controlFontFailures(page)).toEqual([]);
-  expect(await contrastFailures(page, true)).toEqual([]);
-  await page.keyboard.press("Escape");
-  await page.locator('[data-type="candidate"]').focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "图片工作区" })).toBeVisible();
-  await settleImages(page);
-  await expect(page).toHaveScreenshot("asset-preview.png");
-  expect(await controlFontFailures(page)).toEqual([]);
-  expect(await contrastFailures(page, true)).toEqual([]);
-  const image = page.getByRole("dialog", { name: "图片工作区", exact: true });
-  await image.getByRole("button", { name: "版本与对比", exact: true }).click();
-  const history = image.getByRole("button", { name: "版本历史", exact: true });
-  await history.focus();
-  await history.press("Enter");
-  await expect(page.getByRole("region", { name: "版本时间线" })).toBeVisible();
-  await expect(page).toHaveScreenshot("asset-history-empty.png");
-  await image.getByRole("button", { name: "导出", exact: true }).click();
-  await expect(
-    image.getByRole("button", { name: "下载图片", exact: true }),
-  ).toBeVisible();
-  await expect(page).toHaveScreenshot("export-ready.png");
-  expect(await controlFontFailures(page)).toEqual([]);
-  expect(await contrastFailures(page, true)).toEqual([]);
 });

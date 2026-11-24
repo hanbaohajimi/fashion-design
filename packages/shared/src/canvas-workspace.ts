@@ -3,13 +3,24 @@ import { workflowToolKeySchema } from "./workflow-tools";
 
 const id = z.string().trim().min(1).max(200);
 const payload = z.record(z.string(), z.unknown());
+
+/** An explicitly cleared body takes precedence over older brief fields. */
+export function canvasTextBody(payload: Readonly<Record<string, unknown>>): string {
+  if (typeof payload.text === "string") return payload.text;
+  if (typeof payload.summary === "string" && payload.summary.trim()) return payload.summary;
+  const brief = payload.brief;
+  if (brief && typeof brief === "object") {
+    if ("summary" in brief && typeof brief.summary === "string" && brief.summary.trim()) return brief.summary;
+    if ("intent" in brief && typeof brief.intent === "string") return brief.intent;
+  }
+  return "";
+}
+
 export const canvasMaterialTypeSchema = z.enum([
-  "brief",
   "reference_text",
   "reference_image",
   "swatch",
   "sketch",
-  "trend",
   "fabric",
   "legacy",
   "candidate",
@@ -21,7 +32,7 @@ const common = {
 export const canvasInputBindingSchema = z
   .object({
     nodeId: id,
-    port: z.enum(["goal", "reference", "constraint", "candidate", "source"]),
+    port: z.enum(["reference", "source"]),
   })
   .strict();
 const materialInput = {
@@ -105,7 +116,7 @@ export const canvasCommandSchema = z.discriminatedUnion("type", [
       title: z.string().trim().min(1).max(120),
       parameters: payload,
       inputs: z.array(canvasInputBindingSchema).max(20),
-      newObjective: z.string().trim().min(1).max(4_000).optional(),
+      newObjective: z.null().optional(),
       conversationId: id.optional(),
     })
     .strict(),
@@ -123,16 +134,6 @@ export const canvasCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("execute_tool"),
       nodeId: id,
       conversationId: id.optional(),
-    })
-    .strict(),
-  z
-    .object({
-      ...common,
-      type: z.literal("decide"),
-      nodeId: id,
-      assetId: id,
-      kind: z.enum(["selected", "rejected", "compare"]),
-      reason: z.string().trim().min(1).max(2_000),
     })
     .strict(),
   z
@@ -191,7 +192,6 @@ export interface CanvasDocumentView {
   readonly snapshot: Record<string, unknown>;
   readonly bindings: readonly CanvasBinding[];
   readonly initializedFrom: string;
-  readonly mode: "node" | "canvas";
   readonly canEdit: boolean;
 }
 export interface CanvasReferenceSnapshot {

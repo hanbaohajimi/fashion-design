@@ -5,6 +5,7 @@ import { useSubmitFeedback } from "../../components/interactions/use-submit-feed
 /* refactoring-ui §2.1/§2.8/§3.3：主要内容为真实款式位置与当前编辑对象；状态统计和历史为次级。保存为主操作，网格不引入排序行为。 */
 
 import { useEffect, useState } from "react";
+import { studioSlotSchema } from "@fashion/shared";
 import type {
   StudioDocumentInput,
   StudioDocumentView,
@@ -12,6 +13,7 @@ import type {
 } from "@fashion/shared";
 import {
   Button,
+  EmptyState,
   Field,
   Input,
   ImagePreview,
@@ -66,6 +68,8 @@ export function PlanningBoard(
       "",
   );
   const collectionId = props.collectionId ?? localCollectionId;
+  const visibleSlots = slots.filter((slot) => !collectionId ||
+    (slot.currentRevision.payload as Slot).collectionId === collectionId);
   const [editorOpen, setEditorOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const existing = slots.find((slot) => slot.id === id &&
@@ -85,7 +89,7 @@ export function PlanningBoard(
     );
   };
   return (
-    <div className={styles.section}>
+    <div className={`${styles.section} ${styles.planningSection}`}>
       <StudioPageHeader
         title={
           props.collectionId ? "款式规划" : props.data.collections.find(
@@ -93,9 +97,9 @@ export function PlanningBoard(
           )?.name ?? "建立设计系列"
         }
         {...(!props.collectionId ? { type: "款式规划" } : {})}
-        description="安排款式位置，查看系列中的角色与进度"
         actions={
           <Button
+            variant={editorOpen ? "secondary" : "primary"}
             disabled={!props.canEdit}
             onClick={() =>
               void (async () => {
@@ -117,12 +121,9 @@ export function PlanningBoard(
             <div key={value}>
               <strong>
                 <StudioCount value={
-                  slots.filter(
+                  visibleSlots.filter(
                     (slot) =>
-                      (slot.currentRevision.payload as Slot).status === value &&
-                      (!collectionId ||
-                        (slot.currentRevision.payload as Slot).collectionId ===
-                          collectionId),
+                      (slot.currentRevision.payload as Slot).status === value,
                   ).length
                 } />
               </strong>
@@ -142,10 +143,8 @@ export function PlanningBoard(
             </span>
           ) : null}
           <div>
-            <h3>从核心设计图建立系列</h3>
-            <p>
-              以项目第一张设计图为起点，再安排品类、主推款与基础款位置。创建后可关联明确的款式修订。
-            </p>
+            <h3>还没有系列</h3>
+            {!props.data.assets.length ? <p>先在画布中添加一张设计图。</p> : null}
             <Button
               disabled={!props.canEdit || !props.data.assets.length}
               loading={creating}
@@ -204,14 +203,7 @@ export function PlanningBoard(
           </Field>
         ) : null}
         <aside className={styles.planningGrid} aria-label="系列款式位置">
-          {slots
-            .filter(
-              (slot) =>
-                !collectionId ||
-                (slot.currentRevision.payload as Slot).collectionId ===
-                  collectionId,
-            )
-            .map((slot) => {
+          {visibleSlots.map((slot) => {
               const payload = slot.currentRevision.payload as Slot;
               return (
                 <button
@@ -232,17 +224,8 @@ export function PlanningBoard(
                   <span className={styles.assetImage}>
                     <ImagePreview
                       retryable={false}
-                      src={
-                        props.data.styles
-                          .flatMap((style) => style.revisions)
-                          .find(
-                            (revision) =>
-                              revision.id === payload.styleRevisionId,
-                          )?.views[0]?.url
-                      }
-                      alt={
-                        payload.styleRevisionId ? "计划款式" : "待补款式位置"
-                      }
+                      src={props.data.assets.find((asset) => asset.id === payload.assetId)?.url}
+                      alt={payload.assetId ? payload.name : "尚未关联图片"}
                     />
                   </span>
                   <strong>{payload.name}</strong>
@@ -295,10 +278,8 @@ export function PlanningBoard(
             />
           </section>
         </StudioEditSection>
-        {!editorOpen && props.data.collections.length > 0 ? (
-          <p className={styles.muted}>
-            选择一个款式位置进行编辑，或新增计划位置。
-          </p>
+        {!editorOpen && props.data.collections.length > 0 && !visibleSlots.length ? (
+          <EmptyState title="还没有款式位置" />
         ) : null}
       </div>
     </div>
@@ -362,7 +343,7 @@ function SlotEditor({
       await form.submit(async (key) => {
         saved = await saveStudioDocument(
           projectId,
-          { type: "COLLECTION_SLOT", payload: draft },
+          { type: "COLLECTION_SLOT", payload: studioSlotSchema.strip().parse(draft) },
           key,
           existing,
         );
@@ -460,30 +441,26 @@ function SlotEditor({
             </Select>
           </Field>
         </div>
-        <Field
-          label="关联款式修订"
-          hint="绑定明确修订，后续款式修改不会改变本计划记录。"
-        >
-          <Select searchable
-            value={draft.styleRevisionId ?? ""}
-            onChange={(event) =>
+        <Field label="关联设计图片">
+          <Select
+            searchable
+            value={draft.assetId ?? ""}
+            onChange={(event) => {
+              const assetId = event.target.value;
               setDraft((current) => {
                 const next = { ...current };
-                if (event.target.value)
-                  next.styleRevisionId = event.target.value;
-                else delete next.styleRevisionId;
+                if (assetId) next.assetId = assetId;
+                else delete next.assetId;
                 return next;
-              })
-            }
+              });
+            }}
           >
-            <option value="">尚未选款</option>
-            {data.styles.flatMap((style) =>
-              style.revisions.map((revision) => (
-                <option value={revision.id} key={revision.id}>
-                  {style.code} {revision.payload.name} r{revision.revision}
-                </option>
-              )),
-            )}
+            <option value="">尚未选择图片</option>
+            {data.assets.map((asset, index) => (
+              <option value={asset.id} key={asset.id}>
+                设计图片 {index + 1}
+              </option>
+            ))}
           </Select>
         </Field>
         <Field label="设计要求和缺口说明">

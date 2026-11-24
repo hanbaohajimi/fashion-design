@@ -124,16 +124,14 @@ export function AssistantReferencePicker({
         </label>
         <p className={ui.helper} role="status">
           已选 {availableIds.length} / {MAX_ASSISTANT_REFERENCES} 项
-          {availableIds.length >= MAX_ASSISTANT_REFERENCES
-            ? "，请先取消一项再添加。"
-            : "；引用将在发送需求时交给助手。"}
+          {availableIds.length >= MAX_ASSISTANT_REFERENCES && "，请先取消一项再添加。"}
         </p>
         <div className={ui.referenceList}>
           {assetRows}
           {!assets.length ? (
             <p>
               {query.trim()
-                ? "没有匹配的素材或方案，请换个名称搜索。"
+                ? "没有匹配的素材或方案。"
                 : "项目中还没有素材或服装方案。"}
             </p>
           ) : null}

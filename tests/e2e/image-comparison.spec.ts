@@ -223,7 +223,7 @@ for (const stage of ["restore", "import"] as const) {
 }
 
 test("历史读取和比较图片失败均可重试，不提交恢复", async ({ page }) => {
-  const state = await prepareImageComparison(page, 320, 640);
+  const state = await prepareImageComparison(page, 1024, 768);
   await state.open();
   const workspace = page
     .getByRole("dialog", { name: "图片工作区" })

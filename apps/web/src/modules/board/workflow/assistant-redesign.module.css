@@ -79,12 +79,12 @@
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  color: var(--color-action-on);
-  background: var(--color-action);
+  color: var(--color-on-primary-fill);
+  background: var(--color-primary-fill);
 }
 .sendButton.sendButton:enabled:hover {
-  background: var(--color-action-hover);
-  color: var(--color-action-on);
+  background: var(--color-primary-fill-hover);
+  color: var(--color-on-primary-fill);
 }
 .sendButton.sendButton:disabled {
   background: var(--surface-0);
@@ -158,13 +158,6 @@
   margin: auto 0;
   border: 0;
   background: transparent;
-}
-.welcomeMark {
-  display: block;
-  width: 48px;
-  height: 52px;
-  margin: 0 auto 18px;
-  object-fit: contain;
 }
 .welcome.welcome h3 {
   margin: 0 0 28px;
@@ -304,9 +297,9 @@
   min-width: 48px;
   min-height: 48px;
   padding: 0;
-  border: var(--border-hairline) solid var(--color-border);
+  border: 1px solid var(--assistant-reference-border);
   border-radius: 8px;
-  background: var(--surface-1);
+  background: var(--assistant-reference-surface);
   overflow: hidden;
 }
 .references [data-reference-preview] [data-compact-reference] {
@@ -325,8 +318,8 @@
   height: 18px;
   padding: 0 3px;
   border-radius: 9px;
-  color: var(--color-action-on);
-  background: var(--color-action);
+  color: var(--assistant-reference-ink);
+  background: var(--assistant-reference-surface);
   font-size: 12px;
   line-height: 18px;
   font-weight: 600;
@@ -432,23 +425,6 @@
   gap: 8px;
   margin-top: 16px;
 }
-.taskTabs {
-  display: flex;
-  gap: 8px;
-  margin: 12px 0;
-}
-.taskTabs button {
-  border: 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--color-ink-secondary);
-  cursor: pointer;
-}
-.taskTabs button[aria-pressed="true"] {
-  background: var(--color-selection-bg);
-  color: var(--color-action);
-}
 .taskContent {
   max-height: 65dvh;
   overflow-y: auto;
@@ -458,24 +434,6 @@
   justify-content: flex-end;
   align-items: center;
   gap: 4px;
-}
-.progressSummary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--color-ink-secondary);
-}
-.progressSummary span {
-  flex: 1;
-}
-.progressSummary::marker {
-  font-size: 10px;
-}
-.progressDetails {
-  padding-top: 8px;
 }
 @media (max-width: 767px), (pointer: coarse) {
   .iconButton,
@@ -505,9 +463,6 @@
   }
 }
 @media (max-height: 550px) {
-  .welcomeMark {
-    display: none;
-  }
   .welcome.welcome {
     padding: 4px 0;
   }

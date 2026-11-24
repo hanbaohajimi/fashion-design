@@ -13,12 +13,13 @@ const subscribePreference = (listener: () => void) => {
     window.removeEventListener(NAVIGATION_PREFERENCE_EVENT, listener);
   };
 };
+const navigationDrawerMedia = "(width < 768px) and (pointer: coarse)";
 const subscribeViewport = (listener: () => void) => {
-  const media = matchMedia("(max-width: 1199px)");
+  const media = matchMedia(navigationDrawerMedia);
   media.addEventListener("change", listener);
   return () => media.removeEventListener("change", listener);
 };
-const compactViewport = () => matchMedia("(max-width: 1199px)").matches;
+const compactViewport = () => matchMedia(navigationDrawerMedia).matches;
 const desktopViewport = () => false;
 
 interface ChromeState {

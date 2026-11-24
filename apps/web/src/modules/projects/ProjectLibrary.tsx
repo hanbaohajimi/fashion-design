@@ -4,6 +4,9 @@ import { useSearchParams } from "next/navigation";
 import { markMotion } from "../../components/motion/events";
 import { useArchiveOpening } from "../../components/motion/use-archive-opening";
 import { AppHeader } from "../../components/AppHeader";
+import { SearchField } from "../../components/SearchField";
+import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
+import pageStyles from "../../components/workspace-page.module.css";
 import { Button, Notice, Skeleton, SkeletonGroup } from "../../components/ui";
 import { useSlidingIndicator } from "../../components/interactions/use-sliding-indicator";
 import { notifyOperation } from "../../components/operation-notice";
@@ -18,7 +21,7 @@ import { writeProjectIntake } from "./project-intake";
 import { useAuth } from "../auth/AuthProvider";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import { EmptyState } from "./EmptyState";
-import { PublicLanding } from "./PublicLanding";
+import { PageStatus } from "../../components/PageStatus";
 import { ProjectGrid } from "./ProjectGrid";
 import type { Project, ProjectStatusFilter } from "./project-types";
 import styles from "./projects.module.css";
@@ -29,11 +32,6 @@ import {
   useProjects,
   useUpdateProject,
 } from "./use-projects";
-import {
-  clearActiveBoardId,
-  readActiveBoardId,
-  writeActiveBoardId,
-} from "../trends/active-board";
 
 function errorMessage(error: unknown): string {
   return userFacingError(error, "操作失败，请稍后重试");
@@ -46,6 +44,7 @@ export function ProjectLibrary() {
   const {
     error: authError,
     loading: authLoading,
+    refresh: refreshAuth,
     session,
   } = useAuth();
   const [search, setSearch] = useState("");
@@ -153,8 +152,7 @@ export function ProjectLibrary() {
 
   const runCreate = async (
     name: string,
-    starterId?: string,
-    brief?: string,
+    prompt?: string,
   ): Promise<void> => {
     setNotice(null);
     const created = await createMutation.mutateAsync({
@@ -162,17 +160,16 @@ export function ProjectLibrary() {
       name,
     });
     setProjectStatus("active");
-    writeActiveBoardId(created.id);
-    if (brief) {
+    if (prompt) {
       try {
-        writeProjectIntake(window.sessionStorage, created.id, brief);
+        writeProjectIntake(window.sessionStorage, created.id, prompt);
       } catch {
-        // The brief remains optional; the new project is still usable if storage is unavailable.
+        // The new project can still open if session storage is unavailable.
       }
     }
     markMotion(`project:${created.id}`, "signature");
     navigatingToProject.current = true;
-    router.push(`/${created.id}${starterId ? `?starter=${encodeURIComponent(starterId)}` : ""}`);
+    router.push(`/${created.id}`);
   };
 
   const runRename = async (project: Project, name: string): Promise<void> => {
@@ -199,9 +196,6 @@ export function ProjectLibrary() {
         input: { archived: true },
         source: project,
       });
-      if (readActiveBoardId() === project.id) {
-        clearActiveBoardId();
-      }
       recordArchive(archived);
     } catch (error) {
       setNotice(errorMessage(error));
@@ -286,33 +280,32 @@ export function ProjectLibrary() {
     navigatingToProject.current = false;
   };
 
-  if (authLoading) {
+  if (authError && !session) {
+    return <PageStatus title="暂时无法打开项目库" description={authError} role="alert"
+      action={<Button onClick={() => void refreshAuth()}>重新加载</Button>} />;
+  }
+
+  if (authLoading || !session) {
     return (
-      <main className={styles.statePage}>
-        <span className={styles.loadingRule} />
-        <p>正在打开你的项目库…</p>
+      <main className={`${pageStyles.page} ${styles.library}`}>
+        <WorkspacePageHeader title="项目" />
+        <SkeletonGroup className={styles.skeletonGrid ?? ""}>
+          {Array.from({ length: 3 }, (_, index) => <Skeleton key={index} className={styles.projectSkeleton} label="正在打开项目库" />)}
+        </SkeletonGroup>
       </main>
     );
   }
 
-  if (authError) {
-    // The root route is also the public brand surface. A temporary auth
-    // outage must not turn the marketing page into a dead-end for visitors.
-    return <PublicLanding />;
-  }
-
-  if (!session) return <PublicLanding />;
-
   return (
     <main
       ref={motionRoot}
-      className={`${styles.library} ${controls.controlSurface}`}
+      className={`${pageStyles.page} ${styles.library} ${controls.controlSurface}`}
       data-guide-page="projects"
       data-guide-ready={projectsQuery.isSuccess ? "true" : "false"}
     >
-      <AppHeader current="projects" />
+      <AppHeader current="projects" guideReady={projectsQuery.isSuccess} />
 
-      <section className={styles.managementHeader} data-workspace-heading><h1>项目</h1><p>整理你的设计项目，随时继续创作。</p></section>
+      <WorkspacePageHeader title="项目" showDirectoryToggle />
 
       <section className={styles.toolbar} aria-label="项目工具栏">
         <div ref={indicator} style={{ position: "relative" }} className={styles.statusFilters} aria-label="项目状态">
@@ -343,15 +336,9 @@ export function ProjectLibrary() {
             已归档
           </button>
         </div>
-        <label className={styles.search} data-guide={projects.length ? "projects-search" : undefined}>
-          <span className={styles.srOnly}>搜索项目</span>
-          <span aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="1.5" />
-              <path d="m16 16 4.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </span>
-          <input
+        <div className={styles.projectSearch} data-guide={projects.length ? "projects-search" : undefined}>
+          <SearchField
+            aria-label="搜索项目"
             aria-keyshortcuts="Control+K Meta+K"
             maxLength={80}
             onChange={(event) => setSearch(event.target.value)}
@@ -359,17 +346,16 @@ export function ProjectLibrary() {
             onCompositionEnd={searchState.onCompositionEnd}
             placeholder="搜索项目名称"
             ref={searchInputRef}
-            type="search"
             value={search}
           />
-        </label>
+        </div>
         <span aria-live="polite" className={styles.projectCount} role="status">
           {searchState.pending || projectsQuery.isPlaceholderData ? "正在搜索，暂显示上次结果…" : `${total} 个${projectStatus === "archived" ? "归档项目" : "项目"}`}
         </span>
         <Button
           data-guide="projects-create"
           interaction="ripple"
-          variant={projects.length ? "primary" : "secondary"}
+          variant="primary"
           onClick={() => setCreateOpen(true)}
         >
           <span aria-hidden="true">
@@ -441,7 +427,6 @@ export function ProjectLibrary() {
           {projects.length === 0 ? <EmptyState
             archived={projectStatus === "archived"}
             onClearSearch={() => { setSearch(""); searchInputRef.current?.focus(); }}
-            onCreate={() => setCreateOpen(true)}
             searching={Boolean(deferredSearch)}
           /> : null}
           {projectsQuery.hasNextPage ? (
@@ -463,7 +448,7 @@ export function ProjectLibrary() {
 
       <CreateProjectDialog
         onClose={closeCreate}
-        onCreate={(name, brief) => runCreate(name, undefined, brief)}
+        onCreate={runCreate}
         open={createDialogOpen}
       />
     </main>

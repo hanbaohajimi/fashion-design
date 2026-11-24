@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { ImageWorkspaceService } from "./image-workspace.service";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import type { S3FileStorage } from "../files/storage.service";
-describe("图片反馈和分享", () => {
-  it("持久化反馈、检查修订冲突和权限、使分享撤销和过期生效", async () => {
+describe("私有图片标注", () => {
+  it("为所有者持久化反馈并检查修订冲突和读取权限", async () => {
     const user = await prisma.user.create({
       data: {
         email: `image-workspace-${crypto.randomUUID()}@example.com`,
@@ -60,23 +60,7 @@ describe("图片反馈和分享", () => {
           comments: [],
         }),
       ).rejects.toThrow("其他窗口");
-      await expect(images.share("other-user", id)).rejects.toThrow();
-      const share = await images.share(user.id, id);
-      const token = share.path.split("/").at(-1) ?? "";
-      expect((await images.shared(token)).id).toBe(id);
-      expect(await images.shares(user.id, id)).toEqual([
-        expect.not.objectContaining({ tokenHash: expect.anything() }),
-      ]);
-      await images.revoke(user.id, id, share.id);
-      await expect(images.shared(token)).rejects.toThrow("失效");
-      const expiring = await images.share(user.id, id);
-      await prisma.imageAssetShare.update({
-        where: { id: expiring.id },
-        data: { expiresAt: new Date(0) },
-      });
-      await expect(
-        images.shared(expiring.path.split("/").at(-1) ?? ""),
-      ).rejects.toThrow("失效");
+      await expect(images.feedback("other-user", id)).rejects.toThrow("无权访问该项目");
     } finally {
       await prisma.workspace.deleteMany({ where: { ownerId: user.id } });
       await prisma.user.delete({ where: { id: user.id } });

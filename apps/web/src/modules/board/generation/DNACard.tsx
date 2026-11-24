@@ -1,9 +1,10 @@
 "use client";
 
 import { type ReactNode, useState } from "react";
+import { Button, Input, Textarea } from "../../../components/ui";
 
 import type { CollectionDna, PaletteColor } from "./collection-types";
-import styles from "./generation.module.css";
+import styles from "./collection-workbench.module.css";
 import { PaletteExplorer } from "../../palette/PaletteExplorer";
 
 type LockKey = keyof CollectionDna["locks"];
@@ -43,7 +44,7 @@ export function DNACard({
         ) : (
           <div className={styles.paletteEditor}>
             {dna.palette.map((color, index) => (
-              <div className={styles.paletteRow} key={`${index}-${color.hex}`}>
+              <div className={styles.paletteRow} key={index}>
                 <input
                   aria-label={`色板颜色 ${index + 1}`}
                   disabled={dna.locks.palette}
@@ -55,7 +56,7 @@ export function DNACard({
                   type="color"
                   value={color.hex}
                 />
-                <input
+                <Input
                   aria-label={`颜色 ${index + 1} 名称`}
                   disabled={dna.locks.palette}
                   maxLength={40}
@@ -67,8 +68,10 @@ export function DNACard({
                   value={color.name}
                 />
                 <code>{color.hex.toUpperCase()}</code>
-                <button
+                <Button
                   aria-label={`移除颜色 ${color.name}`}
+                  variant="ghost"
+                  size="small"
                   disabled={dna.locks.palette}
                   onClick={() =>
                     setPalette(dna.palette.filter((_, item) => item !== index))
@@ -76,12 +79,12 @@ export function DNACard({
                   type="button"
                 >
                   移除
-                </button>
+                </Button>
               </div>
             ))}
           </div>
         )}
-        <button
+        <Button
           className={styles.dnaAdd}
           disabled={dna.locks.palette || dna.palette.length >= 12}
           onClick={() =>
@@ -90,8 +93,12 @@ export function DNACard({
           type="button"
         >
           {dna.palette.length >= 12 ? "已达上限" : "添加颜色"}
-        </button>
-        <PaletteExplorer colors={dna.palette} disabled={dna.locks.palette} onApply={setPalette} />
+        </Button>
+        <PaletteExplorer
+          colors={dna.palette}
+          disabled={dna.locks.palette}
+          onApply={setPalette}
+        />
       </DnaSection>
 
       <DnaSection
@@ -175,13 +182,15 @@ function DnaSection({
           <h3>{title}</h3>
         </div>
         {onLock ? (
-          <button
+          <Button
+            variant="ghost"
+            size="small"
             aria-pressed={locked}
             onClick={() => onLock(!locked)}
             type="button"
           >
             {locked ? "解锁" : "锁定"}
-          </button>
+          </Button>
         ) : null}
       </header>
       <div>{children}</div>
@@ -201,23 +210,21 @@ function TokenTextarea({
   readonly value: string;
 }) {
   return (
-    <label className={styles.dnaTextarea}>
-      <textarea
-        aria-label={label}
-        disabled={disabled}
-        maxLength={780}
-        onChange={(event) => {
-          const text = event.target.value;
-          const values = text
-            .split(/[，,\n]/)
-            .map((item) => item.trim())
-            .filter(Boolean)
-            .slice(0, 12);
-          onChange(text, values);
-        }}
-        rows={2}
-        value={value}
-      />
-    </label>
+    <Textarea
+      aria-label={label}
+      disabled={disabled}
+      maxLength={780}
+      onChange={(event) => {
+        const text = event.target.value;
+        const values = text
+          .split(/[，,\n]/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .slice(0, 12);
+        onChange(text, values);
+      }}
+      rows={2}
+      value={value}
+    />
   );
 }

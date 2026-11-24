@@ -1,7 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { seedVisualApp, NOW, PROJECT } from "../visual/fixtures";
-import { workspaceFixture } from "../visual/workspace-fixture";
 
 const artifacts = "output/playwright/interaction-quality";
 test.use({ video: { mode: "on", size: { width: 1440, height: 900 } } });
@@ -97,10 +96,10 @@ for (const width of [1440, 1024, 390, 375]) {
       await page.goto("/projects");
       if (state === "empty") {
         const start = page.getByRole("button", {
-          name: "创建第一个项目",
+          name: "新建项目",
           exact: true,
         });
-        await expect(start).toHaveAttribute("data-interaction", "magnetic");
+        await expect(start).toHaveCount(1);
         await expect(
           page.locator("[data-project-card]"),
         ).toHaveCount(0);
@@ -151,57 +150,4 @@ test("偏好动态切换与高对比度保留操作、焦点和选择", async ({
   await expect(link).toBeInViewport();
   await page.screenshot({ path: `${artifacts}/forced-colors.png` });
   await assertNoOverflow(page);
-});
-
-test("保存按钮保留表单、失败草稿、重试与一次提交", async ({ page }) => {
-  const studio = workspaceFixture();
-  await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-    route.fulfill({ json: studio }),
-  );
-  let writes = 0;
-  await page.route(
-    `**/api/projects/${PROJECT}/studio/styles/*`,
-    async (route) => {
-      writes++;
-      if (writes === 1)
-        return route.fulfill({
-          status: 503,
-          json: { message: "暂时无法保存，请重试" },
-        });
-      const body = route.request().postDataJSON();
-      return route.fulfill({
-        json: { ...studio.styles[0], ...body, version: 2 },
-      });
-    },
-  );
-  await page.goto(`/${PROJECT}/studio?tab=styles`);
-  const name = page.getByLabel("款式名称", { exact: true });
-  await name.fill("保留完整轮廓的修订");
-  const save = page.getByRole("button", { name: "保存修订", exact: true });
-  await expect(save).toHaveAttribute("data-interaction", "spring");
-  await save.click();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "暂时无法保存" }),
-  ).toBeVisible();
-  await expect(name).toHaveValue("保留完整轮廓的修订");
-  await save.focus();
-  await page.keyboard.press("Space");
-  await expect.poll(() => writes).toBe(2);
-  await expect(save).toBeDisabled();
-});
-
-test.describe("触屏", () => {
-  test.use({
-    isMobile: true,
-    hasTouch: true,
-    viewport: { width: 390, height: 844 },
-  });
-  test("轻触项目列表的创建按钮可打开窗口", async ({ page }) => {
-    await page.goto("/projects");
-    await expect(page.getByRole("link", { name: /^打开项目 / }).first()).toBeVisible();
-    await page.getByRole("button", { name: "新建项目", exact: true }).tap();
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await page.screenshot({ path: `${artifacts}/touch-dialog.png` });
-    await assertNoOverflow(page);
-  });
 });

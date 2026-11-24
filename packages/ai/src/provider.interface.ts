@@ -102,14 +102,6 @@ export const aiGenerationRequestSchema = generationRequestShape.superRefine(
 
 export type AiProviderStatus = "queued" | "running" | "completed";
 
-export interface AiGenerationCost {
-  rawCost: number;
-  credits: number;
-  currency: "CNY" | "USD";
-  billableMegapixels: number;
-  estimated: true;
-}
-
 export interface AiProviderCompletedResult {
   images: AiGeneratedImage[];
 }
@@ -120,9 +112,8 @@ export interface AiProviderJob {
   model: string;
   taskType: AiTaskType;
   submittedAt: string;
-  cost: AiGenerationCost;
   /**
-   * 同步 Provider 的即时结果。HTTPS URL 可由 Worker 短暂持久化；GPT Image 2 的
+   * 同步 Provider 的即时结果。HTTPS URL 可由 Worker 短暂持久化；内联
    * data:image Base64 只能停留在进程内存，Worker 必须跳过 providerJob 落库并立即
    * 物化到私有对象存储。
    */
@@ -144,7 +135,6 @@ export interface AiGeneratedImage {
 export interface AiProviderResult {
   job: AiProviderJob;
   images: AiGeneratedImage[];
-  cost: AiGenerationCost;
 }
 
 export interface AiProvider {
@@ -167,14 +157,6 @@ export interface AiProvider {
   getResult(job: AiProviderJob, signal: AbortSignal): Promise<AiProviderResult>;
 }
 
-const aiGenerationCostSchema = z.object({
-  rawCost: z.number().nonnegative(),
-  credits: z.number().int().nonnegative(),
-  currency: z.enum(["CNY", "USD"]),
-  billableMegapixels: z.number().int().positive(),
-  estimated: z.literal(true),
-});
-
 const aiGeneratedImageSchema = z.object({
   url: z.url(),
   width: z.number().int().positive().optional(),
@@ -188,7 +170,6 @@ export const aiProviderJobSchema = z.object({
   model: z.string().min(1),
   taskType: z.enum(AI_TASK_TYPES),
   submittedAt: z.iso.datetime(),
-  cost: aiGenerationCostSchema,
   completedResult: z
     .object({
       images: z.array(aiGeneratedImageSchema).min(1),

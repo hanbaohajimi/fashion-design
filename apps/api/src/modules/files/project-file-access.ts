@@ -14,7 +14,7 @@ export async function requireProjectFile(
   projectId?: string,
   transaction?: Prisma.TransactionClient,
 ) {
-  if (projectId) await access.require(userId, projectId, "read", transaction);
+  if (projectId) await access.require(userId, projectId, transaction);
   const file = await database.fileAsset.findUnique({
     where: { id: fileId },
     include: { fabricMainImages: { select: { id: true } } },
@@ -74,6 +74,6 @@ export async function requireProjectFile(
       code: "FILE_FORBIDDEN",
       message: "该文件未共享到你可访问的项目",
     });
-  await access.require(userId, project.id, "read", transaction);
+  await access.require(userId, project.id, transaction);
   return file;
 }

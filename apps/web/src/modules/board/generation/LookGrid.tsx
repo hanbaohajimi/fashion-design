@@ -1,9 +1,15 @@
 "use client";
 
-import { Select } from "../../../components/ui";
-
 import { useState } from "react";
-import { EmptyState, ImagePreview } from "../../../components/ui";
+import {
+  Button,
+  EmptyState,
+  Field,
+  ImagePreview,
+  Input,
+  Notice,
+  Select,
+} from "../../../components/ui";
 
 import { createCollectionLook } from "./collection-api";
 import type {
@@ -14,7 +20,7 @@ import type {
 import { GARMENT_TYPE_OPTIONS } from "./collection-types";
 import { fetchGenerationTask } from "./generation-api";
 import { useGenerationWorkspace } from "./GenerationWorkspace";
-import styles from "./generation.module.css";
+import styles from "./collection-workbench.module.css";
 import { captureAnalytics } from "../../../observability/analytics";
 
 const TASK_POLL_MS = 1_200;
@@ -83,10 +89,9 @@ export function LookGrid({
   };
 
   return (
-    <section className={styles.lookLab}>
+    <section className={styles.lookLab} aria-label="扩展款">
       <div className={styles.lookGenerator}>
-        <label>
-          <span>服装类型</span>
+        <Field label="服装类型">
           <Select
             disabled={busy}
             onChange={(event) =>
@@ -100,38 +105,39 @@ export function LookGrid({
               </option>
             ))}
           </Select>
-        </label>
+        </Field>
 
         {garmentCode === "custom" ? (
-          <label>
-            <span>自定义类型</span>
-            <input
+          <Field label="自定义类型">
+            <Input
               disabled={busy}
               maxLength={64}
               onChange={(event) => setCustomLabel(event.target.value)}
               placeholder="输入服装类型"
               value={customLabel}
             />
-          </label>
+          </Field>
         ) : null}
 
-        <button
+        <Button
+          variant="primary"
+          loading={busy}
           disabled={busy || !garmentType || !canEdit}
           onClick={() => void generate()}
           type="button"
         >
           {busy ? "生成中" : "生成"}
-        </button>
+        </Button>
       </div>
 
-      {error ? (
-        <p className={styles.lookError} role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
 
       <div className={styles.lookGrid}>
-        {consistency.looks.every((look) => look.isHero) ? <EmptyState title="还没有扩展款">选择服装类型后点击“生成”，沿当前系列继续设计。</EmptyState> : null}
+        {consistency.looks.every((look) => look.isHero) ? (
+          <EmptyState title="还没有扩展款">
+            选择服装类型后点击“生成”，沿当前系列继续设计。
+          </EmptyState>
+        ) : null}
         {consistency.looks
           .filter((look) => !look.isHero)
           .map((look) => (

@@ -6,6 +6,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { privateStorageObjectKey } from "@fashion/shared";
 import { Injectable } from "@nestjs/common";
 
 export interface StoredObjectHead {
@@ -33,6 +34,22 @@ export interface FileStorage {
 }
 
 const FILE_STORAGE_OPERATION_TIMEOUT_MS = 10_000;
+
+export function storedAssetObjectKey(url: string): string | null {
+  const key = privateStorageObjectKey(url, {
+    endpoint: process.env.S3_ENDPOINT,
+    bucket: process.env.S3_BUCKET,
+    cdnOrigin: process.env.ASSET_CDN_ORIGIN,
+  });
+  if (key || !process.env.S3_CDN_ORIGIN) return key;
+  return privateStorageObjectKey(url, { cdnOrigin: process.env.S3_CDN_ORIGIN });
+}
+
+export function isObjectNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { $metadata?: { httpStatusCode?: number }; name?: string };
+  return candidate.$metadata?.httpStatusCode === 404 || candidate.name === "NoSuchKey" || candidate.name === "NotFound";
+}
 
 function requiredEnvironment(name: string): string {
   const value = process.env[name]?.trim();

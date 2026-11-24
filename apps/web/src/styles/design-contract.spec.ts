@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import chroma from "chroma-js";
 import { describe, expect, it } from "vitest";
 
 function sourcesIn(directory: string): string[] {
@@ -54,16 +55,22 @@ function activeStyles() {
 }
 
 describe("active design token contract", () => {
-  it("keeps the four warm surfaces strictly ascending and excludes pure black UI paint", () => {
+  it("keeps workspace surfaces ordered and pairs the sky action and lilac reference with readable ink", () => {
     const styles = activeStyles();
     const theme = styles.get(resolve(process.cwd(), "src/styles/design-system.css")) ?? "";
-    // v4 阶梯：画布 92% → 纸面 98.5% → 浮层 100%，总跨度 8 个亮度点，层与层至少 1.5 点可辨。
-    const levels = [...theme.matchAll(/--surface-[0-3]:\s*oklch\(([\d.]+)%/gu)].map((match) => Number(match[1]));
-    expect(levels).toEqual([92, 95.5, 98.5, 100]);
-    for (let i = 1; i < levels.length; i++) expect((levels[i] ?? 0) - (levels[i - 1] ?? 0)).toBeGreaterThanOrEqual(1.5);
+    const colors = Object.fromEntries([...theme.matchAll(/(--[\w-]+):\s*(#[\da-f]{6});/giu)].map(([, name, value]) => [name, value]));
+    const surfaces = [0, 1, 2, 3].map((n) => colors[`--surface-${n}`]);
+    expect(surfaces).toEqual(["#e9ebee", "#f1f2f4", "#faf9f9", "#ffffff"]);
+    const levels = surfaces.map((hex: string) => chroma(hex).luminance());
+    for (let i = 1; i < levels.length; i++) expect(levels[i]).toBeGreaterThan(levels[i - 1] ?? 0);
+    expect(colors["--color-primary-fill"]).toBe("#9dd2ff");
+    expect(colors["--color-welcome-lavender"]).toBe("#e8defa");
+    for (const fill of ["--color-primary-fill", "--color-primary-fill-hover", "--color-primary-fill-active"])
+      expect(chroma.contrast(colors[fill], colors["--color-on-primary-fill"])).toBeGreaterThanOrEqual(4.5);
+    expect(chroma.contrast(colors["--assistant-reference-surface"], colors["--assistant-reference-ink"])).toBeGreaterThanOrEqual(4.5);
     for (const [path, source] of styles) {
-      // Isolated comparison prototypes have their own visual worlds, outside production refinement.
-      if (path.replaceAll("\\", "/").includes("/src/prototypes/")) continue;
+      // The public lookbook has its own original black-and-white palette.
+      if (/\/src\/prototypes\/|\/(?:public-landing|runway-gallery)\.module\.css$/u.test(path.replaceAll("\\", "/"))) continue;
       expect(source, path).not.toMatch(/(?:#000(?:000)?\b|rgba?\(\s*0\s*[, ]\s*0\s*[, ]\s*0\s*[,/)]|:\s*black\s*[;}])/iu);
     }
   });

@@ -87,7 +87,7 @@ async function transport(url: string, request: AmuxClaudeTransportRequest): Prom
 
 async function createFixture(database: PrismaClient, workflows: WorkflowsService, contexts: DesignContextService, userId: string, wsId: string, scenarioId: string, imageKey: string) {
   const project = await database.project.create({ data: { wsId, name: `Fig8合成验收 ${scenarioId}`, workflowAgentVersion: 1 } });
-  const conversation = await database.agentConversation.create({ data: { createdById: userId, projectId: project.id, mode: "workflow", title: "固定实验对话" } });
+  const conversation = await database.agentConversation.create({ data: { createdById: userId, projectId: project.id, title: "固定实验对话" } });
   const ids = { goal: randomUUID(), constraintA: randomUUID(), constraintB: randomUUID(), candidateA: randomUUID(), candidateB: randomUUID(), toolA: randomUUID(), toolB: randomUUID() };
   const assetA = randomUUID(), assetB = randomUUID();
   for (const id of [assetA, assetB]) await database.designAsset.create({ data: { id, projectId: project.id, rootAssetId: id, operation: "IMPORTED", url: `s3://${imageKey}`, thumbnailUrl: `s3://${imageKey}` } });
@@ -115,11 +115,8 @@ async function createFixture(database: PrismaClient, workflows: WorkflowsService
     const state = await contexts.get(userId, project.id);
     await contexts.patch(userId, project.id, { baseRevision: state.revision, mutationId: randomUUID(), operations: [{ type: "upsert_item", item: { id: "fixture-silver-inference", kind: "preference", text: "该分支两次改稿均尝试银色与窄袖口；仅是可纠正推断", origin: "inferred", priority: "prefer", scope: "branch", branchNodeIds: [ids.toolA], sourceNodeIds: [ids.toolA], sourceVersionIds: versions.map((version) => version.id), sourceQuote: "该分支保留银色并进一步收窄袖口" } }] });
   }
-  await database.designAssetDecision.create({ data: { userId, assetId: assetA, kind: "rejected", reason: "袖口太宽；领型和藏蓝色应保留", clientRequestId: randomUUID() } });
-  const currentGraph = await workflows.get(userId, project.id);
-  await workflows.patch(userId, project.id, { mode: "semantic", baseRevision: currentGraph.revision, mutationId: randomUUID(), operations: [{ type: "update_node", nodeId: ids.candidateA, payload: { assetId: assetA, text: "固定导入图片，不存在本实验生成历史。", decision: { kind: "rejected", reason: "袖口太宽；领型和藏蓝色应保留" } } }] });
   await database.agentMessage.createMany({ data: [
-    { conversationId: conversation.id, role: "USER", content: "当前只处理A分支，保留领型和藏蓝色。请不要混入B分支的红色。", createdAt: new Date("2026-01-01T00:00:00Z") },
+    { conversationId: conversation.id, role: "USER", content: "当前只处理A分支。袖口太宽，需要收窄，保留领型和藏蓝色。请不要混入B分支的红色。", createdAt: new Date("2026-01-01T00:00:00Z") },
     { conversationId: conversation.id, role: "ASSISTANT", kind: "reply", content: "A与B分支分别讨论；防水、成分和精确袖长仍需外部资料。", createdAt: new Date("2026-01-01T00:00:01Z") },
   ] });
   if (scenarioId === "s05") {
@@ -140,7 +137,7 @@ async function main() {
   const imagePath = resolve(option("image", "output/workflow-verification/real-candidate.png"));
   const bytes = await sharp(await readFile(imagePath)).resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true }).webp().toBuffer();
   const imageHash = hash(bytes.toString("base64"));
-  const fixtureSpecificationHash = hash({ scenarios, imageHash, version: "fig8-fixture/1" });
+  const fixtureSpecificationHash = hash({ scenarios, imageHash, version: "fig8-fixture/2" });
   const experimentHash = hash({ fixtureSpecificationHash, model: modelConfig.model, caseBudget });
   const runId = randomUUID();
   const blindCases = cases.map((item) => ({ ...item, blindId: hash(`${runId}:${item.caseId}`).slice(0, 16) })).sort((a, b) => a.blindId.localeCompare(b.blindId));

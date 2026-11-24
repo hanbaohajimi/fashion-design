@@ -13,6 +13,10 @@ import type {
   LibraryAssetPage,
 } from "@fashion/shared";
 import { AppHeader } from "../../components/AppHeader";
+import { PageStatus } from "../../components/PageStatus";
+import { SearchField } from "../../components/SearchField";
+import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
+import pageStyles from "../../components/workspace-page.module.css";
 import {
   Button,
   ChoiceSelect,
@@ -21,6 +25,7 @@ import {
   Skeleton,
 } from "../../components/ui";
 import { useAuth } from "../auth/AuthProvider";
+import { loginPathWithReturnTo } from "../auth/auth-return";
 import { useSearchQuery } from "../projects/use-search-query";
 import { useGuardedRouter } from "../use-guarded-router";
 import {
@@ -129,13 +134,7 @@ function AssetThumbnail({ asset }: { asset: LibraryAsset }) {
   ) : (
     <span className={styles.filePlaceholder}>
       <FileIcon kind={asset.kind} />
-      <span>
-        {asset.status === "expired"
-          ? "文件已过期"
-          : failed
-            ? "预览暂不可用"
-            : kinds.find((kind) => kind.value === asset.kind)?.label}
-      </span>
+      {failed && asset.status !== "expired" ? <span>预览暂不可用</span> : null}
     </span>
   );
 }
@@ -166,13 +165,15 @@ function AssetRating({
 }
 export function AssetLibrary() {
   const { session, loading } = useAuth();
-  if (loading || !session)
+  if (loading)
     return (
-      <main className={styles.page}>
-        <AppHeader current="assets" />
+      <main className={`${pageStyles.page} ${styles.page}`}>
+        <WorkspacePageHeader title="资产库" />
         <Skeleton label="正在加载资产库" />
       </main>
     );
+  if (!session)
+    return <PageStatus title="登录后查看资产库" returnLink={{ label: "登录或注册", href: loginPathWithReturnTo("/assets") }} />;
   return (
     <AssetLibraryContent key={session.user.id} accountId={session.user.id} />
   );
@@ -355,7 +356,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
       document.body.append(link);
       link.click();
       link.remove();
-      setNotice("已交给浏览器下载，可在浏览器中查看进度。");
+      setNotice("已开始下载。");
     } catch (cause) {
       if (alive.current && !controller.signal.aborted)
         setError(cause instanceof Error ? cause.message : "下载失败，请重试。");
@@ -371,29 +372,15 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
     Boolean(filters.q);
   return (
     <main
-      className={styles.page}
+      className={`${pageStyles.page} ${styles.page}`}
       data-guide-page="assets"
       data-guide-ready={query.isSuccess ? "true" : "false"}
     >
-      <AppHeader current="assets" />
-      <div className={styles.content}>
-        <header className={styles.header}>
-          <h1 data-workspace-heading>资产库</h1>
-          <label className={styles.search}>
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <circle cx="10" cy="10" r="6.5" />
-              <path d="m15 15 6 6" />
-            </svg>
-            <input
-              type="search"
+      <AppHeader current="assets" guideReady={query.isSuccess} />
+      <div>
+        <WorkspacePageHeader title="资产库" showDirectoryToggle actions={
+            <SearchField
+              className={styles.search}
               aria-label="搜索资产"
               placeholder="搜索资产或项目名称"
               value={filters.q}
@@ -402,8 +389,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
               onCompositionStart={search.onCompositionStart}
               onCompositionEnd={search.onCompositionEnd}
             />
-          </label>
-        </header>
+        } />
         <div className={styles.toolbar} data-guide="assets-filters">
           <div className={styles.typeTabs} role="group" aria-label="资产类型">
             {kinds.map((kind) => (
@@ -495,7 +481,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                   data-asset-id={asset.id}
                 >
                   <button
-                    className={styles.preview}
+                    className={styles.openAsset}
                     type="button"
                     data-asset-preview={asset.id}
                     aria-label={`预览 ${asset.title}`}
@@ -504,28 +490,16 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                       setSelected(asset);
                     }}
                   >
-                    <AssetThumbnail
-                      key={`${asset.id}:${asset.previewUrl}`}
-                      asset={asset}
-                    />
-                    <span className={styles.typeBadge}>
-                      {kinds.find((kind) => kind.value === asset.kind)?.label}
+                    <span className={styles.preview}>
+                      <AssetThumbnail key={`${asset.id}:${asset.previewUrl}`} asset={asset} />
+                      <span className={styles.typeBadge}>
+                        {kinds.find((kind) => kind.value === asset.kind)?.label}
+                      </span>
+                      {expired(asset) ? <span className={styles.expiredBadge}>已过期</span> : null}
                     </span>
-                    {expired(asset) ? (
-                      <span className={styles.expiredBadge}>已过期</span>
-                    ) : null}
+                    <span className={styles.cardTitle} title={asset.title}>{asset.title}</span>
                   </button>
                   <div className={styles.cardInfo}>
-                    <button
-                      className={styles.cardTitle}
-                      title={asset.title}
-                      onClick={() => {
-                        setError(null);
-                        setSelected(asset);
-                      }}
-                    >
-                      {asset.title}
-                    </button>
                     <p
                       title={asset.projects
                         .map((project) => project.name)
@@ -555,11 +529,6 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
           <section className={styles.empty}>
             <FileIcon kind="image" />
             <h2>{filtered ? "没有符合条件的资产" : "还没有设计资产"}</h2>
-            <p>
-              {filtered
-                ? "试试其他关键词，或调整类型与评级。"
-                : "项目中的生成结果、上传参考和交付文件都会出现在这里。"}
-            </p>
             {filtered ? (
               <Button
                 onClick={() =>
@@ -623,9 +592,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                 <div className={styles.empty}>
                   <FileIcon kind={selected.kind} />
                   <p>
-                    {expired(selected)
-                      ? "文件已过期，资产记录和个人评级仍已保留。"
-                      : "文件暂不可用，资产记录仍已保留。"}
+                    {expired(selected) ? "文件已过期。" : "文件暂不可用。"}
                   </p>
                 </div>
               ) : (
@@ -714,7 +681,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                     {expired(selected) ? "回到来源重新导出" : "查看来源"}
                   </Button>
                 ) : (
-                  <p>原来源已不可用，资产记录仍保留。</p>
+                  <p>来源已不可用。</p>
                 )}
               </div>
               {error ? <Notice tone="error">{error}</Notice> : null}
@@ -787,7 +754,6 @@ function AssetContent({ asset }: { asset: LibraryAsset }) {
   return (
     <div className={styles.empty}>
       <FileIcon kind="document" />
-      <p>{asset.title}</p>
       <p>下载文档后查看完整内容。</p>
     </div>
   );

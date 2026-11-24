@@ -1,6 +1,6 @@
 import { BaseBoxShapeUtil, Box, Rectangle2d, type RecordProps, T, useEditor, useSvgExportContext, useValue } from "tldraw";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { readCanvasImageDimensions } from "../workflow/canvas-image-sizing";
+import { canvasImageSourceDimensions, readCanvasImageDimensions } from "../workflow/canvas-image-sizing";
 import { preparedCanvasImage } from "../workflow/canvas-export-images";
 import { useUploadPreview } from "../upload-preview-store";
 import { IMAGE_SHAPE_TYPE, type ImageShape } from "./shape-types";
@@ -10,8 +10,8 @@ import styles from "./shapes.module.css";
 import surface from "./canvas-image-surface.module.css";
 
 export function imageShapeBounds(shape: ImageShape) {
-  const current = shape.props.imageSource === shape.props.url;
-  return imageContentBounds(shape.props.w, shape.props.h, current ? shape.props.imageWidth || shape.props.pixelWidth : shape.props.pixelWidth, current ? shape.props.imageHeight || shape.props.pixelHeight : shape.props.pixelHeight);
+  const size = canvasImageSourceDimensions(shape);
+  return imageContentBounds(shape.props.w, shape.props.h, size?.width, size?.height);
 }
 
 function ImageShapeContent({ shape }: { readonly shape: ImageShape }) {
@@ -35,7 +35,9 @@ function ImageShapeContent({ shape }: { readonly shape: ImageShape }) {
     editor.store.mergeRemoteChanges(() => editor.run(() => editor.updateShape({
       id: shape.id, type: IMAGE_SHAPE_TYPE, props: {
         imageWidth: imageState.width, imageHeight: imageState.height, imageSource: source,
-        ...(!current.props.pixelWidth && !isThumbnailUrl(source) ? { pixelWidth: imageState.width, pixelHeight: imageState.height } : {}),
+        ...(!isThumbnailUrl(source) && !readCanvasImageDimensions(current.props.pixelWidth, current.props.pixelHeight)
+          ? { pixelWidth: imageState.width, pixelHeight: imageState.height }
+          : {}),
       },
     }), { ignoreShapeLock: true, history: "ignore" }));
   }, [editor, exporting, imageKey, imageState, readOnly, shape.id, source]);
@@ -78,7 +80,6 @@ export class ImageShapeUtil extends BaseBoxShapeUtil<ImageShape> {
   static override props: RecordProps<ImageShape> = {
     // Legacy fields are decoded for old snapshots; none select a visual skin.
     appearance: T.any.optional(), mounts: T.any.optional(), role: T.string,
-    roleConfidence: T.number.optional(), roleInferenceState: T.string.optional(), roleLabel: T.string.optional(), roleSource: T.string.optional(),
     assetId: T.string.optional(), fileId: T.string.optional(), generationCandidateId: T.string.optional(),
     generationError: T.string.optional(), generationPrompt: T.string.optional(), generationStatus: T.string.optional(), generationTaskId: T.string.optional(),
     w: T.number, h: T.number, imageWidth: T.number.optional(), imageHeight: T.number.optional(), imageSource: T.string.optional(),

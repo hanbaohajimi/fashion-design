@@ -3,7 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { resolve } from "node:path";
 import { prisma } from "@fashion/db";
-import { BillingService } from "@fashion/billing";
 import type { AiProviderJob } from "@fashion/ai";
 import type { GenerationJobData } from "@fashion/shared";
 import { Queue, Worker } from "bullmq";
@@ -25,28 +24,26 @@ import { createGenerationProcessor } from "../../worker/src/processors/generatio
 import { createExportProcessor } from "../../worker/src/processors/export.processor";
 
 for (const crash of [false, true]) {
-it(`上传→真实 Redis 节点任务→Worker 产物→归属→导出，${crash ? "进程崩溃恢复" : "完成后重放"}不重复生成或计次`, async () => {
+it(`上传→真实 Redis 节点任务→Worker 产物→归属→导出，${crash ? "进程崩溃恢复" : "完成后重放"}不重复生成`, async () => {
   const suffix = randomUUID();
-  const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
-  const connection = { host: redis.hostname, port: Number(redis.port || 6379), ...(redis.password ? { password: decodeURIComponent(redis.password) } : {}), maxRetriesPerRequest: null };
+  const connection = { url: process.env.REDIS_URL ?? "redis://127.0.0.1:6379", maxRetriesPerRequest: null };
   const generationQueue = new Queue<GenerationJobData>(`review-generation-${suffix}`, { connection });
   const exportQueue = new Queue<{ exportId: string }>(`review-export-${suffix}`, { connection });
   const storage = new S3ThumbnailStorage();
   const apiStorage = new S3FileStorage();
-  const billing = new BillingService(prisma);
   const source = await sharp({ create: { width: 256, height: 256, channels: 3, background: "#263950" } }).png().toBuffer();
   let providerSubmissions = 0;
-  const providerJob: AiProviderJob = { provider: "mock", providerJobId: suffix, model: "mock/review", taskType: "t2i", submittedAt: new Date().toISOString(), cost: { credits: 1, rawCost: 0, currency: "USD", billableMegapixels: 1, estimated: true } };
-  const generationProcessor = createGenerationProcessor({ database: prisma, billing, storage, pollIntervalMs: 1,
+  const providerJob: AiProviderJob = { provider: "mock", providerJobId: suffix, model: "mock/review", taskType: "t2i", submittedAt: new Date().toISOString() };
+  const generationProcessor = createGenerationProcessor({ database: prisma, storage, pollIntervalMs: 1,
     moderator: { moderate: async () => ({ status: "approved", categories: [] }) },
     ai: { submit: async () => { providerSubmissions++; return providerJob; }, getStatus: async () => ({ status: "completed" }),
-      getResult: async (job) => ({ job, cost: job.cost, images: [{ url: `data:image/png;base64,${source.toString("base64")}` }] }) },
+      getResult: async (job) => ({ job, images: [{ url: `data:image/png;base64,${source.toString("base64")}` }] }) },
   });
   let crashedProcess: ChildProcess | undefined;
   const generationWorker = new Worker<GenerationJobData>(generationQueue.name, (job) => generationProcessor(job), { connection, autorun: !crash,
     lockDuration: 500, stalledInterval: 100, maxStalledCount: 1 });
   const exportWorker = new Worker<{ exportId: string }>(exportQueue.name, (job) => createExportProcessor({ database: prisma, storage })(job.data.exportId), { connection });
-  const user = await prisma.user.create({ data: { email: `review-${suffix}@example.com`, generationLimit: 20,
+  const user = await prisma.user.create({ data: { email: `review-${suffix}@example.com`,
     ownedWorkspaces: { create: { name: "Review", projects: { create: { name: "Review pipeline" } } } } }, include: { ownedWorkspaces: { include: { projects: true } } } });
   const projectId = user.ownedWorkspaces[0]?.projects[0]?.id;
   if (!projectId) throw new Error("链路验收项目创建失败");
@@ -61,17 +58,17 @@ it(`上传→真实 Redis 节点任务→Worker 产物→归属→导出，${cra
     await files.complete(user.id, signed.file.id);
     expect((await files.get(user.id, signed.file.id)).status).toBe("READY");
     const compiler = new ContextCompilerService(prisma, { enhancePrompt: async () => { throw new Error("此测试禁止真实模型请求"); } } as never, apiStorage);
-    const generations = new GenerationService(prisma, { enqueue: async (taskId, userId) => { await generationQueue.add("generate", { taskId, userId }, { jobId: taskId, attempts: 1 }); }, cancel: async () => undefined }, billing, compiler, apiStorage);
+    const generations = new GenerationService(prisma, { enqueue: async (taskId, userId) => { await generationQueue.add("generate", { taskId, userId }, { jobId: taskId, attempts: 1 }); }, cancel: async () => undefined }, compiler, apiStorage);
     const workflows = new WorkflowsService(prisma);
     const assets = new DesignAssetsService(prisma, apiStorage);
     const runtime = new WorkflowRuntimeService(prisma, workflows, generations, {} as never, apiStorage, assets);
     const referenceId = randomUUID(), constraintId = randomUUID(), toolId = randomUUID();
     await workflows.patch(user.id, projectId, { mode: "semantic", baseRevision: 0, mutationId: randomUUID(), operations: [
       { type: "add_node", node: { id: referenceId, kind: "asset", type: "reference_image", title: "参考", payload: { fileAssetId: signed.file.id, role: "style_ref" }, x: 0, y: 0 } },
-      { type: "add_node", node: { id: constraintId, kind: "asset", type: "constraint", title: "设计约束", payload: { text: "藏蓝色服装" }, x: 0, y: 300 } },
+      { type: "add_node", node: { id: constraintId, kind: "asset", type: "reference_text", title: "设计约束", payload: { text: "藏蓝色服装" }, x: 0, y: 300 } },
       { type: "add_node", node: { id: toolId, kind: "tool", type: "generate_design", title: "生成", payload: { toolKey: "generate_design", toolVersion: "1", params: { prompt: "藏蓝色风衣", width: 256, height: 256, count: 1 } }, x: 350, y: 0 } },
       { type: "add_edge", edge: { id: randomUUID(), sourceNodeId: referenceId, targetNodeId: toolId, sourcePort: "out", targetPort: "reference" } },
-      { type: "add_edge", edge: { id: randomUUID(), sourceNodeId: constraintId, targetNodeId: toolId, sourcePort: "out", targetPort: "constraint" } },
+      { type: "add_edge", edge: { id: randomUUID(), sourceNodeId: constraintId, targetNodeId: toolId, sourcePort: "out", targetPort: "reference" } },
     ] });
     const mutationId = randomUUID();
     await runtime.execute(user.id, projectId, toolId, { mutationId });
@@ -125,7 +122,6 @@ it(`上传→真实 Redis 节点任务→Worker 产物→归属→导出，${cra
     await generationQueue.add("replay", { taskId: task.id, userId: user.id }, { jobId: `replay-${task.id}` });
     await expect.poll(async () => (await generationQueue.getJob(`replay-${task.id}`))?.getState()).toBe("completed");
     expect(await prisma.designAsset.count({ where: { generationTaskId: task.id } })).toBe(1);
-    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).generationCount).toBe(1);
     expect(providerSubmissions).toBe(1);
     const exports = new ExportsService(prisma, { enqueue: async (exportId) => { await exportQueue.add("export", { exportId }); } }, apiStorage);
     const created = await exports.create(user.id, { sourceType: "asset", assetId: asset.id, format: "png", quality: "standard" });

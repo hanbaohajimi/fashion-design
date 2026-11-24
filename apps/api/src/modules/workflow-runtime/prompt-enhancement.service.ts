@@ -34,7 +34,7 @@ export class PromptEnhancementService {
     raw: PromptEnhancementRequest,
   ): Promise<PromptEnhancementResult> {
     const input = promptEnhancementRequestSchema.parse(raw);
-    const permission = await this.access.require(userId, projectId, "edit");
+    const permission = await this.access.require(userId, projectId);
     if (permission.archived)
       throw new ForbiddenException("归档项目不能增强提示词。");
     const ids = [...new Set(input.referencedNodeIds)];

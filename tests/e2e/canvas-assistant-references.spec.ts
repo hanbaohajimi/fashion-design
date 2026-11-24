@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { loadZhiya, openZhiya, prepareZhiya } from "./zhiya-fixture";
+import { openCanvasFunction } from "./canvas-function-navigation";
 import { PROJECT, NOW } from "../visual/fixtures";
 
 test.setTimeout(90_000);
@@ -24,6 +25,13 @@ async function clickShape(page: Page, index: number) {
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
+async function selectPair(page: Page, first: number, second: number) {
+  await clickShape(page, first);
+  await page.keyboard.down("Shift");
+  try { await clickShape(page, second); }
+  finally { await page.keyboard.up("Shift"); }
+}
+
 async function pick(page: Page, title: string) {
   await page.getByRole("button", { name: "添加素材", exact: true }).click();
   await page.getByRole("button", { name: "添加引用", exact: true }).click();
@@ -39,12 +47,12 @@ test("普通选择和取消选择不改变草稿引用，也不自动提交", as
   await openZhiya(page);
   await composer(page).fill("先整理想法，保留这一份草稿。");
   await clickShape(page, 0);
-  await expect(page.getByRole("button", { name: "引用到助手", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "引用到助手", exact: true })).toHaveCount(0);
   // Cover the selection preparation debounce and its completed save.
   await page.waitForTimeout(700);
   await expect(discussion(page)).toHaveAttribute("data-has-references", "false");
   await expect(discussion(page).getByRole("button", { name: /移除引用/ })).toHaveCount(0);
-  await page.getByRole("button", { name: "取消选择", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(composer(page)).toHaveValue("先整理想法，保留这一份草稿。");
   expect(state.mutations).toEqual([]);
   expect(state.errors).toEqual([]);
@@ -58,7 +66,7 @@ test("连续引用保留原素材顺序与输入光标，快速选择引用使�
   await composer(page).fill("参考两件外套，保留领口。");
   await composer(page).evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(3, 6));
   const input = await composer(page).elementHandle();
-  await clickShape(page, 1);
+  await selectPair(page, 0, 1);
   await page.getByRole("button", { name: "引用到助手", exact: true }).click();
   await expect(discussion(page).getByRole("button", { name: /移除引用/ })).toHaveCount(2);
   expect(await discussion(page).getByRole("button", { name: /移除引用/ }).evaluateAll(elements => elements.map(element => element.getAttribute("aria-label")))).toEqual([
@@ -73,6 +81,23 @@ test("连续引用保留原素材顺序与输入光标，快速选择引用使�
   await page.screenshot({ path: "output/playwright/canvas-assistant-references/desktop.png" });
   expect(state.mutations).toEqual([]);
   expect(state.errors).toEqual([]);
+});
+
+test("助手移除前一张素材后正文图号随实际引用更新", async ({ page }) => {
+  await prepareZhiya(page, { count: 3, realClock: true });
+  await loadZhiya(page);
+  await openZhiya(page);
+  await pick(page, "通勤外套 1");
+  await pick(page, "通勤外套 2");
+  await composer(page).fill("保留");
+  await discussion(page).getByRole("button", { name: "通勤外套 2", exact: true }).hover();
+  await discussion(page).getByRole("button", { name: "插入图2引用" }).click();
+  await expect(composer(page)).toHaveValue("保留图2");
+  await discussion(page).getByRole("button", { name: "移除引用 通勤外套 1" }).click();
+  await expect(composer(page)).toHaveValue("保留图1");
+  await discussion(page).getByRole("button", { name: "移除引用 通勤外套 2" }).click();
+  await expect(composer(page)).toHaveValue("保留【待补引用】");
+  await expect(page.getByRole("button", { name: "发送需求" })).toBeDisabled();
 });
 
 test("发送结果未知时同一素材可重试，改变引用必须产生新请求身份", async ({ page }) => {
@@ -115,7 +140,7 @@ test("合并上限计入正文引用，超限保留全部原引用且不截断",
   await composer(page).fill("比较 @通勤外套 1，与这些素材的关系。");
   await expect(discussion(page).getByRole("button", { name: /移除引用/ })).toHaveCount(16);
   const before = await discussion(page).locator("[data-assistant-reference-id]").evaluateAll(elements => elements.map(element => element.getAttribute("data-assistant-reference-id")));
-  await clickShape(page, 1);
+  await selectPair(page, 1, 2);
   await page.getByRole("button", { name: "引用到助手", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "合并后超过 16 项，原引用已保留。" })).toBeVisible();
   expect(await discussion(page).locator("[data-assistant-reference-id]").evaluateAll(elements => elements.map(element => element.getAttribute("data-assistant-reference-id")))).toEqual(before);
@@ -140,7 +165,7 @@ test("保存失败保留旧引用，重试准备时锁定发送并保留点击�
     await gate;
     return route.fallback();
   });
-  await clickShape(page, 1);
+  await selectPair(page, 0, 1);
   await page.getByRole("button", { name: "引用到助手", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "白板保存暂时不可用" })).toBeVisible();
   await expect(discussion(page).getByRole("button", { name: /移除引用/ })).toHaveCount(1);
@@ -161,7 +186,7 @@ test("只读设计对话拒绝画布批量引用，不更改现有草稿", async
   const state = await prepareZhiya(page, { realClock: true });
   await page.route(`**/api/projects/${PROJECT}/workflow/tools`, route => route.fulfill({ json: { agentVersion: 1, tools: [] } }));
   await loadZhiya(page);
-  await clickShape(page, 1);
+  await selectPair(page, 0, 1);
   await page.getByRole("button", { name: "引用到助手", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "请先打开可编辑的设计对话再引用素材。" })).toBeVisible();
   await expect(discussion(page).getByRole("button", { name: /移除引用/ })).toHaveCount(0);
@@ -178,7 +203,11 @@ test("旧素材失效后追加新素材仍保留失效提示并阻止发送", as
   state.graph.revision++;
   await page.evaluate(() => window.dispatchEvent(new Event("fashion-workflow:refresh")));
   await expect(page.getByRole("button", { name: "清除失效引用", exact: true })).toBeVisible();
-  await clickShape(page, 1);
+  await openCanvasFunction(page, "画布对象");
+  const objects = page.getByRole("region", { name: "画布对象", exact: true });
+  await objects.getByRole("button", { name: "选择 通勤外套 2", exact: true }).click();
+  await objects.getByRole("button", { name: "选择 通勤外套 3", exact: true }).click({ modifiers: ["Shift"] });
+  await objects.getByRole("button", { name: "关闭画布对象", exact: true }).click();
   await page.getByRole("button", { name: "引用到助手", exact: true }).click();
   await expect(discussion(page)).toContainText("通勤外套 2");
   await expect(page.getByRole("button", { name: "清除失效引用", exact: true })).toBeVisible();
@@ -207,8 +236,8 @@ for (const width of [1440, 320]) test(`${width}px 同名素材可辨认，刷新
   await composer(page).fill("保留草稿，比较两件同名外套的领口。");
   await page.getByRole("button", { name: /^(收起设计助手|返回画布)$/, exact: true }).click();
   await clickShape(page, 0);
-  if (width < 700) await page.getByRole("button", { name: "更多图片操作", exact: true }).click();
-  await page.getByRole("button", { name: "引用到助手", exact: true }).click();
+  await openZhiya(page);
+  await pick(page, "同名通勤外套（1）");
   await expect(discussion(page).locator("[data-assistant-reference-id]")).toHaveCount(2);
   await expect(discussion(page).locator("img")).toHaveCount(2);
   await expect.poll(() => discussion(page).locator("img").evaluateAll(images => images.every(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
@@ -271,7 +300,7 @@ test("对话尚在加载时收到画布引用，恢复旧草稿后再追加", as
   await page.route("**/api/agent-conversations/visual-chat/messages*", async route => { await gate; return route.fallback(); });
   await page.reload();
   await expect(shape(page, 1)).toBeVisible();
-  await clickShape(page, 1);
+  await selectPair(page, 0, 1);
   await page.getByRole("button", { name: "引用到助手", exact: true }).click();
   release();
   await expect(composer(page)).toHaveValue("这是刷新前尚未发送的设计要求");

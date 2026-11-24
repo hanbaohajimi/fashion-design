@@ -102,6 +102,7 @@
   gap: var(--space-2);
   align-items: center;
 }
+.draftConfirmation { width: min(440px, calc(100vw - 36px)); }
 .chapters {
   display: flex;
   flex-wrap: wrap;

@@ -6,13 +6,12 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import {
-  privateStorageObjectKey,
-  type LibraryAsset,
-  type LibraryAssetDomain,
-  type LibraryAssetPage,
+import type {
+  LibraryAsset,
+  LibraryAssetDomain,
+  LibraryAssetPage,
 } from "@fashion/shared";
-import { S3FileStorage } from "../files/storage.service";
+import { S3FileStorage, storedAssetObjectKey } from "../files/storage.service";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import {
   assetBoundary,
@@ -47,6 +46,7 @@ interface AssetRow {
   source_href: string | null;
   rating: number | null;
 }
+type CountedRow = (AssetRow | { domain: null }) & { counts: LibraryAssetPage["counts"] };
 @Injectable()
 export class AssetLibraryService {
   constructor(
@@ -57,20 +57,27 @@ export class AssetLibraryService {
 
   async list(userId: string, query: AssetQuery): Promise<LibraryAssetPage> {
     const cursor = decodeAssetCursor(userId, query);
-    const cte = Prisma.sql`${assetLibraryCte(userId)}, filtered AS (SELECT * FROM rated WHERE ${assetFilter(query)})`;
-    const [rows, counts] = await this.db.$transaction(
-      [
-        this.db.$queryRaw<AssetRow[]>(
-          Prisma.sql`${cte} SELECT * FROM filtered WHERE ${query.kind === "all" ? Prisma.sql`TRUE` : Prisma.sql`kind = ${query.kind}`} AND ${assetBoundary(query, cursor)} ORDER BY ${assetOrder(query)} LIMIT ${query.limit + 1}`,
-        ),
-        this.db.$queryRaw<{ kind: LibraryAsset["kind"]; count: bigint }[]>(
-          Prisma.sql`${cte} SELECT kind, count(*) FROM filtered GROUP BY kind`,
-        ),
-      ],
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-    );
+    const ordered = assetOrder(query);
+    const counted = await this.db.$queryRaw<[CountedRow, ...CountedRow[]]>(Prisma.sql`
+      ${assetLibraryCte(userId)}, filtered AS MATERIALIZED (
+        SELECT * FROM rated WHERE ${assetFilter(query)}
+      ), totals AS (
+        SELECT jsonb_build_object('all', count(*),
+          'image', count(*) FILTER (WHERE kind = 'image'), 'video', count(*) FILTER (WHERE kind = 'video'),
+          'audio', count(*) FILTER (WHERE kind = 'audio'), 'document', count(*) FILTER (WHERE kind = 'document')) AS counts
+        FROM filtered
+      ), page AS (
+        SELECT * FROM filtered
+        WHERE ${query.kind === "all" ? Prisma.sql`TRUE` : Prisma.sql`kind = ${query.kind}`} AND ${assetBoundary(query, cursor)}
+        ORDER BY ${ordered} LIMIT ${query.limit + 1}
+      )
+      SELECT totals.counts, page.* FROM totals LEFT JOIN page ON TRUE ORDER BY ${ordered}
+    `);
+    // The aggregate always returns a row, including for an empty page.
+    const counts = counted[0].counts;
+    const rows = counted.flatMap(row => row.domain === null ? [] : [row]);
     const page = rows.slice(0, query.limit);
-    const projects = await this.db.project.findMany({
+    const projects = page.length ? await this.db.project.findMany({
       where: {
         AND: [
           this.access.readableWhere(userId),
@@ -78,11 +85,13 @@ export class AssetLibraryService {
         ],
       },
       select: { id: true, name: true, archived: true },
-    });
+    }) : [];
+    const byProjectId = new Map(projects.map(project => [project.id, project]));
     const items = page.flatMap((row) => {
-      const related = projects.filter((project) =>
-        row.project_ids.includes(project.id),
-      );
+      const related = row.project_ids.flatMap(id => {
+        const project = byProjectId.get(id);
+        return project ? [project] : [];
+      });
       // A revoked project between projection and hydration must not leak metadata.
       const primary = related[0];
       if (!primary) return [];
@@ -122,15 +131,10 @@ export class AssetLibraryService {
         },
       ];
     });
-    const totals = { all: 0, image: 0, video: 0, audio: 0, document: 0 };
-    for (const count of counts) {
-      totals[count.kind] = Number(count.count);
-      totals.all += Number(count.count);
-    }
     const last = page.at(-1);
     return {
       items,
-      counts: totals,
+      counts,
       nextCursor:
         rows.length > query.limit && last
           ? Buffer.from(
@@ -194,11 +198,7 @@ export class AssetLibraryService {
       throw new NotFoundException("文件暂不可用，资产记录仍已保留。");
     const key =
       domain === "asset"
-        ? privateStorageObjectKey(row.object_key, {
-            endpoint: process.env.S3_ENDPOINT,
-            bucket: process.env.S3_BUCKET,
-            cdnOrigin: process.env.S3_CDN_ORIGIN,
-          })
+        ? storedAssetObjectKey(row.object_key)
         : row.object_key;
     if (!key)
       throw new NotFoundException(

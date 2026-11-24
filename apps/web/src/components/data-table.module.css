@@ -106,7 +106,7 @@
 }
 
 .trSelected {
-  background: var(--color-action-subtle, #eef3e8);
+  background: var(--color-action-subtle);
   border-inline-start: 2px solid var(--color-action);
 }
 

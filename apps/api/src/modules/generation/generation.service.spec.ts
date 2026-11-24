@@ -3,7 +3,6 @@ import { ForbiddenException, HttpStatus } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProjectAccessPolicy } from "../studio/project-access.policy";
-import { GenerationLimitExceededException } from "../billing/billing.errors";
 import { BullGenerationJobs } from "./generation-queue.service";
 import { GenerationService } from "./generation.service";
 
@@ -20,7 +19,6 @@ function taskRecord(overrides: Record<string, unknown> = {}) {
     compiledPrompt: null,
     canceledAt: null,
     completedAt: null,
-    countedAt: null,
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     errorCode: null,
     errorMessage: null,
@@ -40,7 +38,6 @@ function taskRecord(overrides: Record<string, unknown> = {}) {
 describe("GenerationService", () => {
   const database = {
     project: { findUnique: vi.fn().mockResolvedValue({ deletedAt: null, workspace: { ownerId: "user-1" } }), findFirst: vi.fn().mockResolvedValue(null) },
-    workspaceMember: { findUnique: vi.fn().mockResolvedValue(null) },
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
     workflowAttempt: { findMany: vi.fn() },
@@ -64,10 +61,6 @@ describe("GenerationService", () => {
     cancel: vi.fn(),
     enqueue: vi.fn(),
   };
-  const billing = {
-    canGenerate: vi.fn(),
-    withLockedGenerationQuota: vi.fn(),
-  };
   const compiler = {
     compile: vi.fn(),
   };
@@ -77,7 +70,6 @@ describe("GenerationService", () => {
   const service = new GenerationService(
     database as never,
     jobs,
-    billing as never,
     compiler as never,
     storage as never,
   );
@@ -89,45 +81,7 @@ describe("GenerationService", () => {
         operation(database),
     );
     database.workflowAttempt.findMany.mockResolvedValue([]);
-    billing.canGenerate.mockResolvedValue({
-      allowed: true,
-      limit: 100,
-      remaining: 100,
-      used: 0,
-    });
-    billing.withLockedGenerationQuota.mockImplementation(
-      async (
-        _userId: string,
-        operation: (
-          transaction: {
-            project: typeof database.project;
-            workspaceMember: typeof database.workspaceMember;
-            generationTask: typeof database.generationTask;
-            $queryRaw: typeof database.$queryRaw;
-          },
-          quota: {
-            allowed: boolean;
-            limit: number;
-            remaining: number;
-            used: number;
-          },
-        ) => Promise<unknown>,
-      ) =>
-        operation(
-          {
-            project: database.project,
-            workspaceMember: database.workspaceMember,
-            generationTask: database.generationTask,
-            $queryRaw: database.$queryRaw,
-          },
-          {
-            allowed: true,
-            limit: 100,
-            remaining: 100,
-            used: 0,
-          },
-        ),
-    );
+    database.$queryRaw.mockResolvedValue([{ id: "user-1" }]);
     database.generationTask.create.mockResolvedValue({ id: "task-1" });
     database.generationTask.findUnique.mockResolvedValue(undefined);
     database.generationTask.updateMany.mockResolvedValue({ count: 1 });
@@ -142,133 +96,70 @@ describe("GenerationService", () => {
     });
   });
 
-  it("charges the project owner while separating two editors' identical request keys", async () => {
-    const access = {
-      require: vi
-        .fn()
-        .mockResolvedValue({ ownerId: "owner", capabilities: { edit: true } }),
-    };
-    const team = new GenerationService(
-      database as never,
-      jobs,
-      billing as never,
-      compiler as never,
-      storage as never,
-      access as unknown as ProjectAccessPolicy,
-    );
-    await team.createFromAgent(
-      "editor-a",
-      { ...request, projectId: "project-1" },
-      "same-key",
-      "请生成",
-    );
-    await team.createFromAgent(
-      "editor-b",
-      { ...request, projectId: "project-1" },
-      "same-key",
-      "请生成",
-    );
-    const records = database.generationTask.create.mock.calls.map(
-      ([args]) => args.data,
-    );
-    expect(records.map((item) => item.userId)).toEqual(["owner", "owner"]);
-    expect(records[0]?.id).not.toBe(records[1]?.id);
-    expect(records.map((item) => item.compiledPrompt.executionActor)).toEqual([
-      "editor-a",
-      "editor-b",
-    ]);
-    expect(compiler.compile).toHaveBeenCalledWith("editor-a", "project-1", "请生成", undefined, { modelCalls: "skip" });
-    expect(compiler.compile).toHaveBeenCalledWith("editor-b", "project-1", "请生成", undefined, { modelCalls: "skip" });
-    expect(billing.canGenerate).toHaveBeenCalledWith("owner");
-    expect(billing.withLockedGenerationQuota).toHaveBeenCalledWith(
-      "owner",
-      expect.any(Function),
-    );
-    expect(jobs.enqueue).toHaveBeenNthCalledWith(1, "task-1", "owner");
-  });
-
-  it("衣架入口冻结全部参考与搭配快照，使用既有额度队列但不调用提示词模型", async () => {
+  it("试衣间提交时冻结模特和搭配快照", async () => {
     database.designAsset.findMany.mockResolvedValue([
       { id: "model", projectId: "project-1", url: "s3://model.png" },
       { id: "garment", projectId: "project-1", url: "s3://garment.png" },
     ]);
     database.designAsset.findUnique.mockResolvedValue({ id: "model", projectId: "project-1", url: "s3://model.png" });
     storage.createDownloadUrl.mockImplementation(async (key: string) => `https://private.example/${key}?signature=temporary`);
-    await service.createForWardrobe("user-1", { projectId: "project-1", sourceAssetIds: ["model", "garment"], prompt: "模特试穿，保留原始模特身份与姿势。某件原始素材说明：不要人物", snapshotId: "snapshot-1" }, "wardrobe-test");
+    await service.createFittingRoomFront("user-1", { projectId: "project-1", sourceAssetIds: ["model", "garment"], prompt: "模特试穿，保留原始模特身份与姿势。", snapshotId: "snapshot-1" }, "fitting-test");
     expect(compiler.compile).not.toHaveBeenCalled();
     expect(jobs.enqueue).toHaveBeenCalledWith("task-1", "user-1");
     expect(database.generationTask.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
       input: expect.objectContaining({ referenceImageUrls: ["https://private.example/model.png?signature=temporary", "https://private.example/garment.png?signature=temporary"] }),
-      compiledPrompt: expect.objectContaining({ presentationPolicy: expect.objectContaining({ mode: "on_model", matchedSignals: ["wardrobe-outfit-tryon"] }) }),
-      designStep: { create: expect.objectContaining({ actor: "wardrobe", tool: "wardrobe-tryon", inputSnapshot: expect.objectContaining({ parameters: expect.objectContaining({ outfitSnapshotId: "snapshot-1" }), sources: expect.arrayContaining([expect.objectContaining({ assetId: "model" }), expect.objectContaining({ assetId: "garment" })]) }) }) },
+      compiledPrompt: expect.objectContaining({ presentationPolicy: expect.objectContaining({ mode: "on_model", matchedSignals: ["fitting-room-front"] }) }),
+      designStep: { create: expect.objectContaining({ actor: "fitting-room", tool: "fitting-room-front", inputSnapshot: expect.objectContaining({ parameters: expect.objectContaining({ outfitSnapshotId: "snapshot-1" }), sources: expect.arrayContaining([expect.objectContaining({ assetId: "model" }), expect.objectContaining({ assetId: "garment" })]) }) }) },
     }) }));
   });
 
-  it("衣架入口拒绝任何不属于当前项目的参考，且不会检查额度或调用队列", async () => {
+  it("试衣间入口拒绝未绑定到当前项目的参考", async () => {
     database.designAsset.findMany.mockResolvedValue([{ id: "model", projectId: "project-1", url: "s3://model.png" }]);
-    await expect(service.createForWardrobe("user-1", { projectId: "project-1", sourceAssetIds: ["model", "foreign"], prompt: "模特试穿" }, "wardrobe-foreign")).rejects.toThrow("当前项目");
-    expect(billing.canGenerate).not.toHaveBeenCalled();
+    await expect(service.createFittingRoomFront("user-1", { projectId: "project-1", sourceAssetIds: ["model", "foreign"], prompt: "模特试穿", snapshotId: "snapshot-1" }, "fitting-foreign")).rejects.toThrow("当前项目");
     expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 
-  it("衣架准备约束不再被通用商品提示的人台或衣架选项覆盖", async () => {
-    database.designAsset.findMany.mockResolvedValue([{ id: "garment", projectId: "project-1", url: "s3://garment.png" }]);
-    database.designAsset.findUnique.mockResolvedValue({ id: "garment", projectId: "project-1", url: "s3://garment.png" });
-    storage.createDownloadUrl.mockResolvedValue("https://private.example/garment.png");
-    await service.createForWardrobe("user-1", { projectId: "project-1", sourceAssetIds: ["garment"], prompt: "把设计稿转为自然悬挂的独立衣服候选，保持面料", transparent: true }, "wardrobe-cutout");
-    const input = database.generationTask.create.mock.calls[0]?.[0]?.data.input as { prompt: string; background: string };
-    expect(input.background).toBe("transparent");
-    expect(input.prompt).toContain("genuine transparent alpha");
-    expect(input.prompt).toContain("Display hardware is rendered separately");
-    expect(input.prompt).not.toContain("ghost mannequin");
-    expect(input.prompt).not.toContain("flat lay");
-    expect(input.prompt).toContain("保持面料");
-  });
-
-  it("checks editor permission before an idempotency replay, quota check or compilation", async () => {
+  it("checks project ownership before an idempotency replay or compilation", async () => {
     const access = {
       require: vi.fn().mockRejectedValue(new ForbiddenException("revoked")),
     };
-    const team = new GenerationService(
+    const generation = new GenerationService(
       database as never,
       jobs,
-      billing as never,
       compiler as never,
       storage as never,
       access as unknown as ProjectAccessPolicy,
     );
     await expect(
-      team.createFromAgent(
-        "viewer",
+      generation.createFromAgent(
+        "other-user",
         { ...request, projectId: "project-1" },
         "old-key",
         "请生成",
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(database.generationTask.findUnique).not.toHaveBeenCalled();
-    expect(billing.canGenerate).not.toHaveBeenCalled();
     expect(compiler.compile).not.toHaveBeenCalled();
     expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 
-  it("拒绝编译期间已撤销编辑权限的生成请求，不落库或入队", async () => {
+  it("编译期间失去项目访问权限时不创建任务", async () => {
     const access = { require: vi.fn()
       .mockResolvedValueOnce({ ownerId: "owner" })
       .mockRejectedValue(new ForbiddenException("revoked during compilation")) };
-    const team = new GenerationService(database as never, jobs, billing as never, compiler as never, storage as never, access as unknown as ProjectAccessPolicy);
-    await expect(team.createFromAgent("editor", { ...request, projectId: "project-1" }, "new-key", "请生成")).rejects.toBeInstanceOf(ForbiddenException);
+    const generation = new GenerationService(database as never, jobs, compiler as never, storage as never, access as unknown as ProjectAccessPolicy);
+    await expect(generation.createFromAgent("owner", { ...request, projectId: "project-1" }, "new-key", "请生成")).rejects.toBeInstanceOf(ForbiddenException);
     expect(database.generationTask.create).not.toHaveBeenCalled();
     expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 
-  it("revalidates membership when reading a task and blocks read-only cancellation", async () => {
+  it("blocks reading and cancellation of tasks owned by another project owner", async () => {
     const access = {
       require: vi.fn().mockRejectedValue(new ForbiddenException("revoked")),
     };
-    const team = new GenerationService(
+    const generation = new GenerationService(
       database as never,
       jobs,
-      billing as never,
       compiler as never,
       storage as never,
       access as unknown as ProjectAccessPolicy,
@@ -276,28 +167,26 @@ describe("GenerationService", () => {
     database.generationTask.findFirst.mockResolvedValue(
       taskRecord({ projectId: "project-1", userId: "owner" }),
     );
-    await expect(team.get("former-editor", "task-1")).rejects.toBeInstanceOf(
+    await expect(generation.get("other-user", "task-1")).rejects.toBeInstanceOf(
       ForbiddenException,
     );
-    await expect(team.cancel("viewer", "task-1")).rejects.toBeInstanceOf(
+    await expect(generation.cancel("other-user", "task-1")).rejects.toBeInstanceOf(
       ForbiddenException,
     );
     expect(access.require).toHaveBeenCalledWith(
-      "former-editor",
+      "other-user",
       "project-1",
-      "read",
     );
-    expect(access.require).toHaveBeenCalledWith("viewer", "project-1", "edit");
+    expect(access.require).toHaveBeenCalledWith("other-user", "project-1");
     expect(database.generationTask.updateMany).not.toHaveBeenCalled();
     expect(jobs.cancel).not.toHaveBeenCalled();
   });
 
-  it("keeps tasks without a project private even when the shared-project policy is installed", async () => {
+  it("keeps tasks without a project private to their owner", async () => {
     const access = { require: vi.fn() };
-    const team = new GenerationService(
+    const generation = new GenerationService(
       database as never,
       jobs,
-      billing as never,
       compiler as never,
       storage as never,
       access as unknown as ProjectAccessPolicy,
@@ -305,10 +194,10 @@ describe("GenerationService", () => {
     database.generationTask.findFirst.mockResolvedValue(
       taskRecord({ projectId: null }),
     );
-    await expect(team.get("other-user", "task-1")).rejects.toBeInstanceOf(
+    await expect(generation.get("other-user", "task-1")).rejects.toBeInstanceOf(
       ForbiddenException,
     );
-    await expect(team.cancel("other-user", "task-1")).rejects.toBeInstanceOf(
+    await expect(generation.cancel("other-user", "task-1")).rejects.toBeInstanceOf(
       ForbiddenException,
     );
     expect(access.require).not.toHaveBeenCalled();
@@ -342,23 +231,12 @@ describe("GenerationService", () => {
     ).toBeLessThan(jobs.cancel.mock.invocationCallOrder[0] ?? 0);
   });
 
-  it("超限时返回 429 且不建任务、不入队", async () => {
-    billing.canGenerate.mockResolvedValue({
-      allowed: false,
-      code: "GEN_LIMIT_EXCEEDED",
-      limit: 100,
-      message: "本月免费生成次数已用完",
-      remaining: 0,
-      used: 100,
-    });
+  it("账号已删除时拒绝新任务", async () => {
+    database.$queryRaw.mockResolvedValueOnce([]);
 
-    const error = await service
-      .create("user-1", request)
-      .catch((cause: unknown) => cause);
-
-    expect(error).toBeInstanceOf(GenerationLimitExceededException);
-    expect(error).toMatchObject({
-      status: HttpStatus.TOO_MANY_REQUESTS,
+    await expect(service.create("user-1", request)).rejects.toMatchObject({
+      response: { code: "USER_NOT_FOUND" },
+      status: HttpStatus.NOT_FOUND,
     });
     expect(database.generationTask.create).not.toHaveBeenCalled();
     expect(jobs.enqueue).not.toHaveBeenCalled();
@@ -392,7 +270,7 @@ describe("GenerationService", () => {
       select: { id: true },
     });
     expect(jobs.enqueue).toHaveBeenCalledWith("task-1", "user-1");
-    expect(billing.withLockedGenerationQuota).toHaveBeenCalledOnce();
+    expect(database.$transaction).toHaveBeenCalledOnce();
   });
 
   it("resumes an admitted queued task without compiling or creating a new task", async () => {
@@ -405,7 +283,7 @@ describe("GenerationService", () => {
     expect(jobs.enqueue).toHaveBeenCalledWith("task-1", "user-1");
     expect(database.generationTask.create).not.toHaveBeenCalled();
     expect(compiler.compile).not.toHaveBeenCalled();
-    expect(billing.withLockedGenerationQuota).not.toHaveBeenCalled();
+    expect(database.$transaction).not.toHaveBeenCalled();
     database.generationTask.findUnique.mockResolvedValue({
       id: "task-1",
       userId: "user-1",
@@ -636,7 +514,7 @@ describe("GenerationService", () => {
         where: { projectId: "project-1", archivedAt: null, url: { in: expect.any(Array) } },
       });
       expect(database.generationTask.findUnique).not.toHaveBeenCalled();
-      expect(billing.canGenerate).not.toHaveBeenCalled();
+      expect(database.$transaction).not.toHaveBeenCalled();
       expect(jobs.enqueue).not.toHaveBeenCalled();
     },
   );
@@ -766,9 +644,7 @@ describe("GenerationService", () => {
                 boardElementId: "board-element-1",
                 fabricId: "fabric-1",
                 inputType: "fabric",
-                role: null,
                 tagsSnapshot: ["cotton blend", "plain"],
-                weight: null,
               },
             ],
           },
@@ -777,50 +653,11 @@ describe("GenerationService", () => {
     );
   });
 
-  it("权威事务发现活跃占用已满时不创建、不入队", async () => {
-    billing.withLockedGenerationQuota.mockImplementation(
-      async (
-        _userId: string,
-        operation: (
-          transaction: { generationTask: typeof database.generationTask },
-          quota: {
-            allowed: boolean;
-            limit: number;
-            remaining: number;
-            used: number;
-          },
-        ) => Promise<unknown>,
-      ) =>
-        operation(
-          { generationTask: database.generationTask },
-          {
-            allowed: false,
-            limit: 1,
-            remaining: 0,
-            used: 1,
-          },
-        ),
-    );
-
-    await expect(
-      service.create("user-1", request, "authoritative-limit"),
-    ).rejects.toBeInstanceOf(GenerationLimitExceededException);
-
-    expect(database.generationTask.create).not.toHaveBeenCalled();
-    expect(jobs.enqueue).not.toHaveBeenCalled();
-  });
-
-  it("锁内发现并发创建的同幂等任务时允许重放，即使额度已满", async () => {
+  it("锁内发现并发创建的同幂等任务时复用它", async () => {
     await service.create("user-1", request, "concurrent-idempotency");
     const compiledPrompt =
       database.generationTask.create.mock.calls.at(0)?.[0].data.compiledPrompt;
     vi.clearAllMocks();
-    billing.canGenerate.mockResolvedValue({
-      allowed: true,
-      limit: 1,
-      remaining: 1,
-      used: 0,
-    });
     jobs.enqueue.mockResolvedValue(undefined);
     database.generationTask.findUnique
       .mockResolvedValueOnce(undefined)
@@ -830,30 +667,6 @@ describe("GenerationService", () => {
         status: GenerationTaskStatus.QUEUED,
         userId: "user-1",
       });
-    billing.withLockedGenerationQuota.mockImplementation(
-      async (
-        _userId: string,
-        operation: (
-          transaction: { generationTask: typeof database.generationTask },
-          quota: {
-            allowed: boolean;
-            limit: number;
-            remaining: number;
-            used: number;
-          },
-        ) => Promise<unknown>,
-      ) =>
-        operation(
-          { generationTask: database.generationTask },
-          {
-            allowed: false,
-            limit: 1,
-            remaining: 0,
-            used: 1,
-          },
-        ),
-    );
-
     await expect(
       service.create("user-1", request, "concurrent-idempotency"),
     ).resolves.toEqual({ taskId: "existing-task" });
@@ -967,7 +780,7 @@ describe("GenerationService", () => {
     })).rejects.toThrow("最多16张");
     expect(compiler.compile).not.toHaveBeenCalled();
     expect(database.generationTask.create).not.toHaveBeenCalled();
-    expect(billing.withLockedGenerationQuota).not.toHaveBeenCalled();
+    expect(database.$transaction).not.toHaveBeenCalled();
     expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 
@@ -1066,7 +879,7 @@ describe("GenerationService", () => {
     expect(database.generationTask.update).not.toHaveBeenCalled();
   });
 
-  it("相同幂等键命中 queued 任务时补投队列且不重复检查额度", async () => {
+  it("相同幂等键命中 queued 任务时补投队列", async () => {
     await service.create("user-1", request, "same-generation-key");
     const compiledPrompt =
       database.generationTask.create.mock.calls.at(0)?.[0].data.compiledPrompt;
@@ -1083,7 +896,7 @@ describe("GenerationService", () => {
       service.create("user-1", request, "same-generation-key"),
     ).resolves.toEqual({ taskId: "existing-task" });
 
-    expect(billing.canGenerate).not.toHaveBeenCalled();
+    expect(database.$transaction).not.toHaveBeenCalled();
     expect(database.generationTask.create).not.toHaveBeenCalled();
     expect(jobs.enqueue).toHaveBeenCalledWith("existing-task", "user-1");
   });
@@ -1110,7 +923,7 @@ describe("GenerationService", () => {
       response: { code: "IDEMPOTENCY_KEY_REUSED" },
       status: HttpStatus.CONFLICT,
     });
-    expect(billing.canGenerate).not.toHaveBeenCalled();
+    expect(database.$transaction).not.toHaveBeenCalled();
     expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 

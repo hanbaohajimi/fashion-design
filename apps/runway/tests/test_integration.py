@@ -3,6 +3,7 @@
 import os
 import uuid
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -10,7 +11,8 @@ from fashion_runway.checkpoints import saver
 from fashion_runway.config import Settings
 from fashion_runway.media import ObjectStorage
 from fashion_runway.pipeline import Pipeline
-from fashion_runway.repository import LostLease, Repository
+from fashion_runway.providers import ProviderError, Providers
+from fashion_runway.repository import ExecutionStopped, LostLease, Repository
 from fashion_runway.worker import execute_command
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.getenv("RUNWAY_INTEGRATION") != "1", reason="isolated integration environment required")]
@@ -20,6 +22,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.getenv("RUNWAY_INTE
 def environment(monkeypatch):
     monkeypatch.setenv("RUNWAY_PROVIDER_MODE", "mock")
     monkeypatch.setenv("RUNWAY_ENABLED", "true")
+    monkeypatch.setenv("RUNWAY_MUSIC_ENABLED", "true")
     settings = Settings.from_env()
     repository = Repository(settings)
     user, workspace, project, show, run = [str(uuid.uuid4()) for _ in range(5)]
@@ -32,7 +35,7 @@ def environment(monkeypatch):
     connection.execute("INSERT INTO runway_runs(id,show_id,project_id,user_id,input_snapshot,model_snapshot,request_key) VALUES(%s,%s,%s,%s,%s,%s,%s)", (run, show, project, user, Jsonb(draft), Jsonb({"mode": "mock"}), str(uuid.uuid4())))
     with saver(settings, initialize=True):
         pass
-    data = {"settings": settings, "repository": repository, "user": user, "project": project, "show": show, "run": run}
+    data = {"settings": settings, "repository": repository, "user": user, "workspace": workspace, "project": project, "show": show, "run": run}
     yield data
     repository = data["repository"]
     connection = repository.connection
@@ -91,12 +94,76 @@ def test_revoked_project_stops_execution(environment):
     assert not repository.connection.execute("SELECT id FROM runway_media WHERE run_id=%s", (run["id"],)).fetchall()
 
 
+@pytest.mark.parametrize("cancel,uncertain,expected_status", [
+    (True, False, "CANCELED"),
+    (True, True, "CANCELED"),
+    (False, True, "NEEDS_ATTENTION"),
+    (False, False, "FAILED"),
+])
+def test_edit_provider_failure_after_cancel(environment, monkeypatch, cancel, uncertain, expected_status):
+    prepared = submit(environment)
+    pending = prepared["pending_input"]
+    repository = environment["repository"]
+
+    def fail_during_edit(*_args):
+        if cancel:
+            # Another connection commits the user's cancel request while the provider is running.
+            with psycopg.connect(environment["settings"].database_url) as api:
+                api.execute("UPDATE runway_runs SET cancel_requested_at=CURRENT_TIMESTAMP WHERE id=%s", (prepared["id"],))
+        raise ProviderError("IMAGE_EDIT_FAILED", uncertain=uncertain)
+
+    monkeypatch.setattr(Providers, "image", fail_during_edit)
+    run = submit(environment, "edit", interruptId=pending["interruptId"],
+                 mediaId=pending["mediaIds"][0], instruction="change collar")
+    command = repository.one("SELECT status, error_code FROM runway_commands WHERE run_id=%s AND kind='edit'", (run["id"],))
+    event = repository.one("SELECT data FROM runway_events WHERE run_id=%s ORDER BY sequence DESC LIMIT 1", (run["id"],))
+    code = "CANCEL_REQUESTED" if cancel else "IMAGE_EDIT_FAILED"
+    assert run["status"] == expected_status
+    assert run["state"]["errorCode"] == code
+    assert run["pending_input"] == (None if cancel else pending)
+    assert (run["finished_at"] is not None) == cancel
+    assert command == {"status": "CANCELED" if cancel else "FAILED", "error_code": code}
+    assert event["data"] == {"status": expected_status, "code": code}
+
+
+def test_other_account_cannot_resume_project_execution(environment):
+    repository = environment["repository"]
+    member = str(uuid.uuid4())
+    repository.connection.execute("INSERT INTO users(id,email) VALUES(%s,%s)", (member, f"legacy-{member}@example.invalid"))
+    try:
+        run = submit(environment, actorUserId=member)
+        assert run["status"] == "CANCELED"
+        assert run["state"]["errorCode"] == "PROJECT_ACCESS_REVOKED"
+        assert not repository.connection.execute("SELECT id FROM runway_media WHERE run_id=%s", (run["id"],)).fetchall()
+    finally:
+        repository.connection.execute("DELETE FROM users WHERE id=%s", (member,))
+
+
+@pytest.mark.parametrize("payload,allowed", [({}, True), ({"actorUserId": None}, False)])
+def test_only_an_absent_actor_inherits_the_run_owner(environment, payload, allowed):
+    repository = environment["repository"]
+    command = str(uuid.uuid4())
+    repository.connection.execute("INSERT INTO runway_commands(id,run_id,kind,payload,request_key) VALUES(%s,%s,'start',%s,%s)",
+                                  (command, environment["run"], Jsonb(payload), command))
+    assert repository.claim()["id"] == command
+    try:
+        if allowed:
+            assert repository.check() == repository.run(environment["run"])
+        else:
+            with pytest.raises(ExecutionStopped, match="PROJECT_ACCESS_REVOKED"):
+                repository.check()
+    finally:
+        repository.release()
+
+
 def test_execution_epoch_fences_stale_result(environment):
     repository = environment["repository"]
     command = str(uuid.uuid4())
     repository.connection.execute("INSERT INTO runway_commands(id,run_id,kind,request_key) VALUES(%s,%s,'start',%s)", (command, environment["run"], command))
     assert repository.claim()
     repository.connection.execute("UPDATE runway_commands SET execution_epoch=execution_epoch+1 WHERE id=%s", (command,))
+    with pytest.raises(LostLease, match="COMMAND_LEASE_LOST"):
+        repository.check()
     with pytest.raises(LostLease):
         repository.update_run(environment["run"], status="SUCCEEDED", stage="finished", state={})
     repository.release()

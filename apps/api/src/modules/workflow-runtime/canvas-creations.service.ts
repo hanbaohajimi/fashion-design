@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { ensureWorkflowNodeVersions, Prisma } from "@fashion/db";
 import {
+  CANVAS_CREATION_RUN_NOT_ACCEPTED,
+  creationReferenceNumbers,
+  isNumberedImage,
+  missingReferenceMark,
+  numberCreationDraft,
   canvasCreationDraftSchema,
   canvasCreationModuleSchema,
   canvasMediaPayloadSchema,
   canvasMediaUrl,
+  canvasTextBody,
   parseWorkflowToolParameters,
-  isRetiredWorkflowTool,
+  retiredImageEditMessage,
   type CanvasCommand,
   type CanvasCreation,
   type CanvasCreationDraft,
@@ -17,7 +23,7 @@ import {
   type RunCanvasCreationInput,
   type UpdateCanvasCreationInput,
 } from "@fashion/shared";
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, GoneException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { CanvasService, canvasHash, canvasJson, canvasObject } from "../canvas/canvas.service";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { WorkflowsService } from "../workflows/workflows.service";
@@ -27,9 +33,15 @@ import type { PlannerDecision } from "./workflow-planner";
 import { readCreationResource, snapshotCreationResource, type ResourceSnapshot } from "./canvas-creation-resources";
 
 type Graph = Awaited<ReturnType<WorkflowsService["get"]>>;
+function validatedNumbering(...args: Parameters<typeof numberCreationDraft>) {
+  const draft = numberCreationDraft(...args);
+  if (draft.prompt.length > 4000) throw new BadRequestException("调整引用后的要求超过 4000 字符，请缩短正文后再保存。");
+  return draft;
+}
 type CreationRecord = Prisma.CanvasCreationGetPayload<{ include: { runs: true } }>;
 type RunRecord = CreationRecord["runs"][number];
 const valueText = (value: unknown): string => typeof value === "string" ? value : "";
+const retiredModules = ["patterns"];
 const numberOrNull = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
 
 export function creationResults(graph: Pick<Graph, "nodes" | "edges"> & { projectId?: string }, toolNodeId: string | null, runId?: string): CreationResultView[] {
@@ -37,13 +49,12 @@ export function creationResults(graph: Pick<Graph, "nodes" | "edges"> & { projec
   return graph.nodes.filter((node) => outputIds.has(node.id) && node.kind === "asset" && node.status === "completed").map((node) => {
     const payload = canvasObject(node.payload);
     const assetId = valueText(payload.assetId) || null;
-    const brief = canvasObject(payload.brief);
     const media = node.type === "media" ? canvasMediaPayloadSchema.safeParse(payload) : null;
     return {
       nodeId: node.id, assetId, title: node.title,
       ...(typeof payload.sourceNodeId === "string" ? { sourceNodeId: payload.sourceNodeId } : {}),
       imageUrl: assetId ? `/api/design-assets/${encodeURIComponent(assetId)}/content` : null,
-      text: assetId || media?.success ? null : valueText(payload.text) || valueText(payload.summary) || valueText(brief.summary) || valueText(brief.intent) || "已生成分析结果",
+      text: assetId || media?.success ? null : canvasTextBody(payload),
       ...(media?.success && media.data.mediaUrl === canvasMediaUrl(graph.projectId ?? "", media.data.mediaId, media.data.fileAssetId) ? { media: { url: media.data.mediaUrl, mimeType: media.data.mimeType, durationMs: media.data.durationMs } } : {}),
       width: numberOrNull(payload.width ?? payload.imageWidth), height: numberOrNull(payload.height ?? payload.imageHeight),
     };
@@ -78,6 +89,8 @@ export class CanvasCreationsService {
     const prior = await this.database.canvasCreationRun.findUnique({ where: { projectId_mutationId: { projectId, mutationId: command.mutationId } } });
     const legacy = await this.database.canvasMutation.findUnique({ where: { projectId_mutationId: { projectId, mutationId: command.mutationId } } });
     if (legacy && !prior) return this.commands.execute(userId, projectId, command);
+    const retiredImageEdit = retiredImageEditMessage(command.toolKey, command.parameters, command.title);
+    if (retiredImageEdit && !prior) throw new GoneException(retiredImageEdit);
     const parameters = parseWorkflowToolParameters(command.toolKey, command.parameters);
     const ordered = Array.isArray(parameters.referenceInputs) ? parameters.referenceInputs.map((value) => valueText(canvasObject(value).nodeId)) : [];
     const source = command.inputs.find((binding) => binding.port === "source");
@@ -92,7 +105,7 @@ export class CanvasCreationsService {
       parameters: Object.fromEntries(["width", "height", "quality", "count", "negativePrompt"].flatMap((key) => parameters[key] === undefined ? [] : [[key, parameters[key]]])),
     });
     const target = await this.create(userId, projectId, { id: directMutationId(`tool-target:${command.mutationId}`), mutationId: directMutationId(`tool-target-create:${command.mutationId}`), title: command.title,
-      module: command.toolKey === "generate_text" ? "text" : command.toolKey === "analyze_brief" ? "analysis" : command.toolKey === "evaluate_design" ? "evaluation" : "image", draft });
+      module: command.toolKey === "generate_text" ? "text" : "image", draft });
     const result = await this.run(userId, projectId, target.id, { mutationId: command.mutationId, expectedRevision: prior?.draftRevision ?? target.revision, ...(command.conversationId ? { conversationId: command.conversationId } : {}) }, guard);
     const run = result.runs.find((item) => item.id === prior?.id) ?? result.runs[0];
     if (!run?.toolNodeId) throw new ConflictException("执行回执尚未确认，请继续原操作");
@@ -100,7 +113,7 @@ export class CanvasCreationsService {
   }
 
   async list(userId: string, projectId: string): Promise<{ items: CanvasCreation[]; canEdit: boolean }> {
-    const permission = await this.access.require(userId, projectId, "read");
+    const permission = await this.access.require(userId, projectId);
     const [records, initialGraph] = await Promise.all([
       this.database.canvasCreation.findMany({ where: { projectId }, include: { runs: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
       this.workflows.get(userId, projectId),
@@ -156,7 +169,7 @@ export class CanvasCreationsService {
           id: record.id, projectId, title: record.title, module: canvasCreationModuleSchema.parse(record.module), revision: record.revision,
           draft: canvasCreationDraftSchema.parse(record.draft), position: typeof position.x === "number" && typeof position.y === "number" ? { x: position.x, y: position.y } : null,
           currentResultNodeId: currentResult?.nodeId ?? null, currentResult, runs,
-          resource: ["experiment", "pattern", "presentation", "collection", "trend"].includes(String(kind)) && typeof resource.id === "string" ? { kind: kind as NonNullable<CanvasCreation["resource"]>["kind"], id: resource.id } : null,
+          resource: ["pattern", "collection"].includes(String(kind)) && typeof resource.id === "string" ? { kind: kind as NonNullable<CanvasCreation["resource"]>["kind"], id: resource.id } : null,
           removed: Boolean(record.removedAt), createdAt: record.createdAt.toISOString(), updatedAt: record.updatedAt.toISOString(),
         };
       }),
@@ -180,15 +193,18 @@ export class CanvasCreationsService {
         if (replay.requestHash !== hash) throw new ConflictException("操作编号已用于其他创作请求");
         return;
       }
-      if (["analysis", "evaluation"].includes(input.module)) throw new BadRequestException("旧分析和评估流程已退役，请在助手对话中讨论，或主动使用提示词增强。");
+
+      const operation = input.draft.operation;
+      if (retiredModules.includes(input.module) || operation && retiredImageEditMessage(operation.toolKey, operation.parameters, input.title))
+        throw new GoneException("该创作功能已停用");
       if (await tx.canvasCreation.findUnique({ where: { id: input.id } })) throw new ConflictException("创作节点编号已被使用");
-      await this.validateInputs(tx, projectId, input.id, input.draft.inputs);
+      const numbersFor = await this.validateInputs(tx, projectId, input.id, input.draft.inputs);
       const layout = await tx.canvasDocument.findUnique({ where: { projectId }, select: { snapshot: true } });
       const snapshot = canvasObject(layout?.snapshot);
       const shapes = Object.values(canvasObject(canvasObject(snapshot.document).store ?? snapshot.store)).map(canvasObject).filter((record) => record.typeName === "shape");
       const position = input.position ?? { x: shapes.length ? Math.max(...shapes.map((shape) => numberOrNull(shape.x) ?? 0).map((x, index) => x + (numberOrNull(canvasObject(shapes[index]?.props).w) ?? 340))) + 100 : 0, y: 0 };
       await tx.canvasCreation.create({ data: {
-        id: input.id, projectId, createdById: userId, title: input.title, module: input.module, draft: canvasJson(input.draft),
+        id: input.id, projectId, createdById: userId, title: input.title, module: input.module, draft: canvasJson(validatedNumbering(input.draft, numbersFor(input.draft.inputs))),
         position: canvasJson(position),
       } });
       await tx.canvasMutation.create({ data: { projectId, mutationId: input.mutationId, requestHash: hash, kind: "creation_create", result: { creationId: input.id } } });
@@ -200,7 +216,9 @@ export class CanvasCreationsService {
     const hash = canvasHash({ id, ...input });
     const source = input.currentResultNodeId ? await this.read(userId, projectId, id) : null;
     const adoptedRun = source?.runs.find((run) => run.results.some((result) => result.nodeId === input.currentResultNodeId));
+    const adoptedResult = adoptedRun?.results.find((result) => result.nodeId === input.currentResultNodeId);
     if (input.currentResultNodeId && !adoptedRun) throw new BadRequestException("只能采用该节点真实生成过的结果");
+    if (adoptedRun && input.draft) throw new BadRequestException("采用历史结果与保存草稿请分别操作");
     await this.database.$transaction(async (tx) => {
       await this.canvas.writable(userId, projectId, tx);
       await this.canvas.lock(tx, projectId);
@@ -212,14 +230,32 @@ export class CanvasCreationsService {
       await beforeApply?.(tx);
       const creation = await tx.canvasCreation.findFirst({ where: { id, projectId } });
       if (!creation) throw new NotFoundException("创作节点不存在");
+      const operation = input.draft?.operation;
+      if (input.resource && input.resource.kind !== "collection" ||
+          operation && retiredImageEditMessage(operation.toolKey, operation.parameters, input.title ?? creation.title) ||
+          retiredModules.includes(creation.module) && (input.draft || input.resource))
+        throw new GoneException("该创作功能已停用");
       if (creation.removedAt && input.removed !== false) throw new NotFoundException("创作节点已移出画布");
       if (creation.revision !== input.expectedRevision) throw new ConflictException("创作节点已更新，当前草稿仍保留，请重新载入后继续");
-      if (input.draft) await this.validateInputs(tx, projectId, id, input.draft.inputs);
       const resourceSnapshot = input.resource ? await snapshotCreationResource(tx, projectId, input.resource) : null;
       if (input.conversationId && !(await tx.agentConversation.findFirst({ where: { id: input.conversationId, projectId, createdById: userId } }))) throw new BadRequestException("会话不属于当前项目");
-      const adoptedRecord = adoptedRun ? await tx.canvasCreationRun.findUnique({ where: { id: adoptedRun.id } }) : null;
+      const restoredRun = input.restoreRunDraft ? adoptedRun : undefined;
+      const adoptedRecord = restoredRun ? await tx.canvasCreationRun.findUnique({ where: { id: restoredRun.id } }) : null;
       const adoptedResource = canvasObject(canvasObject(adoptedRecord?.command).resourceSnapshot);
-      let draft = adoptedRun?.draft ?? input.draft;
+      let draft = restoredRun?.draft ?? input.draft;
+      if (draft) {
+        const numbersFor = await this.validateInputs(tx, projectId, id, draft.inputs);
+        const previous = canvasCreationDraftSchema.parse(creation.draft);
+        const labels = draft.promptReferences ?? (!restoredRun && draft.prompt === previous.prompt
+          ? previous.promptReferences ?? numbersFor(previous.inputs) : {});
+        draft = validatedNumbering(draft, numbersFor(draft.inputs), labels);
+      }
+      if (creation.module === "text" && typeof adoptedResult?.text === "string") {
+        const textDraft = draft ?? canvasCreationDraftSchema.parse(creation.draft);
+        if (textDraft.textMode === "manual") {
+          draft = { ...textDraft, textContent: adoptedResult.text, textBaseNodeId: adoptedResult.nodeId };
+        }
+      }
       if (input.publishText || input.mediaNodeId) {
         if (input.currentResultNodeId !== undefined) throw new BadRequestException("保存内容与恢复版本请分别操作");
         if (input.publishText && (creation.module !== "text" || input.mediaNodeId)) throw new BadRequestException("仅文本节点可以保存文本");
@@ -312,12 +348,16 @@ export class CanvasCreationsService {
         }
         const creation = await tx.canvasCreation.findFirst({ where: { id, projectId, removedAt: null } });
         if (!creation) throw new NotFoundException("创作节点不存在或已移出画布");
-        if (["analysis", "evaluation"].includes(creation.module)) throw new BadRequestException("此旧流程已退役，历史结果仍可查看；新需求请在助手对话中继续。");
+
+        if (retiredModules.includes(creation.module)) throw new GoneException("该创作功能已停用");
         if (creation.revision !== input.expectedRevision) throw new ConflictException("创作要求已变化，请重新核对后生成");
         if (input.conversationId && !(await tx.agentConversation.findFirst({ where: { id: input.conversationId, projectId, createdById: userId, archivedAt: null } }))) throw new BadRequestException("会话不属于当前项目或已归档");
-        if (!["image", "text", "analysis", "evaluation"].includes(creation.module)) throw new BadRequestException(creation.module === "video" ? "视频节点目前只支持导入与播放" : "请在该功能的专用界面中提交");
-        const draft = canvasCreationDraftSchema.parse(creation.draft);
-        if (draft.operation && !(creation.module === "image" ? ["generate_design", "edit_design", "transform_image"] : creation.module === "text" ? ["generate_text"] : creation.module === "analysis" ? ["analyze_brief"] : ["evaluate_design"]).includes(draft.operation.toolKey)) throw new BadRequestException("本次工具与创作目标不匹配");
+        if (!["image", "text"].includes(creation.module)) throw new BadRequestException(creation.module === "video" ? "视频节点目前只支持导入与播放" : "请在该功能的专用界面中提交");
+        let draft = canvasCreationDraftSchema.parse(creation.draft);
+        const operation = draft.operation;
+        const retiredImageEdit = operation && retiredImageEditMessage(operation.toolKey, operation.parameters, creation.title);
+        if (retiredImageEdit) throw new GoneException(retiredImageEdit);
+        if (draft.operation && !(creation.module === "image" ? ["generate_design", "edit_design", "transform_image"] : ["generate_text"]).includes(draft.operation.toolKey)) throw new BadRequestException("本次工具与创作目标不匹配");
         if (!draft.prompt.trim()) throw new BadRequestException("请先填写本次创作要求");
         const pending = await tx.canvasCreationRun.findMany({ where: { creationId: id, state: "preparing", error: null } });
         for (const prior of pending) {
@@ -330,19 +370,24 @@ export class CanvasCreationsService {
         };
         const versions = await ensureWorkflowNodeVersions(tx, projectId, graph.revision);
         const resolved = await this.resolveInputs(tx, projectId, draft.inputs, graph, versions);
+        if (draft.promptReferences) {
+          const numbers = creationReferenceNumbers(resolved, binding => isNumberedImage(binding,
+            canvasObject(graph.nodes.find(node => node.id === binding.nodeId)?.payload)));
+          draft = validatedNumbering(draft, numbers);
+        }
+        if (draft.prompt.includes(missingReferenceMark)) throw new BadRequestException("创作要求中有待补引用，请重新选择素材或删除标记。");
         if (resolved.some(binding => graph.nodes.find(node => node.id === binding.nodeId)?.type === "media")) throw new BadRequestException("当前创作模型不支持视频输入，请使用图片或文本参考");
         const frozen: CanvasCreationDraft = { ...draft, inputs: resolved };
         const base = draft.basedOnInputId ? resolved.find((binding) => binding.id === draft.basedOnInputId) : null;
         const runId = randomUUID();
-        const toolKey = draft.operation?.toolKey ?? (creation.module === "text" ? "generate_text" : creation.module === "analysis" ? "analyze_brief" : creation.module === "evaluation" ? "evaluate_design" : base ? "edit_design" : "generate_design");
+        const toolKey = draft.operation?.toolKey ?? (creation.module === "text" ? "generate_text" : base ? "edit_design" : "generate_design");
         const original = draft.operation?.parameters;
         const parameters = original ? toolKey === "transform_image" ? original : ["generate_design", "edit_design"].includes(toolKey) ? { ...original, ...draft.parameters, prompt: draft.prompt, referenceInputs: original.taskType === "inpaint" ? [] : resolved.map((binding) => ({ nodeId: binding.nodeId })) } : { prompt: draft.prompt }
           : creation.module === "image" ? { ...draft.parameters, prompt: draft.prompt, taskType: base ? "i2i" : "t2i", referenceInputs: resolved.map((binding) => ({ nodeId: binding.nodeId })) } : { prompt: draft.prompt };
         const command: Extract<CanvasCommand, { type: "run_tool" }> = {
           type: "run_tool", mutationId: input.mutationId, creationRunId: runId, toolKey, title: creation.title,
           parameters,
-          inputs: resolved.map((binding) => ({ nodeId: binding.nodeId ?? "", port: creation.module === "evaluation" ? graph.nodes.find((node) => node.id === binding.nodeId)?.type === "constraint" ? "constraint" as const : "candidate" as const : base?.id === binding.id ? "source" as const : "reference" as const })),
-          ...(creation.module === "analysis" ? { newObjective: draft.prompt } : {}),
+          inputs: resolved.map((binding) => ({ nodeId: binding.nodeId ?? "", port: base?.id === binding.id ? "source" as const : "reference" as const })),
           ...(input.conversationId ? { conversationId: input.conversationId } : {}),
         };
         await tx.canvasCreation.update({ where: { id }, data: { currentResultNodeId: null } });
@@ -354,7 +399,13 @@ export class CanvasCreationsService {
           id: runId, projectId, creationId: id, actorId: userId, mutationId: input.mutationId, requestHash: hash,
           draftRevision: creation.revision, draftSnapshot: canvasJson(frozen), command: canvasJson(command), conversationId: input.conversationId ?? null,
         } });
-      }, { timeout: 30_000 });
+      }, { timeout: 30_000 }).catch((cause: unknown) => {
+        // A rolled-back reservation has no execution to confirm. Conflicts from
+        // dispatch below may still refer to an admitted run and keep their identity.
+        if (cause instanceof ConflictException)
+          throw new ConflictException({ code: CANVAS_CREATION_RUN_NOT_ACCEPTED, message: cause.message });
+        throw cause;
+      });
     }
     await this.dispatch(userId, reservation, guard);
     return this.read(userId, projectId, id);
@@ -381,7 +432,7 @@ export class CanvasCreationsService {
   /** Assistant execution uses the same target/input/run commands as manual creation. */
   async prepareAssistant(userId: string, projectId: string, messageId: string, decision: PlannerDecision) {
     const action = decision.action;
-    if (action && isRetiredWorkflowTool(action.toolKey)) throw new BadRequestException("旧分析和评估流程已退役。");
+
     if (!action || !decision.prepareOnly || decision.execution.requested) throw new BadRequestException("没有明确的画布准备操作");
     const target = decision.canvasTarget ? await this.read(userId, projectId, decision.canvasTarget.creationId) : null;
     const supplied = valueText(action.parameters.prompt);
@@ -392,7 +443,7 @@ export class CanvasCreationsService {
       parameters: { ...(!target && action.toolKey === "generate_design" && !action.inputs.length ? { width: 1536, height: 864 } : {}), ...(target?.draft.parameters ?? {}), ...Object.fromEntries(["width", "height", "quality", "count"].flatMap((key) => action.parameters[key] === undefined ? [] : [[key, action.parameters[key]]])) },
     });
     if (target && decision.canvasTarget && decision.canvasTarget.mode !== "branch") return this.update(userId, projectId, target.id, { mutationId: directMutationId(`prepare-target:${messageId}`), expectedRevision: decision.canvasTarget.revision, draft });
-    return this.create(userId, projectId, { id: directMutationId(`prepare-target:${messageId}`), mutationId: directMutationId(`prepare-create:${messageId}`), module: action.toolKey === "generate_text" ? "text" : action.toolKey === "analyze_brief" ? "analysis" : action.toolKey === "evaluate_design" ? "evaluation" : "image", title: action.title, draft });
+    return this.create(userId, projectId, { id: directMutationId(`prepare-target:${messageId}`), mutationId: directMutationId(`prepare-create:${messageId}`), module: action.toolKey === "generate_text" ? "text" : "image", title: action.title, draft });
   }
 
   async executeAssistant(userId: string, projectId: string, conversationId: string, messageId: string, decision: PlannerDecision, guard: { intentEpoch: number; nodeVersions: Record<string, string> }) {
@@ -404,11 +455,11 @@ export class CanvasCreationsService {
       await this.dispatch(userId, prior, guard);
       return this.read(userId, projectId, prior.creationId);
     }
-    if (isRetiredWorkflowTool(action.toolKey) || decision.execution.operation && isRetiredWorkflowTool(decision.execution.operation)) throw new BadRequestException("旧分析和评估流程已退役。");
+
     const module = decision.execution.operation === "generate_text" ? "text" : "image";
     const params = { ...action.parameters, ...decision.execution.parameters };
     const ordered = Array.isArray(params.referenceInputs) ? params.referenceInputs.map((item) => valueText(canvasObject(item).nodeId)) : [];
-    const bindings = [...action.inputs].filter((input) => input.port !== "goal").sort((a, b) => {
+    const bindings = [...action.inputs].sort((a, b) => {
       const aIndex = ordered.indexOf(a.nodeId), bIndex = ordered.indexOf(b.nodeId);
       return (aIndex < 0 ? ordered.length : aIndex) - (bIndex < 0 ? ordered.length : bIndex);
     });
@@ -466,6 +517,8 @@ export class CanvasCreationsService {
       visited.add(nodeId);
     };
     visit(targetId);
+    return (bindings: readonly CreationInputBinding[]) => creationReferenceNumbers(bindings, input => isNumberedImage(input,
+      canvasObject(nodes.find(node => node.id === input.nodeId)?.payload), creations.find(item => item.id === input.creationId)?.module));
   }
 
   private async resolveInputs(
@@ -486,7 +539,6 @@ export class CanvasCreationsService {
       }
       const node = graph.nodes.find((item) => item.id === nodeId && item.kind === "asset");
       if (!node || !nodeId || node.status === "proposed") throw new BadRequestException("参考素材已不可用，请重新选择");
-      if (canvasObject(node.payload).retiredNote) throw new BadRequestException("引用的便签已删除，请移除该引用后重试");
       const version = versions.get(nodeId)?.id;
       if (!version) throw new ConflictException("参考素材尚未保存，请稍后重试");
       if (input.nodeVersionId && input.nodeVersionId !== version) throw new ConflictException("参考版本已更新，请重新核对后生成");
