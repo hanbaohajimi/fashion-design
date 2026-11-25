@@ -3,13 +3,14 @@ import {
   ExportFormat,
   ExportStatus,
   appendWorkflowOutbox,
+  type Prisma,
   type PrismaClient,
 } from "@fashion/db";
-import { EXPORT_RETENTION_MS, PLATFORM_NAME } from "@fashion/shared";
+import { EXPORT_RETENTION_MS, PLATFORM_NAME, exportNameStem, lookbookSnapshotSchema, readLookbookPalette, type LookbookSnapshotV1 } from "@fashion/shared";
 import { existsSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import PDFDocument from "pdfkit";
-import sharp from "sharp";
+import { openUprightImage } from "@fashion/image";
 
 import type { ExportStorage, ThumbnailStorage } from "../storage";
 
@@ -24,27 +25,61 @@ interface ExportProcessorDependencies {
   readonly storage: ExportStorage & Partial<ThumbnailStorage>;
 }
 
-const exportInclude = {
-  collection: {
-    include: {
-      dna: true,
-      looks: {
-        include: {
-          designAsset: {
-            select: { url: true },
-          },
-        },
-        orderBy: { ordinal: "asc" as const },
-      },
-    },
-  },
-  designAsset: {
-    select: { url: true },
-  },
-  project: {
-    select: { name: true },
-  },
-} as const;
+const renderFields = {
+  id: true, userId: true, projectId: true, createdAt: true, format: true, aspect: true, maxEdge: true,
+  designAssetId: true, collectionId: true, lookbookSnapshot: true,
+  designAsset: { select: { projectId: true, url: true } },
+  collection: { select: { projectId: true } },
+  project: { select: { name: true, deletedAt: true, workspace: { select: { ownerId: true } } } },
+} satisfies Prisma.ExportJobSelect;
+
+async function renderJob(
+  database: PrismaClient,
+  job: Prisma.ExportJobGetPayload<{ select: typeof renderFields }>,
+  download: (url: string) => Promise<Buffer>,
+): Promise<Awaited<ReturnType<typeof renderImage>> & { snapshot?: LookbookSnapshotV1 }> {
+  if (job.project.deletedAt || job.project.workspace.ownerId !== job.userId) {
+    throw exportFailure("EXPORT_PROJECT_UNAVAILABLE", "当前项目已不可用于导出");
+  }
+  if ((job.designAsset && job.designAsset.projectId !== job.projectId) ||
+      (job.collection && job.collection.projectId !== job.projectId)) {
+    throw exportFailure("EXPORT_SOURCE_PROJECT_MISMATCH", "导出来源与项目不一致，请重新选择款图或系列");
+  }
+  if (job.lookbookSnapshot !== null) {
+    const parsed = lookbookSnapshotSchema.safeParse(job.lookbookSnapshot);
+    if (!parsed.success || job.format !== ExportFormat.PDF || job.designAssetId !== null) {
+      throw exportFailure("EXPORT_SNAPSHOT_INVALID", "系列导出记录不完整，请重新导出");
+    }
+    const snapshot = parsed.data;
+    // A deleted collection clears the FK. Its accepted snapshot still belongs to this project.
+    if (snapshot.projectId !== job.projectId || (job.collectionId !== null && snapshot.collectionId !== job.collectionId)) {
+      throw exportFailure("EXPORT_SOURCE_PROJECT_MISMATCH", "导出记录与当前项目或系列不一致，请重新导出");
+    }
+    const owned = await database.designAsset.count({ where: {
+      id: { in: snapshot.looks.map(look => look.assetId) }, projectId: job.projectId,
+    } });
+    if (owned !== snapshot.looks.length) {
+      throw exportFailure("EXPORT_LOOK_SOURCE_UNAVAILABLE", "受理时的款图已不可用于当前项目，请重新导出");
+    }
+    const rendered = await renderLookbook({ ...job, collection: {
+      name: snapshot.collectionName, dna: { palette: snapshot.palette },
+      looks: snapshot.looks.map(look => ({ ordinal: look.ordinal, garmentTypeLabel: look.garmentTypeLabel, designAsset: { url: look.url } })),
+    } }, download, { projectName: snapshot.projectName });
+    return { ...rendered, snapshot };
+  }
+  const metadata = { projectName: job.project.name };
+  if (job.collectionId === null) return renderImage(job, download, metadata);
+
+  // Jobs accepted before snapshots were introduced keep the original live-series rendering path.
+  const collection = await database.collection.findUnique({ where: { id: job.collectionId, projectId: job.projectId }, select: {
+    name: true, dna: { select: { palette: true } }, looks: { orderBy: { ordinal: "asc" },
+      select: { ordinal: true, garmentTypeLabel: true, designAsset: { select: { projectId: true, url: true } } } },
+  } });
+  if (collection?.looks.some(look => look.designAsset.projectId !== job.projectId)) {
+    throw exportFailure("EXPORT_SOURCE_PROJECT_MISMATCH", "导出来源与项目不一致，请重新选择款图或系列");
+  }
+  return renderLookbook({ ...job, collection }, download, metadata);
+}
 
 export function createExportProcessor({
   database,
@@ -54,6 +89,7 @@ export function createExportProcessor({
 }: ExportProcessorDependencies) {
   return async (
     exportId: string,
+    { willRetry = false }: { willRetry?: boolean } = {},
   ): Promise<{ expiresAt: Date; objectKey: string }> => {
     const leaseToken = randomUUID();
     const started = now();
@@ -63,7 +99,6 @@ export function createExportProcessor({
         id: exportId,
         OR: [
           { status: ExportStatus.QUEUED },
-          { status: ExportStatus.FAILED },
           {
             status: ExportStatus.RUNNING,
             OR: [
@@ -79,7 +114,8 @@ export function createExportProcessor({
       data: {
         errorCode: null,
         errorMessage: null,
-        startedAt: now(),
+        completedAt: null,
+        startedAt: started,
         status: ExportStatus.RUNNING,
         leaseToken,
         leaseExpiresAt: new Date(started.getTime() + 60_000),
@@ -124,24 +160,25 @@ export function createExportProcessor({
         });
     }, 20_000);
     heartbeat.unref();
+    const checkDeadline = () => {
+      const time = now();
+      if (leaseLost || time.getTime() >= deadline) throw exportFailure("EXPORT_TIMEOUT", "导出超过处理期限，请重试");
+      return time;
+    };
     let writtenKey: string | undefined;
 
     try {
       const exportJob = await database.exportJob.findUnique({
         where: { id: exportId },
-        include: exportInclude,
+        select: renderFields,
       });
       if (!exportJob) {
         throw exportFailure("EXPORT_NOT_FOUND", "导出任务不存在或已被清理");
       }
       const downloadSource = (stored: string) => downloadStored(stored, storage, download);
-      const metadata = exportJob.project ? { projectName: exportJob.project.name } : {};
-      const rendered = exportJob.collection
-        ? await renderLookbook(exportJob, downloadSource, metadata)
-        : await renderImage(exportJob, downloadSource, metadata);
+      const rendered = await renderJob(database, exportJob, downloadSource);
       const extension = exportJob.format.toLowerCase();
-      if (leaseLost || now().getTime() >= deadline)
-        throw exportFailure("EXPORT_TIMEOUT", "导出超过处理期限，请重试");
+      checkDeadline();
       const objectKey = `temporary/exports/${exportJob.userId}/${exportJob.id}-${leaseToken}.${extension}`;
       writtenKey = objectKey;
       await database.$transaction((tx) =>
@@ -160,40 +197,57 @@ export function createExportProcessor({
         ),
       );
       await storage.putTemporary(objectKey, rendered.body, rendered.mimeType);
-
-      const completedAt = now();
-      const expiresAt = new Date(completedAt.getTime() + EXPORT_RETENTION_MS);
-      const committed = await database.exportJob.updateMany({
-        where: {
-          id: exportJob.id,
-          leaseToken,
-          status: ExportStatus.RUNNING,
-          leaseExpiresAt: { gt: completedAt },
-        },
-        data: {
-          completedAt,
-          expiresAt,
-          fileName: rendered.fileName,
-          mimeType: rendered.mimeType,
-          objectKey,
-          sizeBytes: rendered.body.byteLength,
-          status: ExportStatus.SUCCEEDED,
-          leaseToken: null,
-          leaseExpiresAt: null,
-        },
+      clearInterval(heartbeat);
+      await heartbeatFlight;
+      checkDeadline();
+      const { snapshot } = rendered;
+      return await database.$transaction(async tx => {
+        // Hold ownership stable only while publishing. Decoding and storage writes are already complete.
+        if (snapshot) {
+          const assets = await tx.$queryRaw<{ id: string }[]>`
+            SELECT a.id FROM design_assets a
+            JOIN projects p ON p.id = a.project_id
+            JOIN workspaces w ON w.id = p.ws_id
+            WHERE a.project_id = ${snapshot.projectId} AND p.deleted_at IS NULL AND w.owner_id = ${exportJob.userId}
+              AND a.id = ANY(${snapshot.looks.map(look => look.assetId)}::text[])
+            ORDER BY a.id FOR SHARE OF a, p, w
+          `;
+          if (assets.length !== snapshot.looks.length) {
+            throw exportFailure("EXPORT_LOOK_SOURCE_UNAVAILABLE", "受理时的款图已不可用于当前项目，请重新导出");
+          }
+        }
+        // Either lock may wait. Check the lease against the clock after both have been acquired.
+        await tx.$queryRaw`SELECT id FROM export_jobs WHERE id = ${exportJob.id} FOR UPDATE`;
+        const completedAt = checkDeadline();
+        const expiresAt = new Date(completedAt.getTime() + EXPORT_RETENTION_MS);
+        const committed = await tx.exportJob.updateMany({
+          where: {
+            id: exportJob.id, leaseToken, status: ExportStatus.RUNNING, leaseExpiresAt: { gt: completedAt },
+            project: { deletedAt: null, workspace: { ownerId: exportJob.userId } },
+            ...(snapshot && { designAssetId: null, OR: [
+              { collectionId: null },
+              { collectionId: snapshot.collectionId, collection: { projectId: snapshot.projectId } },
+            ] }),
+          },
+          data: {
+            completedAt, expiresAt, fileName: rendered.fileName, mimeType: rendered.mimeType,
+            objectKey, sizeBytes: rendered.body.byteLength, status: ExportStatus.SUCCEEDED,
+            leaseToken: null, leaseExpiresAt: null,
+          },
+        });
+        if (!committed.count) throw exportFailure("EXPORT_LEASE_LOST", "导出执行已被恢复任务替代");
+        return { expiresAt, objectKey };
       });
-      if (!committed.count)
-        throw exportFailure("EXPORT_LEASE_LOST", "导出执行已被恢复任务替代");
-      return { expiresAt, objectKey };
     } catch (error) {
       const failure = toExportFailure(error);
       await database.exportJob
         .updateMany({
           where: { id: exportId, leaseToken, status: ExportStatus.RUNNING },
           data: {
-            errorCode: failure.code,
-            errorMessage: failure.message,
-            status: ExportStatus.FAILED,
+            completedAt: willRetry ? null : now(),
+            errorCode: willRetry ? null : failure.code,
+            errorMessage: willRetry ? null : failure.message,
+            status: willRetry ? ExportStatus.QUEUED : ExportStatus.FAILED,
             leaseToken: null,
             leaseExpiresAt: null,
           },
@@ -323,8 +377,11 @@ export async function markExportFailed(
       OR: [{ leaseToken: null }, { leaseExpiresAt: { lte: new Date() } }],
     },
     data: {
+      completedAt: new Date(),
       errorCode: "EXPORT_RENDER_FAILED",
       errorMessage: message.slice(0, 1_000),
+      leaseToken: null,
+      leaseExpiresAt: null,
       status: ExportStatus.FAILED,
     },
   });
@@ -349,46 +406,37 @@ async function renderImage(
     throw exportFailure("EXPORT_ASSET_MISSING", "待导出的原始 Look 已不存在");
   }
   const source = await download(exportJob.designAsset.url);
-  const rotated = sharp(source, { failOn: "error" }).rotate();
-  let prepared: Buffer;
   const aspect = exportJob.aspect ?? ExportAspect.ORIGINAL;
-  if (aspect === ExportAspect.ORIGINAL) {
-    let pipeline = rotated;
-    if (exportJob.maxEdge) {
-      pipeline = pipeline.resize({
-        fit: "inside",
-        height: exportJob.maxEdge,
-        width: exportJob.maxEdge,
-        withoutEnlargement: true,
-      });
-    }
-    prepared = await pipeline.toBuffer();
-  } else {
-    const upright = await rotated.toBuffer();
-    const metadata = await sharp(upright).metadata();
-    const sourceWidth = metadata.width ?? 0;
-    const sourceHeight = metadata.height ?? 0;
-    if (!sourceWidth || !sourceHeight)
-      throw exportFailure("EXPORT_IMAGE_DIMENSIONS_MISSING", "无法读取原图尺寸，请重新上传后导出");
-    const maxEdge = Math.min(
-      exportJob.maxEdge ?? Math.max(sourceWidth, sourceHeight),
-      Math.max(sourceWidth, sourceHeight),
-    );
+  const sourceInfo = await openUprightImage(source,
+    aspect === ExportAspect.ORIGINAL && exportJob.maxEdge ? { maxEdge: exportJob.maxEdge } : {});
+  const { image } = sourceInfo;
+  if (aspect !== ExportAspect.ORIGINAL) {
+    const sourceEdge = Math.max(sourceInfo.width, sourceInfo.height);
+    const maxEdge = Math.min(exportJob.maxEdge ?? sourceEdge, sourceEdge);
     const target = aspectDimensions(maxEdge, aspect);
-    prepared = await sharp(upright)
-      .resize({ width: target.width, height: target.height, fit: "cover", position: "attention" })
-      .toBuffer();
+    if (sourceInfo.orientation && sourceInfo.orientation !== 1) {
+      // Pin attention cropping and interpolation to the displayed image axes.
+      image.extract({ left: 0, top: 0, width: sourceInfo.width, height: sourceInfo.height });
+    }
+    image.resize({ ...target, fit: "cover", position: "attention" });
   }
 
   const format = exportJob.format;
-  if (format === ExportFormat.PDF)
-    return renderSingleImagePdf(prepared, exportJob.id, metadata);
+  if (format === ExportFormat.PDF) {
+    // PDFKit supports only JPEG and PNG. Keep the JPEG stream compact and preserve
+    // the decoded pixels and transparency of other source formats in a PNG.
+    const embedded = sourceInfo.format === "jpeg"
+      ? image.jpeg({ chromaSubsampling: "4:4:4", quality: 92 })
+      : image.png();
+    const { data, info } = await embedded.toBuffer({ resolveWithObject: true });
+    return renderSingleImagePdf(data, info, exportJob.id, metadata);
+  }
   const body =
     format === ExportFormat.PNG
-      ? await sharp(prepared).png({ compressionLevel: 9 }).toBuffer()
+      ? await image.png({ compressionLevel: 9 }).toBuffer()
       : format === ExportFormat.WEBP
-        ? await sharp(prepared).webp({ quality: 92 }).toBuffer()
-      : await sharp(prepared)
+        ? await image.webp({ quality: 92 }).toBuffer()
+      : await image
           .flatten({ background: "#f5f2eb" })
           .jpeg({ chromaSubsampling: "4:4:4", quality: 92 })
           .toBuffer();
@@ -405,14 +453,14 @@ async function renderImage(
 
 async function renderSingleImagePdf(
   image: Buffer,
+  dimensions: { readonly width: number; readonly height: number },
   exportId: string,
   metadata: {
 
     readonly projectName?: string | null;
   } = {},
 ) {
-  const imageMetadata = await sharp(image).metadata();
-  const landscape = (imageMetadata.width ?? 1) >= (imageMetadata.height ?? 1);
+  const landscape = dimensions.width >= dimensions.height;
   const info = {
     Author: metadata.projectName || PLATFORM_NAME,
     Creator: PLATFORM_NAME,
@@ -429,12 +477,14 @@ async function renderSingleImagePdf(
     document.on("data", (chunk: Buffer) => chunks.push(chunk));
     document.on("end", () => resolve(Buffer.concat(chunks)));
     document.on("error", reject);
-    const top = metadata.projectName ? 54 : 36;
-    if (metadata.projectName) {
-      document.fontSize(9).fillColor("#5e615e").text(metadata.projectName, 36, 22, {
+    let top = 36;
+    const project = printField(metadata.projectName);
+    if (project) {
+      document.font(useCjkFont(document, project)).fontSize(9).fillColor("#5e615e").text(project, 36, 22, {
         align: "center",
         width: document.page.width - 72,
       });
+      top = Math.max(54, document.y + 12);
     }
     document.image(image, 36, top, {
       align: "center",
@@ -458,8 +508,9 @@ function aspectDimensions(maxEdge: number, aspect: ExportAspect) {
     : { width: shortEdge, height: maxEdge };
 }
 
-async function renderLookbook(
+export async function renderLookbook(
   exportJob: {
+    readonly createdAt: Date;
     readonly collection: {
       readonly dna: { readonly palette: unknown } | null;
       readonly looks: readonly {
@@ -483,23 +534,18 @@ async function renderLookbook(
   const collection = exportJob.collection;
   if (!collection.looks.length)
     throw exportFailure("EXPORT_COLLECTION_EMPTY", "系列尚无可导出的 Look");
-  const lookImages: Buffer[] = [];
+  const looks: { image: Buffer; ordinal: number; garmentTypeLabel: string | null }[] = [];
   for (let start = 0; start < collection.looks.length; start += 2) {
     const images = await Promise.all(
       collection.looks.slice(start, start + 2).map(async (look) => {
         try {
           const source = await download(look.designAsset.url);
-          return await sharp(source)
-            .rotate()
-            .resize({
-              fit: "inside",
-              height: 1_600,
-              width: 1_200,
-              withoutEnlargement: true,
-            })
+          const upright = await openUprightImage(source, { fitInside: { width: 1_200, height: 1_600 } });
+          const image = await upright.image
             .flatten({ background: "#f5f2eb" })
             .jpeg({ quality: 90 })
             .toBuffer();
+          return { image, ordinal: look.ordinal, garmentTypeLabel: look.garmentTypeLabel };
         } catch {
           throw exportFailure(
             "EXPORT_LOOK_IMAGE_UNAVAILABLE",
@@ -508,21 +554,17 @@ async function renderLookbook(
         }
       }),
     );
-    lookImages.push(...images);
+    looks.push(...images);
   }
   const body = await createLookbookPdf({
     collectionName: collection.name,
-    looks: collection.looks.map((look, index) => ({
-      image: lookImages[index] ?? null,
-      garmentTypeLabel: look.garmentTypeLabel,
-      ordinal: look.ordinal,
-    })),
-    palette: parsePalette(collection.dna?.palette),
+    looks,
+    palette: readLookbookPalette(collection.dna?.palette),
     ...(metadata.projectName !== undefined ? { projectName: metadata.projectName } : {}),
   });
   return {
     body,
-    fileName: `${safeFileName(collection.name)}-lookbook.pdf`,
+    fileName: lookbookFileName(collection.name, exportJob.id, exportJob.createdAt),
     mimeType: "application/pdf",
   };
 }
@@ -532,7 +574,7 @@ async function createLookbookPdf(input: {
   readonly collectionName: string;
   readonly looks: readonly {
     readonly garmentTypeLabel: string | null;
-    readonly image: Buffer | null;
+    readonly image: Buffer;
     readonly ordinal: number;
   }[];
   readonly palette: readonly PaletteColor[];
@@ -550,11 +592,13 @@ async function createLookbookPdf(input: {
     margin: 42,
     size: "A4",
   });
-  const bodyFont = useCjkFont(
-    document,
-    input.collectionName +
-      input.looks.map((look) => look.garmentTypeLabel ?? "").join(""),
-  );
+  const title = printField(input.collectionName);
+  const project = printField(input.projectName);
+  const palette = input.palette.map(color => ({ ...color, name: printField(color.name) }));
+  const bodyFont = useCjkFont(document, [
+    title, project, ...input.looks.map(look => printField(look.garmentTypeLabel)),
+    ...(palette.length ? palette.map(color => color.name) : ["尚未填写色板"]),
+  ].join(""));
   const chunks: Buffer[] = [];
   document.on("data", (chunk: Buffer) => chunks.push(chunk));
   const finished = new Promise<Buffer>((resolve, reject) => {
@@ -563,138 +607,149 @@ async function createLookbookPdf(input: {
   });
 
   document.addPage();
-  document
-    .fillColor("#161616")
-    .fontSize(10)
-    .text("COLLECTION / LOOKBOOK", 42, 42, { characterSpacing: 1.8 });
-  document.fontSize(31).text(input.collectionName, 42, 88, {
-    width: 650,
-  });
-  const identity = input.projectName;
-  if (identity)
-    document.fillColor("#66645f").fontSize(9).text(identity, 42, 132, { width: 650 });
-  document
-    .fillColor("#66645f")
-    .fontSize(10)
-    .text(`${String(input.looks.length).padStart(2, "0")} LOOKS`, 42, 151);
-  drawPalette(document, input.palette, 42, 198);
-  document
-    .fillColor("#66645f")
-    .fontSize(9)
-    .text("DNA / COLOR PALETTE", 42, 276, { characterSpacing: 1.4 });
+  const margin = 42;
+  const contentWidth = document.page.width - margin * 2;
+  const right = margin + contentWidth;
+  const footerY = document.page.height - 43;
+  const cover = input.looks[0]?.image;
+  const sideBySide = Boolean(cover) && palette.length <= 4;
+  // A short palette fits beside the hero. Preserve the full-width swatch rows
+  // for larger palettes and allow their long labels to flow onto a following page.
+  const coverTop = 72;
+  const coverHeight = sideBySide ? footerY - coverTop - 27 : 164;
+  const coverWidth = sideBySide ? Math.round(contentWidth * 0.46) : 112;
+  const titleWidth = contentWidth - (cover ? coverWidth + 36 : 0);
+  document.font("Helvetica").fontSize(10).fillColor("#403E39")
+    .text("COLLECTION / LOOKBOOK", margin, 37, { characterSpacing: 1.6, lineBreak: false });
+  const count = `${String(input.looks.length).padStart(2, "0")} LOOKS`;
+  document.fontSize(9).text(count, right - document.widthOfString(count), 38, { lineBreak: false });
+  divider(document, margin, right, 59);
+  document.font(bodyFont).fillColor("#191B19");
+  fitHeading(document, title, titleWidth, sideBySide ? 158 : 110, 29);
+  document.text(title, margin, 82, { width: titleWidth, lineGap: 1 });
+  if (project) {
+    const projectY = document.y + 11;
+    document.fontSize(10).fillColor("#575B55").text(project, margin, projectY, { width: titleWidth, lineGap: 2 });
+  }
+  const paletteTop = Math.max(sideBySide ? footerY - 184 : 253, document.y + 26);
+  if (cover) document.image(cover, right - coverWidth, coverTop, { fit: [coverWidth, coverHeight], align: "center", valign: "center" });
+  drawPalette(document, bodyFont, palette, margin, paletteTop, sideBySide ? titleWidth : contentWidth, footerY,
+    sideBySide ? Math.max(1, palette.length) : 6);
 
   const looksPerPage = 4;
+  const gutter = 14;
   for (let start = 0; start < input.looks.length; start += looksPerPage) {
     document.addPage();
-    document
-      .font(bodyFont)
-      .fillColor("#161616")
-      .fontSize(10)
-      .text(
-        `${input.collectionName} / LOOKS ${start + 1}-${Math.min(start + looksPerPage, input.looks.length)}`,
-        42,
-        28,
-      );
-    input.looks.slice(start, start + looksPerPage).forEach((look, index) => {
-      const column = index % 4;
-      const x = 42 + column * 190;
-      const y = 60;
-      const width = 170;
-      const height = 455;
-      document.rect(x, y, width, height).fill("#eeeae2");
-      if (look.image) {
-        document.image(look.image, x, y, {
-          align: "center",
-          fit: [width, height],
-          valign: "center",
-        });
-      } else {
-        document
-          .fillColor("#77736c")
-          .fontSize(9)
-          .text("IMAGE UNAVAILABLE", x, y + height / 2 - 6, {
-            align: "center",
-            width,
-          });
-      }
-      document
-        .fillColor("#161616")
-        .fontSize(9)
-        .text(`LOOK ${String(look.ordinal).padStart(2, "0")}`, x, 526, {
-          width,
-        });
-      if (look.garmentTypeLabel) {
-        document
-          .font(bodyFont)
-          .fillColor("#66645f")
-          .fontSize(8)
-          .text(look.garmentTypeLabel, x, 526, {
-            align: "right",
-            width,
-          });
-      }
+    const spread = input.looks.slice(start, start + looksPerPage);
+    const width = (contentWidth - gutter * (spread.length - 1)) / spread.length;
+    const labelOptions = { width, lineGap: 1 };
+    document.font(bodyFont).fontSize(10);
+    const labelHeight = spread.reduce((largest, look) =>
+      Math.max(largest, document.heightOfString(printField(look.garmentTypeLabel), labelOptions)), 0);
+    const headingWidth = contentWidth - 120;
+    document.font(bodyFont).fillColor("#20221F");
+    fitHeading(document, title, headingWidth, 47, 13);
+    document.text(title, margin, 34, { width: headingWidth, lineGap: 1 });
+    const ruleY = Math.max(59, document.y + 11);
+    const range = `LOOKS ${String(start + 1).padStart(2, "0")}-${String(start + spread.length).padStart(2, "0")}`;
+    document.font("Helvetica").fontSize(9).fillColor("#565A54");
+    document.text(range, right - document.widthOfString(range), 37, { lineBreak: false });
+    divider(document, margin, right, ruleY);
+
+    const artTop = ruleY + 17;
+    const available = footerY - 26 - labelHeight - 19 - artTop;
+    const height = Math.min(width * 1.86, available);
+    const y = artTop + Math.max(0, (available - height) / 2);
+    spread.forEach((look, column) => {
+      const x = margin + column * (width + gutter);
+      document.rect(x, y, width, height).fill("#F0EEE9");
+      document.image(look.image, x, y, { fit: [width, height], align: "center", valign: "center" });
+      document.font("Helvetica").fontSize(8).fillColor("#50554E")
+        .text(`LOOK ${String(look.ordinal).padStart(2, "0")}`, x, y + height + 10, { characterSpacing: 1, lineBreak: false });
+      document.font(bodyFont).fontSize(10).fillColor("#20221F")
+        .text(printField(look.garmentTypeLabel), x, y + height + 25, labelOptions);
     });
   }
 
-  const range = document.bufferedPageRange();
-  for (let page = range.start; page < range.start + range.count; page += 1) {
+  const pages = document.bufferedPageRange();
+  for (let page = pages.start; page < pages.start + pages.count; page++) {
     document.switchToPage(page);
-    document
-      .fillColor("#77736c")
-      .fontSize(8)
-      .text(
-        `${String(page + 1).padStart(2, "0")} / ${String(range.count).padStart(2, "0")}`,
-        42,
-        540,
-        { align: "right", height: 12, lineBreak: false, width: 758 },
-      );
-    document.font(bodyFont);
+    divider(document, margin, right, footerY - 11);
+    const number = `${String(page + 1).padStart(2, "0")} / ${String(pages.count).padStart(2, "0")}`;
+    document.font("Helvetica").fontSize(8).fillColor("#63665F")
+      .text(number, right - document.widthOfString(number), footerY, { lineBreak: false });
   }
   document.end();
   return finished;
 }
 
-function drawPalette(
-  document: PDFKit.PDFDocument,
-  palette: readonly PaletteColor[],
-  x: number,
-  y: number,
-): void {
-  const colors =
-    palette.length > 0
-      ? palette.slice(0, 8)
-      : [{ hex: "#d9d5cb", name: "UNDEFINED" }];
-  colors.forEach((color, index) => {
-    document.rect(x + index * 72, y, 64, 54).fill(color.hex);
-    document
-      .fillColor("#4f4d48")
-      .fontSize(7)
-      .text(color.hex.toUpperCase(), x + index * 72, y + 60, {
-        width: 64,
-      });
-  });
+function printField(text: string | null | undefined) {
+  return (text ?? "").replace(/\s+/gu, " ").trim();
 }
 
-function parsePalette(value: unknown): readonly PaletteColor[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    if (
-      typeof item === "object" &&
-      item !== null &&
-      "hex" in item &&
-      typeof item.hex === "string" &&
-      /^#[0-9a-f]{6}$/iu.test(item.hex)
-    ) {
-      return [
-        {
-          hex: item.hex,
-          name:
-            "name" in item && typeof item.name === "string" ? item.name : "",
-        },
-      ];
+function divider(document: PDFKit.PDFDocument, x: number, right: number, y: number) {
+  document.moveTo(x, y).lineTo(right, y).lineWidth(0.5).strokeColor("#C6CAC1").stroke();
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function fitHeading(document: PDFKit.PDFDocument, text: string, width: number, height: number, size: number) {
+  const options = { width, lineGap: 1 };
+  document.fontSize(size);
+  while (size > 10 && document.heightOfString(text, options) > height) document.fontSize(--size);
+  const ending = [...graphemes.segment(text)].at(-2)?.index;
+  if (!ending) return;
+  const stem = text.slice(0, ending).trimEnd();
+  const hasOrphan = () => document.heightOfString(text, options) - document.heightOfString(stem, options) > 1;
+  if (!hasOrphan()) return;
+  for (let smaller = size - 1; smaller >= Math.max(10, size - 2); smaller--) {
+    document.fontSize(smaller);
+    if (!hasOrphan()) return;
+  }
+  document.fontSize(size);
+}
+
+function drawPalette(
+  document: PDFKit.PDFDocument,
+  bodyFont: string,
+  colors: readonly PaletteColor[],
+  x: number,
+  top: number,
+  width: number,
+  footer: number,
+  columns: number,
+): void {
+  const heading = (y: number) => {
+    document.font("Helvetica").fontSize(9).fillColor("#50554E")
+      .text("DNA / COLOR PALETTE", x, y, { characterSpacing: 1.4, lineBreak: false });
+    return y + 23;
+  };
+  let y = heading(top);
+  if (!colors.length) {
+    document.font(bodyFont).fontSize(11).fillColor("#525750").text("尚未填写色板", x, y);
+    return;
+  }
+  const gutter = 12;
+  const cell = Math.min(130, (width - gutter * (columns - 1)) / columns);
+  const labelOptions = { width: cell, lineGap: 1 };
+  for (let offset = 0; offset < colors.length; offset += columns) {
+    const row = colors.slice(offset, offset + columns);
+    document.font(bodyFont).fontSize(9);
+    const labelHeight = Math.max(...row.map(color => color.name ? document.heightOfString(color.name, labelOptions) : 0));
+    const codeOffset = 39 + labelHeight + 3;
+    if (y + codeOffset + 12 > footer - 15) {
+      document.addPage();
+      y = heading(42);
     }
-    return [];
-  });
+    row.forEach((color, column) => {
+      const left = x + column * (cell + gutter);
+      document.rect(left, y, cell, 31).fillAndStroke(color.hex, "#BDC1B9");
+      if (color.name) document.font(bodyFont).fontSize(9).fillColor("#20221F").text(color.name, left, y + 38, labelOptions);
+      document.font("Helvetica").fontSize(8).fillColor("#555A52")
+        .text(color.hex.toUpperCase(), left, y + codeOffset, { lineBreak: false });
+    });
+    y += codeOffset + 28;
+  }
 }
 
 function useCjkFont(document: PDFKit.PDFDocument, text = ""): string {
@@ -759,13 +814,39 @@ export function validateExportFont(): void {
   document.end();
 }
 
+function fileStem(value: string): string {
+  return exportNameStem(value).replace(/ /gu, "-");
+}
+
 function safeFileName(value: string): string {
-  const sanitized = value
-    .trim()
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/gu, "-")
-    .replace(/\s+/gu, "-")
-    .slice(0, 80);
-  return sanitized || "collection";
+  return fileStem(value).slice(0, 80) || "collection";
+}
+
+function lookbookFileName(name: string, exportId: string, createdAt: Date): string {
+  // Use the job's creation time, not the retry time. The short fingerprint
+  // distinguishes files generated for the same collection in the same second.
+  const fingerprint = createHash("sha256").update(exportId).digest("hex").slice(0, 8);
+  const utc = createdAt.toISOString().slice(0, 19).replace(/[-:]/gu, "") + "Z";
+  const suffix = `-lookbook-${utc}-${fingerprint}.pdf`;
+  let title = exportNameStem(name) || "collection";
+  if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./iu.test(title)) title = "_" + title;
+  // A filesystem component may hold only 255 UTF-8 bytes. Retain the final
+  // collection qualifier as well as its opening words, without splitting glyphs.
+  if (Buffer.byteLength(title + suffix) <= 255) return title + suffix;
+  const segments = [...graphemes.segment(title)].map(part => part.segment);
+  const budget = 255 - Buffer.byteLength("…" + suffix);
+  let tail = "";
+  for (let index = segments.length - 1; index >= 0; index--) {
+    const candidate = segments[index] + tail;
+    if (Buffer.byteLength(candidate) > Math.floor(budget / 4)) break;
+    tail = candidate;
+  }
+  let head = "";
+  for (const segment of segments) {
+    if (Buffer.byteLength(head + segment + tail) > budget) break;
+    head += segment;
+  }
+  return head + "…" + tail + suffix;
 }
 
 async function downloadUrl(url: string): Promise<Buffer> {

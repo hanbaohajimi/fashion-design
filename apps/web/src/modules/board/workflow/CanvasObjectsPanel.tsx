@@ -36,11 +36,25 @@ function Icon({ name }: { name: string }) {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.object}</svg>;
 }
 
+function ObjectThumbnail({ url }: { url: string }) {
+  const [status, setStatus] = useState<"waiting" | "loaded" | "failed">("waiting");
+  return <span className={styles.thumbnail} aria-hidden="true">
+    {status !== "loaded" && <Icon name="image" />}
+    {status !== "failed" && (
+      // eslint-disable-next-line @next/next/no-img-element -- Private canvas media with an explicit scroll viewport.
+      <img src={typeof IntersectionObserver === "undefined" ? url : undefined} data-object-thumbnail={url}
+        alt="" draggable={false} decoding="async" loading="lazy" data-loaded={status === "loaded"}
+        onLoad={() => setStatus("loaded")} onError={() => setStatus("failed")} />
+    )}
+  </span>;
+}
+
 const orders: readonly [CanvasObjectOrder, string][] = [["front", "置于顶层"], ["forward", "上移一层"], ["backward", "下移一层"], ["back", "置于底层"]];
 
 export const CanvasObjectsPanel = memo(function CanvasObjectsPanel({ editable, onClose, onHistory, id }: { editable: boolean; onClose: () => void; onHistory: (target: CanvasHistoryTarget) => void; id: string }) {
   const editor = useEditor();
   const panel = useRef<HTMLElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const projection = useValue("canvas-object-list", () => JSON.stringify({
@@ -52,6 +66,20 @@ export const CanvasObjectsPanel = memo(function CanvasObjectsPanel({ editable, o
   const canEdit = editable && !readonly;
   useEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
   const visible = useMemo(() => filterCanvasObjects(rows, query, collapsed), [rows, query, collapsed]);
+  useEffect(() => {
+    const root = list.current;
+    if (!root || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const image = entry.target;
+        if (!entry.isIntersecting || !(image instanceof HTMLImageElement)) continue;
+        if (image.dataset.objectThumbnail) image.src = image.dataset.objectThumbnail;
+        observer.unobserve(image);
+      }
+    }, { root, rootMargin: "40px 0px" });
+    root.querySelectorAll("img[data-object-thumbnail]:not([src])").forEach(element => observer.observe(element));
+    return () => observer.disconnect();
+  }, [visible]);
   const selectedSet = new Set(selected);
   const selectedRows = rows.filter(row => selectedSet.has(row.id));
   const protectedSelection = selectedRows.some(row => row.isLocked || row.ancestorLocked || row.isHidden || row.ancestorHidden);
@@ -65,7 +93,7 @@ export const CanvasObjectsPanel = memo(function CanvasObjectsPanel({ editable, o
     const viewport = editor.getViewportScreenBounds();
     const compact = viewport.w < 800 || viewport.h < 600;
     const coveredWidth = compact ? 0 : (panel.current?.offsetWidth ?? 300) + 16;
-    const targetZoom = Math.min(1, editor.getZoomLevel(),
+    const targetZoom = Math.min(1,
       Math.max(1, viewport.w - coveredWidth - 96) / Math.max(1, bounds.w),
       Math.max(1, viewport.h - 240) / Math.max(1, bounds.h));
     if (compact) onClose();
@@ -104,7 +132,7 @@ export const CanvasObjectsPanel = memo(function CanvasObjectsPanel({ editable, o
       <Icon name="search" />
       <input type="search" aria-label="查找画布对象" placeholder="查找对象" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} />
     </label>
-    <div className={styles.list} role="list" aria-label="画布对象列表">
+    <div ref={list} className={styles.list} role="list" aria-label="画布对象列表">
       {visible.map(row => {
         const locked = row.isLocked || row.ancestorLocked;
         const hidden = row.isHidden || row.ancestorHidden;
@@ -116,7 +144,8 @@ export const CanvasObjectsPanel = memo(function CanvasObjectsPanel({ editable, o
             return next;
           })}><Icon name="chevron" /></button> : <span className={styles.disclosureSpace} />}
           <button type="button" className={styles.select} aria-label={`选择 ${row.label}`} aria-pressed={selectedSet.has(row.id)} disabled={hidden} title={`${row.label}\n${hidden ? "已隐藏，请先显示对象" : canvasObjectType(row.type)}`} onClick={event => selectRow(row.id, event.shiftKey || event.metaKey || event.ctrlKey)} onDoubleClick={locate}>
-            <Icon name={row.type.replace("fashion-", "")} /><span>{row.label}</span>
+            {row.thumbnailUrl ? <ObjectThumbnail key={row.thumbnailUrl} url={row.thumbnailUrl} /> : <Icon name={row.type.replace("fashion-", "")} />}
+            <span>{row.label}</span>
           </button>
           {row.assetId ? <button type="button" className={styles.history} aria-label={`查看 ${row.label} 的历史`} title="查看图片版本与设计路径" onClick={() => {
             const shape = editor.getShape(row.id);

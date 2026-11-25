@@ -1,0 +1,11 @@
+.dialog { width: min(420px, calc(100vw - 32px)); }
+.fields { display: grid; grid-template-columns: minmax(72px, .6fr) minmax(0, 1fr); gap: 16px; }
+.sample { position: relative; min-height: 108px; border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); }
+.sample input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.sample input:disabled { cursor: default; }
+.sample:focus-within { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.inputs { display: grid; gap: 8px; }
+.inputs input { width: 100%; }
+.inputs input:first-child { font-variant-numeric: tabular-nums; }
+.invalid { color: var(--color-error); font-size: 12px; }
+.utilities { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; }

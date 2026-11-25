@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { createProject, deleteProject, duplicateProject, fetchProjects, updateProject } from "./projects-api";
+import { createProject, deleteProject, duplicateProject, fetchProjects, nextProjectPage, updateProject } from "./projects-api";
 import type { Project, ProjectStatusFilter } from "./project-types";
 import { useAuth } from "../auth/AuthProvider";
 import { latestProjectCache, listOptions, projectKeys, projectTransaction } from "./project-cache";
@@ -15,14 +15,15 @@ export function useProjects(search: string, status: ProjectStatusFilter, enabled
     refetchOnMount: "always",
     queryKey: projectKeys.list(search, status, userId),
     queryFn: ({ pageParam, signal }) => fetchProjects(pageParam, search, status, signal),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.page + 1 : undefined,
+    initialPageParam: 1 as number | string,
+    getNextPageParam: nextProjectPage,
     placeholderData: (previous, query) => {
       const old = query && listOptions(query.queryKey);
       return old?.userId === userId && old?.status === status ? previous : undefined;
     },
   });
-  return { ...result, data: result.data ?? (result.isError ? latestProjectCache(client, userId, status) : undefined) };
+  const previousList = result.isError && !result.data ? latestProjectCache(client, userId, status) : undefined;
+  return { ...result, previousList };
 }
 
 export function useCreateProject() {
@@ -58,9 +59,9 @@ export function useDuplicateProject() {
   const client = useQueryClient();
   const { session } = useAuth();
   return useMutation({
-    mutationFn: ({ idempotencyKey, projectId }: { readonly idempotencyKey: string; readonly projectId: string }) =>
+    mutationFn: ({ idempotencyKey, projectId, signal }: { readonly idempotencyKey: string; readonly projectId: string; readonly signal?: AbortSignal }) =>
       projectTransaction(client, session?.user.id, projectId, (old) => old,
-        () => duplicateProject(projectId, idempotencyKey), (_created, original) => original),
+        () => duplicateProject(projectId, idempotencyKey, signal), (_created, original) => original),
   });
 }
 

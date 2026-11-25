@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { putOriginal, waitForThumbnail } from "./file-upload-api";
+import { completeUpload, fetchUploadedFile, putOriginal, validateImage, waitForThumbnail } from "./file-upload-api";
 import { setPrivateRequestUser } from "../auth/private-fetch";
 
 class UploadRequest {
@@ -78,7 +78,7 @@ it("aborts a stalled thumbnail status request when the deadline expires", async 
   }));
   vi.stubGlobal("fetch", fetch);
   const pending = waitForThumbnail("file", undefined, 1000);
-  const check = expect(pending).rejects.toThrow("缩略图生成超时");
+  const check = expect(pending).rejects.toThrow("等待缩略图超时，请稍后继续确认文件状态。");
   await vi.advanceTimersByTimeAsync(1000);
   expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(true);
   await check;
@@ -94,4 +94,50 @@ it("returns the first ready thumbnail and releases the deadline timer", async ()
   await expect(pending).resolves.toEqual(ready);
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("旧失败记录的本机解码日志不会出现在设计师的错误提示里", async () => {
+  await expect(waitForThumbnail("file", { id: "file", status: "FAILED", error: "source: bad seek; HEIF plugin missing" } as never))
+    .rejects.toThrow("缩略图处理失败，请重新上传图片。");
+});
+
+it("一个缓慢但仍在前进的 PUT 可以超过 90 秒，最后无进度才退出", async () => {
+  vi.useFakeTimers();
+  const uploading = putOriginal(upload, file);
+  const rejected = expect(uploading).rejects.toThrow("长时间没有进度");
+  const request = UploadRequest.last;
+  await vi.advanceTimersByTimeAsync(80_000);
+  request.upload.onprogress?.({ loaded: 2, total: 5, lengthComputable: true } as ProgressEvent);
+  await vi.advanceTimersByTimeAsync(80_000);
+  expect(request.abort).not.toHaveBeenCalled();
+  request.upload.onprogress?.({ loaded: 2, total: 5, lengthComputable: true } as ProgressEvent);
+  await vi.advanceTimersByTimeAsync(10_000);
+  await rejected;
+  expect(request.abort).toHaveBeenCalledOnce();
+  expect(request.send).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([completeUpload, fetchUploadedFile])("别的文件回执不会使当前文件就绪", async read => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ id: "other", status: "READY" })));
+  await expect(read("expected")).rejects.toThrow("文件状态回执无效");
+});
+
+it("确认请求超时后释放控制请求且不主动重传", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn((_url, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const pending = completeUpload("expected");
+  const rejected = expect(pending).rejects.toThrow("确认上传超时");
+  await vi.advanceTimersByTimeAsync(30_000);
+  await rejected;
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("桌面未识别 MIME 时从图片后缀识别，空文件在签名前提示", () => {
+  expect(validateImage(new File(["image"], "版型.WEBP", { type: "application/octet-stream" }))).toBeNull();
+  expect(validateImage(new File([], "空图.png", { type: "image/png" }))).toContain("空文件");
 });

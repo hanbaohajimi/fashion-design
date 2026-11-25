@@ -5,6 +5,7 @@ import {
   chatImageBytes,
 } from "./assistant-image-upload-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
+import { panAssistantCanvasUntil, withCanvasPan } from "./canvas-performance-pan";
 
 test.skip(
   process.env.REFERENCE_PREVIEW_PERF !== "1",
@@ -86,31 +87,10 @@ test("100对象白板中缩放参考图片，再返回原画布", async ({
   await expect(chip).toHaveCount(1);
   await expect(page.getByLabel("待加入的参考图片")).toHaveCount(0);
   await canvasAction(page, "查看全图");
-  const pan = async (until: number) => {
-    await page.getByRole("button", { name: "抓手工具", exact: true }).click();
-    const box = await page
-      .getByLabel("无限白板", { exact: true })
-      .boundingBox();
-    if (!box) throw new Error("白板尚未显示");
-    const x = box.x + box.width * 0.5,
-      y = box.y + box.height * 0.5;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    let step = 0;
-    while (Date.now() < until) {
-      await page.mouse.move(
-        x + Math.sin(step / 12) * 130,
-        y + Math.cos(step / 12) * 70,
-        { steps: 3 },
-      );
-      await page.waitForTimeout(60);
-      step++;
-    }
-    await page.mouse.up();
-  };
+  const pan = (until: number) => panAssistantCanvasUntil(page, until);
   await page.waitForTimeout(1200);
-  const baseline = await sample(page, pan, "pointermove");
-  await chip.getByRole("button", { name: "外套参考.png", exact: true }).click();
+  const baseline = await withCanvasPan(page, () => sample(page, pan, "pointermove"));
+  await chip.getByRole("button", { name: "外套参考.png", exact: true }).press("Enter");
   const dialog = page.getByRole("dialog", {
     name: "参考图片预览",
     exact: true,
@@ -133,7 +113,7 @@ test("100对象白板中缩放参考图片，再返回原画布", async ({
   await dialog.getByRole("button", { name: "关闭预览", exact: true }).click();
   await canvasAction(page, "查看全图");
   await page.waitForTimeout(1200);
-  const returned = await sample(page, pan, "pointermove");
+  const returned = await withCanvasPan(page, () => sample(page, pan, "pointermove"));
   const report = {
     measuredAt: new Date().toISOString(),
     browser: browser.version(),

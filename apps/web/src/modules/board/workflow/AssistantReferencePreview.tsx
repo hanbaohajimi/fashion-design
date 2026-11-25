@@ -31,28 +31,41 @@ export function referenceLabel(
   node: ReferenceLabelNode,
   nodes: readonly ReferenceLabelNode[],
 ) {
-  const title = displayNodeTitle(node);
-  const namesakes = nodes
-    .filter((item) => displayNodeTitle(item) === title)
-    .sort(
-      (a, b) =>
-        (a.createdAt ?? "").localeCompare(b.createdAt ?? "") ||
-        a.id.localeCompare(b.id),
-    );
-  return namesakes.length > 1
-    ? `${title}（${namesakes.findIndex((item) => item.id === node.id) + 1}）`
-    : title;
+  return referenceLabels(nodes).get(node.id) ?? displayNodeTitle(node);
+}
+
+const labelsByCollection = new WeakMap<readonly ReferenceLabelNode[], ReadonlyMap<string, string>>();
+export function referenceLabels(nodes: readonly ReferenceLabelNode[]) {
+  const cached = labelsByCollection.get(nodes);
+  if (cached) return cached;
+  const names = new Map<string, ReferenceLabelNode[]>();
+  for (const node of nodes) {
+    const title = displayNodeTitle(node);
+    const group = names.get(title);
+    if (group) group.push(node); else names.set(title, [node]);
+  }
+  const labels = new Map<string, string>();
+  for (const [title, group] of names) {
+    if (group.length > 1) group.sort((a, b) =>
+      (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || a.id.localeCompare(b.id));
+    group.forEach((item, index) => labels.set(item.id, group.length > 1 ? `${title}（${index + 1}）` : title));
+  }
+  labelsByCollection.set(nodes, labels);
+  return labels;
 }
 
 export function AssistantReferencePreview({
   node,
   compact = false,
+  lazy = false,
 }: {
   readonly node: ReferencePreviewNode;
   readonly compact?: boolean;
+  readonly lazy?: boolean;
 }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const url = nodeImageUrl(node);
+  const thumb = node.payload.thumbnailUrl;
+  const url = node.type !== "media" && typeof thumb === "string" && /^(https?:\/\/|\/)/u.test(thumb) ? thumb : nodeImageUrl(node);
   return url && failedUrl !== url ? (
     // Uses the same authenticated preview as the canvas; never crops the garment.
     // eslint-disable-next-line @next/next/no-img-element
@@ -60,6 +73,8 @@ export function AssistantReferencePreview({
       className={ui.referencePreview}
       data-compact-reference={compact || undefined}
       src={url}
+      loading={lazy ? "lazy" : undefined}
+      decoding="async"
       alt=""
       onError={() => setFailedUrl(url)}
     />

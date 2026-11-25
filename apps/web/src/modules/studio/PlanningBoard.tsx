@@ -32,6 +32,8 @@ import { StudioCount } from "./StudioCount";
 import { useDraftScope } from "../../components/drafts/use-persistent-draft";
 import { planningDraftKey } from "./planning-drafts";
 import { mergeSavedRecords } from "./studio-records";
+import { PlanningSlotImage } from "./PlanningSlotImage";
+import { PlanningSaveRecovery } from "./PlanningSaveRecovery";
 
 type Slot = Extract<
   StudioDocumentInput,
@@ -48,6 +50,7 @@ const states = {
 export function PlanningBoard(
   props: StudioPanelProps & { readonly data: StudioSummary; readonly collectionId?: string },
 ) {
+  const scope = useDraftScope();
   const feedback = useSubmitFeedback();
   const beforeChange = async () => {
     const allowed = await props.beforeChange();
@@ -71,6 +74,7 @@ export function PlanningBoard(
   const visibleSlots = slots.filter((slot) => !collectionId ||
     (slot.currentRevision.payload as Slot).collectionId === collectionId);
   const [editorOpen, setEditorOpen] = useState(false);
+  const assetById = new Map(props.data.assets.map(asset => [asset.id, asset]));
   const [error, setError] = useState<string | null>(null);
   const existing = slots.find((slot) => slot.id === id &&
     (slot.currentRevision.payload as Slot).collectionId === collectionId);
@@ -115,6 +119,18 @@ export function PlanningBoard(
           </Button>
         }
       />
+      {scope && scope.projectId === props.projectId && <PlanningSaveRecovery
+        key={JSON.stringify([scope.accountId, props.projectId, collectionId])}
+        accountId={scope.accountId} projectId={props.projectId} collectionId={collectionId} canEdit={props.canEdit}
+        onReload={props.onSaved} onConfirmed={(saved, objectKey) => {
+          if (!editorOpen || id === objectKey || (id === null && (objectKey === "new" || objectKey === `new:${collectionId}`))) {
+            acceptSaved(saved);
+            setDraftVersion(version => version + 1);
+          } else {
+            setSavedSlots(current => mergeSavedRecords(current, [saved]));
+            props.onDocumentSaved?.(saved);
+          }
+        }} />}
       {props.data.collections.length ? (
         <div className={styles.summary}>
           {Object.entries(states).map(([value, label]) => (
@@ -153,7 +169,7 @@ export function PlanningBoard(
                 if (!asset) return;
                 setCreating(true);
                 setError(null);
-                void createCollection(asset.id)
+                void createCollection(asset.id, undefined, { projectId: props.projectId, deferExtraction: true })
                   .then(props.onSaved)
                   .catch((cause: unknown) =>
                     setError(
@@ -205,6 +221,7 @@ export function PlanningBoard(
         <aside className={styles.planningGrid} aria-label="系列款式位置">
           {visibleSlots.map((slot) => {
               const payload = slot.currentRevision.payload as Slot;
+              const image = payload.assetId ? assetById.get(payload.assetId) : undefined;
               return (
                 <button
                   type="button"
@@ -222,11 +239,11 @@ export function PlanningBoard(
                   }
                 >
                   <span className={styles.assetImage}>
-                    <ImagePreview
+                    {payload.assetId && !image ? <span>关联图暂未列出</span> : <ImagePreview
                       retryable={false}
-                      src={props.data.assets.find((asset) => asset.id === payload.assetId)?.url}
+                      src={image?.thumbnailUrl ?? image?.url}
                       alt={payload.assetId ? payload.name : "尚未关联图片"}
-                    />
+                    />}
                   </span>
                   <strong>{payload.name}</strong>
                   <small>
@@ -335,17 +352,21 @@ function SlotEditor({
       };
   const form = useStudioForm(initial, onDirty, { feedback, draftKey });
   const { draft, setDraft } = form;
+  const missingCompletionImage = draft.status === "DONE" && !draft.assetId;
+  const saveBlocked = missingCompletionImage || !form.recovery.ready || form.conflict || Boolean(form.recovery.conflict);
   const update = <K extends keyof Slot>(key: K, value: Slot[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
   const save = async () => {
+    if (saveBlocked) return;
     let saved: StudioDocumentView | undefined;
     if (
-      await form.submit(async (key) => {
+      await form.submit(async (key, recovery) => {
         saved = await saveStudioDocument(
           projectId,
           { type: "COLLECTION_SLOT", payload: studioSlotSchema.strip().parse(draft) },
           key,
           existing,
+          recovery ? { ...recovery, sourceCollectionId: collectionId } : undefined,
         );
       })
     ) {
@@ -441,28 +462,6 @@ function SlotEditor({
             </Select>
           </Field>
         </div>
-        <Field label="关联设计图片">
-          <Select
-            searchable
-            value={draft.assetId ?? ""}
-            onChange={(event) => {
-              const assetId = event.target.value;
-              setDraft((current) => {
-                const next = { ...current };
-                if (assetId) next.assetId = assetId;
-                else delete next.assetId;
-                return next;
-              });
-            }}
-          >
-            <option value="">尚未选择图片</option>
-            {data.assets.map((asset, index) => (
-              <option value={asset.id} key={asset.id}>
-                设计图片 {index + 1}
-              </option>
-            ))}
-          </Select>
-        </Field>
         <Field label="设计要求和缺口说明">
           <Textarea
             rows={4}
@@ -472,12 +471,23 @@ function SlotEditor({
           />
         </Field>
       </fieldset>
+      <PlanningSlotImage assets={data.assets} assetId={draft.assetId} editable={canEdit && !!data.collections.length}
+        busy={form.busy} required={draft.status === "DONE"} onChange={assetId => {
+          setDraft(current => {
+            if (assetId) return { ...current, assetId };
+            const next = { ...current };
+            delete next.assetId;
+            return next;
+          });
+        }} />
       <SaveBar
         feedback={feedback?.snapshot}
         busy={form.busy}
         dirty={form.dirty}
         isNew={!existing}
         canEdit={canEdit && !!data.collections.length}
+        submitDisabled={saveBlocked}
+        hint={form.recovery.conflict ? "请先在本机草稿状态中核对差异，再保存本次修订。" : undefined}
       />
     </form>
   );

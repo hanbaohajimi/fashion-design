@@ -1,7 +1,7 @@
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { canvasAction } from "./canvas-workspace-controls";
 import { expect, test, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { seedVisualApp, PROJECT, NOW } from "../visual/fixtures";
 import type {
   CanvasCommand,
@@ -90,6 +90,7 @@ async function canvasFixture(
   >();
   const saveReplies = new Map<string, CanvasDocumentView>();
   let initializationBlocked = Boolean(options.failInitialize);
+  let initializationRequests = 0;
   let failMaterial = false;
   let failLayout = false;
   let materialDelay: Promise<void> | null = null;
@@ -104,19 +105,18 @@ async function canvasFixture(
   });
   await page.route(`**/api/projects/${PROJECT}/canvas**`, async (route) => {
     if (route.request().url().endsWith("/canvas/creations")) return route.fallback();
-    if (route.request().url().endsWith("/initialize")) {
-      // Strict Mode can replay effects. Fail the actual layer until the retry,
-      // rather than depending on a particular network request number.
-      const documentMounted =
-        (await page.getByLabel("无限白板", { exact: true }).count()) > 0;
-      if (
-        initializationBlocked &&
-        (options.failInitialize === "project" || documentMounted)
-      )
+    const isInitialize = route.request().url().endsWith("/initialize");
+    if (isInitialize) {
+      initializationRequests++;
+      if (initializationBlocked && options.failInitialize === "project")
         return route.fulfill({
           status: 503,
           json: { message: "暂时无法连接白板服务，请重试" },
         });
+    }
+    if (initializationBlocked && options.failInitialize === "document" &&
+        (isInitialize || route.request().method() === "GET" && route.request().url().endsWith("/canvas"))) {
+      return route.fulfill({ json: { ...document, snapshot: { document: { store: {}, schema: { schemaVersion: 999 } } } } });
     }
     if (route.request().url().endsWith("/commands")) {
       const command = route.request().postDataJSON() as CanvasCommand;
@@ -236,6 +236,7 @@ async function canvasFixture(
   return {
     commands,
     saves,
+    initializationRequests: () => initializationRequests,
     graph: () => graph,
     document: () => document,
     afterNextLayoutCommit: (work: () => void) => { afterLayoutCommit = work; },
@@ -337,6 +338,31 @@ test("白板工具栏与功能目录承接现行素材入口", async ({ page }) 
   expect(legacyWrites).toHaveLength(0);
 });
 
+test("打开工作区只初始化一次并使用该响应展示画布", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  await page.goto(`/${PROJECT}`);
+  await expect(page.getByRole("group", { name: "藏蓝通勤外套", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "添加色卡", exact: true })).toBeEnabled();
+  expect(fixture.initializationRequests()).toBe(1);
+});
+
+test("打开期间权限变化时，画布应用更新的只读版本", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  let refreshed = false;
+  await page.route(`**/api/projects/${PROJECT}/canvas`, route => {
+    if (route.request().method() !== "GET") return route.fallback();
+    refreshed = true;
+    const initialized = fixture.document();
+    return route.fulfill({ json: { ...initialized, revision: initialized.revision + 1, canEdit: false } });
+  });
+  await page.goto(`/${PROJECT}`);
+  await expect(page.getByRole("group", { name: "藏蓝通勤外套", exact: true })).toBeVisible();
+  await expect(page.getByRole("status", { name: "画布保存状态" })).toHaveText("只读");
+  await expect(page.getByRole("button", { name: "添加色卡", exact: true })).toBeDisabled();
+  expect(refreshed).toBe(true);
+  expect(fixture.initializationRequests()).toBe(1);
+});
+
 for (const failedLayer of ["project", "document"] as const) {
   test(`${failedLayer === "project" ? "项目" : "白板文档"}初始化失败后可在原界面重试`, async ({
     page,
@@ -368,6 +394,7 @@ for (const failedLayer of ["project", "document"] as const) {
     ).toHaveCount(0);
     expect(fixture.commands).toHaveLength(0);
     expect(fixture.graphWrites()).toBe(0);
+    expect(fixture.initializationRequests()).toBe(failedLayer === "project" ? 2 : 1);
   });
 }
 
@@ -448,6 +475,12 @@ test("两个窗口移动同一素材时保留本机草稿和服务端位置", as
     expect(await xOnCanvas()).toBe(localX);
     expect(fixture.records().find(row => row.type === "fashion-image")?.x).toBe(450);
   } finally { resume(); }
+  await canvasAction(page, "画布总览");
+  const overview = page.getByRole("application", { name: "画布总览导航" });
+  const previousZoom = Number(await overview.getAttribute("data-zoom"));
+  await overview.press("+");
+  await expect.poll(async () => Number(await overview.getAttribute("data-zoom"))).toBeGreaterThan(previousZoom);
+  const reviewZoom = await overview.getAttribute("data-zoom");
   const download = page.waitForEvent("download");
   await recover.click();
   const exported = await download;
@@ -455,6 +488,7 @@ test("两个窗口移动同一素材时保留本机草稿和服务端位置", as
   const draft = JSON.parse(await readFile(present(await exported.path()), "utf8")) as { document: { store: Record<string, { x: number }> } };
   expect(draft.document.store["shape:canvas-candidate"]?.x).toBe(localX);
   await expect.poll(xOnCanvas).toBe(450);
+  await expect(overview).toHaveAttribute("data-zoom", present(reviewZoom));
 });
 
 test("布局回执已经包含其他窗口随后的保存时采用最新位置", async ({ page }) => {
@@ -952,6 +986,125 @@ test("多色色卡可以添加和键盘重命名，手机工具菜单可用", as
     path: "output/playwright/canvas-palette-mobile.png",
     fullPage: true,
   });
+});
+
+test("十二色色卡可逐色核对，取消或拼音上屏不会改色，确认才保存正确的一色", async ({ page }) => {
+  const colors = Array.from({ length: 12 }, (_, index) => ({
+    hex: `#${(0x334455 + index * 0x040302).toString(16)}`, name: `色样 ${index + 1}`,
+  }));
+  const fixture = await canvasFixture(page, { nodes: [material("palette", "swatch", { color: colors[0]?.hex, colors })] });
+  await page.goto(`/${PROJECT}`);
+  const shape = page.locator('.tl-shape[data-shape-id="shape:canvas-palette"]');
+  const chips = shape.locator("[data-swatch-hex]");
+  await expect(chips).toHaveCount(12);
+  const paper = present(await shape.boundingBox());
+  for (const chip of await chips.all()) {
+    const box = present(await chip.boundingBox());
+    expect(box.x).toBeGreaterThanOrEqual(paper.x - 1);
+    expect(box.x + box.width).toBeLessThanOrEqual(paper.x + paper.width + 1);
+    expect(box.y + box.height).toBeLessThanOrEqual(paper.y + paper.height + 1);
+  }
+  await expect(shape.getByRole("button", { name: "添加颜色" })).toHaveCount(0);
+  await mkdir("output/playwright/canvas-colors", { recursive: true });
+  await shape.screenshot({ path: "output/playwright/canvas-colors/twelve-colors.png", animations: "disabled" });
+  const last = chips.last(), modal = page.getByRole("dialog", { name: "色卡颜色" });
+  await last.press("Enter");
+  const hex = modal.getByRole("textbox", { name: "HEX 色号" });
+  await hex.fill("#11");
+  await expect(modal.getByRole("button", { name: "应用颜色" })).toBeDisabled();
+  await hex.fill("#246");
+  await modal.getByRole("button", { name: "取消" }).click();
+  await expect(last).toHaveText(present(colors[11]).hex.toUpperCase());
+  expect(fixture.commands).toHaveLength(0);
+  await last.press("Enter");
+  await hex.fill("#246");
+  await modal.getByRole("textbox", { name: "颜色名称" }).fill("午夜藏蓝");
+  await modal.screenshot({ path: "output/playwright/canvas-colors/color-inspector.png", animations: "disabled" });
+  await modal.getByRole("button", { name: "应用颜色" }).click();
+  await expect(modal).toHaveCount(0);
+  await expect.poll(() => fixture.graph().nodes[0]?.payload.colors).toEqual([...colors.slice(0, 11), { hex: "#224466", name: "午夜藏蓝" }]);
+  expect(fixture.graph().nodes[0]?.payload.color).toBe(colors[0]?.hex);
+  const rename = shape.getByRole("button", { name: "重命名颜色 午夜藏蓝" });
+  await rename.press("Enter");
+  const field = shape.getByRole("textbox", { name: "颜色名称" });
+  await field.fill("仍在组词");
+  await field.dispatchEvent("keydown", { key: "Enter", isComposing: true, keyCode: 229 });
+  await expect(field).toBeFocused();
+  await field.press("Escape");
+  await expect(rename).toBeFocused();
+  await last.press("Enter");
+  await modal.getByRole("button", { name: "删除此颜色" }).press("Enter");
+  await expect.poll(() => fixture.graph().nodes[0]?.payload.colors).toEqual(colors.slice(0, 11));
+  await expect(chips.last()).toBeFocused();
+  await expect(shape.getByRole("button", { name: "添加颜色" })).toBeEnabled();
+});
+
+test("恢复旧宽幅十二色色卡时维持已存宽高，只读也能核对每个色号", async ({ page }) => {
+  const colors = Array.from({ length: 12 }, (_, index) => ({ name: `原色 ${index + 1}`, hex: `#${(0x887766 + index).toString(16)}` }));
+  const fixture = await canvasFixture(page, { nodes: [material("legacy-palette", "swatch", { colors })] });
+  await page.goto(`/${PROJECT}`);
+  await openCanvasFunction(page, "画布对象");
+  const objects = page.getByRole("region", { name: "画布对象", exact: true });
+  await objects.locator('[data-canvas-object-id="shape:canvas-legacy-palette"]').getByRole("button", { name: /^锁定/ }).click();
+  await objects.getByRole("button", { name: "关闭画布对象" }).click();
+  const record = () => fixture.records().find(item => item.type === "fashion-swatch");
+  await expect.poll(() => record()?.id).toBeTruthy();
+  const existing = present(record());
+  const oldProps = { ...existing.props, w: 1080, h: 180 };
+  fixture.updateRemoteShape(existing.id, { props: oldProps });
+  const oldDocument = { ...fixture.document(), canEdit: false };
+  await page.route(`**/api/projects/${PROJECT}/canvas/initialize`, route => route.fulfill({ json: oldDocument }));
+  await page.route(`**/api/projects/${PROJECT}/canvas`, route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: oldDocument });
+    return route.fallback();
+  });
+  const saved = fixture.saves.length;
+  await page.reload();
+  const swatch = page.locator(`.tl-shape[data-shape-id="${existing.id}"]`);
+  await expect(swatch.locator("[data-swatch-hex]")).toHaveCount(12);
+  const head = present(await swatch.locator("[data-swatch-hex]").first().boundingBox());
+  const tail = present(await swatch.locator("[data-swatch-hex]").last().boundingBox());
+  expect(tail.y).toBeCloseTo(head.y, 0);
+  await expect(swatch.getByLabel("原色 12 颜色", { exact: true })).toBeDisabled();
+  await swatch.locator("[data-swatch-hex]").last().press("Enter");
+  const dialog = page.getByRole("dialog", { name: "色卡颜色" });
+  await expect(dialog.getByRole("textbox", { name: "HEX 色号" })).toHaveValue(present(colors[11]).hex.toUpperCase());
+  await expect(dialog.getByRole("textbox", { name: "HEX 色号" })).toHaveAttribute("readonly", "");
+  await expect(dialog.getByRole("button", { name: "应用颜色" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "删除此颜色" })).toHaveCount(0);
+  expect(record()?.props).toMatchObject({ w: 1080, h: 180 });
+  expect(fixture.saves).toHaveLength(saved);
+});
+
+test("色号检查按条目核对实时更新，保留其他颜色并阻止覆盖已替换的色样", async ({ page }) => {
+  const colors = [{ name: "衣身", hex: "#263646" }, { name: "袖口", hex: "#c6b3a1" }];
+  const fixture = await canvasFixture(page, { nodes: [material("suit", "swatch", { colors })] });
+  await page.goto(`/${PROJECT}`);
+  const swatch = page.locator('.tl-shape[data-shape-id="shape:canvas-suit"]');
+  const hexes = swatch.locator("[data-swatch-hex]");
+  await hexes.last().click();
+  const inspector = page.getByRole("dialog", { name: "色卡颜色" });
+  await inspector.getByRole("textbox", { name: "HEX 色号" }).fill("#abcdef");
+  const remote = async (next: typeof colors) => {
+    const node = present(fixture.graph().nodes[0]);
+    node.payload = { ...node.payload, colors: next, color: next[0]?.hex };
+    fixture.graph().revision++;
+    await page.evaluate(() => window.dispatchEvent(new Event("fashion-workflow:refresh")));
+  };
+  const coat = { name: "衣身", hex: "#112244" };
+  await remote([coat, present(colors[1])]);
+  await expect(hexes.first()).toHaveText("#112244");
+  await expect(inspector.getByRole("textbox", { name: "HEX 色号" })).toHaveValue("#abcdef");
+  await inspector.getByRole("button", { name: "应用颜色" }).click();
+  const applied = [coat, { name: "袖口", hex: "#abcdef" }];
+  await expect.poll(() => fixture.graph().nodes[0]?.payload.colors).toEqual(applied);
+  await hexes.last().click();
+  await inspector.getByRole("textbox", { name: "HEX 色号" }).fill("#aaccdd");
+  await remote([coat, { name: "新版袖口", hex: "#003377" }]);
+  await expect(inspector).toContainText("该颜色已更新或移除");
+  await expect(inspector.getByRole("button", { name: "应用颜色" })).toHaveCount(0);
+  await expect(hexes.last()).toHaveText("#003377");
+  expect(fixture.commands).toHaveLength(1);
 });
 
 test("旧快照记录不会进入新版白板", async ({ page }) => {

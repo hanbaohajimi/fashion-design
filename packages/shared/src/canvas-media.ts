@@ -4,6 +4,7 @@ import { z } from "zod";
 export const canvasMediaPayloadSchema = z.object({
   mediaId: z.string().min(1).max(200),
   fileAssetId: z.string().min(1).max(200).optional(),
+  copied: z.literal(true).optional(),
   canvasCreationId: z.string().optional(),
   canvasCreationRunId: z.string().optional(),
   canvasPlacement: z.literal("manual").optional(),
@@ -16,7 +17,11 @@ export const canvasMediaPayloadSchema = z.object({
   width: z.number().int().positive().nullable(),
   height: z.number().int().positive().nullable(),
   durationMs: z.number().int().nonnegative().nullable(),
-}).strict().refine(value => value.fileAssetId ? value.fileAssetId === value.mediaId && value.mediaKind === "video" : Boolean(value.runId && value.showId), "媒体来源不完整");
+}).strict().refine(value => {
+  if (value.fileAssetId) return !value.copied && value.fileAssetId === value.mediaId && value.mediaKind === "video";
+  if (value.copied) return !value.runId && !value.showId;
+  return Boolean(value.runId && value.showId);
+}, "媒体来源不完整");
 export type CanvasMediaPayload = z.infer<typeof canvasMediaPayloadSchema>;
 
 export function canvasMediaUrl(projectId: string, mediaId: string, fileAssetId?: string): string {

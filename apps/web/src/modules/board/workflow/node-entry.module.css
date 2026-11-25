@@ -11,6 +11,10 @@
   align-content: start;
   gap: var(--space-4);
 }
+.uploadProgress { display: grid; gap: var(--space-2); min-width: 0; }
+.uploadProgress ul { list-style: none; margin: 0; padding: 0; max-block-size: min(24vh, 12rem); overflow: auto; }
+.uploadProgress li { padding-block: 2px; overflow-wrap: anywhere; }
+.uploadProgress > button { justify-self: start; }
 .resources nav {
   display: flex;
   flex-wrap: wrap;

@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { seedVisualApp, PROJECT, NOW } from "../visual/fixtures";
 import { studioFixture } from "../../apps/web/src/modules/studio/studio-test-fixtures";
 import { openCanvasFunction } from "./canvas-function-navigation";
+import { seedCollectionWorkbench } from "./collection-workbench-fixture";
 
 declare global {
   interface Window {
@@ -205,72 +206,33 @@ test("独立面料库上传成功后播放落定反馈", async ({ page }) => {
 
 test("系列签章在新建后播放，重新打开不重播", async ({ page }) => {
   await observe(page);
-  const collection = {
-    id: "couture-collection",
-    projectId: PROJECT,
-    name: "线迹高定系列",
-    sourceGarmentType: null,
-    createdAt: NOW,
-    updatedAt: NOW,
-    hero: {
-      assetId: "visual-look",
-      thumbnailUrl: null,
-      url: "/visual-garment.svg",
-    },
-    dna: {
-      extractionStatus: "ready",
-      fabrics: [],
-      locks: {
-        fabrics: false,
-        moodWords: false,
-        palette: false,
-        silhouettes: false,
-      },
-      moodWords: [],
-      palette: [],
-      referenceFileIds: [],
-      signatureDetails: [],
-      silhouettes: [],
-      updatedAt: NOW,
-    },
-  };
-  let created = false;
-  await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-    route.fulfill({ json: studioFixture({ assets: [{ id: collection.hero.assetId, url: collection.hero.url, thumbnailUrl: null }] }) }),
-  );
-  await page.route(`**/api/collections?projectId=${PROJECT}`, (route) =>
-    route.fulfill({ json: created ? [collection] : [] }),
-  );
-  await page.route("**/api/collections", (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    created = true;
-    return route.fulfill({ json: collection });
-  });
-  await page.route("**/api/collections/couture-collection", (route) =>
-    route.fulfill({ json: collection }),
-  );
-  await page.route(
-    "**/api/collections/couture-collection/consistency",
-    (route) =>
-      route.fulfill({
-        json: { looks: [], referenceLabel: "参考相似度", similarities: [] },
-      }),
-  );
+  const name = "线迹高定系列";
+  const heroAssetId = "visual-look";
+  const data = studioFixture({ assets: [
+    { id: "alternative-look", name: "备选样衣", url: "/lookbook/look-02.webp", thumbnailUrl: null },
+    { id: heroAssetId, name: "藏蓝通勤外套", url: "/visual-garment.svg", thumbnailUrl: null },
+  ] });
+  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
+  const records = await seedCollectionWorkbench(page, PROJECT, data);
   await page.goto(`/${PROJECT}`);
   await openCanvasFunction(page, "系列工作台");
   const workbench = page.getByRole("dialog", { name: "系列工作台", exact: true });
-  await workbench.getByRole("button", { name: "用第一张设计图建立系列", exact: true }).click();
+  await workbench.getByRole("button", { name: "选择项目设计图" }).click();
+  const picker = page.getByRole("dialog", { name: "选择系列核心款" });
+  await picker.getByRole("button", { name: "选择图片 2", exact: true }).click();
+  await picker.getByRole("button", { name: "确认选择 1 张" }).click();
+  await expect(workbench.getByRole("img", { name: "核心款：藏蓝通勤外套" })).toBeVisible();
+  await workbench.getByRole("textbox", { name: /系列名称/ }).fill(name);
+  await workbench.getByRole("button", { name: "建立系列", exact: true }).click();
   await effect(page, "seal");
-  await expect(workbench).toBeVisible();
+  const expectedWrite = { path: "/api/collections", body: { projectId: PROJECT, heroAssetId, name } };
+  expect(records.writes).toEqual([expectedWrite]);
+  await expect(workbench.getByRole("heading", { name, exact: true })).toBeVisible();
   await workbench.getByRole("button", { name: "返回画布", exact: true }).click();
   await openCanvasFunction(page, "系列工作台");
-  await expect(workbench.getByRole("heading", { name: collection.name, exact: true })).toBeVisible();
-  expect(
-    await page.evaluate(
-      () =>
-        window.coutureSamples.filter((item) => item.effect === "seal").length,
-    ),
-  ).toBe(1);
+  await expect(workbench.getByRole("heading", { name, exact: true })).toBeVisible();
+  expect(records.writes).toEqual([expectedWrite]);
+  expect(await page.evaluate(() => window.coutureSamples.filter(item => item.effect === "seal").length)).toBe(1);
 });
 
 test("减少动态效果时不执行 Mo.js，生产包不预加载图形库", async ({ page }) => {

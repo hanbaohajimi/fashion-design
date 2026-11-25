@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { imageTransformSchema, rotatedImageSize } from "@fashion/shared";
 import { transformImage } from "./transform-image";
+import { readHeicPanel } from "../../tests/fixtures/heic-panel";
 
 const colors = {
   red: [255, 0, 0, 255],
@@ -50,6 +51,16 @@ async function corners(png: Buffer) {
 }
 
 describe("图片变换的实际像素", () => {
+  it("HEIC 在正立原图坐标裁剪，再旋转并保留半透明像素", async () => {
+    const rotated = await transformImage(await readHeicPanel(), { prompt: "旋转右侧面料",
+      width: 320, height: 80, rotate: 90, crop: { left: 80, top: 0, width: 80, height: 320 } });
+    expect(await sharp(rotated).metadata()).toMatchObject({ width: 320, height: 80, hasAlpha: true });
+    const [left, right] = await corners(rotated);
+    expect(left?.[1]).toBeGreaterThan(150);
+    expect(left?.[3]).toBe(128);
+    expect(right?.[0]).toBeGreaterThan(180);
+    expect(right?.[3]).toBe(255);
+  });
   it.each<{
     rotate: number;
     flipHorizontal?: boolean;

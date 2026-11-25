@@ -15,16 +15,23 @@ import { StudioApiError } from "../studio/studio-api";
 import { actOnRunway, cancelRunway, forkRunway } from "./runway-api";
 import { RunwayHistory } from "./RunwayHistory";
 import { RunwayPairing } from "./RunwayPairing";
+import { RunwayProgress } from "./RunwayProgress";
+import { RunwayShotReview, type ReviewedShot } from "./RunwayShotReview";
+import { runwayShotReview, shotLabel } from "./runway-shot-review";
 import {
-  formatRunwayDuration,
   RUNWAY_MEDIA_LABELS,
   RUNWAY_REVIEWS,
   RUNWAY_STAGE_LABELS,
-  RUNWAY_STATUS_LABELS,
-  runwayDownloadHref,
   stageMedia,
+  runwayMediaSlots,
 } from "./runway-ui";
+import { RunwayMovieDelivery } from "./RunwayMovieDelivery";
 import styles from "./runway.module.css";
+
+const deliveryErrors = new Map([
+  ["RUNWAY_DELIVERY_FILE_UNAVAILABLE", "成片文件缺失或大小与制作记录不符。请在原文件恢复后重新核验。"],
+  ["RUNWAY_DELIVERY_STORAGE_UNAVAILABLE", "暂时无法读取成片文件。文件服务恢复后，可以重新核验这份成片。"],
+]);
 
 export function RunwayRunPanel({
   projectId,
@@ -48,7 +55,11 @@ export function RunwayRunPanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [rejectedRun, setRejectedRun] = useState<RunwayRunView | null>(null);
+  const [edit, setEdit] = useState<{ id: string; interruptId: string; version: number; label: string } | null>(null);
+  const editingId = edit?.id;
+  const [shot, setShot] = useState<ReviewedShot | null>(null);
+  const [pairingDirty, setPairingDirty] = useState(false);
   const [instruction, setInstruction] = useState("");
   const packet = useRef<{ signature: string; requestKey: string } | null>(null);
   const flight = useRef(false);
@@ -60,9 +71,9 @@ export function RunwayRunPanel({
     };
   }, []);
   useEffect(() => {
-    onDirty(Boolean(instruction.trim()));
+    onDirty(Boolean(instruction.trim()) || pairingDirty);
     return () => onDirty(false);
-  }, [instruction, onDirty]);
+  }, [instruction, pairingDirty, onDirty]);
   const submit = async (signature: string, operation: (key: string) => Promise<RunwayRunView>) => {
     if (flight.current) return;
     flight.current = true;
@@ -76,12 +87,13 @@ export function RunwayRunPanel({
       onRun(next);
       packet.current = null;
       setHistoryOpen(false);
-      setEditingId(null);
+      setEdit(null);
       setInstruction("");
     } catch (cause) {
       if (!mounted.current) return;
       if (cause instanceof StudioApiError && cause.status === 409) {
-        setError("制作进度已变化，请重新核对。当前修改要求已保留。");
+        setRejectedRun(run);
+        setError(instruction.trim() ? "制作进度已变化，请重新核对。当前修改要求已保留。" : "制作进度已变化，请重新核对当前版本。");
         onRefresh();
       } else {
         setError(cause instanceof Error ? cause.message : "操作失败，请重试。");
@@ -111,11 +123,31 @@ export function RunwayRunPanel({
   const pending =
     run.status === "WAITING_INPUT" && run.pendingInput?.stage === run.stage ? run.pendingInput : null;
   const canAct = (kind: RunwayAction["kind"]) =>
-    canEdit && !busy && !run.cancelRequestedAt && !active && ready(runwayActionStage(run.stage, kind));
+    canEdit && !busy && rejectedRun !== run && !run.cancelRequestedAt && !active && ready(runwayActionStage(run.stage, kind));
   const review = pending ? RUNWAY_REVIEWS[run.stage] : undefined;
-  const silent = stageMedia(run, "silent_video").at(-1);
-  const movie = stageMedia(run, "final_video").at(-1) ?? silent;
   const step = run.stage;
+  const hasVideoSource = (item: RunwayMediaView) => item.mimeType.startsWith("video/") && Boolean(item.contentUrl);
+  const silent = stageMedia(run, "silent_video").filter(hasVideoSource).at(-1);
+  const silentDelivery = !run.inputSnapshot.withMusic || run.state.keepSilent === true;
+  const finalOutput = silentDelivery ? silent : stageMedia(run, "final_video").filter(hasVideoSource).at(-1);
+  const previewOnly = (failed && step === "music") || (complete && !finalOutput);
+  const movie = previewOnly ? silent : finalOutput;
+  const errorCode = run.errorCode ?? run.state.errorCode;
+  const deliveryFailure = failed && step === "finished" && typeof errorCode === "string"
+    ? deliveryErrors.get(errorCode) : undefined;
+  const musicDisabled = failed && step === "music" &&
+    errorCode === "RUNWAY_MUSIC_DISABLED";
+  const shotStage = step === "tryon" || step === "storyboard" ? step : null;
+  const reviewShots = shotStage ? runwayShotReview(run, shotStage) : null;
+  const inspect = (media: RunwayMediaView, slot: number) => {
+    if (!shotStage || !reviewShots) return;
+    const label = shotLabel(shotStage, slot);
+    setShot({ stage: shotStage, slot, label, version: run.version, interruptId: pending?.interruptId ?? null,
+      pictures: [{ label, media }, ...reviewShots.sources(slot)] });
+  };
+  const currentShot = shot && shot.stage === step ? reviewShots?.rows.find(row => row.slot === shot.slot) : undefined;
+  const shotStale = Boolean(shot && (shot.version !== run.version || shot.interruptId !== (pending?.interruptId ?? null) ||
+    currentShot?.media.id !== shot.pictures[0]?.media?.id));
   const kinds: RunwayMediaView["kind"][] =
     step === "prepare"
       ? ["model", "cloth", "background"]
@@ -123,23 +155,19 @@ export function RunwayRunPanel({
         ? [step]
         : [];
   const editingAllowed = Boolean(
-    pending?.kind === "confirm" && editingId && pending.mediaIds?.includes(editingId),
+    pending?.kind === "confirm" && edit && edit.interruptId === pending.interruptId &&
+    edit.version === run.version && pending.mediaIds?.includes(edit.id),
   );
   const confirmKind = pending?.kind === "pair" ? "pair" : "confirm";
-  const canStop = canEdit && live && !run.cancelRequestedAt && (active || Boolean(pending));
-  const expectedVideos =
-    Array.isArray(run.state.pairings) && run.state.pairings.length
-      ? run.state.pairings.length
-      : run.inputSnapshot.modelCount;
+  // Stopping an unfinished record uses its existing command; it never starts a supplier.
+  const canStop = canEdit && rejectedRun !== run && !run.cancelRequestedAt && ["QUEUED", "RUNNING", "WAITING_INPUT"].includes(run.status);
   return (
     <section className={styles.execution} aria-label="服装秀制作进度" aria-busy={busy}>
       <header className={styles.executionHeader}>
         <div className={styles.stepTitle}>
-          {live && review && <span className={styles.stepCount}>第 {review.step}/4 步</span>}
           <h3>
             {!live ? "历史制作记录" : (review?.title ?? (complete ? "成片" : RUNWAY_STAGE_LABELS[run.stage]))}
           </h3>
-          {live && !review && !complete && <span role="status">{RUNWAY_STATUS_LABELS[run.status]}</span>}
         </div>
         <div className={styles.toolbar}>
           {canStop && (
@@ -151,7 +179,7 @@ export function RunwayRunPanel({
                 void submit(`cancel:${run.id}:${run.version}`, (key) => cancelRunway(projectId, run, key))
               }
             >
-              停止制作
+              {live ? "停止制作" : "停止未结束的记录"}
             </Button>
           )}
           <Button size="small" variant="secondary" onClick={() => setHistoryOpen(true)}>
@@ -159,6 +187,16 @@ export function RunwayRunPanel({
           </Button>
         </div>
       </header>
+      {live && <RunwayProgress run={run} hasFinalMovie={Boolean(finalOutput)} silentDecision={musicDisabled && Boolean(silent)} />}
+      {run.cancelRequestedAt && run.status !== "CANCELED" && !complete && (
+        <Notice tone="warning">正在停止制作，已开始的镜头可能仍会完成。</Notice>
+      )}
+      {error && !historyOpen && (
+        <Notice tone="error" {...(rejectedRun === run ? {} : { onClose: () => setError(null) })}
+          action={rejectedRun === run && <Button onClick={onRefresh}>重新读取进度</Button>}>
+          {error}
+        </Notice>
+      )}
       {historyOpen && (
         <RunwayHistory
           run={run}
@@ -183,80 +221,75 @@ export function RunwayRunPanel({
         </Notice>
       ) : (
         <>
-          {run.cancelRequestedAt && run.status !== "CANCELED" && (
-            <Notice tone="warning">正在停止制作，已开始的镜头可能仍会完成。</Notice>
-          )}
           {failed && (
-            <Notice tone={run.status === "FAILED" ? "error" : "warning"}>
-              {run.status === "NEEDS_ATTENTION"
+            <Notice tone={musicDisabled || run.status === "NEEDS_ATTENTION" ? "warning" : "error"}
+              action={((musicDisabled && !silent) || (deliveryFailure && !canEdit)) && <Button onClick={onRefresh}>重新读取成片</Button>}>
+              {deliveryFailure ?? (musicDisabled ? silent
+                ? canEdit ? "配乐服务已关闭。可先预览无配乐成片，再决定是否保留。" : "配乐服务已关闭，可预览下方的无配乐成片。"
+                : "配乐服务已关闭，本次记录尚未提供可预览的无配乐成片。"
+                : run.status === "NEEDS_ATTENTION"
                 ? "上次制作结果尚未确认。请先查看已有成果，重试会重新生成。"
-                : run.errorCode === "ARK_MODEL_NOT_OPEN" || run.state.errorCode === "ARK_MODEL_NOT_OPEN"
+                : errorCode === "ARK_MODEL_NOT_OPEN"
                   ? "本阶段所需模型尚未开通，请联系管理员后重试。"
-                  : run.errorCode === "PROVIDER_NOT_CONFIGURED"
+                  : errorCode === "PROVIDER_NOT_CONFIGURED"
                     ? "生成服务尚未配置，请联系管理员后重试。"
-                    : "本阶段制作失败，已有成果已保留。"}
+                    : "本阶段制作失败，已有成果已保留。")}
             </Notice>
           )}
           {canEdit &&
             (pending || failed) &&
+            !musicDisabled &&
             capabilities.workerOnline &&
             capabilities.mode === "live" &&
             !ready(failed ? step : runwayActionStage(step, confirmKind)) && (
               <Notice tone="warning">下一步所需的生成服务暂不可用。</Notice>
             )}
-          {error && !historyOpen && (
-            <Notice tone="error" onClose={() => setError(null)}>
-              {error}
-            </Notice>
-          )}
-          {active && step === "video" && (
-            <p className={styles.muted} role="status">
-              已完成 {stageMedia(run, "video").length} / {expectedVideos} 个镜头
-            </p>
-          )}
           {pending?.kind === "pair" && (
             <RunwayPairing
               key={pending.interruptId}
               run={run}
               canEdit={canEdit}
               disabled={!canAct("pair")}
+              onDirty={setPairingDirty}
+              onRefresh={onRefresh}
               onSubmit={(pairings) => action({ kind: "pair", interruptId: pending.interruptId, pairings })}
             />
           )}
-          {complete && !movie && <Notice tone="info">这次制作没有可播放的成片，可在制作记录中查看已有素材。</Notice>}
+          {complete && !finalOutput && <Notice tone="warning" action={<Button onClick={onRefresh}>重新读取成片</Button>}>
+            {silentDelivery ? "本次记录尚未列出可播放的无配乐成片。"
+              : silent ? "本次需求包含配乐，尚未找到配乐成片。下方可预览或下载无配乐版本。"
+                : "本次记录尚未列出可播放的配乐成片。"}
+          </Notice>}
           {movie && (complete || (failed && step === "music")) && (
             <div className={styles.delivery}>
               <MediaPreview
+                key={movie.id}
                 media={movie}
-                label="服装秀成片"
+                label={previewOnly ? "无配乐成片预览" : "服装秀成片"}
                 poster={stageMedia(run, "poster").at(-1)?.contentUrl}
               />
-              <div className={styles.deliveryTools}>
-                <span>
-                  {RUNWAY_MEDIA_LABELS[movie.kind]}　{formatRunwayDuration(movie.durationMs)}
-                </span>
-                <a
-                  className={styles.downloadMovie}
-                  href={runwayDownloadHref(movie)}
-                  download={movie.originalName}
-                >
-                  下载成片
-                </a>
-              </div>
+              <RunwayMovieDelivery key={`download:${movie.id}`} projectId={projectId} media={movie} preview={previewOnly} />
             </div>
           )}
           {!complete &&
             kinds.map((kind) => {
-              const media = stageMedia(run, kind);
+              const media = reviewShots ? reviewShots.rows : runwayMediaSlots(run, kind, "all")
+                .flatMap((item, slot) => item ? [{ media: item, slot }] : []);
               if (!media.length) return null;
               return (
                 <div className={styles.gallery} key={kind}>
-                  {media.map((item, index) => {
-                    const label = RUNWAY_MEDIA_LABELS[kind] + " " + (index + 1);
+                  {media.map(({ media: item, slot }) => {
+                    const label = RUNWAY_MEDIA_LABELS[kind] + " " + (slot + 1);
                     const image = item.mimeType.startsWith("image/");
                     return (
                       <figure key={item.id} className={styles.media}>
-                        {image ? (
+                        {image && reviewShots ? (
+                          <button type="button" className={styles.inspectShot} data-runway-shot={`${kind}-${slot}`}
+                            aria-label={`对照查看${label}`} onClick={() => inspect(item, slot)}>
+                            <MediaPreview media={item} label={label} />
+                            <span aria-hidden="true">对照查看</span>
+                          </button>
+                        ) : image ? (
                           <a
                             href={item.contentUrl}
                             target="_blank"
@@ -274,13 +307,13 @@ export function RunwayRunPanel({
                             <Button
                               size="small"
                               variant="ghost"
-                              disabled={!canAct("edit") || Boolean(editingId)}
+                              disabled={!canAct("edit") || editingAllowed}
                               onClick={() => {
-                                setEditingId(item.id);
-                                setInstruction("");
+                                setEdit({ id: item.id, label, interruptId: pending.interruptId, version: run.version });
+                                if (!editingId) setInstruction("");
                               }}
                             >
-                              修改这张图
+                              {edit && !editingAllowed ? "将要求用于这张图" : "修改这张图"}
                             </Button>
                           )}
                         </figcaption>
@@ -290,7 +323,9 @@ export function RunwayRunPanel({
                 </div>
               );
             })}
-          {editingId && (
+          {shot && <RunwayShotReview shot={shot} stale={shotStale} onClose={() => setShot(null)}
+            onUpdate={currentShot ? () => inspect(currentShot.media, currentShot.slot) : undefined} />}
+          {edit && (
             <form
               className={styles.imageEdit}
               onSubmit={(event) => {
@@ -298,20 +333,21 @@ export function RunwayRunPanel({
                 if (editingAllowed && pending && canAct("edit") && instruction.trim())
                   action({
                     kind: "edit",
-                    mediaId: editingId,
+                    mediaId: edit.id,
                     instruction: instruction.trim(),
                     interruptId: pending.interruptId,
                   });
               }}
             >
-              {!editingAllowed && <Notice tone="warning">图片审核状态已变化，修改要求已保留。</Notice>}
+              <div className={styles.editContext}><strong>{edit.label}</strong><span>制作版本 {edit.version}</span></div>
+              {!editingAllowed && <Notice tone="warning">图片审核版本已变化，原修改要求已保留。核对当前图片后可重新选择修改目标。</Notice>}
               <Field label="图片修改要求">
                 <Textarea
                   rows={3}
                   maxLength={4000}
                   required
                   value={instruction}
-                  readOnly={!canEdit || !editingAllowed}
+                  readOnly={busy || !canEdit || !editingAllowed}
                   onChange={(event) => setInstruction(event.target.value)}
                 />
               </Field>
@@ -325,8 +361,9 @@ export function RunwayRunPanel({
                   生成修改版本
                 </Button>
                 <Button
+                  disabled={busy}
                   onClick={() => {
-                    setEditingId(null);
+                    setEdit(null);
                     setInstruction("");
                   }}
                 >
@@ -335,11 +372,17 @@ export function RunwayRunPanel({
               </div>
             </form>
           )}
+          {pending?.kind === "confirm" && reviewShots && !reviewShots.complete && (
+            <Notice tone="warning" action={<Button onClick={onRefresh}>重新读取审核资料</Button>}>
+              本轮待确认图片尚未完整载入。
+            </Notice>
+          )}
           {canEdit && pending?.kind === "confirm" && review && !editingId && (
             <footer className={styles.actionBar}>
+              {reviewShots && <span>制作版本 {run.version}{reviewShots.complete ? `，本轮 ${reviewShots.rows.length} 张图` : ""}</span>}
               <Button
                 variant="primary"
-                disabled={!canAct("confirm")}
+                disabled={!canAct("confirm") || Boolean(reviewShots && !reviewShots.complete)}
                 onClick={() => action({ kind: "confirm", interruptId: pending.interruptId })}
               >
                 {review.confirm}
@@ -348,15 +391,15 @@ export function RunwayRunPanel({
           )}
           {canEdit && failed && (
             <div className={styles.toolbar}>
-              <Button
-                variant="primary"
+              {(!musicDisabled || ready("music")) && <Button
+                variant={musicDisabled && silent ? "secondary" : "primary"}
                 disabled={!canAct("retry")}
                 onClick={() => action({ kind: "retry", stage: step })}
               >
-                {run.status === "NEEDS_ATTENTION" ? "确认重新尝试本阶段" : "重试失败阶段"}
-              </Button>
+                {deliveryFailure ? "重新核验成片" : musicDisabled ? "重试配乐" : run.status === "NEEDS_ATTENTION" ? "确认重新尝试本阶段" : "重试失败阶段"}
+              </Button>}
               {step === "music" && silent && (
-                <Button disabled={!canAct("keep_silent")} onClick={() => action({ kind: "keep_silent" })}>
+                <Button variant={musicDisabled ? "primary" : "secondary"} disabled={!canAct("keep_silent")} onClick={() => action({ kind: "keep_silent" })}>
                   保留无配乐成片
                 </Button>
               )}

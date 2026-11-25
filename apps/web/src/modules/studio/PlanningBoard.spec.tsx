@@ -98,6 +98,7 @@ it("只展示所选系列的位置，保存沿用原文档和确切设计图片"
     },
     expect.any(String),
     expect.objectContaining({ id: "b-slot", version: 1 }),
+    undefined,
   ]);
   // A failed/stale list refresh cannot undo the acknowledged revision.
   await screen.findByRole("button", { name: /修改后的主推款/ });
@@ -140,6 +141,39 @@ it("只读项目可查看已有规划，不能新增或修改", async () => {
     "disabled",
     true,
   );
+  expect(screen.getByRole("button", { name: "放大关联图：设计图片 1" })).toHaveProperty("disabled", false);
+  expect(screen.queryByRole("button", { name: "更换关联图" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "移除关联" })).toBeNull();
+  expect(saveStudioDocument).not.toHaveBeenCalled();
+});
+
+it("历史关联图未在目录中时如实提示，修改其他字段保留原资产编号", async () => {
+  const values = props();
+  values.data.assets = [];
+  const existing = values.data.slots.find(item => item.id === "b-slot");
+  if (!existing) throw new Error("缺少位置");
+  vi.mocked(saveStudioDocument).mockResolvedValue(existing);
+  render(<PlanningBoard {...values} />);
+  fireEvent.click(screen.getByRole("button", { name: /b-slot主推款/ }));
+  expect(screen.getByText("原关联图未出现在当前项目的图片列表中。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /放大关联图/ })).toBeNull();
+  fireEvent.change(screen.getByLabelText("位置名称"), { target: { value: "保留原图片" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存修订" }));
+  await waitFor(() => expect(saveStudioDocument).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(saveStudioDocument).mock.calls[0]?.[1].payload).toMatchObject({ assetId: "asset-front" });
+});
+
+it("已完成位置移除关联会提示补图，不能发送不完整的修订", async () => {
+  const values = props();
+  const existing = values.data.slots.find(item => item.id === "b-slot");
+  if (!existing) throw new Error("缺少位置");
+  existing.currentRevision.payload = studioSlotSchema.parse({ ...existing.currentRevision.payload, status: "DONE" });
+  render(<PlanningBoard {...values} />);
+  fireEvent.click(screen.getByRole("button", { name: /b-slot主推款/ }));
+  fireEvent.click(screen.getByRole("button", { name: "移除关联" }));
+  expect(screen.getByText("标记为已完成前，请关联一张设计图片。")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "保存修订" })).toHaveProperty("disabled", true);
+  fireEvent.submit(screen.getByLabelText("位置名称").closest("form") as HTMLFormElement);
   expect(saveStudioDocument).not.toHaveBeenCalled();
 });
 

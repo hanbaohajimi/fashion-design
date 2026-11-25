@@ -2,7 +2,7 @@ import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query"
 import type { Project, ProjectPage, ProjectStatusFilter } from "./project-types";
 import { privateRequestSignal } from "../auth/private-fetch";
 
-export type ProjectCache = InfiniteData<ProjectPage, number>;
+export type ProjectCache = InfiniteData<ProjectPage, number | string>;
 export const projectKeys = {
   all: ["projects"] as const,
   list: (search: string, status: ProjectStatusFilter, userId: string | undefined) =>
@@ -21,10 +21,11 @@ export function matchesList(project: Project, key: QueryKey) {
 }
 export function latestProjectCache(client: QueryClient, userId: string | undefined, status: ProjectStatusFilter) {
   if (!userId) return undefined;
-  return client.getQueryCache().findAll({ predicate: (query) => {
+  const latest = client.getQueryCache().findAll({ predicate: (query) => {
     const options = listOptions(query.queryKey);
     return options?.userId === userId && options.status === status && Boolean(query.state.data);
-  } }).reverse().sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as ProjectCache | undefined;
+  } }).reverse().sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0];
+  return latest ? { data: latest.state.data as ProjectCache, search: listOptions(latest.queryKey)?.search ?? "" } : undefined;
 }
 interface Position { page: number; index: number }
 function locate(cache: ProjectCache | undefined, id: string) {

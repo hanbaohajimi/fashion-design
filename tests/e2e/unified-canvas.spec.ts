@@ -407,6 +407,43 @@ test("端口连接只修改真实输入，隐藏关系不改变连接或素材�
   expect(state.errors).toEqual([]);
 });
 
+test("服务端拒绝连线后撤回引用，保留等待期间的要求并允许重新连接", async ({ page }) => {
+  const state = await prepare(page);
+  await loadZhiya(page);
+  await page.getByRole("button", { name: "全部功能模块", exact: true }).click();
+  await page.getByRole("dialog", { name: "全部功能模块" }).getByRole("button", { name: /图片创作/ }).click();
+  await expect.poll(() => state.items.length).toBe(1);
+  await page.getByRole("button", { name: "更多白板操作", exact: true }).click();
+  await page.getByRole("button", { name: "查看全图", exact: true }).click();
+  const item = required(state.items[0]);
+  let rejectConnection!: () => void;
+  const gate = new Promise<void>(resolve => { rejectConnection = resolve; });
+  await page.route(`**/api/projects/${PROJECT}/canvas/creations/${item.id}`, async route => {
+    await gate;
+    await route.fulfill({ status: 400, json: { message: "该连接会形成循环" } });
+  }, { times: 1 });
+  const connect = async () => {
+    await selectImage(page);
+    await page.getByRole("button", { name: "从此素材连接", exact: true }).first().press("Enter");
+    await page.getByRole("button", { name: "连接到图片创作", exact: true }).click();
+  };
+  await connect();
+  const box = required(await page.locator(`[data-creation-id="${item.id}"]`).boundingBox());
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const prompt = page.getByRole("textbox", { name: "本次创作要求" });
+  const reference = page.getByRole("button", { name: "图1 通勤外套 1", exact: true });
+  await expect(reference).toBeVisible();
+  await prompt.fill("沿用图1的袖口");
+  rejectConnection();
+  await expect(prompt).toHaveValue("沿用【待补引用】的袖口");
+  await expect(reference).toHaveCount(0);
+  expect(state.items[0]?.draft.inputs).toHaveLength(0);
+  await connect();
+  await expect.poll(() => state.items[0]?.draft.inputs.map(input => input.nodeId)).toEqual(["material-0"]);
+  expect(state.items[0]?.draft.prompt).toBe("沿用【待补引用】的袖口");
+  expect(state.runs).toEqual([]);
+});
+
 for (const width of [1440, 390]) test(`${width}px 图片创作引用当前图片并等待设计要求`, async ({ page }) => {
   const state = await prepare(page, width);
   await loadZhiya(page);

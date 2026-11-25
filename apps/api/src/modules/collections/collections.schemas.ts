@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 const dnaTermSchema = z.string().trim().min(1).max(64);
+export const MAX_COLLECTION_NAME_LENGTH = 80;
+const collectionName = z.string().trim().min(1).max(MAX_COLLECTION_NAME_LENGTH).refine(name => !name.includes("\0"));
 
 export const standardGarmentTypeSchema = z.enum([
   "jacket",
@@ -40,12 +42,23 @@ export const dnaDraftSchema = z.object({
 
 export const createCollectionSchema = z.object({
   heroAssetId: z.string().min(1).max(128),
+  projectId: z.string().min(1).max(128).optional(),
+  deferExtraction: z.boolean().optional(),
+  name: collectionName.optional(),
   sourceGarmentType: garmentTypeSchema.optional(),
 });
 
+export const collectionRetrySchema = z.strictObject({ expectedUpdatedAt: z.iso.datetime() });
+
 export const updateCollectionSchema = z
-  .object({ sourceGarmentType: garmentTypeSchema.nullable() })
-  .strict();
+  .object({
+    name: collectionName.optional(),
+    expectedName: z.string().optional(),
+    sourceGarmentType: garmentTypeSchema.nullable().optional(),
+  })
+  .strict()
+  .refine(value => (value.name !== undefined) === (value.expectedName !== undefined) &&
+    (value.name !== undefined || value.sourceGarmentType !== undefined));
 
 export const collectionVariationAxisSchema = z.enum([
   "silhouette",
@@ -101,6 +114,7 @@ export const forceKeepCollectionLookSchema = z
 
 export const updateDnaSchema = z
   .object({
+    expectedUpdatedAt: z.iso.datetime().optional(),
     fabrics: z.array(dnaTermSchema).max(12).optional(),
     locks: z
       .object({
@@ -118,7 +132,7 @@ export const updateDnaSchema = z
     silhouettes: z.array(dnaTermSchema).max(12).optional(),
   })
   .strict()
-  .refine((value) => Object.keys(value).length > 0, {
+  .refine((value) => Object.keys(value).some(key => key !== "expectedUpdatedAt"), {
     message: "至少需要更新一个 DNA 字段",
   });
 

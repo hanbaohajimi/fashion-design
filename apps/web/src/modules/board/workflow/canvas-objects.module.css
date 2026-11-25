@@ -54,7 +54,12 @@
 .disclosure[aria-expanded="true"] svg { transform: rotate(90deg); }
 .disclosureSpace { width: 24px; flex-shrink: 0; }
 .panel .select { flex: 1; min-width: 0; justify-content: flex-start; gap: 8px; text-align: start; }
+.panel .select:has(.thumbnail) { gap: 6px; padding-inline: 2px 0; }
 .select span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.thumbnail { display: grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: 4px; background: var(--image-stage-background); }
+.thumbnail > * { grid-area: 1 / 1; }
+.thumbnail img { display: block; width: 28px; height: 28px; object-fit: contain; opacity: 0; }
+.thumbnail img[data-loaded="true"] { opacity: 1; }
 .row[data-hidden="true"] .select:disabled { color: var(--color-ink-secondary); }
 .row:not([data-hidden="true"]) .visibility { color: var(--color-ink-secondary); opacity: 0; }
 .row:hover .visibility,

@@ -1,0 +1,28 @@
+.body {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+  padding-block-start: var(--space-3);
+}
+.body > button { justify-self: start; }
+.sample {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius-lg);
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.sample:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.caption a { color: var(--color-action); text-underline-offset: 3px; }

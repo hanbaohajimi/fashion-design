@@ -7,6 +7,7 @@ import {
   type ExecutionContext,
   Get,
   Header,
+  Headers,
   HttpCode,
   HttpStatus,
   Inject,
@@ -31,6 +32,7 @@ import { z } from "zod";
 import { CurrentUser } from "../auth/current-user.decorator";
 import type { AuthenticatedUser } from "../auth/auth.types";
 import { MAX_IMAGE_BYTES } from "../files/files.schemas";
+import { acceptsPngDisplay } from "../files/heif-display";
 import {
   createFabricSchema,
   listFabricsSchema,
@@ -117,15 +119,16 @@ export class FabricsController {
     @Param("id") fabricId: string,
     @Query("inline") inline: string | undefined,
     @Res() response: Response,
+    @Headers("accept") accept?: string,
   ): Promise<void> {
     const id = parseOrThrow(fabricIdSchema, fabricId);
     response.setHeader("Cache-Control", PRIVATE_NO_STORE);
-    if (inline === "1") {
-      const image = await this.fabricsService.inlineImage(user.userId, id);
-      response.set("X-Content-Type-Options", "nosniff").type(image.contentType).send(image.body);
-      return;
-    }
-    response.redirect(307, await this.fabricsService.imageUrl(user.userId, id));
+    response.vary("Accept");
+    const display = acceptsPngDisplay(accept);
+    const image = inline === "1" ? await this.fabricsService.inlineImage(user.userId, id, display)
+      : display ? await this.fabricsService.displayImage(user.userId, id) : await this.fabricsService.imageUrl(user.userId, id);
+    if (typeof image === "string") response.redirect(307, image);
+    else response.set("X-Content-Type-Options", "nosniff").type(image.contentType).send(image.body);
   }
 
   @Get(":id")

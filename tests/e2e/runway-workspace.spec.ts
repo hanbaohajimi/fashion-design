@@ -121,8 +121,14 @@ async function prepare(
           capabilities: { llm: true, image: true, video: true, music: true },
         },
       });
-    if (path === `${base}/shows` && method === "GET")
+    if (path === `${base}/shows` && method === "GET") {
+      if (new URL(request.url()).searchParams.get("view") === "directory") {
+        return route.fulfill({ json: {
+          items: shows.map(({ id, title, archived, updatedAt }) => ({ id, title, archived, updatedAt })), nextCursor: null,
+        } });
+      }
       return route.fulfill({ json: shows });
+    }
     if (path === `${base}/shows/show-1` && method === "GET")
       return route.fulfill({
         json:
@@ -216,6 +222,158 @@ test("服装秀深链优先于 assetId，配对提交媒体 ID 并在刷新后�
   await expect(page.getByText("等待执行", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "制作记录" })).toBeVisible();
   expect(state.unexpected).toEqual([]);
+});
+
+test("服装秀列表或详情暂不可读时原地重试，不能把已有作品误作新建", async ({ page }) => {
+  await prepare(page);
+  let unavailable: "shows" | "detail" | null = "shows";
+  await page.route(`**${base}/shows?**`, route => unavailable === "shows"
+    ? route.fulfill({ status: 503, json: { message: "作品目录读取中断" } }) : route.fallback());
+  await page.route(`**${base}/shows/show-1`, route => unavailable === "detail"
+    ? route.fulfill({ status: 503, json: { message: "作品详情读取中断" } }) : route.fallback());
+  await page.goto("/project-1/studio?tab=runway");
+  const retry = page.getByRole("button", { name: "重新加载", exact: true });
+  await expect(page.getByText("作品目录读取中断")).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存需求" })).toHaveCount(0);
+  unavailable = "detail"; await retry.click();
+  await expect(page.getByText("作品详情读取中断")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "新建服装秀" })).toHaveCount(0);
+  unavailable = null; await retry.click();
+  await expect(page.getByRole("heading", { name: "确认出场搭配" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "庭院亚麻秀" })).toBeVisible();
+});
+
+test("旧制作链接已经失效时，从错误现场挑选同项目的可读作品", async ({ page }) => {
+  const state = await prepare(page, { canEdit: false });
+  await page.route(`**${base}/runs/missing`, route => route.fulfill({ status: 404, json: { message: "该制作记录已不存在" } }));
+  await page.goto("/project-1/studio?tab=runway&runId=missing");
+  await expect(page.getByText("该制作记录已不存在")).toBeVisible();
+  const reopen = page.getByRole("button", { name: "打开作品目录" });
+  await reopen.click();
+  const directory = page.getByRole("dialog", { name: "全部服装秀" });
+  await expect(directory).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(reopen).toBeFocused();
+  await reopen.click();
+  await directory.getByRole("button", { name: "庭院亚麻秀" }).click();
+  await expect(page.getByRole("heading", { name: "庭院亚麻秀" })).toBeVisible();
+  await expect(directory).toHaveCount(0);
+  await expect(page).toHaveURL(/showId=show-1/u);
+  expect(state.actions).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
+for (const committed of [true, false]) test(`开始制作回执丢失后刷新：${committed ? "从原制作记录恢复" : "仅手动确认才重试原请求"}`, async ({ page }) => {
+  await prepare(page);
+  const requests: { requestKey: string; expectedVersion: number }[] = [];
+  let stored: ReturnType<typeof runwayRunFixture> | null = null;
+  const show = () => runwayShowFixture({ runs: stored ? [stored] : [] });
+  await page.route(`**${base}/shows?**`, route => route.fulfill({ json: { items: [show()], nextCursor: null } }));
+  await page.route(`**${base}/shows/show-1`, route => route.fulfill({ json: show() }));
+  await page.route(`**${base}/shows/show-1/runs`, route => {
+    const body = runwayStartSchema.parse(route.request().postDataJSON());
+    requests.push(body);
+    if (committed || requests.length === 2) stored = runwayRunFixture({
+      id: "original-production", status: "QUEUED", stage: "prepare", pendingInput: null, media: [],
+      modelSnapshot: { mode: "live", startRequest: body },
+    });
+    if (requests.length === 1) return route.abort("connectionreset");
+    return route.fulfill({ status: 201, json: stored });
+  });
+  await page.route(`**${base}/runs/original-production`, route => route.fulfill({ json: stored }));
+  await page.route(`**${base}/runs/original-production/events`, route => route.fulfill({ status: 204 }));
+  await page.goto("/project-1/studio?tab=runway&showId=show-1");
+  await page.getByRole("button", { name: "开始制作服装秀" }).click();
+  const confirm = page.getByRole("button", { name: "确认原制作请求" });
+  await expect(confirm).toBeVisible();
+  await page.reload();
+  if (!committed) {
+    await expect(confirm).toBeVisible();
+    expect(requests).toHaveLength(1);
+    await confirm.click();
+  }
+  await expect(page.getByText("等待执行", { exact: true })).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  expect(requests).toHaveLength(committed ? 1 : 2);
+  if (!committed) expect(requests[1]).toEqual(requests[0]);
+});
+
+test("从作品直达链接进入时不必等完整目录，当前作品仍核对归属", async ({ page }) => {
+  await prepare(page);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`**${base}/shows?**`, async route => {
+    await pending;
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  try {
+    await page.goto("/project-1/studio?tab=runway&showId=show-1&runId=run-1");
+    await expect(page.getByRole("heading", { name: "庭院亚麻秀" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "确认出场搭配" })).toBeVisible();
+  } finally { release(); }
+});
+
+test("服装秀草稿版本冲突可主动合并并按新版本保存", async ({ page }) => {
+  await prepare(page, { empty: true });
+  const initial = runwayShowFixture({ runs: [] });
+  let current = initial;
+  const writes: { expectedVersion: number; title: string; draft: typeof initial.draft }[] = [];
+  await page.route("**/api/projects/project-1/runway/shows/show-1", route => {
+    if (route.request().method() !== "PATCH") return route.fulfill({ json: current });
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    if (writes.length === 1) {
+      current = { ...initial, version: 2, title: "另一编辑页的标题", draft: { ...initial.draft, modelCount: 4 } };
+      return route.fulfill({ status: 409, json: { message: "服装秀已更新" } });
+    }
+    current = { ...current, version: 3, title: body.title, draft: body.draft };
+    return route.fulfill({ json: current });
+  });
+  await page.goto("/project-1/studio?tab=runway&showId=show-1");
+  await page.getByLabel("服装秀名称", { exact: true }).fill("本页秀场名称");
+  await page.getByLabel("秀场需求", { exact: true }).fill("保留本页设计的亚麻叠穿需求");
+  await page.getByRole("button", { name: "保存需求" }).click();
+  await page.getByRole("button", { name: "核对最新版本" }).click();
+  const merge = page.getByRole("region", { name: "核对服装秀版本" });
+  await expect(merge.getByRole("button", { name: "合并到草稿" })).toBeDisabled();
+  await merge.getByRole("radio", { name: /保留本页.*本页秀场名称/u }).check();
+  await merge.getByRole("button", { name: "合并到草稿" }).click();
+  await expect(page.getByLabel("出场人数", { exact: true })).toHaveValue("4");
+  expect(writes).toHaveLength(1);
+  await page.getByRole("button", { name: "保存需求" }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1]).toMatchObject({ expectedVersion: 2, title: "本页秀场名称",
+    draft: { prompt: "保留本页设计的亚麻叠穿需求", modelCount: 4 } });
+});
+
+test("新服装秀草稿丢回执后重开不自动创建，确认时沿用原编号与正文", async ({ page }) => {
+  await prepare(page, { empty: true });
+  const posts: unknown[] = [];
+  let confirmed: ReturnType<typeof runwayShowFixture> | null = null;
+  await page.route("**/api/projects/project-1/runway/shows", route => {
+    if (route.request().method() !== "POST") return route.fulfill({ json: confirmed ? [confirmed] : [] });
+    const input = runwayCreateShowSchema.parse(route.request().postDataJSON());
+    posts.push(input);
+    if (posts.length === 1) return route.abort("connectionreset");
+    confirmed = runwayShowFixture({ title: input.title, draft: input.draft, runs: [] });
+    return route.fulfill({ status: 201, json: confirmed });
+  });
+  await page.route("**/api/projects/project-1/runway/shows/show-1", route => confirmed ? route.fulfill({ json: confirmed }) : route.fallback());
+  await page.goto("/project-1/studio?tab=runway");
+  await page.getByLabel("服装秀名称", { exact: true }).fill("待确认的服装秀");
+  await page.getByLabel("秀场需求", { exact: true }).fill("在真实秀场参考中展示短外套和褶裙");
+  await page.getByRole("button", { name: "保存需求" }).click();
+  await expect(page.getByText(/创建结果尚未确认/u)).toBeVisible();
+  await page.reload();
+  const confirm = page.getByRole("button", { name: "确认原创建请求" });
+  await expect(confirm).toBeEnabled();
+  await expect(page.getByLabel("服装秀名称", { exact: true })).toHaveValue("待确认的服装秀");
+  expect(posts).toHaveLength(1);
+  await confirm.click();
+  await expect(page.getByRole("button", { name: "开始制作服装秀" })).toBeVisible();
+  await expect(page.getByLabel("服装秀名称", { exact: true })).toHaveValue("待确认的服装秀");
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toEqual(posts[0]);
 });
 
 test("服装秀从文字需求起步，保存与执行分开", async ({ page }) => {

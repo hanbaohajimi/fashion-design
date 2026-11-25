@@ -40,6 +40,8 @@ import type { ZodType } from "zod";
 import { requireProjectFile } from "../files/project-file-access";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { RunwayStorage } from "./runway-storage.service";
+import { readRunwayDirectory } from "./runway-directory";
+import { findProjectMediaSnapshot } from "./project-canvas-media";
 
 export const RUNWAY_DB = Symbol("RUNWAY_DB");
 type Transaction = Prisma.TransactionClient;
@@ -59,6 +61,9 @@ const missing = () =>
     code: "RUNWAY_NOT_FOUND",
     message: "服装秀记录不存在",
   });
+const archivedShow = () => new ConflictException({
+  code: "RUNWAY_SHOW_ARCHIVED", message: "服装秀已归档，请先恢复作品再制作",
+});
 function parse<T>(schema: ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success)
@@ -136,6 +141,10 @@ export class RunwayService {
   }
   private async edit(userId: string, projectId: string, tx?: Transaction) {
     this.enabled();
+    if (tx) {
+      // Order admissions and metadata writes with project deletion and archival.
+      await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId} FOR SHARE`;
+    }
     const access = await this.access.require(userId, projectId, tx);
     if (access.archived)
       throw new ForbiddenException({
@@ -205,6 +214,10 @@ export class RunwayService {
     });
     return shows.map((show) => this.showView(show));
   }
+  async directory(userId: string, projectId: string, query: unknown) {
+    await this.access.require(userId, projectId);
+    return readRunwayDirectory(this.database, userId, projectId, query);
+  }
   async show(
     userId: string,
     projectId: string,
@@ -227,39 +240,43 @@ export class RunwayService {
   ): Promise<RunwayShowView> {
     await this.edit(userId, projectId);
     const input = parse(runwayCreateShowSchema, body);
-    const existing = await this.database.runwayShow.findUnique({
-      where: {
-        projectId_ownerId_requestKey: {
-          projectId,
-          ownerId: userId,
-          requestKey: input.requestKey,
-        },
-      },
-    });
-    if (existing) {
-      assertSame(
-        object(existing.mutations).create ?? {
-          title: existing.title,
-          draft: existing.draft,
-        },
-        { title: input.title, draft: input.draft },
-      );
-      return this.show(userId, projectId, existing.id);
-    }
     try {
-      const result = await this.database.runwayShow.create({
-        data: {
-          projectId,
-          ownerId: userId,
-          title: input.title,
-          draft: json(input.draft),
-          requestKey: input.requestKey,
-          mutations: json({
-            create: { title: input.title, draft: input.draft },
-          }),
-        },
+      const id = await this.database.$transaction(async (tx) => {
+        await this.edit(userId, projectId, tx);
+        const existing = await tx.runwayShow.findUnique({
+          where: {
+            projectId_ownerId_requestKey: {
+              projectId,
+              ownerId: userId,
+              requestKey: input.requestKey,
+            },
+          },
+        });
+        if (existing) {
+          assertSame(
+            object(existing.mutations).create ?? {
+              title: existing.title,
+              draft: existing.draft,
+            },
+            { title: input.title, draft: input.draft },
+          );
+          return existing.id;
+        }
+        const result = await tx.runwayShow.create({
+          data: {
+            projectId,
+            ownerId: userId,
+            title: input.title,
+            draft: json(input.draft),
+            requestKey: input.requestKey,
+            mutations: json({
+              create: { title: input.title, draft: input.draft },
+            }),
+          },
+        });
+        return result.id;
       });
-      return this.show(userId, projectId, result.id);
+      return this.show(userId, projectId, id);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -291,6 +308,11 @@ export class RunwayService {
         return;
       }
       if (show.version !== input.expectedVersion) throw conflict();
+      if (input.archived && !show.archived && await tx.runwayRun.count({
+        where: { showId, projectId, status: { in: ["QUEUED", "RUNNING", "WAITING_INPUT"] } },
+      })) throw new ConflictException({
+        code: "RUNWAY_SHOW_ACTIVE", message: "该服装秀还有正在制作或等待确认的记录，请先完成或停止制作",
+      });
       await tx.runwayShow.update({
         where: { id: showId },
         data: {
@@ -356,12 +378,13 @@ export class RunwayService {
       where: { id: showId, projectId },
     });
     if (!show) throw missing();
-    if (show.archived || show.version !== input.expectedVersion)
-      throw conflict();
+    if (show.archived) throw archivedShow();
+    if (show.version !== input.expectedVersion) throw conflict();
     const draft = parse(runwayEditableDraftSchema, show.draft);
     await this.requireGeneration("start", draft.withMusic);
     const runId = randomUUID();
     const copies: Prisma.RunwayMediaCreateManyInput[] = [];
+    let awaitingCommit = false;
     try {
       for (const source of draft.inputs)
         copies.push(await this.snapshot(userId, projectId, runId, source));
@@ -387,12 +410,8 @@ export class RunwayService {
           const current = await tx.runwayShow.findUnique({
             where: { id: showId },
           });
-          if (
-            !current ||
-            current.archived ||
-            current.version !== input.expectedVersion
-          )
-            throw conflict();
+          if (current?.archived) throw archivedShow();
+          if (!current || current.version !== input.expectedVersion) throw conflict();
           if (copies.length) await this.requireGeneration("start", draft.withMusic, undefined, tx);
           const mediaByStage: Record<string, string[]> = {};
           for (const copy of copies)
@@ -422,22 +441,19 @@ export class RunwayService {
             },
           });
           await this.event(tx, runId, "queued", { stage: "prepare" });
+          awaitingCommit = true;
         },
         { timeout: 30_000 },
       );
-      if (resultId !== runId)
-        await Promise.all(
-          copies.map((copy) =>
-            this.storage.delete(copy.objectKey).catch(() => undefined),
-          ),
-        );
+      if (resultId !== runId) await this.discardCopies(copies);
       return this.run(userId, projectId, resultId);
     } catch (error) {
-      await Promise.all(
-        copies.map((copy) =>
-          this.storage.delete(copy.objectKey).catch(() => undefined),
-        ),
-      );
+      if (awaitingCommit) {
+        const outcome = await this.checkAdmission(runId, Prisma.sql`SELECT id FROM runway_shows WHERE id = ${showId} FOR UPDATE`);
+        if (outcome === "accepted") return this.run(userId, projectId, runId);
+        if (outcome === "unknown") throw error;
+      }
+      await this.discardCopies(copies);
       throw error;
     }
   }
@@ -451,6 +467,8 @@ export class RunwayService {
     await this.edit(userId, projectId);
     await this.database.$transaction(async (tx) => {
       await this.edit(userId, projectId, tx);
+      const showArchived = await this.lockShowForRun(tx, projectId, runId);
+      const commands = await this.lockActiveCommands(tx, runId);
       const run = await this.lockRun(tx, projectId, runId);
       const existing = await tx.runwayCommand.findUnique({
         where: { runId_requestKey: { runId, requestKey: input.requestKey } },
@@ -459,6 +477,7 @@ export class RunwayService {
         assertSame(existing.payload, { ...input, actorUserId: userId });
         return;
       }
+      if (showArchived) throw archivedShow();
       if (run.version !== input.expectedVersion) throw conflict();
       const pending = object(run.pendingInput);
       if (
@@ -551,12 +570,7 @@ export class RunwayService {
           });
       }
       await this.requireGeneration(runwayActionStage(run.stage as RunwayStage, input.kind), object(run.inputSnapshot).withMusic === true, run, tx);
-      if (
-        await tx.runwayCommand.count({
-          where: { runId, status: { in: ["QUEUED", "RUNNING"] } },
-        })
-      )
-        throw conflict();
+      if (commands.length) throw conflict();
       await tx.runwayCommand.create({
         data: {
           runId,
@@ -586,6 +600,8 @@ export class RunwayService {
     await this.edit(userId, projectId);
     await this.database.$transaction(async (tx) => {
       await this.edit(userId, projectId, tx);
+      await this.lockShowForRun(tx, projectId, runId);
+      const commands = await this.lockActiveCommands(tx, runId);
       const run = await this.lockRun(tx, projectId, runId);
       const prior = await tx.runwayCommand.findUnique({
         where: { runId_requestKey: { runId, requestKey: input.requestKey } },
@@ -600,9 +616,7 @@ export class RunwayService {
         ["SUCCEEDED", "CANCELED"].includes(run.status)
       )
         throw conflict();
-      const active = await tx.runwayCommand.count({
-        where: { runId, status: "RUNNING" },
-      });
+      const active = commands.some((command) => command.status === "RUNNING");
       await tx.runwayRun.update({
         where: { id: runId },
         data: {
@@ -642,7 +656,7 @@ export class RunwayService {
     await this.edit(userId, projectId);
     const source = await this.database.runwayRun.findFirst({
       where: { id: runId, projectId },
-      include: { media: true },
+      include: { media: true, show: { select: { archived: true } } },
     });
     if (!source) throw missing();
     const requestKey = `fork:${runId}:${input.requestKey}`;
@@ -655,6 +669,7 @@ export class RunwayService {
       assertSame(object(prior.modelSnapshot).forkRequest, input);
       return this.run(userId, projectId, prior.id);
     }
+    if (source.show.archived) throw archivedShow();
     if (source.version !== input.expectedVersion || input.stage === "finished")
       throw conflict();
     const currentIndex = RUNWAY_STAGES.indexOf(source.stage as RunwayStage);
@@ -740,6 +755,7 @@ export class RunwayService {
       throw new ConflictException({ code: "RUNWAY_MOCK_MEDIA", message: "所选阶段包含旧的模拟素材，请从原始需求重新制作。" });
     const copies: Prisma.RunwayMediaCreateManyInput[] = [];
     const ids = new Map<string, string>();
+    let awaitingCommit = false;
     try {
       for (const media of retained) {
         const id = randomUUID();
@@ -765,6 +781,7 @@ export class RunwayService {
       let resultId: string = newId;
       await this.database.$transaction(async (tx) => {
         await this.edit(userId, projectId, tx);
+        const showArchived = await this.lockShowForRun(tx, projectId, runId);
         const current = await this.lockRun(tx, projectId, runId);
         const repeated = await tx.runwayRun.findUnique({
           where: {
@@ -780,6 +797,7 @@ export class RunwayService {
           resultId = repeated.id;
           return;
         }
+        if (showArchived) throw archivedShow();
         if (current.version !== input.expectedVersion) throw conflict();
         if (copies.length) await this.requireGeneration(input.stage, draft.withMusic, source, tx);
         const mediaByStage: Record<string, (string | null)[]> = {};
@@ -850,22 +868,34 @@ export class RunwayService {
           stage: input.stage,
           parentRunId: runId,
         });
+        awaitingCommit = true;
       });
-      if (resultId !== newId)
-        await Promise.all(
-          copies.map((copy) =>
-            this.storage.delete(copy.objectKey).catch(() => undefined),
-          ),
-        );
+      if (resultId !== newId) await this.discardCopies(copies);
       return this.run(userId, projectId, resultId);
     } catch (error) {
-      await Promise.all(
-        copies.map((copy) =>
-          this.storage.delete(copy.objectKey).catch(() => undefined),
-        ),
-      );
+      if (awaitingCommit) {
+        const outcome = await this.checkAdmission(newId, Prisma.sql`SELECT id FROM runway_runs WHERE id = ${runId} FOR UPDATE`);
+        if (outcome === "accepted") return this.run(userId, projectId, newId);
+        if (outcome === "unknown") throw error;
+      }
+      await this.discardCopies(copies);
       throw error;
     }
+  }
+
+  private async discardCopies(copies: Prisma.RunwayMediaCreateManyInput[]) {
+    await Promise.all(copies.map(copy => this.storage.delete(copy.objectKey).catch(() => undefined)));
+  }
+
+  private async checkAdmission(candidateId: string, lock: Prisma.Sql): Promise<"accepted" | "absent" | "unknown"> {
+    try {
+      return await this.database.$transaction(async tx => {
+        // Wait for the original admission transaction before deciding whether its files are orphaned.
+        await tx.$queryRaw(lock);
+        const run = await tx.runwayRun.findUnique({ where: { id: candidateId }, select: { id: true } });
+        return run ? "accepted" : "absent";
+      });
+    } catch { return "unknown"; }
   }
   async events(
     userId: string,
@@ -899,11 +929,11 @@ export class RunwayService {
     userId: string,
     projectId: string,
     id: string,
-  ): Promise<RunwayMedia> {
+  ): Promise<Pick<RunwayMedia, "objectKey" | "mimeType" | "originalName" | "sizeBytes">> {
     await this.access.require(userId, projectId);
-    const media = await this.database.runwayMedia.findFirst({
+    const media = (await this.database.runwayMedia.findFirst({
       where: { id, projectId },
-    });
+    })) ?? (await findProjectMediaSnapshot(this.database, projectId, id));
     if (!media) throw missing();
     return media;
   }
@@ -914,6 +944,20 @@ export class RunwayService {
     });
     if (!run) throw missing();
     return run;
+  }
+
+  private async lockShowForRun(tx: Transaction, projectId: string, runId: string) {
+    // Keep API admissions and cancellation ordered while the worker finishes a command.
+    const [show] = await tx.$queryRaw<{ archived: boolean }[]>`SELECT s.archived FROM runway_shows s
+      JOIN runway_runs r ON r.show_id = s.id AND r.project_id = s.project_id
+      WHERE r.id = ${runId} AND s.project_id = ${projectId} FOR NO KEY UPDATE OF s`;
+    if (!show) throw missing();
+    return show.archived;
+  }
+  private async lockActiveCommands(tx: Transaction, runId: string) {
+    // The worker also locks the active command before touching the run.
+    return tx.$queryRaw<{ status: "QUEUED" | "RUNNING" }[]>`SELECT status FROM runway_commands WHERE run_id = ${runId}
+      AND status IN ('QUEUED', 'RUNNING') FOR UPDATE`;
   }
   private async event(
     tx: Transaction,

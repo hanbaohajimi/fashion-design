@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { assistantResultsFixture } from "./assistant-results-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
+import { panAssistantCanvasUntil, withCanvasPan } from "./canvas-performance-pan";
 
 test.skip(
   process.env.ASSISTANT_RESULTS_PERF !== "1",
@@ -124,33 +125,9 @@ test("100对象与24批结果下滚动、比较和返回画布保持响应", asy
     .getByRole("button", { name: "关闭结果预览", exact: true })
     .click();
   await canvasAction(page, "查看全图");
-  await page.getByRole("button", { name: "抓手工具", exact: true }).click();
   await page.waitForTimeout(1200);
-  const board = await page
-    .getByLabel("无限白板", { exact: true })
-    .boundingBox();
-  if (!board) throw new Error("白板尚未显示");
-  const x = board.x + board.width * 0.5,
-    y = board.y + board.height * 0.5;
-  const returned = await sample(
-    page,
-    async (until) => {
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      let step = 0;
-      while (Date.now() < until) {
-        await page.mouse.move(
-          x + Math.sin(step / 12) * 130,
-          y + Math.cos(step / 12) * 70,
-          { steps: 3 },
-        );
-        await page.waitForTimeout(60);
-        step++;
-      }
-      await page.mouse.up();
-    },
-    "pointermove",
-  );
+  const returned = await withCanvasPan(page, () =>
+    sample(page, until => panAssistantCanvasUntil(page, until), "pointermove"));
   const report = {
     measuredAt: new Date().toISOString(),
     browser: browser.version(),

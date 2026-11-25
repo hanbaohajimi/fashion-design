@@ -8,13 +8,23 @@ const input = { kind: "all" as const, q: "", limit: 2 };
 const at = new Date("2026-11-09T01:00:00.000Z");
 function setup() {
   const table = () => ({ findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn() });
-  const db = { designAsset: table(), runwayMedia: table(), exportJob: table(), $queryRaw: vi.fn().mockResolvedValue([]), studioDocument: table() };
+  const db = { designAsset: table(), runwayMedia: table(), projectMediaSnapshot: { ...table(), findUnique: vi.fn() }, exportJob: { ...table(), findUnique: vi.fn(), updateMany: vi.fn() }, $queryRaw: vi.fn().mockResolvedValue([]), studioDocument: table() };
   const access = { require: vi.fn().mockResolvedValue({ capabilities: { edit: false } }) };
   const storage = { head: vi.fn().mockResolvedValue({ contentType: "image/webp", contentLength: 1234 }), createDownloadUrl: vi.fn().mockResolvedValue("https://storage.example/signed") };
   return { db, access, storage, service: new ProjectGeneratedFilesService(db as never, access as never, storage as never) };
 }
 
 describe("项目生成文件", () => {
+  it("同一时间的原媒体与复制媒体在游标边界按媒体编号稳定排序", async () => {
+    const { db, service } = setup();
+    const common = { kind: "final_video", mimeType: "video/mp4", createdAt: at, width: 240, height: 160, durationMs: 2000, sizeBytes: 100, originalName: "视频.mp4" };
+    db.runwayMedia.findMany.mockResolvedValue([{ ...common, id: "a", runId: "run", run: { showId: "show", show: { title: "系列媒体", archived: false } } }]);
+    db.projectMediaSnapshot.findMany.mockResolvedValue([{ ...common, id: "z" }]);
+    const page = await service.list("user", "copy", { kind: "video", q: "", limit: 1 });
+    expect(page.items).toMatchObject([{ resourceId: "z", title: "视频.mp4", sourceHref: null, contentUrl: "/api/projects/copy/runway/media/z/content" }]);
+    const cursor = decodeGeneratedFileCursor(page.nextCursor ?? undefined, "copy", { kind: "video", q: "", limit: 1 });
+    expect(cursor).toMatchObject({ id: "z", domain: "runway" });
+  });
   it("媒体行定位原节点，图片筛选包含已支持的WEBP导出", async () => {
     const { db, service } = setup();
     db.runwayMedia.findMany.mockResolvedValue([{ id: "video", kind: "FINAL_VIDEO", mimeType: "video/mp4", createdAt: at, width: 240, height: 160, durationMs: 2000, sizeBytes: 100, originalName: "demo.mp4", runId: "run", run: { showId: "show", show: { title: "秋冬成片", archived: false } } }]);
@@ -79,7 +89,7 @@ describe("项目生成文件", () => {
   });
   it("过期、输入媒体、外部历史地址和缺失文件不签名", async () => {
     const { db, storage, service } = setup();
-    db.exportJob.findFirst.mockResolvedValue({ status: "SUCCEEDED", expiresAt: at });
+    db.exportJob.findUnique.mockResolvedValue({ status: "SUCCEEDED", projectId: "p", id: "e", expiresAt: at });
     await expect(service.download("u", "p", "export", "e")).rejects.toThrow(GoneException);
     db.runwayMedia.findFirst.mockResolvedValue({ source: { input: true }, objectKey: "private/input" });
     await expect(service.download("u", "p", "runway", "r")).rejects.toThrow("不存在");
@@ -88,6 +98,34 @@ describe("项目生成文件", () => {
     db.designAsset.findFirst.mockResolvedValue({ url: "s3://missing" }); storage.head.mockRejectedValue(new Error("NoSuchKey"));
     await expect(service.download("u", "p", "asset", "a")).rejects.toThrow("记录仍已保留");
     expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+  });
+  it("生成文件从项目内找回导出，存储暂不可用或读取期间撤权时不签发、不改记录", async () => {
+    const { db, access, storage, service } = setup();
+    db.exportJob.findUnique.mockResolvedValue({ id: "e", projectId: "p", status: "SUCCEEDED", expiresAt: new Date(Date.now() + 60000),
+      fileName: "原始样册.pdf", objectKey: "private/series.pdf", sizeBytes: 1234 });
+    storage.head.mockRejectedValueOnce(new Error("Storage unavailable"));
+    await expect(service.download("user", "p", "export", "e")).rejects.toMatchObject({ status: 503, response: { code: "EXPORT_STORAGE_UNAVAILABLE" } });
+    expect(db.exportJob.findUnique).toHaveBeenCalledWith({ where: { id: "e", projectId: "p" }, omit: { lookbookSnapshot: true } });
+    access.require.mockResolvedValueOnce({}).mockRejectedValueOnce(new ForbiddenException());
+    await expect(service.download("user", "p", "export", "e")).rejects.toMatchObject({ status: 403 });
+    expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+    expect(db.exportJob.updateMany).not.toHaveBeenCalled();
+    await expect(service.download("user", "p", "export", "e")).resolves.toMatchObject({ fileName: "原始样册.pdf" });
+  });
+  it("服装秀成片的存储大小和记录必须相符，签发前需仍可读该项目", async () => {
+    const { db, access, storage, service } = setup();
+    db.runwayMedia.findFirst.mockResolvedValue({ sizeBytes: 1234, originalName: "秋季成片.mp4", objectKey: "private/runway", source: {} });
+    for (const length of [0, 1200, 1300, -1]) {
+      storage.head.mockResolvedValueOnce({ contentLength: length });
+      await expect(service.download("user", "project", "runway", "video")).rejects.toMatchObject({ status: 503 });
+    }
+    storage.head.mockRejectedValueOnce(new Error("Storage offline"));
+    await expect(service.download("user", "project", "runway", "video")).rejects.toMatchObject({ status: 503 });
+    access.require.mockResolvedValueOnce({}).mockRejectedValueOnce(new ForbiddenException());
+    await expect(service.download("user", "project", "runway", "video")).rejects.toMatchObject({ status: 403 });
+    expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+    await expect(service.download("user", "project", "runway", "video")).resolves.toMatchObject({ fileName: "秋季成片.mp4" });
+    expect(storage.createDownloadUrl).toHaveBeenCalledExactlyOnceWith("private/runway", 60, "秋季成片.mp4");
   });
   it("拒绝错误分页、类型和超长搜索，不把参数传到查询", () => {
     const files = { list: vi.fn(), download: vi.fn() }, controller = new ProjectGeneratedFilesController(files as never);

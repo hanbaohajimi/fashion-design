@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { finishImageEdit, prepareImageEdit, prepareInpaintInputs } from "./image-edit";
 import { aiGenerationRequestSchema, type AiGenerationRequest } from "@fashion/ai";
+import { readHeicPanel } from "../../tests/fixtures/heic-panel";
 const request: AiGenerationRequest = {
   taskType: "i2i",
   prompt: "去背景",
@@ -11,6 +12,25 @@ const request: AiGenerationRequest = {
   imageEdit: { intent: "remove_background" },
 };
 describe("图片编辑结果", () => {
+  it("HEIC 局部编辑和扩图沿用正立原图、按用户坐标保留原像素", async () => {
+    const source = await readHeicPanel();
+    const mask = await sharp({ create: { width: 160, height: 320, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer();
+    const normalized = await prepareInpaintInputs(source, mask);
+    const original = await sharp(normalized.source).raw().toBuffer({ resolveWithObject: true });
+    expect(original.info).toMatchObject({ width: 160, height: 320, channels: 4 });
+    const green = (240 * 160 + 120) * 4;
+    expect(original.data[green + 1]).toBeGreaterThan(150);
+    expect(original.data[green + 3]).toBe(128);
+
+    const edit = { ...request, imageEdit: { intent: "outpaint" as const, outpaint: { width: 800, height: 832, left: 32, top: 32 } } };
+    const put = vi.fn();
+    const prepared = await prepareImageEdit(edit, source, "heic-outpaint", { put, get: async () => source, delete: async () => {}, downloadUrl: async key => `https://private.test/${key}` });
+    expect(prepared).toMatchObject({ taskType: "inpaint", width: 800, height: 832 });
+    const generated = await sharp({ create: { width: 800, height: 832, channels: 4, background: "white" } }).png().toBuffer();
+    const expanded = await finishImageEdit(generated, edit, source);
+    const retained = await sharp(expanded).extract({ left: 32, top: 32, width: 160, height: 320 }).raw().toBuffer();
+    expect(retained.equals(original.data)).toBe(true);
+  });
   it.each(["empty", "structured", "legacy"] as const)("扩图准备后的%s参考仍是可实际提交的请求，并以扩展原图绑定蒙版", async (kind) => {
     const source = await sharp({ create: { width: 256, height: 256, channels: 4, background: "red" } }).png().toBuffer();
     const storage = { get: async () => source, delete: async () => {}, put: vi.fn(async () => {}), downloadUrl: async (key: string) => `https://private.test/${key}` };

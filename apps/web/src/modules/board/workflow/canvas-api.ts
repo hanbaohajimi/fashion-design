@@ -48,10 +48,12 @@ async function request<T>(
   if (!response.ok) {
     const value = (await response.json().catch(() => ({}))) as {
       message?: string;
+      code?: string;
     };
     throw new CanvasApiError(
       value.message ?? "白板操作未完成，请重试",
       response.status,
+      value.code,
     );
   }
   return response.json() as Promise<T>;

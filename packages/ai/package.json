@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fashion/image": "workspace:*",
     "@fashion/shared": "workspace:*",
     "onnxruntime-node": "1.21.0",
     "sharp": "0.35.5",

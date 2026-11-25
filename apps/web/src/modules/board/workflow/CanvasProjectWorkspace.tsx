@@ -247,7 +247,7 @@ function ProjectPanel({
               >
                 <StudioAssetNames data={data}>
                   {tab === "planning" ? (
-                    <CollectionWorkbench {...props} data={data} />
+                    <CollectionWorkbench {...props} data={data} active={open && !closing} />
                   ) : (
                     <RunwayWorkspace
                       {...props}

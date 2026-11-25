@@ -7,7 +7,7 @@ import {
   type PrismaClient,
 } from "@fashion/db";
 import { generationImageInputLimitError, type AiGenerationRequest } from "@fashion/ai";
-import type { DesignStepSnapshot } from "@fashion/shared";
+import type { DesignStepSnapshot, GenerationTaskEvent } from "@fashion/shared";
 import { privateStorageObjectKey } from "@fashion/shared";
 import {
   BadRequestException,
@@ -15,8 +15,8 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
-  ServiceUnavailableException,
 } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { withoutMaterialPurpose } from "@fashion/shared";
@@ -115,12 +115,21 @@ interface ExistingGenerationTask {
   readonly userId: string;
 }
 
+interface InpaintReferenceSelection {
+  projectId: string;
+  parentAssetId: string;
+  urls: string[];
+  maskUrl: string;
+}
+
 type GenerationAdmission =
   | { readonly kind: "created"; readonly taskId: string }
   | { readonly kind: "existing"; readonly task: ExistingGenerationTask };
 
 @Injectable()
 export class GenerationService {
+  private readonly logger = new Logger(GenerationService.name);
+
   constructor(
     @Inject(GENERATION_DB) private readonly database: GenerationDatabase,
     @Inject(GENERATION_JOBS) private readonly jobs: GenerationJobs,
@@ -213,17 +222,7 @@ export class GenerationService {
         message: "无权访问生成任务",
       });
     if (task.status !== GenerationTaskStatus.QUEUED) return;
-    try {
-      await this.jobs.enqueue(task.id, task.userId);
-    } catch (error) {
-      throw new ServiceUnavailableException(
-        {
-          code: "QUEUE_UNAVAILABLE",
-          message: "生成队列暂时不可用，请稍后重试",
-        },
-        { cause: error },
-      );
-    }
+    await this.dispatchAcceptedTask(task.id, task.userId);
   }
 
   async createForCollection(
@@ -251,17 +250,26 @@ export class GenerationService {
     frozenCompiled?: CompiledGenInput,
     fittingRoom?: { assetUrls: string[]; snapshotId: string },
   ): Promise<{ taskId: string }> {
-    if (request.projectId) {
-      await this.access.require(userId, request.projectId);
-    }
+    const project = request.projectId ? await this.access.require(userId, request.projectId) : null;
     assertImageInputLimit(request);
-    const inpaintReferences =
-      request.taskType === "inpaint" && request.referenceImageUrls
-        ? await this.assertInpaintReferences(request)
-        : undefined;
+    const selection = multiInpaintReferenceSelection(request);
     const taskId = createHash("sha256")
       .update(`${userId}\0${idempotencyKey}`)
       .digest("hex");
+    const presentationPolicy: PresentationPolicy = fittingRoom ? {
+      mode: "on_model", matchedSignals: ["fitting-room-front"],
+      version: PRESENTATION_POLICY_VERSION,
+    } : { mode: "preserve_source", matchedSignals: [], version: PRESENTATION_POLICY_VERSION };
+    const existing = await this.database.generationTask.findUnique({
+      where: { id: taskId },
+      select: { compiledPrompt: true, id: true, status: true, userId: true },
+    });
+    if (existing?.userId === userId) {
+      return this.replayExistingTask(existing, userId, replayFingerprint(existing, request, context, presentationPolicy), selection);
+    }
+
+    if (project?.archived) throw archivedGenerationProject();
+    const inpaintReferences = selection ? await this.assertInpaintReferences(selection) : undefined;
     const suppliedPrompt =
       frozenCompiled ??
       (compilerOptions.modelCalls
@@ -285,28 +293,11 @@ export class GenerationService {
       sources: (suppliedPrompt.sources ?? []).map((source) => { const clean = withoutMaterialPurpose(source); return { ...clean, role: clean.role ?? "reference" }; }),
       styleReferences: [], silhouetteReferences: [], fabricReferences: [], fabricInputs: [], patternReferences: [], detailReferences: [], paletteReferences: [], avoidLabels: [],
     };
-    const presentationPolicy: PresentationPolicy = fittingRoom ? {
-      mode: "on_model", matchedSignals: ["fitting-room-front"],
-      version: PRESENTATION_POLICY_VERSION,
-    } : { mode: "preserve_source", matchedSignals: [], version: PRESENTATION_POLICY_VERSION };
     const requestFingerprint = generationRequestFingerprint(
       request,
       context,
       presentationPolicy,
     );
-    const existing = await this.database.generationTask.findUnique({
-      where: { id: taskId },
-      select: {
-        compiledPrompt: true,
-        id: true,
-        status: true,
-        userId: true,
-      },
-    });
-    if (existing?.userId === userId) {
-      return this.replayExistingTask(existing, userId, replayFingerprint(existing, request, context, presentationPolicy));
-    }
-
     const parentAsset = await this.assertParentAsset(
       userId,
       request.projectId,
@@ -465,7 +456,11 @@ export class GenerationService {
         if (!user) {
           throw new NotFoundException({ code: "USER_NOT_FOUND", message: "用户不存在" });
         }
-        if (request.projectId) await this.access.require(userId, request.projectId, transaction);
+        if (request.projectId) {
+          // Keep archive and admission ordered through commit, after the account lock.
+          await transaction.$queryRaw(Prisma.sql`SELECT id FROM projects WHERE id = ${request.projectId} FOR SHARE`);
+        }
+        const currentProject = request.projectId ? await this.access.require(userId, request.projectId, transaction) : null;
         const concurrent = await transaction.generationTask.findUnique({
           where: { id: taskId },
           select: {
@@ -478,6 +473,7 @@ export class GenerationService {
         if (concurrent?.userId === userId) {
           return { kind: "existing", task: concurrent };
         }
+        if (currentProject?.archived) throw archivedGenerationProject();
         if (context?.slotKey) {
           const slot = { collectionId: context.collectionId, slotKey: context.slotKey };
           const [look, task] = await Promise.all([
@@ -571,28 +567,28 @@ export class GenerationService {
         admission.task,
         userId,
         replayFingerprint(admission.task, request, context, presentationPolicy),
+        selection,
       );
     }
 
-    try {
-      await this.jobs.enqueue(admission.taskId, userId);
-    } catch (error) {
-      throw new ServiceUnavailableException(
-        {
-          code: "QUEUE_UNAVAILABLE",
-          message: "生成队列暂时不可用，请稍后重试",
-        },
-        { cause: error },
-      );
-    }
-
+    await this.dispatchAcceptedTask(admission.taskId, userId);
     return { taskId: admission.taskId };
+  }
+
+  private async dispatchAcceptedTask(taskId: string, userId: string): Promise<void> {
+    try {
+      await this.jobs.enqueue(taskId, userId);
+    } catch {
+      // TaskDispatchService reconciles every persisted QUEUED task, including projectless tasks.
+      this.logger.warn(`生成任务 ${taskId} 已受理，等待队列恢复后派发`);
+    }
   }
 
   private async replayExistingTask(
     task: ExistingGenerationTask,
     userId: string,
     requestFingerprint: string,
+    selection?: InpaintReferenceSelection,
   ): Promise<{ taskId: string }> {
     const persistedFingerprint = compiledPromptFingerprint(task.compiledPrompt);
     if (
@@ -605,46 +601,29 @@ export class GenerationService {
       });
     }
 
+    // Only an exact, previously accepted request may refer to archived inputs.
+    // Legacy tasks without a stored fingerprint still require active references.
+    if (selection) await this.assertInpaintReferences(selection, persistedFingerprint !== null);
     if (task.status === GenerationTaskStatus.QUEUED) {
-      try {
-        await this.jobs.enqueue(task.id, userId);
-      } catch (error) {
-        throw new ServiceUnavailableException(
-          {
-            code: "QUEUE_UNAVAILABLE",
-            message: "生成队列暂时不可用，请稍后重试",
-          },
-          { cause: error },
-        );
-      }
+      await this.dispatchAcceptedTask(task.id, userId);
     }
     return { taskId: task.id };
   }
 
   private async assertInpaintReferences(
-    request: Extract<GenerationCreateRequest, { taskType: "inpaint" }>,
+    { projectId, parentAssetId, urls, maskUrl }: InpaintReferenceSelection,
+    includeArchived = false,
   ) {
-    if (!request.projectId || !request.parentAssetId)
-      throw new BadRequestException("多参考局部编辑必须关联项目及原始父资产");
-    const urls = request.referenceImageUrls ?? [];
-    if (!urls.length || urls.length > 16)
-      throw new BadRequestException("局部编辑需要 1–16 张参考图片");
-    const unique = [...new Set([...urls, request.maskImageUrl])];
-    if (unique.some((url) => !objectKeyFrom(url)))
-      throw new BadRequestException("局部编辑参考与蒙版必须是当前项目私有资产");
     const assets = await this.database.designAsset.findMany({
-      where: { projectId: request.projectId, archivedAt: null, url: { in: unique } },
+      where: { projectId, ...(includeArchived ? {} : { archivedAt: null }), url: { in: [...new Set([...urls, maskUrl])] } },
+      select: { id: true, url: true },
     });
-    const ordered = urls.map((url) => assets.find((asset) => asset.url === url));
-    const mask = assets.find((asset) => asset.url === request.maskImageUrl);
+    const ordered = urls.map((url, index) => assets.find((asset) =>
+      asset.url === url && (index > 0 || asset.id === parentAssetId)));
+    const mask = assets.find((asset) => asset.url === maskUrl);
     if (!mask || ordered.some((asset) => !asset))
       throw new BadRequestException("局部编辑参考或蒙版已移除或不属于当前项目");
     const images = ordered.filter((asset) => asset !== undefined);
-    if (
-      images[0]?.id !== request.parentAssetId ||
-      images[0]?.url !== request.referenceImageUrl
-    )
-      throw new BadRequestException("蒙版必须对应第一张原始父资产，不能以细节参考替换");
     return { images, mask };
   }
 
@@ -707,15 +686,35 @@ export class GenerationService {
     const task = await this.database.generationTask.findFirst({
       where: { id: taskId },
     });
+    return this.toView(await this.readableTask(userId, task));
+  }
+
+  async getEvent(userId: string, taskId: string): Promise<GenerationTaskEvent> {
+    const row = await this.database.generationTask.findFirst({
+      where: { id: taskId },
+      select: { id: true, userId: true, projectId: true, status: true, updatedAt: true },
+    });
+    const task = await this.readableTask(userId, row);
+    return {
+      taskId: task.id,
+      status: task.status.toLowerCase() as GenerationTaskEvent["status"],
+      timestamp: task.updatedAt.toISOString(),
+    };
+  }
+
+  private async readableTask<T extends { projectId: string | null; userId: string }>(
+    userId: string,
+    task: T | null,
+  ): Promise<T> {
     if (!task) {
       throw new NotFoundException({
         code: "GENERATION_TASK_NOT_FOUND",
         message: "生成任务不存在",
       });
     }
-    if(task.projectId) await this.access.require(userId,task.projectId);
-    else if(task.userId!==userId) throw new ForbiddenException("无权读取该任务");
-    return this.toView(task);
+    if (task.projectId) await this.access.require(userId, task.projectId);
+    else if (task.userId !== userId) throw new ForbiddenException("无权读取该任务");
+    return task;
   }
 
   async list(
@@ -910,6 +909,24 @@ function assertImageInputLimit(request: AiGenerationRequest): void {
   const reservedImages = request.taskType === "i2i" && request.imageEdit?.intent === "feedback" ? 1 : 0;
   const message = generationImageInputLimitError(request, reservedImages);
   if (message) throw new BadRequestException({ code: "INVALID_REQUEST", message });
+}
+
+function archivedGenerationProject(): ForbiddenException {
+  return new ForbiddenException({ code: "PROJECT_ARCHIVED", message: "项目已归档，请先恢复项目后继续生成" });
+}
+
+function multiInpaintReferenceSelection(request: GenerationCreateRequest): InpaintReferenceSelection | undefined {
+  if (request.taskType !== "inpaint" || !request.referenceImageUrls) return undefined;
+  const urls = request.referenceImageUrls;
+  if (!request.projectId || !request.parentAssetId)
+    throw new BadRequestException("多参考局部编辑必须关联项目及原始父资产");
+  if (!urls.length || urls.length > 16)
+    throw new BadRequestException("局部编辑需要 1–16 张参考图片");
+  if ([...urls, request.maskImageUrl].some((url) => !objectKeyFrom(url)))
+    throw new BadRequestException("局部编辑参考与蒙版必须是当前项目私有资产");
+  if (urls[0] !== request.referenceImageUrl)
+    throw new BadRequestException("蒙版必须对应第一张原始父资产，不能以细节参考替换");
+  return { projectId: request.projectId, parentAssetId: request.parentAssetId, urls, maskUrl: request.maskImageUrl };
 }
 
 function recoverGenerationRequest(task: {

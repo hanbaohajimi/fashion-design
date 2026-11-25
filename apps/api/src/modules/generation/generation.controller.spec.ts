@@ -28,6 +28,7 @@ describe("generation HTTP contract", () => {
     cancel: vi.fn(),
     create: vi.fn(),
     get: vi.fn(),
+    getEvent: vi.fn(),
     list: vi.fn(),
     setCandidateDisposition: vi.fn(),
   };
@@ -289,6 +290,20 @@ describe("generation HTTP contract", () => {
       .expect(400);
 
     expect(generationService.list).not.toHaveBeenCalled();
+  });
+
+  it("已完成任务的 SSE 直接送达已授权的终态", async () => {
+    generationService.getEvent.mockResolvedValue({
+      taskId: "task-1", status: "succeeded", timestamp: "2026-01-01T00:00:00.000Z",
+    });
+    const response = await request(app.getHttpServer())
+      .get("/generations/task-1/events")
+      .set("Cookie", "fashion_access_token=valid-token")
+      .expect(200)
+      .expect("Content-Type", /text\/event-stream/);
+    expect(response.text).toContain("event: generation");
+    expect(response.text).toContain('"status":"succeeded"');
+    expect(generationService.getEvent).toHaveBeenCalledExactlyOnceWith("user-1", "task-1");
   });
 
   it("PATCH /generations/:id/candidates/:index 持久化候选处置", async () => {

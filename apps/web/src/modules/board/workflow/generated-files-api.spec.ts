@@ -60,3 +60,23 @@ it("有效下载由浏览器处理，保留中文文件名", async () => {
   await downloadGeneratedFile("project", file(), new AbortController());
   expect(name).toBe("设计原图.png"); expect(href).toBe("https://storage.example/original?signature=test");
 });
+
+it.each([410, 503])("保留下载失败的 HTTP %i，以便界面区分重新导出和重试下载", async status => {
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ message: "文件读取失败" }, { status })));
+  await expect(downloadGeneratedFile("project", file(), new AbortController())).rejects.toMatchObject({ status, message: "文件读取失败" });
+  expect(click).not.toHaveBeenCalled();
+});
+
+it("签名超时后释放操作，迟到的地址不会触发下载", async () => {
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => {
+    deadline.abort(new DOMException("timeout", "TimeoutError"));
+    return Response.json({ url: "/result", fileName: "样册.pdf" });
+  }));
+  await expect(downloadGeneratedFile("project", file(), new AbortController())).rejects.toThrow("获取下载地址超时");
+  expect(timeout).toHaveBeenCalledWith(20_000);
+  expect(click).not.toHaveBeenCalled();
+});

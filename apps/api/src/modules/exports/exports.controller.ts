@@ -23,6 +23,12 @@ import { CurrentUser } from "../auth/current-user.decorator";
 const exportIdSchema = z.string().min(1).max(100);
 const PRIVATE_NO_STORE = "private, no-store";
 
+function checkedExportId(id: string): string {
+  const result = exportIdSchema.safeParse(id);
+  if (!result.success) throw new BadRequestException({ code: "INVALID_EXPORT_ID", message: "导出任务编号不合法" });
+  return result.data;
+}
+
 @Controller("exports")
 export class ExportsController {
   constructor(
@@ -77,29 +83,22 @@ export class ExportsController {
     @Param("id") exportId: string,
     @Res() response: Response,
   ): Promise<void> {
-    const result = exportIdSchema.safeParse(exportId);
-    if (!result.success)
-      throw new BadRequestException({
-        code: "INVALID_EXPORT_ID",
-        message: "导出任务编号不合法",
-      });
     response.setHeader("Cache-Control", PRIVATE_NO_STORE);
     response.redirect(
       307,
-      await this.exportsService.downloadUrl(user.userId, result.data),
+      await this.exportsService.downloadUrl(user.userId, checkedExportId(exportId)),
     );
+  }
+
+  @Get(":id/download")
+  @Header("Cache-Control", PRIVATE_NO_STORE)
+  async download(@CurrentUser() user: AuthenticatedUser, @Param("id") exportId: string) {
+    return { url: await this.exportsService.downloadUrl(user.userId, checkedExportId(exportId)) };
   }
 
   @Get(":id")
   @Header("Cache-Control", PRIVATE_NO_STORE)
   get(@CurrentUser() user: AuthenticatedUser, @Param("id") exportId: string) {
-    const result = exportIdSchema.safeParse(exportId);
-    if (!result.success) {
-      throw new BadRequestException({
-        code: "INVALID_EXPORT_ID",
-        message: "导出任务编号不合法",
-      });
-    }
-    return this.exportsService.get(user.userId, result.data);
+    return this.exportsService.get(user.userId, checkedExportId(exportId));
   }
 }

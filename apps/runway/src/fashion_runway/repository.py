@@ -101,13 +101,21 @@ class Repository:
         return run
 
     @contextmanager
-    def fenced(self):
+    def fenced(self, *, allow_stopped=False):
         with self.connection.transaction():
+            # Project deletion and archival take an exclusive row lock. Check
+            # access after this lock so a stale provider result cannot publish.
+            project = self.one("""SELECT p.id FROM projects p JOIN runway_runs r ON r.project_id=p.id
+                WHERE r.id=%s FOR SHARE OF p""", (self.command["run_id"],))
+            if not project:
+                raise LostLease("COMMAND_LEASE_LOST")
             row = self.one("""SELECT id FROM runway_commands WHERE id=%s AND status='RUNNING'
                 AND lease_owner=%s AND execution_epoch=%s AND lease_until>CURRENT_TIMESTAMP FOR UPDATE""",
                            (self.command["id"], self.settings.worker_id, self.command["execution_epoch"]))
             if not row:
                 raise LostLease("COMMAND_LEASE_LOST")
+            if not allow_stopped:
+                self.check()
             yield
 
     def event(self, run_id: str, event_type: str, data: dict):
@@ -139,13 +147,15 @@ class Repository:
                 lease_until=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=%s""", (status, error_code, self.command["id"]))
 
     def fail(self, error_code: str, attention=False, canceled=False):
-        with self.fenced():
+        with self.fenced(allow_stopped=True):
             run_id = self.command["run_id"]
             # The API can accept cancellation while a provider call is in flight.
-            run = self.one("SELECT cancel_requested_at FROM runway_runs WHERE id=%s FOR UPDATE", (run_id,))
-            if run["cancel_requested_at"] is not None:
+            self.one("SELECT id FROM runway_runs WHERE id=%s FOR UPDATE", (run_id,))
+            try:
+                self.check()
+            except ExecutionStopped as error:
                 canceled = True
-                error_code = "CANCEL_REQUESTED"
+                error_code = str(error)
             status = "CANCELED" if canceled else "NEEDS_ATTENTION" if attention else "FAILED"
             self.connection.execute("""UPDATE runway_runs SET status=%s,version=version+1,updated_at=CURRENT_TIMESTAMP,
                 state=jsonb_set(state,'{errorCode}',to_jsonb(%s::text)),
@@ -187,17 +197,16 @@ class Repository:
             raise ValueError("MEDIA_NOT_IN_RUN")
         return item
 
-    def save_media(self, record: dict):
+    def _save_media(self, record: dict):
         from psycopg import sql
         fields = list(record)
-        with self.fenced():
-            self.connection.execute(sql.SQL("INSERT INTO runway_media ({}) VALUES ({}) ON CONFLICT(id) DO NOTHING").format(
-                sql.SQL(",").join(map(sql.Identifier, fields)), sql.SQL(",").join(sql.Placeholder() for _ in fields)),
-                [Jsonb(record[key]) if key == "source" else record[key] for key in fields])
+        self.connection.execute(sql.SQL("INSERT INTO runway_media ({}) VALUES ({}) ON CONFLICT(id) DO NOTHING").format(
+            sql.SQL(",").join(map(sql.Identifier, fields)), sql.SQL(",").join(sql.Placeholder() for _ in fields)),
+            [Jsonb(record[key]) if key == "source" else record[key] for key in fields])
 
     def save_media_and_complete(self, record: dict, attempt_id: str):
         """Metadata and operation completion commit together after the object is durable."""
         with self.fenced():
-            self.save_media(record)
+            self._save_media(record)
             self.connection.execute("""UPDATE runway_step_attempts SET status='SUCCEEDED',output_media_ids=%s,
                 updated_at=CURRENT_TIMESTAMP WHERE id=%s""", ([record["id"]], attempt_id))

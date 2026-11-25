@@ -8,6 +8,7 @@ import {
   carryStudioSaveDraft,
   confirmStudioSave,
   pendingStudioSaves,
+  pendingPlanningSaves,
   saveStudioOperation,
   studioSaveKey,
   type StudioSaveContext,
@@ -51,6 +52,14 @@ function slotFixture(): StudioDocumentView {
   return { id: "slot-1", type: "COLLECTION_SLOT", version: 2, currentRevision, revisions: [currentRevision] };
 }
 const lost = () => Promise.reject(new TypeError("网络响应丢失"));
+
+it("款式保存恢复限定原系列，即使提交时修改了所属系列", async () => {
+  const scope = { ...context(), sourceCollectionId: "collection-old" };
+  await expect(saveStudioOperation(scope.projectId, slot(), scope, lost)).rejects.toThrow();
+  expect(await pendingPlanningSaves(scope.accountId, scope.projectId, "collection-1")).toEqual([]);
+  expect(await pendingPlanningSaves(scope.accountId, scope.projectId, "collection-old")).toHaveLength(1);
+  expect(await pendingPlanningSaves("other", scope.projectId, "collection-old")).toEqual([]);
+});
 
 it("刷新后读取完整提交，复用原请求、目标与版本；不自动重发", async () => {
   const scope = context();

@@ -1,6 +1,6 @@
 "use client";
 
-import type { FittingBoundModel, FittingHotspot } from "@fashion/shared";
+import type { FittingBoundModel, FittingFrontView, FittingHotspot } from "@fashion/shared";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import styles from "./fitting-room.module.css";
 
@@ -41,9 +41,11 @@ export function FittingPins({ pins, width, height, show, onPick, zoom = 1 }: {
   </div>;
 }
 
-export function FittingFrontStage({ model, front, fallbackUrl, pins, zoom, onPick }: {
+export function FittingFrontStage({ model, front, run, showReference, fallbackUrl, pins, zoom, onPick }: {
   model: FittingBoundModel;
   zoom: number;
+  run: Pick<FittingFrontView, "id" | "status"> | null;
+  showReference: boolean;
   front?: { assetId: string; url: string } | undefined;
   fallbackUrl?: string | undefined;
   pins: StagePin[];
@@ -55,33 +57,45 @@ export function FittingFrontStage({ model, front, fallbackUrl, pins, zoom, onPic
   const [attempt, setAttempt] = useState(0);
   const [baseFailure, setBaseFailure] = useState<string | null>(null);
   const currentRef = useRef<Plate | null>(null);
+  const [pending, setPending] = useState<{ id: string; previousUrl?: string | undefined } | null>(null);
   const assetId = front?.assetId;
   const url = front?.url;
+  // A ready response omits the previous result. Keep that image on stage until the new one decodes.
+  const previousUrl = fallbackUrl ?? current?.url;
+  if (run && (run.status === "queued" || run.status === "running") &&
+      (pending?.id !== run.id || pending.previousUrl !== previousUrl)) {
+    setPending({ id: run.id, previousUrl });
+  }
+  if (showReference && previous) setPrevious(null);
+  const liveResult = Boolean(pending && run?.id === pending.id);
+  const fallback = fallbackUrl ?? (liveResult ? pending?.previousUrl : undefined);
   useEffect(() => {
     if (!assetId || !url || currentRef.current?.id === assetId) return;
-    const baseUrl = currentRef.current?.url ?? fallbackUrl ?? model.url;
     let active = true;
     const image = new Image();
     image.src = url;
     void image.decode().then(() => {
       if (!active) return;
       const plate = { id: assetId, url, width: image.naturalWidth, height: image.naturalHeight };
-      setPrevious(window.matchMedia("(prefers-reduced-motion: reduce)").matches ? null : baseUrl);
+      const reveal = liveResult && !showReference && !document.hidden &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      setPrevious(reveal ? fallback ?? model.url : null);
+      setPending(null);
       currentRef.current = plate;
       setCurrent(plate);
       setErrorAsset(null);
     }).catch(() => { if (active) setErrorAsset(assetId); });
     return () => { active = false; };
-  }, [assetId, url, model.url, fallbackUrl, attempt]);
-  const matching = Boolean(current && current.id === assetId);
+  }, [assetId, url, liveResult, showReference, model.url, fallback, attempt]);
+  const matching = Boolean(!showReference && current && current.id === assetId);
   const revealing = Boolean(previous && matching);
-  const baseImage = (revealing ? previous : matching ? current?.url : fallbackUrl) ?? model.url;
+  const baseImage = (showReference ? model.url : revealing ? previous : matching ? current?.url : fallback) ?? model.url;
   return <div className={styles.stageImage}>
     <div key={revealing ? "previous-" + current?.id : "base-" + attempt} className={revealing ? styles.retiring : undefined}>
     {/* eslint-disable-next-line @next/next/no-img-element */}
     <img className={styles.photo}
       src={baseImage} onLoad={() => setBaseFailure(null)} onError={() => setBaseFailure(baseImage)}
-      alt={revealing ? "" : matching ? `${model.name}正面试穿` : fallbackUrl ? "上一次试穿" : `${model.name}参考图`}
+      alt={revealing ? "" : matching ? `${model.name}正面试穿` : fallback && !showReference ? "上一次试穿" : `${model.name}参考图`}
       draggable={false} /></div>
     {revealing && current ? <div key={current.id} className={styles.reveal} onAnimationEnd={() => setPrevious(null)}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -89,8 +103,8 @@ export function FittingFrontStage({ model, front, fallbackUrl, pins, zoom, onPic
     </div> : null}
     {revealing ? <div className={styles.scan} aria-hidden="true" /> : null}
     {current ? <FittingPins pins={pins} zoom={zoom} width={current.width} height={current.height} show={matching && !previous} onPick={onPick} /> : null}
-    {(assetId && errorAsset === assetId) || (baseFailure === baseImage && !revealing) ? <div className={styles.imageError} role="alert">
-      {assetId || fallbackUrl ? "正面图暂未加载。" : "模特参考图暂未加载。"} <button type="button" onClick={() => setAttempt(value => value + 1)}>重新加载</button>
+    {(!showReference && assetId && errorAsset === assetId) || (baseFailure === baseImage && !revealing) ? <div className={styles.imageError} role="alert">
+      {!showReference && (assetId || fallback) ? "正面图暂未加载。" : "模特参考图暂未加载。"} <button type="button" onClick={() => setAttempt(value => value + 1)}>重新加载</button>
     </div> : null}
   </div>;
 }

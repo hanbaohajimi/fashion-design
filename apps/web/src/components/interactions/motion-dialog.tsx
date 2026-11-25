@@ -177,6 +177,8 @@ export function MotionDialog({ open = true, label, children, onClose, onAfterClo
       if (event.key === "Escape") event.stopPropagation();
     }}
     onKeyDownCapture={event => {
+      // The top dialog owns its keyboard loop even when nested in a workbench.
+      if (!(event.target instanceof Element) || event.target.closest("dialog") !== event.currentTarget) return;
       if (variant === "guide") event.stopPropagation();
       if (event.key !== "Tab") return;
       event.stopPropagation();

@@ -5,7 +5,9 @@ import type { INestApplication } from "@nestjs/common";
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import type { RunwayRunView, RunwayShowView } from "@fashion/shared";
 import type { NextFunction, Response } from "express";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import request from "supertest";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -152,6 +154,27 @@ describe.skipIf(process.env.RUNWAY_PIPELINE_INTEGRATION !== "1")("服装秀 HTTP
     expect(Math.abs((mixed.durationMs ?? 0) - (final.durationMs ?? 0))).toBeLessThan(50);
     const mixedPath = `${base}/media/${mixed.id}/content`;
     await http().get(mixedPath).set("Range", "bytes=0-63").expect(206);
-    await http().get(`${mixedPath}?download=1`).expect("Content-Disposition", /^attachment/u).expect(200);
+    for (const media of [mixed, final]) {
+      const delivered = await http().get(`${base}/media/${media.id}/content?download=1`).buffer(true)
+        .parse((response, callback) => {
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(chunk));
+          response.on("error", callback);
+          response.on("end", () => callback(null, Buffer.concat(chunks)));
+        })
+        .expect("Content-Disposition", /^attachment/u).expect(200);
+      const original = await prisma.runwayMedia.findUniqueOrThrow({ where: { id: media.id }, select: { sha256: true, sizeBytes: true } });
+      expect(delivered.body.length).toBe(original.sizeBytes);
+      expect(createHash("sha256").update(delivered.body).digest("hex")).toBe(original.sha256);
+      if (process.env.TRIAL_E2E === "1" && process.env.RUNWAY_PROVIDER_MODE === "mock") {
+        const output = resolve(__dirname, "../../../../../output/runway-delivery");
+        await mkdir(output, { recursive: true });
+        await writeFile(resolve(output, media.id === mixed.id ? "scored-test.mp4" : "silent-test.mp4"), delivered.body);
+      }
+    }
+    const directory = await http().get(`${base}/shows`).query({ view: "directory", q: created.title }).expect(200);
+    expect(directory.body.items).toEqual([{ id: created.id, title: created.title, archived: false, updatedAt: expect.any(String) }]);
+    expect(directory.body.nextCursor).toBeNull();
+    await http().get(`${base}/shows`).query({ view: "directory" }).set("x-runway-test-user", outsiderId).expect(403);
   }, 240_000);
 });

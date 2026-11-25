@@ -5,6 +5,8 @@ import {
   prisma,
 } from "@fashion/db";
 import { HttpStatus } from "@nestjs/common";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { ContextCompilerService } from "../generation/compiler/context-compiler.service";
 import { GenerationService } from "../generation/generation.service";
@@ -15,12 +17,52 @@ import { DesignAssetsService } from "./design-assets.service";
 const service = new DesignAssetsService(prisma, {
   createDownloadUrl: async (objectKey: string) =>
     `https://signed.test/${objectKey}`,
-  head: async () => ({ contentLength: 1, contentType: "image/png" }),
+  head: async () => ({ contentLength: 1024, contentType: "image/png" }),
 } as never);
 
 describe("DesignAssetsService lineage integration", () => {
   afterAll(async () => {
     await prisma.$disconnect();
+  });
+
+  it("全尺寸 HEIC 转码期间项目被删除，已读取的预览也不会发给浏览器", async () => {
+    const fixture = await createImportFixture();
+    const source = await readFile(resolve(__dirname, "../../../../../tests/fixtures/upload/color-panel-mif1.heic"));
+    const assetId = crypto.randomUUID();
+    const readPrefix = vi.fn(async () => {
+      await prisma.project.update({ where: { id: fixture.projectId }, data: { deletedAt: new Date() } });
+      return source;
+    });
+    try {
+      await prisma.designAsset.create({ data: { id: assetId, rootAssetId: assetId, projectId: fixture.projectId,
+        url: `s3://originals/test/${assetId}/source`, operation: DesignAssetOperation.IMPORTED } });
+      const images = new DesignAssetsService(prisma, { head: async () => ({ contentType: "image/heic", contentLength: source.length }), readPrefix } as never);
+      await expect(images.displayImage(fixture.userId, assetId)).rejects.toMatchObject({ status: 404 });
+      expect(readPrefix).toHaveBeenCalledOnce();
+    } finally { await prisma.user.delete({ where: { id: fixture.userId } }); }
+  });
+
+  it("原图核验时归档项目会拒绝首次导入，已完成导入可在归档后读取同一回执", async () => {
+    const fixture = await createImportFixture();
+    const { userId, fileId, projectId } = fixture;
+    const head = vi.fn(async () => {
+      await prisma.project.update({ where: { id: projectId }, data: { archived: true } });
+      return { contentLength: 1024, contentType: "image/png" };
+    });
+    const importing = new DesignAssetsService(prisma, { head } as never);
+    try {
+      await expect(importing.importFile(userId, projectId, fileId)).rejects.toMatchObject({ status: 403, response: { code: "PROJECT_ARCHIVED" } });
+      expect(await prisma.designAsset.count({ where: { projectId } })).toBe(0);
+      expect(await prisma.designStep.count({ where: { projectId } })).toBe(0);
+      await prisma.project.update({ where: { id: projectId }, data: { archived: false } });
+      const [first, second] = await Promise.all([service.importFile(userId, projectId, fileId), service.importFile(userId, projectId, fileId)]);
+      expect(second).toEqual(first);
+      expect(await prisma.designStep.count({ where: { projectId } })).toBe(1);
+      await prisma.project.update({ where: { id: projectId }, data: { archived: true } });
+      head.mockRejectedValue(new Error("storage unavailable"));
+      await expect(importing.importFile(userId, projectId, fileId)).resolves.toEqual(first);
+      expect(head).toHaveBeenCalledOnce();
+    } finally { await prisma.user.delete({ where: { id: userId } }); }
   });
 
   it("新画布被修改或移除后仍按真实执行版本读取旧候选路径", async () => {

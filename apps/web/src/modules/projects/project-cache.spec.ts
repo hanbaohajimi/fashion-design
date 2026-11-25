@@ -23,7 +23,7 @@ describe("项目缓存按操作隔离", () => {
     client.setQueryData(key, data);
     client.setQueryData(projectKeys.list("", "archived", "user-a"), page([{ ...item("archived"), archived: true }]));
     client.setQueryData(projectKeys.list("", "active", "user-b"), page([item("private")]));
-    expect(latestProjectCache(client, "user-a", "active")).toEqual(data);
+    expect(latestProjectCache(client, "user-a", "active")).toEqual({ data, search: "" });
     expect(latestProjectCache(client, "user-c", "active")).toBeUndefined();
     expect(latestProjectCache(client, undefined, "active")).toBeUndefined();
   });

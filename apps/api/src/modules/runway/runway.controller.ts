@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -11,6 +12,7 @@ import {
   Query,
   Req,
   Res,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { Readable } from "node:stream";
@@ -68,8 +70,12 @@ export class RunwayController {
   shows(
     @CurrentUser() user: AuthenticatedUser,
     @Param("projectId") project: string,
+    @Query() query: Record<string, unknown> = {},
   ) {
-    return this.runway.list(user.userId, project);
+    const { view, ...filters } = query;
+    if (view === undefined) return this.runway.list(user.userId, project);
+    if (view === "directory") return this.runway.directory(user.userId, project, filters);
+    throw new BadRequestException("服装秀列表视图无效");
   }
   @Post("shows")
   @Header("Cache-Control", "private, no-store")
@@ -216,13 +222,7 @@ export class RunwayController {
     @Res() response: Response,
   ) {
     const media = await this.runway.media(user.userId, project, id);
-    response.set({
-      "Cache-Control": "private, no-store",
-      "Accept-Ranges": "bytes",
-      "Content-Type": media.mimeType,
-      "X-Content-Type-Options": "nosniff",
-      "Content-Disposition": `${download === "1" ? "attachment" : "inline"}; filename="runway-media"; filename*=UTF-8''${encodeURIComponent(media.originalName)}`,
-    });
+    response.set({ "Cache-Control": "private, no-store", "Accept-Ranges": "bytes" });
     const range = normalizedRange(rawRange, media.sizeBytes);
     if (range === null) {
       response
@@ -231,17 +231,39 @@ export class RunwayController {
         .end();
       return;
     }
-    const object = await this.storage.get(media.objectKey, range);
-    if (!object.Body) {
-      response.status(404).end();
-      return;
+    const unavailable = () => new ServiceUnavailableException("文件暂时无法读取，请稍后重试；制作记录仍已保留。");
+    if (media.sizeBytes < 1) throw unavailable();
+    const requestedBytes = range?.slice("bytes=".length);
+    const expectedRange = requestedBytes ? `bytes ${requestedBytes}/${media.sizeBytes}` : undefined;
+    const [start, end] = requestedBytes?.split("-") ?? [];
+    const expectedLength = requestedBytes ? Number(end) - Number(start) + 1 : media.sizeBytes;
+    const lifetime = new AbortController();
+    const disconnected = () => lifetime.abort();
+    if (response.destroyed) return;
+    response.once("close", disconnected);
+    let body: Readable | undefined;
+    try {
+      const object = await this.storage.get(media.objectKey, range, lifetime.signal).catch(() => {
+        throw unavailable();
+      });
+      body = object.Body as Readable | undefined;
+      if (lifetime.signal.aborted) return;
+      // Validate the very GET that supplies the bytes. A prior HEAD cannot
+      // establish the total length of a different object returned to a range GET.
+      if (!body || object.ContentLength !== expectedLength || object.ContentRange !== expectedRange) throw unavailable();
+      response.status(range ? 206 : 200).set({
+        "Content-Type": media.mimeType,
+        "Content-Length": String(expectedLength),
+        "Content-Disposition": `${download === "1" ? "attachment" : "inline"}; filename="runway-media"; filename*=UTF-8''${encodeURIComponent(media.originalName)}`,
+        "X-Content-Type-Options": "nosniff",
+        ...(expectedRange ? { "Content-Range": expectedRange } : {}),
+      });
+      await pipeline(body, response);
+    } catch (error) {
+      if (!lifetime.signal.aborted) throw error;
+    } finally {
+      response.off("close", disconnected);
+      if (body && !body.destroyed) body.destroy();
     }
-    response.status(range ? 206 : 200);
-    if (object.ContentRange) response.set("Content-Range", object.ContentRange);
-    response.set(
-      "Content-Length",
-      String(object.ContentLength ?? media.sizeBytes),
-    );
-    await pipeline(object.Body as Readable, response);
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildFabricUploadFormData, validateFabricUpload } from "./fabric-api";
-import { canManageFabric, filterFabricsByTag } from "./fabric-filters";
+import { canManageFabric, fabricFilterHref, filterFabricsByTag, readFabricFilters } from "./fabric-filters";
 import type { Fabric } from "./fabric-types";
 
 function fabric(id: string, tags: readonly string[]): Fabric {
@@ -30,6 +30,23 @@ describe("filterFabricsByTag", () => {
 
     expect(filterFabricsByTag(fabrics, "sum")).toEqual([fabrics[0]]);
     expect(filterFabricsByTag(fabrics, "轻")).toEqual([fabrics[0]]);
+  });
+});
+
+describe("面料检索地址", () => {
+  it("规格可独立移除，保留画布来源、关键词与有效的零克重下限", () => {
+    const old = new URL("https://example.test/fabrics?from=board&boardId=project&search=A17&fiber=棉#samples");
+    const next = new URL(fabricFilterHref(old, { specs: { minWeightGsm: 0, maxWeightGsm: 235.5 }, scope: "user" }), old);
+    expect(readFabricFilters(next.searchParams)).toEqual({ search: "A17", scope: "user", specs: { minWeightGsm: 0, maxWeightGsm: 235.5 } });
+    expect(next.searchParams.get("boardId")).toBe("project");
+    expect(next.hash).toBe("#samples");
+  });
+  it("外部地址中的非法规格不阻断本次检索", () => {
+    const params = new URLSearchParams({ category: " 梭织 ", fiber: "麻".repeat(61), scope: "other", minWeightGsm: "300", maxWeightGsm: "100" });
+    expect(readFabricFilters(params)).toEqual({ search: "", scope: "all", specs: { category: "梭织" } });
+    params.set("minWeightGsm", "-1");
+    params.set("maxWeightGsm", "Infinity");
+    expect(readFabricFilters(params).specs).toEqual({ category: "梭织" });
   });
 });
 

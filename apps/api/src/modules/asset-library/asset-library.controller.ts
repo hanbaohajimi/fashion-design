@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Header,
+  Headers,
   Inject,
   Param,
   Patch,
@@ -16,6 +17,7 @@ import type { AuthenticatedUser } from "../auth/auth.types";
 import { CurrentUser } from "../auth/current-user.decorator";
 import { assetDomainSchema, assetQuerySchema } from "./asset-library.schemas";
 import { AssetLibraryService } from "./asset-library.service";
+import { acceptsPngDisplay } from "../files/heif-display";
 
 const identity = z.object({
   domain: assetDomainSchema,
@@ -70,11 +72,13 @@ export class AssetLibraryController {
     @CurrentUser() user: AuthenticatedUser,
     @Param() params: unknown,
     @Res() response: Response,
+    @Headers("accept") accept?: string,
   ) {
     const { domain, id } = parse(identity, params);
+    response.vary("Accept");
     response.redirect(
       307,
-      (await this.assets.file(user.userId, domain, id, false)).url,
+      (await this.assets.file(user.userId, domain, id, false, acceptsPngDisplay(accept))).url,
     );
   }
 }

@@ -17,7 +17,15 @@
 | `pnpm local:start` / `start-platform.ps1` | Windows 本地启动；支持 `-DryRun`、`-SkipInstall`、`-NoBrowser` |
 | `check-ports.mjs`、`check-ports.spec.mjs` | 基础设施端口检查、避让及对应测试 |
 | `audit-dependencies.mjs`、`verify-dependency-security.mjs` | 依赖审计与验证 |
-| `run-visual-e2e.mjs`、`run-trial-e2e.mjs` | 固定浏览器视觉验收与隔离应用验收 |
+| `run-visual-e2e.mjs`、`run-trial-e2e.mjs` | 固定浏览器视觉验收与隔离应用验收。真实应用链路使用本地模型替身。设置 `TRIAL_RUN_ID` 后，测试容器和卷按编号隔离，运行日志、浏览器报告和下载产物按编号保存。固定端口仍需串行使用。 |
+| `TRIAL_VERIFY_SIMILARITY=1`（用于 `pnpm test:e2e:real`） | 本机已有配置的 CLIP 权重时，额外核对浏览器显示的扩展款分数、单款摘要和完整配对结果，并附上该次读取记录。默认 API 端口 4301 已被占用时，可用 `TRIAL_API_PORT` 指定空闲端口。 |
+| `TRIAL_VERIFY_SIMILARITY_RETRY=1`（同一启动器） | 需要本机 CLIP 权重。在隔离系列中临时让一张款图不可读并恢复，暂停试用 Redis 后重放重试请求、复制在途项目，再核对原图摘要、生成任务数和三款的配对分数。浏览器产物含 `similarity-retry.json`。 |
+| `TRIAL_VERIFY_EXPORT_DELIVERY=1`（同一启动器） | 在已有样册的系列中导出修订版并取回历史原件，将上传的 WebP 款图导出为 PDF，再用两个已截断的试用文件核对资产库和项目生成文件的下载反馈。 |
+| `TRIAL_VERIFY_LOOKBOOK_SNAPSHOT=1`（同一启动器） | 暂停隔离导出队列，先提交冬季样册，再修改项目和系列名称、色板并新增一款。恢复队列后下载两个已受理版本并核对款数与文件名，原请求重放应返回冬季版本。 |
+| `TRIAL_VERIFY_UPLOAD_RECOVERY=1`（同一启动器） | 在两个试用项目中复核原图补传、缩略图重试和 HEIC 预览。在画布上传与图片节点上传参考时切断第二张的成功回执，再核对恢复后的三项素材、命令编号和节点草稿。结果存入 `upload-recovery.json`。 |
+| `TRIAL_VERIFY_HEIF_WORKFLOW=1`（同一启动器） | 使用私有 HEIC 原件验证资产库预览与原件下载、原图取色、画布旋转、系列扩展和 CLIP 比对，随后核对高清图片和 PDF。需要本机已配置的 CLIP 权重。结果存入 `heif-workflow.json`。 |
+| `TRIAL_VERIFY_GENERATION_LIFECYCLE=1`（同一启动器） | 暂停隔离生成队列，对比删除、升级前已删除和归档项目的排队任务，核对本地模型调用、资产与工作流终态。结果存入 `generation-lifecycle.json`。 |
+| `TRIAL_VERIFY_PROJECT_COPY_RECOVERY=1`（同一启动器） | 服务端创建副本后中断浏览器回执，刷新并核对同一编号。再删除隔离源项目，验证成片和配乐在二次副本中的播放、分段读取及原件下载。结果存入 `project-copy-recovery.json`。 |
 | `retry-image-pull.mjs`、`retry-image-pull.spec.mjs` | 隔离验收的 Supabase 镜像拉取限流最多尝试三次，间隔 15／30 秒；完整启动日志保存在 `output/trial-runtime/supabase-start.log`；回归测试纳入 `pnpm test:startup`，其他启动或业务错误直接失败 |
 | `capture-ui-audit.mjs`、`create-ui-comparison.mjs`、`export-design-system.mjs` | 界面检查、前后对照与运行时设计变量导出 |
 | `manual/archive/render-painting-loaders.mjs` | 已退役的绘画等待媒体制作工具，仅输出到 `output/painting-loaders-archive/` |

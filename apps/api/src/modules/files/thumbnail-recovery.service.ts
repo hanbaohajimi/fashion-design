@@ -7,7 +7,7 @@ import {
   type OnModuleInit,
 } from "@nestjs/common";
 import { FILES_DB, THUMBNAIL_JOBS } from "./files.service";
-import type { ThumbnailJobs } from "./thumbnail-queue.service";
+import { ensureThumbnailJob, type ThumbnailJobs } from "./thumbnail-queue.service";
 
 const BATCH_SIZE = 100;
 const INTERVAL_MS = 15_000;
@@ -55,7 +55,7 @@ export class ThumbnailRecoveryService implements OnModuleInit, OnModuleDestroy {
         completedAt: { lte: new Date(Date.now() - DISPATCH_GRACE_MS) },
         ...(this.cursor ? { id: { gt: this.cursor } } : {}),
       },
-      select: { id: true },
+      select: { id: true, completedAt: true },
       orderBy: { id: "asc" },
       take: BATCH_SIZE,
     });
@@ -63,9 +63,7 @@ export class ThumbnailRecoveryService implements OnModuleInit, OnModuleDestroy {
     for (const file of files) {
       if (this.stopping) break;
       try {
-        // The queue uses the file ID and preserves waiting/active jobs; the
-        // processor checks the current upload generation before committing.
-        await this.jobs.enqueue(file.id);
+        await ensureThumbnailJob(this.database, this.jobs, file.id, file.completedAt);
       } catch {
         this.logger.warn(`缩略图任务 ${file.id} 恢复等待重试`);
       }

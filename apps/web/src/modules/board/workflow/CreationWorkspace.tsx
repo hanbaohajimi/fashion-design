@@ -6,14 +6,15 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { createShapeId, isEqual, useEditor, useValue, type Editor, type TLShapeId } from "tldraw";
 import { canvasCreationDraftSchema, emptyCanvasCreationDraft, isAvailableAssistantPanel, numberCreationDraft, type CanvasCreation, type CanvasCreationDraft, type CanvasCreationModule, type CreationInputBinding, type CreateCanvasCreationInput, type CreationResultView } from "@fashion/shared";
 import { useDraftScope } from "../../../components/drafts/use-persistent-draft";
-import { completeUpload, putOriginal, signImageUpload, validateImage, waitForThumbnail, imageMimeType } from "../file-upload-api";
-import { prepareCanvasImageAsset, runCanvasCommand } from "./canvas-api";
+import { importCanvasUpload, type CanvasUploadReceipt } from "./import-canvas-upload";
+import type { CanvasUploadAttempt, CanvasUploadCache } from "./use-canvas-upload-batch";
+import { CanvasApiError, isRejectedCanvasCommand, prepareCanvasImageAsset, runCanvasCommand } from "./canvas-api";
 import { fetchWorkflow, type WorkflowGraph } from "./workflow-api";
 import { nodeImageUrl } from "./workflow-graph";
 import { CreationComposer, nodeInput, type CreationComposerHandle } from "./CreationComposer";
 import { CreationShapeUtil, CREATION_SHAPE_TYPE, type CreationShape } from "./CreationShape";
 import { useCanvasCreations } from "./use-canvas-creations";
-import { creationOverlayLayout, connectionCurve, emptyCreationPosition, type ScreenRect } from "./creation-layout";
+import { creationConnectionLines, creationOverlayLayout, connectionCurve, emptyCreationPosition } from "./creation-layout";
 import { CreationWorkspaceContext } from "./creation-context";
 import { creationCatalog } from "./creation-catalog";
 import { CreationCatalogPanel } from "./CreationCatalogPanel";
@@ -31,7 +32,7 @@ import { useCanvasResourceImport } from "./use-canvas-resource-import";
 import { CanvasVideoPlayer } from "./CanvasVideoPlayer";
 import nodeStyles from "./node-entry.module.css";
 import { ManualTextEditor } from "./ManualTextEditor";
-import { referenceNumbersFor } from "./creation-reference";
+import { referenceNumbersFor, removeRejectedConnection } from "./creation-reference";
 import { mergeAssistantConnectionDraft, syncAssistantCreationDraft, type AssistantCreationContext } from "./assistant-creation-context";
 import { readCanvasImageDimensions } from "./canvas-image-sizing";
 
@@ -58,15 +59,17 @@ interface Props {
   onGraph: (graph: WorkflowGraph) => void;
   onError: (message: string | null) => void;
   flush: () => Promise<void>;
+  applyUploadReceipt: (receipt: CanvasUploadReceipt, signal: AbortSignal) => Promise<void>;
   refreshCanvas: () => Promise<void>;
   onEnsureConversation?: () => Promise<string>;
   onVisitReference?: (nodeId: string) => boolean;
   children: ReactNode;
 }
 
-export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actions, onGraph, onError, flush, refreshCanvas, onEnsureConversation, onVisitReference, children }: Props) {
+export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actions, onGraph, onError, flush, applyUploadReceipt, refreshCanvas, onEnsureConversation, onVisitReference, children }: Props) {
   const editor = useEditor();
   const scope = useDraftScope();
+  const [uploadCache] = useState<CanvasUploadCache>(() => new Map());
   const preferenceKey = scope ? `fashion:creative-canvas:${scope.accountId}` : "";
   const [initialPreferences] = useState(() => {
     try {
@@ -116,17 +119,23 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
   const createPackets = useRef(new Map<string, CreateCanvasCreationInput>());
   const live = useRef({ graph, onGraph, onError, controller, drafts, flush });
   useLayoutEffect(() => { live.current = { graph, onGraph, onError, controller, drafts, flush }; }, [graph, onGraph, onError, controller, drafts, flush]);
-  const refreshGraph = async () => { live.current.onGraph(await fetchWorkflow(projectId)); };
-  const imports = useCanvasResourceImport(projectId, {
-    onGraph,
-    attach: async (targetId, nodeId) => {
-      const owner = live.current.controller;
-      if (owner.hasPendingSave(targetId)) await owner.retrySave(targetId);
-      if (owner.get(targetId)?.currentResult?.sourceNodeId !== nodeId) await owner.update(targetId, { mediaNodeId: nodeId });
-      window.dispatchEvent(new Event("fashion-workflow:refresh"));
-    },
-    placed: async nodeId => { locateResource.current = nodeId; await refreshCanvas(); },
+  const refreshGraph = async () => {
+    const graph = await fetchWorkflow(projectId);
+    if (assistantScope.current) live.current.onGraph(graph);
+  };
+  const refreshSubmittedRun = () => refreshGraph().catch(() => {
+    if (assistantScope.current) live.current.onError("生成任务已提交，画布资料暂未同步，可在创作历史中查看进度。");
   });
+  const attachResource = async (targetId: string, nodeId: string, signal?: AbortSignal) => {
+    const owner = live.current.controller;
+    if (owner.hasPendingSave(targetId)) await owner.retrySave(targetId);
+    signal?.throwIfAborted();
+    if (owner.get(targetId)?.currentResult?.sourceNodeId !== nodeId) await owner.update(targetId, { mediaNodeId: nodeId });
+    signal?.throwIfAborted();
+    window.dispatchEvent(new Event("fashion-workflow:refresh"));
+  };
+  const revealResource = async (nodeId: string) => { locateResource.current = nodeId; await refreshCanvas(); };
+  const imports = useCanvasResourceImport(projectId, { onGraph, attach: attachResource, placed: revealResource });
   const openResources = (tab: "upload" | "existing", targetId?: string) => {
     resourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setResourceSession({ tab, kind: targetId ? "video" : "all", ...(targetId ? { targetId } : {}) });
@@ -195,20 +204,31 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     const container = editor.getContainer(); container.addEventListener("fashion-creation:prepare", prepare);
     return () => container.removeEventListener("fashion-creation:prepare", prepare);
   }, [canEdit, editor]);
+  const placements = useValue("creation-page-layout", () => {
+    return editor.getCurrentPageShapes().filter((shape) => !editor.isShapeHidden(shape)).flatMap((shape) => {
+      if (!shape.meta.canvasNodeId && shape.type !== CREATION_SHAPE_TYPE) return [];
+      const bounds = editor.getShapePageBounds(shape);
+      if (!bounds) return [];
+      const rect = { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h };
+      return [{ id: shape.id, nodeId: String(shape.meta.canvasNodeId ?? ""), creationId: shape.type === CREATION_SHAPE_TYPE ? shape.props.creationId : "", image: shape.type === "fashion-image" || shape.type === CREATION_SHAPE_TYPE, rect, locked: editor.isShapeOrAncestorLocked(shape) }];
+    });
+  }, [editor]);
   const state = useValue("creation-screen-layout", () => {
     const viewport = editor.getViewportScreenBounds();
     const hovered = editor.getHoveredShapeId();
     const selected = editor.getOnlySelectedShapeId();
-    const shapes = editor.getCurrentPageShapes().filter((shape) => !editor.isShapeHidden(shape)).flatMap((shape) => {
-      if (!shape.meta.canvasNodeId && shape.type !== CREATION_SHAPE_TYPE) return [];
-      const bounds = editor.getShapePageBounds(shape);
-      if (!bounds) return [];
-      const origin = editor.pageToScreen({ x: bounds.x, y: bounds.y });
-      const rect: ScreenRect = { x: origin.x - viewport.x, y: origin.y - viewport.y, w: bounds.w * editor.getZoomLevel(), h: bounds.h * editor.getZoomLevel() };
-      return [{ id: shape.id, nodeId: String(shape.meta.canvasNodeId ?? ""), creationId: shape.type === CREATION_SHAPE_TYPE ? shape.props.creationId : "", image: shape.type === "fashion-image" || shape.type === CREATION_SHAPE_TYPE, rect, locked: editor.isShapeOrAncestorLocked(shape), active: shape.id === selected || shape.id === hovered }];
-    });
-    return { shapes, selected, readOnly: editor.getIsReadonly(), viewport: { x: viewport.x, y: viewport.y, w: viewport.w, h: viewport.h }, idle: editor.isIn("select.idle") };
-  }, [editor]);
+    const origin = editor.pageToViewport({ x: 0, y: 0 });
+    const zoom = editor.getZoomLevel();
+    const shapes = placements.map(shape => ({
+      ...shape,
+      active: shape.id === selected || shape.id === hovered,
+      rect: {
+        x: shape.rect.x * zoom + origin.x, y: shape.rect.y * zoom + origin.y,
+        w: shape.rect.w * zoom, h: shape.rect.h * zoom,
+      },
+    }));
+    return { shapes, selected, origin, zoom, readOnly: editor.getIsReadonly(), viewport: { x: viewport.x, y: viewport.y, w: viewport.w, h: viewport.h }, idle: editor.isIn("select.idle") };
+  }, [editor, placements]);
   const selected = state.shapes.find((shape) => shape.id === state.selected);
   const selectedCreation = controller.items.find((item) => item.id === selected?.creationId);
   const imageCreationHistory = selectedCreation?.module === "image" && selectedCreation.runs.length
@@ -217,6 +237,9 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
   const source = graph.nodes.find((node) => node.id === selected?.nodeId);
   const selectedKey = selectedCreation?.id ?? source?.id;
   const promptModule = !selectedCreation || ["image", "text"].includes(selectedCreation.module);
+  // Plain source images have no creation brief. A brief already being edited
+  // remains available for inspection if the project becomes read-only.
+  const showCreationControls = Boolean(selectedCreation || (!state.readOnly && canEdit) || (selectedKey && drafts[selectedKey]));
   const textMode = selectedCreation?.module === "text" ? (drafts[selectedCreation.id] ?? selectedCreation.draft).textMode ?? "ai" : null;
   const bounds = selected ? creationOverlayLayout(selected.rect, state.viewport) : null;
   const editable = ready && canEdit && controller.canEdit;
@@ -225,7 +248,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
   const selectionEditable = layoutEditable && controller.canEdit && source?.status !== "proposed";
   const framedSelection = useRef<string | null>(null);
   useEffect(() => {
-    if (!selected?.image || !state.idle || framedSelection.current === selected.id || state.viewport.w < 700 || state.viewport.h < 650) return;
+    if (!showCreationControls || !selected?.image || !state.idle || framedSelection.current === selected.id || state.viewport.w < 700 || state.viewport.h < 650) return;
     framedSelection.current = selected.id;
     const availableBottom = state.viewport.h - 340;
     const desiredY = Math.max(160, Math.min(selected.rect.y, availableBottom - selected.rect.h));
@@ -233,7 +256,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     if (Math.abs(shift) > 8 && selected.rect.h < availableBottom - 70) {
       const camera = editor.getCamera(); editor.setCamera({ ...camera, y: camera.y + shift / camera.z });
     }
-  }, [editor, selected, state.idle, state.viewport.h, state.viewport.w]);
+  }, [editor, selected, showCreationControls, state.idle, state.viewport.h, state.viewport.w]);
 
   const preferences = (connections: boolean, entries = recent) => {
     setShowConnections(connections); setRecent(entries);
@@ -340,7 +363,8 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       const item = pending ? selectedCreation : await saveDraft(draft, revision);
       if (!pending && !isEqual(item.draft, draft)) throw new Error("创作要求在提交前已变化，尚未生成；请核对当前输入。");
       const conversationId = onEnsureConversation ? await onEnsureConversation() : undefined;
-      await controller.run(item.id, conversationId); await refreshGraph();
+      await controller.run(item.id, conversationId);
+      void refreshSubmittedRun();
     } catch (cause) {
       if (!(cause instanceof DOMException && cause.name === "AbortError")) onError(cause instanceof Error ? cause.message : "创作未能提交，输入已保留");
       throw cause;
@@ -384,7 +408,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
         editor.select(id);
         frameNewNode(editor, id);
       }
-      if (submission) { await submission; await refreshGraph(); }
+      if (submission) { await submission; void refreshSubmittedRun(); }
     } catch (cause) {
       if (!(cause instanceof DOMException && cause.name === "AbortError")) onError(cause instanceof Error ? cause.message : "图片修改未能提交，输入已保留");
       throw cause;
@@ -415,10 +439,12 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
   const connect = async (binding: CreationInputBinding, creationId: string) => {
     if (connectionFlight.current) return;
     const target = live.current.controller.items.find((item) => item.id === creationId);
-    if (!target) return;
+    if (!target || editor.getIsReadonly() || !live.current.controller.canEdit) return;
     if (target.module === "video") throw new Error("视频节点目前只支持导入，请从已有资源中选择视频");
+    if (binding.creationId === creationId) throw new Error("创作节点不能引用自身，请选择下游节点。");
     const draft = live.current.drafts[creationId] ?? target.draft;
     if (draft.inputs.some((input) => binding.nodeId ? input.nodeId === binding.nodeId : Boolean(binding.creationId && input.creationId === binding.creationId))) { setConnection(null); return; }
+    if (draft.inputs.length >= 16) throw new Error("每次创作最多引用 16 项，请先移除一项。");
     const next = { ...draft, inputs: [...draft.inputs, binding] };
     connectionFlight.current = true;
     setDrafts((current) => ({ ...current, [creationId]: next }));
@@ -428,6 +454,17 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       if (composer.current?.targetKey === creationId) composer.current.setRevision(item.revision);
       setDrafts((current) => { const latest = current[creationId]; return { ...current, [creationId]: latest && JSON.stringify(latest) !== JSON.stringify(next) ? latest : item.draft }; });
       setConnection(null);
+    } catch (cause) {
+      const { controller, graph } = live.current;
+      const accepted = controller.get(creationId)?.draft.inputs.some(input => input.id === binding.id);
+      if (!accepted && (isRejectedCanvasCommand(cause) || cause instanceof CanvasApiError && cause.status === 409)) {
+        setConnection(null);
+        setDrafts(current => {
+          const latest = current[creationId];
+          return latest ? { ...current, [creationId]: removeRejectedConnection(latest, binding.id, graph, controller.items) } : current;
+        });
+      }
+      throw cause;
     } finally { connectionFlight.current = false; }
   };
   const connectionRef = useRef(connection);
@@ -440,7 +477,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       const current = connectionRef.current; if (!current) return;
       const view = geometryRef.current.viewport;
       const x = event.clientX - view.x, y = event.clientY - view.y;
-      const target = geometryRef.current.shapes.find((shape) => shape.creationId && x >= shape.rect.x - 44 && x <= shape.rect.x + shape.rect.w && y >= shape.rect.y && y <= shape.rect.y + shape.rect.h);
+      const target = geometryRef.current.shapes.find((shape) => !shape.locked && shape.creationId && x >= shape.rect.x - 44 && x <= shape.rect.x + shape.rect.w && y >= shape.rect.y && y <= shape.rect.y + shape.rect.h);
       if (target) report(connect(current.binding, target.creationId));
     };
     const cancel = (event: KeyboardEvent) => { if (event.key === "Escape") setConnection(null); };
@@ -450,26 +487,13 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [Boolean(connection)]);
 
-  const lines = useMemo(() => {
-    const result: { id: string; from: ScreenRect; to: ScreenRect; draft: boolean }[] = [];
-    for (const target of controller.items) {
-      const to = state.shapes.find((shape) => shape.creationId === target.id);
-      if (!to) continue;
-      for (const binding of (drafts[target.id] ?? target.draft).inputs) {
-        const from = state.shapes.find((shape) => binding.creationId ? shape.creationId === binding.creationId : shape.nodeId === binding.nodeId);
-        if (from) result.push({ id: `${target.id}:${binding.id}`, from: from.rect, to: to.rect, draft: true });
-      }
-    }
-    for (const target of state.shapes.filter((shape) => !shape.creationId && shape.nodeId)) {
-      const tools = graph.edges.filter((edge) => edge.targetNodeId === target.nodeId).map((edge) => edge.sourceNodeId);
-      const sourceIds = graph.edges.filter((edge) => tools.includes(edge.targetNodeId)).map((edge) => edge.sourceNodeId);
-      for (const id of new Set(sourceIds)) {
-        const from = state.shapes.find((shape) => shape.nodeId === id);
-        if (from) result.push({ id: `legacy:${id}:${target.id}`, from: from.rect, to: target.rect, draft: false });
-      }
-    }
-    return result;
-  }, [controller.items, drafts, graph.edges, state.shapes]);
+  const lines = useMemo(() => showConnections ? creationConnectionLines(placements, controller.items, drafts, graph.edges) : [],
+    [controller.items, drafts, graph.edges, placements, showConnections]);
+  const connectionPaths = useMemo(() => lines.map(({ id, from, to, draft }) => <path key={id} data-draft={draft}
+    d={connectionCurve(
+      { x: (from.x + from.w) * state.zoom, y: (from.y + from.h / 2) * state.zoom },
+      { x: to.x * state.zoom, y: (to.y + to.h / 2) * state.zoom },
+    )} />), [lines, state.zoom]);
   async function openEntry(entryId: string, actionId?: string) {
     if (entryId === "project-planning") entryId = "collections";
     if (imageCreationHistory?.id === entryId && selectedCreation) {
@@ -523,23 +547,35 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       setConnection(null);
     } finally { creatingLock.current = false; setCreating(false); }
   };
-  const importFile = async (file: File, signal: AbortSignal, progress: (percent: number) => void) => {
-    if (imports.pending) throw new Error("请先确认上一次资源导入");
-    const mime = imageMimeType(file), video = ["video/mp4", "video/webm"].includes(mime);
-    if (resourceSession?.targetId && !video) throw new Error("请选择MP4或WebM视频");
-    const error = video ? file.size > 100 * 1024 * 1024 ? "视频不能超过100MB" : null : validateImage(file);
-    if (error || !file.size) throw new Error(error ?? "文件为空");
-    await flush(); signal.throwIfAborted();
-    const signed = await signImageUpload(projectId, file, signal);
-    const completed = signed.upload ? await putOriginal(signed.upload, file, { signal, onProgress: event => { if (event.total > 0) progress(Math.round(event.loaded / event.total * 100)); } }).then(() => completeUpload(signed.file.id)) : signed.file;
-    if (!video) await waitForThumbnail(signed.file.id, completed);
-    signal.throwIfAborted();
-    const existing = live.current.graph.nodes.find(node => node.payload.fileAssetId === signed.file.id && node.kind === "asset");
-    const placement = existing && state.shapes.find(shape => shape.nodeId === existing.id);
-    if (placement && !resourceSession?.targetId) { editor.select(placement.id); return; }
-    const center = editor.getViewportPageBounds().center;
-    const command = video ? { type: "import_reference_video" as const, mutationId: crypto.randomUUID(), fileId: signed.file.id, placement: resourceSession?.targetId ? "reference" as const : "canvas" as const, position: { x: center.x - 180, y: center.y - 150 } } : { type: "import_reference_image" as const, mutationId: crypto.randomUUID(), fileId: signed.file.id, placement: "canvas" as const, position: { x: center.x - 170, y: center.y - 220 } };
-    await imports.execute(command, resourceSession?.targetId);
+  const importFile = async (attempt: CanvasUploadAttempt, forComposer = false) => {
+    if (!forComposer && imports.pending) throw new Error("请先确认上一次资源导入");
+    const targetId = forComposer ? undefined : resourceSession?.targetId;
+    const nodeId = await importCanvasUpload(projectId, attempt, {
+      kind: targetId ? "video" : forComposer ? "image" : "all",
+      flush,
+      apply: applyUploadReceipt,
+      placement: file => {
+        const existing = live.current.graph.nodes.find(node => node.payload.fileAssetId === file.id && node.kind === "asset");
+        const center = editor.getViewportPageBounds().center;
+        const mutationId = attempt.row.id;
+        if (existing && !targetId && !forComposer) {
+          const visible = editor.getCurrentPageShapes().find(shape => shape.meta.canvasNodeId === existing.id && !editor.isShapeHidden(shape));
+          if (visible) return existing.id;
+          return { type: "place_canvas_material", mutationId, nodeId: existing.id, expectedUpdatedAt: existing.updatedAt, placement: "canvas", position: { x: center.x, y: center.y } };
+        }
+        return file.mimeType.startsWith("video/")
+          ? { type: "import_reference_video", mutationId, fileId: file.id, placement: targetId ? "reference" : "canvas", position: { x: center.x - 180, y: center.y - 150 } }
+          : { type: "import_reference_image", mutationId, fileId: file.id, placement: "canvas", position: { x: center.x - 170, y: center.y - 220 } };
+      },
+    });
+    if (targetId) await attachResource(targetId, nodeId, attempt.signal);
+    else if (!forComposer) {
+      const shape = editor.getCurrentPageShapes().find(item => item.meta.canvasNodeId === nodeId && !editor.isShapeHidden(item));
+      if (shape) { editor.select(shape.id); frameNewNode(editor, shape.id); }
+      else await revealResource(nodeId);
+    }
+    attempt.signal.throwIfAborted();
+    return nodeId;
   };
   const chooseResource = async (choice: CanvasResourceChoice) => {
     if (imports.pending) throw new Error("请先确认上一次资源导入");
@@ -562,18 +598,6 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     const prepared = await prepareCanvasImageAsset(projectId, source, selected?.id);
     if (prepared.graph) live.current.onGraph(prepared.graph);
     actions.onOpenImageTool?.(prepared.nodeId, prepared.assetId, action);
-  };
-  const upload = async (files: readonly File[]) => {
-    const inputs: CreationInputBinding[] = [];
-    for (const file of files) {
-      const error = validateImage(file); if (error) throw new Error(error);
-      const signed = await signImageUpload(projectId, file);
-      const uploaded = signed.upload ? await putOriginal(signed.upload, file).then(() => completeUpload(signed.file.id)) : signed.file;
-      await waitForThumbnail(signed.file.id, uploaded);
-      const result = await runCanvasCommand(projectId, { type: "import_reference_image", mutationId: crypto.randomUUID(), fileId: signed.file.id, placement: "canvas" });
-      live.current.onGraph(result.graph); inputs.push({ id: crypto.randomUUID(), nodeId: result.nodeId });
-    }
-    return inputs;
   };
   const historyItem = controller.items.find((item) => item.id === history);
   const adoptResult = async (creationId: string, nodeId: string) => {
@@ -671,7 +695,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       {connection ? <CanvasAction label="取消连接" icon="close" onClick={() => setConnection(null)} /> : null}
     </div> : null}
     {showConnections ? <div className={styles.connectionLayer} aria-label="创作输入连接">
-      <svg aria-hidden="true" width="100%" height="100%">{lines.map((line) => <path key={line.id} d={connectionCurve({ x: line.from.x + line.from.w, y: line.from.y + line.from.h / 2 }, { x: line.to.x, y: line.to.y + line.to.h / 2 })} data-draft={line.draft} />)}{connection ? <path d={connectionCurve(connection.from, connection.to)} data-draft="true" /> : null}</svg>
+      <svg aria-hidden="true" width="100%" height="100%"><g transform={`translate(${state.origin.x} ${state.origin.y})`}>{connectionPaths}</g>{connection ? <path d={connectionCurve(connection.from, connection.to)} data-draft="true" /> : null}</svg>
       {editable ? state.shapes.filter((shape) => shape.active || connection && shape.creationId).map((shape) => <div key={shape.id}>
         {shape.creationId || shape.image ? <button type="button" className={styles.port} disabled={shape.locked || Boolean(connection && !shape.creationId)} style={{ left: shape.rect.x - 32, top: shape.rect.y + shape.rect.h / 2 - 11 }} aria-label={connection ? `连接到${controller.items.find((item) => item.id === shape.creationId)?.title ?? "创作节点"}` : "选择图片参考"} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => {
           event.stopPropagation();
@@ -689,7 +713,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
         }} onClick={(event) => { if (event.detail !== 0) return; const binding = bindingFor(shape); if (binding) { const from = { x: shape.rect.x + shape.rect.w, y: shape.rect.y + shape.rect.h / 2 }; setConnection({ binding, from, to: from }); } }} /> : null}
       </div>) : null}
     </div> : null}
-    {selected?.image && selectedKey && bounds && state.idle && !functionsOpen && !moduleSession && promptModule ? <>
+    {selected?.image && selectedKey && bounds && state.idle && !functionsOpen && !moduleSession && promptModule && showCreationControls ? <>
       {selectedCreation?.module === "text" && (textMode === "manual" || selectedCreation.runs.length > 0) ? (
       <div className={styles.nodeToolbar} data-compact={bounds.compact} data-creation-node-tools style={{ left: bounds.toolbarX, top: bounds.toolbarY, width: bounds.toolbarWidth }} role="toolbar" aria-label="创作操作" onPointerDown={(event) => event.stopPropagation()}>
         <div className={nodeStyles.textToolbar}>
@@ -704,7 +728,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
           <CanvasAction label="取消选择" icon="close" onClick={() => editor.selectNone()} />
         </div>
       </div>) : null}
-      <CreationComposer ref={composer} bottomLimit={bounds.composerBottom} onDraftState={setDraftState} creations={controller.items} onVisitReference={onVisitReference} onPreviewReference={(view, referenceActions) => setPreview({ ...view, referenceActions })} key={composerKey} creation={selectedCreation} source={source}
+      <CreationComposer ref={composer} bottomLimit={bounds.composerBottom} onDraftState={setDraftState} creations={controller.items} onVisitReference={onVisitReference} onPreviewReference={(view, referenceActions) => setPreview({ ...view, referenceActions })} key={JSON.stringify([scope?.accountId, projectId, composerKey])} creation={selectedCreation} source={source}
         resultEditing={resultKey && resultBaseline && selectedCreation ? {
           key: resultKey,
           baseline: resultBaseline,
@@ -720,7 +744,8 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
         submitting={Boolean(selectedCreation && controller.isSubmitting(selectedCreation.id))}
         pendingSave={Boolean(selectedCreation && controller.hasPendingSave(selectedCreation.id))} onRetrySave={() => selectedCreation ? controller.retrySave(selectedCreation.id) : Promise.resolve()}
         style={{ left: bounds.x, top: bounds.composerY, width: bounds.width, ...(textMode === "manual" ? { display: "none" } : {}) }} onChange={(draft) => setDrafts((current) => ({ ...current, [composerKey ?? selectedKey]: draft }))}
-        onSave={async (draft, revision) => { await saveDraft(draft, revision); }} onGenerate={generate} onUpload={upload} />
+        onSave={async (draft, revision) => { await saveDraft(draft, revision); }} onGenerate={generate}
+        uploadCache={uploadCache} onUpload={async attempt => ({ id: attempt.row.id, nodeId: await importFile(attempt, true) })} />
     </> : null}
     {selectedCreation?.module === "video" && bounds && !resourceSession ? <div className={`${styles.nodeToolbar} ${nodeStyles.videoPanel}`} data-compact={bounds.compact} style={{ left: bounds.x, top: bounds.composerY, width: bounds.width }} role="toolbar" aria-label="视频操作" onPointerDown={event => event.stopPropagation()}>
       <CanvasAction label={selectedCreation.currentResult ? "更换视频" : "上传视频"} text={selectedCreation.currentResult ? "更换视频" : "上传视频"} icon="add" disabled={!selectionEditable} onClick={() => openResources("upload", selectedCreation.id)} />
@@ -737,8 +762,8 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       <CanvasAction label="查看成果" icon="history" disabled={!selectedCreation.runs.length} onClick={() => setHistory(selectedCreation.id)} />
     </div> : null}
     {controller.error ? <div className={styles.loadError} role="alert">{controller.error}<button type="button" onClick={() => report(controller.refresh())}>重新载入创作记录</button></div> : null}
-    {imports.pending ? <div className={styles.loadError} role="status">资源导入尚未确认<button onClick={() => report(imports.execute())}>确认上次导入</button></div> : null}
-    {resourceSession ? <CanvasResourcePicker key={`${projectId}:${resourceSession.targetId ?? "canvas"}:${resourceSession.tab}`} projectId={projectId} graph={graph} creations={controller.items} pending={Boolean(imports.pending)} onRetry={() => imports.execute()} kind={resourceSession.kind} initialTab={resourceSession.tab} onClose={closeResources} onChoose={chooseResource} onUpload={importFile} /> : null}
+    {imports.pending && !imports.importing && !resourceSession ? <div className={styles.loadError} role="status">资源导入尚未确认<button onClick={() => report(imports.execute())}>确认上次导入</button></div> : null}
+    {resourceSession ? <CanvasResourcePicker key={JSON.stringify([scope?.accountId, projectId, resourceSession.targetId, resourceSession.tab])} projectId={projectId} graph={graph} creations={controller.items} pending={Boolean(imports.pending)} importing={imports.importing} onRetry={() => imports.execute()} kind={resourceSession.kind} initialTab={resourceSession.tab} onClose={closeResources} onChoose={chooseResource} uploadTarget={resourceSession.targetId ?? "canvas"} uploadCache={uploadCache} onUpload={importFile} /> : null}
     {functionsOpen ? <WorkflowDialog label="全部功能模块" className={catalogStyles.dialog} onClose={() => setFunctionsOpen(false)}>
       <CreationCatalogPanel search={search} onSearch={setSearch} recent={recent} editable={editable}
         projectFunctions={imageCreationHistory ? [...actions.projectFunctions ?? [], imageCreationHistory] : actions.projectFunctions ?? []}

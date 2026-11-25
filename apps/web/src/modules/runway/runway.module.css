@@ -269,6 +269,11 @@
 .actionBar > button:only-child { margin-inline-start: auto; }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); align-items: start; gap: var(--space-4); }
 .media { display: grid; gap: var(--space-2); }
+.inspectShot { position: relative; width: 100%; padding: 0; border: 0; background: transparent; border-radius: var(--radius-lg); cursor: zoom-in; }
+.inspectShot > span { position: absolute; right: 7px; bottom: 7px; font-size: 12px; padding: 3px 7px; border-radius: 6px; background: var(--color-paper); color: var(--color-ink); border: var(--border-hairline) solid var(--color-divider); }
+.inspectShot:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.editContext { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.editContext span { color: var(--color-ink-secondary); font-size: 13px; }
 .mediaStage { position: relative; aspect-ratio: 3 / 4; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: var(--image-stage-background); overflow: hidden; border-radius: var(--radius-lg); }
 .mediaStage > div { width: 100%; height: 100%; }
 .mediaStage audio { max-width: 100%; }
@@ -277,11 +282,16 @@
 .delivery .mediaStage { aspect-ratio: auto; height: clamp(240px, 50vh, 540px); }
 .delivery .mediaStage video { width: auto; max-width: 100%; min-height: 0; max-height: 100%; }
 .deliveryTools { flex-wrap: wrap; }
+.deliveryFacts { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-3); font-variant-numeric: tabular-nums; }
+.deliveryFacts span, .downloadFeedback { color: var(--color-ink-secondary); font-size: var(--text-sm); }
+.downloadFeedback { flex-basis: 100%; }
+.downloadFeedback[role="alert"] { color: var(--color-error); }
 .downloadMovie {
   display: inline-flex; align-items: center; justify-content: center; padding: var(--space-2) var(--space-5);
   border-radius: var(--radius-full); background: var(--color-primary-fill); color: var(--color-on-primary-fill);
-  font-weight: 600; text-decoration: none;
+  min-height: var(--control-height); border: 0; font: inherit; font-weight: 600; cursor: pointer;
 }
+.downloadMovie[aria-busy="true"] { cursor: progress; }
 .downloadMovie:hover { background: var(--color-primary-fill-hover); }
 .playbackError p, .fork p { margin: 0; color: var(--color-ink-secondary); }
 .imageEdit { display: grid; gap: var(--space-3); }

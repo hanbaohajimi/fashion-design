@@ -1,6 +1,7 @@
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import sharp from "../../apps/worker/node_modules/sharp";
 import type { CanvasSave } from "../../packages/shared/src/canvas-workspace";
 import { canvasAction } from "./canvas-workspace-controls";
 import { loadZhiya, openZhiya, prepareZhiya } from "./zhiya-fixture";
@@ -18,6 +19,61 @@ function records(save?: CanvasSave): RecordShape[] {
   return Object.values(snapshot?.document?.store ?? {}).filter(record => record.typeName === "shape");
 }
 const saved = (saves: CanvasSave[], index: number) => records(saves.at(-1)).find(record => record.id === `shape:canvas-material-${index}`);
+
+test("在同名款式目录按需辨认缩略图，从缩小的总览定位并看清目标", async ({ page }) => {
+  const state = await prepareZhiya(page, { realClock: true, canEdit: false, count: 50 });
+  const samples = ["coat-original.png", "coat-cuff.png"];
+  state.graph.nodes.forEach((node, index) => Object.assign(node, {
+    type: "candidate", title: "通勤外套",
+    payload: { assetId: `look-${index}`, imageUrl: `/prototype-assets/impeccable/${samples[index % samples.length]}`, imageWidth: 600, imageHeight: 800 },
+  }));
+  const thumbnails = await Promise.all(samples.map(file =>
+    sharp("apps/web/public/prototype-assets/impeccable/" + file).resize(48, 64).png().toBuffer()));
+  const reads = new Set<string>();
+  await page.route("**/api/design-assets/*/thumbnail", route => {
+    const id = new URL(route.request().url()).pathname.split("/")[3] ?? "";
+    reads.add(id);
+    if (id === "look-1") return route.fulfill({ status: 404 });
+    const sample = thumbnails[Number(id.split("-")[1]) % 2];
+    if (!sample) throw new Error(`缺少 ${id} 的缩略图测试样本`);
+    return route.fulfill({ contentType: "image/png", body: sample });
+  });
+  await loadZhiya(page);
+  await canvasAction(page, "查看全图");
+  await canvasAction(page, "缩小画布");
+  const before = await shape(page, 0).boundingBox();
+  if (!before) throw new Error("总览中的目标尚未就绪");
+  expect(reads.size).toBe(0);
+  await open(page);
+  const cards = panel(page).getByRole("listitem");
+  await expect(cards).toHaveCount(50);
+  await expect(cards.first().locator("img")).toHaveAttribute("data-loaded", "true");
+  await expect(cards.last().locator("img")).not.toHaveAttribute("src", /.+/);
+  expect(reads.size).toBeLessThan(50);
+
+  await row(page, 1).scrollIntoViewIfNeeded();
+  await expect.poll(() => reads.has("look-1")).toBe(true);
+  const missing = row(page, 1).getByRole("button", { name: /^选择/ });
+  await expect(missing.locator("img")).toHaveCount(0);
+  await expect(missing.locator("svg")).toBeVisible();
+  await expect(missing).toBeEnabled();
+
+  const target = row(page, 0).getByRole("button", { name: /^选择/ });
+  await target.scrollIntoViewIfNeeded();
+  await expect(target.locator("img")).toHaveAttribute("src", "/api/design-assets/look-0/thumbnail");
+  await target.dblclick();
+  await expect(row(page, 0)).toHaveAttribute("data-selected", "true");
+  await expect(page.getByRole("region", { name: "图片创作框", exact: true })).toHaveCount(0);
+  const objects = await panel(page).boundingBox();
+  const located = await shape(page, 0).boundingBox();
+  if (!objects || !located) throw new Error("未定位到目标服装");
+  expect(located.width).toBeGreaterThan(before.width * 2);
+  expect(located.x).toBeGreaterThanOrEqual(objects.x + objects.width);
+  await mkdir("output/playwright/canvas-objects", { recursive: true });
+  await page.screenshot({ path: "output/playwright/canvas-objects/thumbnail-location.png", animations: "disabled" });
+  expect(state.saves).toEqual([]);
+  expect(state.mutations).toEqual([]);
+});
 
 test("开合不移动视野、不重建聊天；选择不追加引用或发送", async ({ page }) => {
   const state = await prepareZhiya(page, { realClock: true });
@@ -204,7 +260,7 @@ for (const width of [1440, 320]) test(`${width}px 八层分组保持可搜索、
   await target.scrollIntoViewIfNeeded();
   await expect(target).toBeInViewport({ ratio: 1 });
   expect(await row(page, 0).evaluate(element => parseFloat(getComputedStyle(element).paddingInlineStart))).toBe(width === 320 ? 24 : 60);
-  expect(await target.locator("span").evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(56);
+  expect(await target.getByText("深层唯一目标", { exact: true }).evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(56);
   const targetBox = await target.boundingBox(), panelBox = await panel(page).boundingBox();
   if (!targetBox || !panelBox) throw new Error("深层分组不可见");
   expect(targetBox.x + targetBox.width).toBeLessThan(panelBox.x + panelBox.width);

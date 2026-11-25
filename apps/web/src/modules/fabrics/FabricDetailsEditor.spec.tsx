@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { FabricCard } from "./FabricCard";
 import { FabricDetailsEditor, createFabricDetailsDraft, parseFabricDetailsDraft } from "./FabricDetailsEditor";
 import { FabricStructuredFilters } from "./FabricStructuredFilters";
-import { updateFabric } from "./fabric-api";
+import { FabricComparison } from "./FabricComparison";
+import { fetchFabric, updateFabric } from "./fabric-api";
 import type { Fabric } from "./fabric-types";
 
 vi.mock("./fabric-api", async (importOriginal) => ({
   ...await importOriginal<typeof import("./fabric-api")>(),
   updateFabric: vi.fn(),
+  fetchFabric: vi.fn(),
 }));
 
 beforeAll(() => {
@@ -76,7 +78,7 @@ describe("面料档案编辑", () => {
 describe("面料规格筛选", () => {
   it("拒绝倒置范围且保留条件，提交和重置时才应用筛选", () => {
     const apply = vi.fn();
-    render(<FabricStructuredFilters onApply={apply} />);
+    render(<FabricStructuredFilters activeQuery={{}} onApply={apply} />);
     fireEvent.change(screen.getByLabelText("成分"), { target: { value: " 棉 " } });
     fireEvent.change(screen.getByLabelText("最低克重（g/m²）"), { target: { value: "200" } });
     fireEvent.change(screen.getByLabelText("最高克重（g/m²）"), { target: { value: "150" } });
@@ -91,4 +93,46 @@ describe("面料规格筛选", () => {
     expect(apply).toHaveBeenLastCalledWith({});
     expect((screen.getByLabelText("成分") as HTMLInputElement).value).toBe("");
   });
+});
+
+it("面料对比保留零报价、币种和来源，区分未填写与零值", async () => {
+  const priced: Fabric = { ...fabric, details: { ...fabric.details, name: "样布 A", price: 0, unit: "米", currency: "CNY",
+    provenance: { price: { source: "supplier", note: "赠样" } } } };
+  const unpriced: Fabric = { ...fabric, id: "unpriced", details: { name: "样布 B" } };
+  vi.mocked(fetchFabric).mockImplementation(async id => id === priced.id ? priced : unpriced);
+  const remove = vi.fn();
+  const view = render(<FabricComparison fabrics={[priced]} onRemove={remove} />);
+  expect((screen.getByRole("button", { name: "查看对比" }) as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(<FabricComparison fabrics={[priced, unpriced]} onRemove={remove} />);
+  fireEvent.click(screen.getByRole("button", { name: "移出对比：样布 B" }));
+  expect(remove).toHaveBeenCalledWith(unpriced.id);
+  fireEvent.click(screen.getByRole("button", { name: "查看对比" }));
+  const table = within(screen.getByRole("table", { name: "面料规格对比" }));
+  expect(await table.findByRole("row", { name: /报价 0 CNY \/ 米.*供应商资料 赠样 未填写/ })).toBeTruthy();
+  expect(table.getByRole("row", { name: /币种 CNY 未填写/ })).toBeTruthy();
+  expect(table.queryByRole("rowheader", { name: "面料名称" })).toBeNull();
+  expect(table.queryByRole("rowheader", { name: "当前项目" })).toBeNull();
+});
+
+it("关闭对比取消未完成的读取，迟到的旧报价不能覆盖下次核实的档案", async () => {
+  const saved = { ...fabric, details: { ...fabric.details, price: 10, currency: "CNY", unit: "米" } };
+  const updated = { ...saved, details: { ...saved.details, price: 25 } };
+  const second = { ...fabric, id: "second", details: { name: "雾蓝亚麻" } };
+  let finish!: (value: Fabric) => void;
+  const hold = new Promise<Fabric>(resolve => { finish = resolve; });
+  const read = vi.mocked(fetchFabric);
+  read.mockImplementationOnce(() => hold).mockImplementation(async id => id === updated.id ? updated : second);
+  render(<FabricComparison fabrics={[saved, second]} onRemove={vi.fn()} />);
+  const open = screen.getByRole("button", { name: "查看对比" });
+  fireEvent.click(open);
+  expect(screen.queryByText("10 CNY / 米")).toBeNull();
+  const signal = read.mock.calls[0]?.[1];
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  expect(signal?.aborted).toBe(true);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "面料对比" })).toBeNull());
+  fireEvent.click(open);
+  await screen.findByText("25 CNY / 米");
+  await act(async () => { finish(saved); });
+  expect(screen.getByText("25 CNY / 米")).toBeTruthy();
+  expect(screen.queryByText("10 CNY / 米")).toBeNull();
 });

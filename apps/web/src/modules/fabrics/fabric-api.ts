@@ -61,11 +61,12 @@ export function buildFabricUploadFormData(input: FabricUploadInput): FormData {
   return formData;
 }
 
-export async function fetchFabric(fabricId: string): Promise<Fabric> {
+export async function fetchFabric(fabricId: string, signal?: AbortSignal): Promise<Fabric> {
   const response = await fetch(`/api/fabrics/${encodeURIComponent(fabricId)}`, {
-    credentials: "include",
+    credentials: "include", cache: "no-store", ...(signal ? { signal } : {}),
   });
   if (!response.ok) {
+    if (response.status === 403 || response.status === 404) throw new Error("档案已移除或当前没有查看权限。");
     throw new Error(await readFabricError(response, "面料详情加载失败"));
   }
   return (await response.json()) as Fabric;
@@ -163,6 +164,7 @@ export function useFabrics(query: FabricListQuery) {
     {
       keepPreviousData: true,
       revalidateFirstPage: false,
+      shouldRetryOnError: false,
     },
   );
 
@@ -171,18 +173,27 @@ export function useFabrics(query: FabricListQuery) {
   const items = pages?.flatMap((page) => page.items) ?? [];
   const lastPage = pages?.at(-1);
   const hasMore = Boolean(lastPage && lastPage.page < lastPage.totalPages);
+  const isCurrent = pages?.[0]?.search === (query.search?.trim() ?? "");
+  const canLoadMore = hasMore && isCurrent && !result.isValidating;
+  const nextPagePending = hasMore && isCurrent && Boolean(lastPage && result.size > lastPage.page);
+  const requestNext = () => {
+    if (canLoadMore && lastPage) void result.setSize(lastPage.page + 1);
+  };
 
   return {
     error: result.error instanceof Error ? result.error : !session && authError ? new Error(authError) : null,
     hasMore,
+    canLoadMore,
     isLoading: loading || (!session && !authError) || result.isLoading || (!pages && result.isValidating),
     isPreviousData: Boolean(pages && pages[0]?.search !== (query.search?.trim() ?? "")),
     isSearching: result.isValidating && Boolean(pages && pages[0]?.search !== (query.search?.trim() ?? "")),
-    isLoadingMore: result.isValidating && Boolean(pages?.length) && pages?.[0]?.search === (query.search?.trim() ?? ""),
+    isLoadingMore: result.isValidating && nextPagePending,
+    moreFailed: Boolean(result.error && nextPagePending),
     items,
     loadMore: () => {
-      if (hasMore && pages?.[0]?.search === (query.search?.trim() ?? "") && !result.isValidating) void result.setSize(result.size + 1);
+      if (!result.error) requestNext();
     },
+    retryMore: requestNext,
     refresh: () => { if (!session) void refreshAuth(); else void result.mutate(); },
     total: pages?.[0]?.total ?? 0,
   };

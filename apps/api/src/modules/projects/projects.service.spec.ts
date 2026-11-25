@@ -2,6 +2,7 @@ import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 
 import { ProjectsService } from "./projects.service";
+import { listProjectsSchema, projectPageCursor } from "./projects.schemas";
 
 const now = new Date("2026-07-27T08:00:00.000Z");
 
@@ -21,6 +22,25 @@ function projectFixture(overrides: Record<string, unknown> = {}) {
 }
 
 describe("ProjectsService ownership and soft deletion", () => {
+  it("分页边界绑定账号、筛选和每页数量，失效时不会读取项目", async () => {
+    const database = { project: { findMany: vi.fn() } };
+    const service = new ProjectsService(database as never);
+    const initial = listProjectsSchema.parse({ archived: "active", search: "夹克", limit: 20 });
+    const cursor = projectPageCursor("owner", initial, 2, { id: "edge", lastEditedAt: now });
+    const cases = [
+      { user: "different-owner", query: { ...initial, cursor } },
+      { user: "owner", query: { ...initial, cursor, search: "西服" } },
+      { user: "owner", query: { ...initial, cursor, limit: 10 } },
+      { user: "owner", query: { ...initial, cursor, archived: "archived" as const } },
+      { user: "owner", query: { ...initial, cursor: "not-a-cursor" } },
+      { user: "owner", query: { ...initial, cursor: "" } },
+    ];
+    for (const { user, query } of cases) {
+      await expect(service.list(user, query)).rejects.toMatchObject({ status: 400, response: { code: "INVALID_PROJECT_CURSOR" } });
+    }
+    expect(database.project.findMany).not.toHaveBeenCalled();
+  });
+
   it("returns the real design asset count and falls back to the latest asset as cover", async () => {
     const database = {
       designAsset: { count: vi.fn().mockResolvedValue(3) },
@@ -134,19 +154,25 @@ describe("ProjectsService ownership and soft deletion", () => {
             workspace: { ownerId: "user-a" },
           }),
         ),
-        update: vi.fn().mockImplementation(
+        updateMany: vi.fn().mockImplementation(
           ({ data }: { data: { deletedAt?: Date } }) => {
             if (data.deletedAt) {
               deletedAt = data.deletedAt;
             }
 
-            return Promise.resolve({ ...storedProject, deletedAt });
+            return Promise.resolve({ count: 1 });
           },
         ),
       },
       workspace: {},
+      generationTask: { updateManyAndReturn: vi.fn().mockResolvedValue([]) },
+      runwayCommand: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      runwayRun: { updateManyAndReturn: vi.fn().mockResolvedValue([]) },
     };
-    const service = new ProjectsService(database as never);
+    const service = new ProjectsService({
+      ...database,
+      $transaction: async (run: (tx: typeof database) => Promise<unknown>) => run(database),
+    } as never);
     const query = {
       archived: "active" as const,
       limit: 50,
@@ -404,6 +430,9 @@ describe("ProjectsService ownership and soft deletion", () => {
     } as never);
     await expect(service.duplicate("user-a", source.id, "same-copy")).resolves.toMatchObject({ id: "existing-copy" });
     expect(transaction.project.findUnique).toHaveBeenCalledOnce();
-    expect(transaction.project.findUnique).toHaveBeenCalledWith(expect.objectContaining({ select: expect.any(Object) }));
+    expect(transaction.project.findUnique).toHaveBeenCalledWith({
+      where: { id: source.id, workspace: { ownerId: "user-a" } },
+      select: { wsId: true, deletedAt: true },
+    });
   });
 });

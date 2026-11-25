@@ -18,6 +18,29 @@
 .heading {
   justify-content: space-between;
 }
+.catalog, .create, .create form, .heroInfo, .nameField, .entry { display: grid; min-width: 0; gap: var(--space-3); }
+.catalog { gap: var(--space-3); }
+.create { grid-template-columns: minmax(140px, 220px) minmax(0, 1fr); grid-template-areas: "header header" "photo source" "photo fields";
+  width: min(100%, 760px); margin-inline: auto; gap: var(--space-4) var(--space-5); }
+.create > header { grid-area: header; }
+.create form { grid-area: fields; align-self: start; gap: var(--space-4); }
+.heroChoice { display: contents; }
+.heroStage { grid-area: photo; display: grid; place-items: center; align-self: start; width: 100%; aspect-ratio: 4 / 5;
+  overflow: hidden; border-radius: var(--radius-md); border: 1px solid var(--color-divider);
+  background: var(--image-stage-background); color: var(--color-ink-secondary); }
+.heroStage button { display: grid; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.heroStage button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -3px; }
+.heroStage img { width: 100%; height: 100%; object-fit: contain; }
+.heroInfo { grid-area: source; align-self: end; align-content: center; gap: var(--space-2); }
+.heroInfo strong { overflow-wrap: anywhere; }
+.nameField { max-width: 480px; gap: var(--space-1); font-size: var(--text-sm); }
+.meta { display: flex; flex-wrap: wrap; gap: var(--space-2); color: var(--color-ink-secondary); font-size: var(--text-sm); margin: 0; }
+.entry { gap: var(--space-1); }
+.list button[aria-disabled="true"] { opacity: .65; }
+@media (max-width: 480px) {
+  .create { grid-template-columns: 90px minmax(0, 1fr); grid-template-areas: "header header" "photo source" "fields fields"; column-gap: var(--space-2); }
+  .heroInfo { align-self: center; }
+}
 .heading h2 {
   margin: 0;
   font-size: var(--text-xl);
@@ -25,10 +48,22 @@
 
 .list {
   display: grid;
+  align-content: start;
+  max-height: min(62dvh, 680px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 3px;
   gap: var(--space-2);
-  padding: 0;
+  padding: 3px;
   margin: 0;
   list-style: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .create, .catalog { animation: series-view-in var(--duration-fast) var(--ease-out); }
+}
+@keyframes series-view-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
 }
 .list button {
   display: grid;

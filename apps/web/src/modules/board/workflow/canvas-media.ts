@@ -16,7 +16,7 @@ export function projectCanvasMedia(node: WorkflowNode, projectId: string) {
     type: "fashion-media" as const,
     props: { w, h, title: node.title, mediaId: media.mediaId, mediaKind: media.mediaKind, mediaUrl: media.mediaUrl,
       durationMs: media.durationMs ?? 0,
-      sourceHref: media.fileAssetId ? "" : `/${encodeURIComponent(projectId)}/studio?tab=runway&showId=${encodeURIComponent(media.showId)}&runId=${encodeURIComponent(media.runId)}` },
+      sourceHref: media.fileAssetId || media.copied ? "" : `/${encodeURIComponent(projectId)}/studio?tab=runway&showId=${encodeURIComponent(media.showId)}&runId=${encodeURIComponent(media.runId)}` },
   };
 }
 

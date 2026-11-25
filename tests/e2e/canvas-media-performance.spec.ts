@@ -3,13 +3,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { canvasMediaFixture, mediaCard, placeMedia } from "./canvas-media-fixture";
 import { loadZhiya } from "./zhiya-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
+import { withCanvasPan } from "./canvas-performance-pan";
 test.skip(process.env.CANVAS_MEDIA_PERF !== "1", "媒体播放与白板响应单独测量");
 test.setTimeout(150_000);
 test.use({ trace: "off", video: "off" });
 
-async function sample(page: Page) {
-  await page.getByRole("button", { name: "抓手工具", exact: true }).click();
-  const box = await page.getByLabel("无限白板", { exact: true }).boundingBox(); if (!box) throw new Error("缺少画布");
+async function sample(page: Page, start: { x: number; y: number }) {
   const stats = page.evaluate(() => new Promise<{ intervals: number[]; responses: number[] }>(resolve => {
     const intervals: number[] = [], responses: number[] = []; let start = 0, previous = 0, done = false;
     const response = () => { const now = performance.now(); requestAnimationFrame(() => { if (!done) responses.push(performance.now() - now); }); };
@@ -22,7 +21,8 @@ async function sample(page: Page) {
     };
     requestAnimationFrame(frame);
   }));
-  const x = box.x + box.width * .45, y = box.y + box.height * .4;
+  // Media controls capture pointer events. Start this measured drag on the canvas itself.
+  const { x, y } = start;
   await page.mouse.move(x, y); await page.mouse.down();
   const started = Date.now(); let tick = 0;
   while (Date.now() - started < 30_000) {
@@ -38,15 +38,15 @@ test("100对象与2项媒体的静止、实际视频播放、音频播放时白�
   const state = await canvasMediaFixture(page, { canvasCount: 100 });
   await loadZhiya(page); await placeMedia(page); await placeMedia(page, "result-4"); await canvasAction(page, "查看全图");
   await page.waitForTimeout(1200);
-  const paused = await sample(page);
+  const paused = await withCanvasPan(page, start => sample(page, start));
   const video = mediaCard(page).locator("video"), audio = mediaCard(page, "result-4").locator("audio");
   await video.evaluate((element: HTMLVideoElement) => { element.loop = true; return element.play(); });
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime > 0 && !element.paused)).toBe(true);
-  const playingVideo = await sample(page);
+  const playingVideo = await withCanvasPan(page, start => sample(page, start));
   expect(await video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(false);
   await audio.evaluate((element: HTMLAudioElement) => { element.loop = true; return element.play(); });
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true);
-  const playingAudio = await sample(page);
+  const playingAudio = await withCanvasPan(page, start => sample(page, start));
   expect(await audio.evaluate((element: HTMLAudioElement) => element.paused)).toBe(false);
   const report = { measuredAt: new Date().toISOString(), browser: browser.version(), headless: info.project.use.headless !== false,
     environment: await page.evaluate(() => ({ userAgent: navigator.userAgent, dpr: devicePixelRatio, cpuThreads: navigator.hardwareConcurrency })),

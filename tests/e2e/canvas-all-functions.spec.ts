@@ -34,8 +34,8 @@ async function setup(page: Page, width = 1440, count = 1) {
   );
   await seedFittingRoom(page);
   const show = runwayShowFixture({ projectId: PROJECT, runs: [] });
-  await page.route(`**/api/projects/${PROJECT}/runway/shows`, (route) =>
-    route.fulfill({ json: [show] }),
+  await page.route(`**/api/projects/${PROJECT}/runway/shows?**`, (route) =>
+    route.fulfill({ json: { items: [show], nextCursor: null } }),
   );
   await page.route(
     `**/api/projects/${PROJECT}/runway/shows/${show.id}`,
@@ -49,6 +49,26 @@ async function setup(page: Page, width = 1440, count = 1) {
     data,
   });
 }
+
+test("画布内打开服装秀目录后，Tab 在最上层目录内往返", async ({ page }) => {
+  await setup(page);
+  await loadZhiya(page);
+  await openCanvasFunction(page, "服装秀");
+  const menu = page.getByRole("button", { name: "服装秀菜单" });
+  await menu.click();
+  await page.getByRole("button", { name: "全部服装秀", exact: true }).click();
+  const directory = page.getByRole("dialog", { name: "全部服装秀", exact: true });
+  const last = directory.getByRole("button", { name: "庭院亚麻秀", exact: true });
+  const first = directory.getByRole("button").first();
+  await last.focus();
+  await last.press("Tab");
+  await expect(first).toBeFocused();
+  await first.press("Shift+Tab");
+  await expect(last).toBeFocused();
+  await last.press("Escape");
+  await expect(directory).toBeHidden();
+  await expect(menu).toBeFocused();
+});
 
 async function edit(
   panel: (typeof entries)[number],

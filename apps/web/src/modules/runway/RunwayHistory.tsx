@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { RUNWAY_STAGES, type RunwayRunView, type RunwayStage } from "@fashion/shared";
 import { GridDetails } from "../../components/GridDetails";
 import {
@@ -13,7 +13,8 @@ import {
   Notice,
   Select,
 } from "../../components/ui";
-import { RUNWAY_MEDIA_LABELS, RUNWAY_STAGE_LABELS, runwayDownloadHref, stageMedia } from "./runway-ui";
+import { RUNWAY_MEDIA_LABELS, RUNWAY_STAGE_LABELS, runwayDownloadHref, runwayMediaSlots } from "./runway-ui";
+import { RunwayHistoryComparison } from "./RunwayHistoryComparison";
 import styles from "./runway.module.css";
 
 export function RunwayHistory({
@@ -41,23 +42,32 @@ export function RunwayHistory({
     (stage) =>
       stage !== "finished" &&
       stage !== "pairing" &&
-      (stage !== "music" || (musicAvailable && stageMedia(run, "silent_video").length > 0)),
+      (stage !== "music" || (musicAvailable && runwayMediaSlots(run, "silent_video").some(Boolean))),
   );
   const [stage, setStage] = useState<RunwayStage>(
     stages.includes("storyboard") ? "storyboard" : (stages.at(-1) ?? "prepare"),
   );
   const [mediaId, setMediaId] = useState("");
+  const forkSection = useRef<HTMLElement>(null);
   const shots =
-    stage === "tryon" || stage === "storyboard" || stage === "video" ? stageMedia(run, stage) : [];
-  const chosenShot = shots.find((item) => item.id === mediaId);
+    stage === "tryon" || stage === "storyboard" || stage === "video"
+      ? runwayMediaSlots(run, stage).flatMap((media, index) => media ? [{ media, position: index + 1 }] : []) : [];
+  const chosenShot = shots.find(item => item.media.id === mediaId)?.media;
+  const staleRange = Boolean(mediaId && !chosenShot);
+  const stageAvailable = stages.includes(stage);
   return (
     <Dialog label="制作记录" className={styles.historyDialog} onClose={onClose}>
       <DialogHeading title="制作记录" onClose={onClose} />
       <DialogBody>
         <div className={styles.historyBody}>
           {children}
+          <RunwayHistoryComparison run={run} onChooseStoryboard={canFork && !busy && stages.includes("storyboard") ? id => {
+            setStage("storyboard");
+            setMediaId(id);
+            forkSection.current?.focus();
+          } : undefined} />
           {canFork && run.media.length > 0 && (
-            <section className={styles.fork}>
+            <section ref={forkSection} tabIndex={-1} aria-label="从历史阶段重新制作" className={styles.fork}>
               <h3>从历史阶段重新制作</h3>
               <p>重新制作将保存为新版本。</p>
               {stages.length > 1 && (
@@ -77,13 +87,14 @@ export function RunwayHistory({
                   </Select>
                 </Field>
               )}
-              {shots.length > 0 && (
+              {(shots.length > 0 || staleRange) && (
                 <Field label="重做范围">
                   <Select value={mediaId} onChange={(event) => setMediaId(event.target.value)}>
                     <option value="">整个阶段</option>
-                    {shots.map((item, index) => (
-                      <option key={item.id} value={item.id}>
-                        {RUNWAY_MEDIA_LABELS[item.kind]} {index + 1}
+                    {staleRange && <option value={mediaId} disabled>所选素材已变化</option>}
+                    {shots.map(({ media, position }) => (
+                      <option key={media.id} value={media.id}>
+                        {RUNWAY_MEDIA_LABELS[media.kind]} {position}
                       </option>
                     ))}
                   </Select>
@@ -104,8 +115,9 @@ export function RunwayHistory({
                   )}
                 </div>
               )}
+              {staleRange && <p role="status">所选素材已变化，请重新选择重做范围。</p>}
               {!isReady(stage) && <p role="status">此阶段的制作服务暂不可用。</p>}
-              <Button disabled={busy || !isReady(stage)} onClick={() => onFork(stage, mediaId || undefined)}>
+              <Button disabled={busy || !stageAvailable || staleRange || !isReady(stage)} onClick={() => onFork(stage, chosenShot?.id)}>
                 {stages.length === 1 ? "从头重新制作" : "重新制作"}
               </Button>
             </section>

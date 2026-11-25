@@ -1,8 +1,13 @@
+import { renderHeifDisplayPng } from "@fashion/image";
+import sharp from "sharp";
+
 const DEFAULT_MAX_REFERENCE_IMAGE_BYTES = 20 * 1024 * 1024;
 const ALLOWED_REFERENCE_IMAGE_TYPES = new Set([
   "image/jpeg",
   "image/png",
   "image/webp",
+  "image/heic",
+  "image/heif",
 ]);
 
 export interface LoadedReferenceImage {
@@ -69,7 +74,7 @@ export function createReferenceImageLoader(
       await response.body?.cancel().catch(() => undefined);
       throw new ReferenceImageLoadError(
         "INVALID_RESPONSE",
-        "参考图片格式仅支持 PNG、JPEG 或 WEBP",
+        "参考图片格式仅支持 PNG、JPEG、WebP、HEIC 或 HEIF",
       );
     }
     const declaredLength = Number(response.headers.get("content-length"));
@@ -83,6 +88,22 @@ export function createReferenceImageLoader(
     const bytes = await readBodyWithLimit(response, maxBytes);
     if (bytes.byteLength === 0) {
       throw new ReferenceImageLoadError("INVALID_RESPONSE", "参考图片为空");
+    }
+    if (contentType === "image/heic" || contentType === "image/heif") {
+      signal.throwIfAborted();
+      try {
+        const source = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const png = await renderHeifDisplayPng(source, 60_000, signal);
+        signal.throwIfAborted();
+        if (png.length <= maxBytes) return { bytes: png, contentType: "image/png", filename: "reference.png" };
+        const webp = await sharp(png).webp({ lossless: true }).toBuffer();
+        signal.throwIfAborted();
+        if (webp.length <= maxBytes) return { bytes: webp, contentType: "image/webp", filename: "reference.webp" };
+      } catch (cause) {
+        signal.throwIfAborted();
+        throw new ReferenceImageLoadError("INVALID_RESPONSE", "HEIC 参考图无法解码，请重新选择图片", { cause });
+      }
+      throw new ReferenceImageLoadError("INVALID_RESPONSE", "转换后的参考图片超过大小限制");
     }
     return {
       bytes,

@@ -506,201 +506,89 @@
   overflow: hidden;
 }
 
-/* ─── Swatch card: multi-color row (方案 A) ─────────────────────────────── */
+/* Compact palettes keep their original row; larger sets share the same paper surface. */
 .swatchBody {
   display: flex;
+  box-sizing: border-box;
   width: 100%;
   height: 100%;
-  flex-direction: column;
-  padding: calc(18px * var(--swatch-content-scale))
-    calc(20px * var(--swatch-content-scale))
-    calc(14px * var(--swatch-content-scale));
-  gap: calc(12px * var(--swatch-content-scale));
+  padding: calc(14px * var(--swatch-content-scale)) calc(18px * var(--swatch-content-scale));
+  gap: calc(10px * var(--swatch-content-scale));
   pointer-events: auto;
 }
-
-.swatchHeader {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: flex-end;
-  gap: calc(8px * var(--swatch-content-scale));
-}
-
-.swatchHeaderHex {
-  color: var(--color-ink-secondary);
-  font-size: calc(8px * var(--swatch-content-scale));
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  white-space: nowrap;
-}
-
 .swatchColorRow {
-  display: flex;
   flex: 1;
-  align-items: stretch;
-  gap: calc(10px * var(--swatch-content-scale));
+  display: grid;
+  min-width: 0;
   min-height: 0;
+  gap: calc(10px * var(--swatch-content-scale));
 }
-
-/* One column = color chip + label beneath it */
 .swatchColorCell {
-  position: relative;
   display: flex;
-  width: calc(104px * var(--swatch-content-scale));
   flex-direction: column;
-  flex-shrink: 0;
-  gap: calc(8px * var(--swatch-content-scale));
+  min-width: 0;
+  min-height: 0;
+  gap: calc(4px * var(--swatch-content-scale));
 }
-
+.swatchHex, .swatchLabel, .swatchLabelInput {
+  display: block;
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding: calc(2px * var(--swatch-content-scale)) 0;
+  background: transparent;
+  color: var(--color-ink-secondary);
+  font: inherit;
+  font-size: calc(11px * var(--swatch-content-scale));
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.swatchHex { font-family: var(--font-mono, monospace); letter-spacing: .035em; }
+button.swatchHex { cursor: pointer; }
+.swatchLabel, .swatchLabelInput { font-weight: 600; }
+button.swatchLabel { cursor: text; }
+.swatchLabelInput { border-bottom: var(--border-hairline) solid var(--color-action); color: var(--color-ink); }
 .swatchChip {
-  position: relative;
+  appearance: none;
+  display: block;
   flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 0;
   border: var(--border-hairline) solid var(--color-border);
   border-radius: calc(2px * var(--swatch-content-scale));
-  box-shadow:
-    inset 0 1px 3px var(--color-surface),
-    inset 0 -1px 3px var(--color-border),
-    0 1px 2px var(--color-divider);
-  cursor: pointer;
-  transition:
-    box-shadow var(--transition-fast, 140ms),
-    transform var(--transition-fast, 140ms);
+  box-shadow: inset 0 1px 3px var(--color-surface), inset 0 -1px 3px var(--color-border), 0 1px 2px var(--color-divider);
 }
-
-.swatchChip:hover {
-  box-shadow:
-    inset 0 1px 3px var(--color-surface),
-    inset 0 -1px 3px var(--color-border),
-    0 2px 8px var(--color-border);
-  transform: translateY(calc(-1px * var(--swatch-content-scale)));
-}
-
-.swatchChip:focus-visible {
-  outline: 2px solid var(--color-ink);
-  outline-offset: 2px;
-}
-
-/* Hidden native color input overlaying the chip */
-.swatchColorInput {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: none;
-  padding: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.swatchLabel {
-  border: 0;
-  padding: 4px 0;
-  background: transparent;
-  font-family: inherit;
-  overflow: hidden;
-  color: var(--color-ink-secondary);
-  font-size: calc(9px * var(--swatch-content-scale));
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  line-height: 1.2;
-  text-align: center;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
-  cursor: text;
-}
-
-.swatchLabel:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
-.swatchLabel:disabled { cursor: default; }
-
-.swatchLabelInput {
-  width: 100%;
-  border: none;
-  border-bottom: var(--border-hairline) solid var(--color-ink);
-  padding: 0;
-  background: transparent;
-  color: var(--color-ink);
-  font-family: inherit;
-  font-size: calc(9px * var(--swatch-content-scale));
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-align: center;
-  text-transform: uppercase;
-  outline: none;
-}
-
-/* ✕ remove button — appears on chip hover */
-.swatchRemove {
-  position: absolute;
-  top: calc(-6px * var(--swatch-content-scale));
-  right: calc(-6px * var(--swatch-content-scale));
-  z-index: 2;
-  display: grid;
-  width: calc(16px * var(--swatch-content-scale));
-  height: calc(16px * var(--swatch-content-scale));
-  border: var(--border-hairline) solid var(--color-surface);
-  border-radius: 50%;
-  padding: 0;
-  background: var(--color-action);
-  color: var(--color-paper);
-  font-size: calc(9px * var(--swatch-content-scale));
-  line-height: 1;
-  cursor: pointer;
-  place-items: center;
-  box-shadow: 0 1px 4px var(--color-border-strong);
-}
-
-.swatchRemove:hover {
-  background: var(--color-error);
-}
-
-/* ⊕ add-color button — dashed placeholder cell */
+button.swatchChip { cursor: pointer; }
 .swatchAddCell {
   display: flex;
+  align-items: center;
   width: calc(40px * var(--swatch-content-scale));
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: calc(8px * var(--swatch-content-scale));
 }
-
 .swatchAdd {
   display: grid;
-  flex: 1;
+  place-items: center;
+  width: 100%;
+  height: 75%;
+  max-height: calc(132px * var(--swatch-content-scale));
+  padding: 0;
   border: var(--border-hairline) dashed var(--color-border-strong);
   border-radius: calc(2px * var(--swatch-content-scale));
-  padding: 0;
   background: var(--color-divider);
   color: var(--color-ink-secondary);
   cursor: pointer;
-  place-items: center;
-  transition:
-    background var(--transition-fast, 140ms),
-    border-color var(--transition-fast, 140ms),
-    color var(--transition-fast, 140ms);
 }
-
-.swatchAdd:hover {
-  border-color: var(--color-ink);
-  background: var(--color-divider);
-  color: var(--color-ink);
-}
-
-.swatchAdd:focus-visible {
-  outline: 2px solid var(--color-ink);
-  outline-offset: 2px;
-}
-
-.swatchAdd svg {
-  width: calc(16px * var(--swatch-content-scale));
-  height: calc(16px * var(--swatch-content-scale));
-}
-
-.swatchAddSpacer {
-  height: calc(10.8px * var(--swatch-content-scale));
+.swatchAdd svg { width: calc(16px * var(--swatch-content-scale)); height: calc(16px * var(--swatch-content-scale)); }
+.swatchChip:disabled, .swatchLabel:disabled { opacity: 1; cursor: default; }
+.swatchBody :is(button, input):focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) {
+  .swatchHex:hover, .swatchLabel:hover:not(:disabled) { color: var(--color-action); }
+  .swatchChip:hover:not(:disabled), .swatchAdd:hover { border-color: var(--color-action); }
 }
 
 .frameShape {

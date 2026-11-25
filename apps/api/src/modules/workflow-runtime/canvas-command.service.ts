@@ -33,6 +33,7 @@ import { visibleStudioAssets } from "../studio/studio-asset-visibility";
 import { requireRestoreSourceFile } from "../design-assets/restore-source-file";
 import { requireProjectFile } from "../files/project-file-access";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
+import { findProjectCanvasMedia } from "../runway/project-canvas-media";
 
 @Injectable()
 export class CanvasCommandService {
@@ -57,10 +58,9 @@ export class CanvasCommandService {
   }> {
     await this.canvas.writable(userId, projectId);
     const database = this.canvas.database;
-    const receipt = await database.$transaction(
+    const receipt = await this.canvas.writeIncrement(
+      userId, projectId,
       async (tx) => {
-        await this.canvas.writable(userId, projectId, tx);
-        await this.canvas.lock(tx, projectId);
         const previous = await tx.canvasMutation.findUnique({
           where: {
             projectId_mutationId: { projectId, mutationId: command.mutationId },
@@ -129,8 +129,8 @@ export class CanvasCommandService {
           const existingPlacement = await tx.canvasObjectBinding.findFirst({ where: { projectId, nodeId, removedAt: null } });
           if (!existingPlacement) placements.push({ shapeId: `shape:reference-${command.mutationId}`, nodeId, ...(command.position ? { position: command.position } : {}) });
         } else if (command.type === "place_generated_media") {
-          const media = await tx.runwayMedia.findFirst({ where: { id: command.mediaId, projectId }, include: { run: { select: { showId: true, show: { select: { title: true } } } } } });
-          if (!media || canvasObject(media.source).input === true || !/^(video|audio)\//u.test(media.mimeType))
+          const media = await findProjectCanvasMedia(tx, projectId, command.mediaId);
+          if (!media)
             throw new BadRequestException("生成媒体不存在或无法放入当前项目，请刷新文件列表。");
           try {
             const head = await this.storage.head(media.objectKey);
@@ -141,13 +141,14 @@ export class CanvasCommandService {
           await this.canvas.writable(userId, projectId, tx);
           const payload = canvasMediaPayloadSchema.parse({
             mediaId: media.id, mediaKind: media.mimeType.startsWith("video/") ? "video" : "audio", mimeType: media.mimeType,
-            mediaUrl: canvasMediaUrl(projectId, media.id), runId: media.runId, showId: media.run.showId,
+            mediaUrl: canvasMediaUrl(projectId, media.id),
+            ...(media.origin ? { runId: media.origin.runId, showId: media.origin.showId } : { copied: true }),
             width: media.width, height: media.height, durationMs: media.durationMs,
             ...(command.placement === "reference" ? { canvasPlacement: "manual" } : {}),
           });
           const existing = graph.nodes.find(node => node.type === "media" && canvasObject(node.payload).mediaId === media.id);
           nodeId = existing?.id ?? directMutationId(`generated-media:${projectId}:${command.mutationId}`);
-          if (!existing) operations.push({ type: "add_node", node: { id: nodeId, kind: "asset", type: "media", title: media.originalName.trim().slice(0, 160) || media.run.show.title, status: "completed", payload,
+          if (!existing) operations.push({ type: "add_node", node: { id: nodeId, kind: "asset", type: "media", title: media.originalName.trim().slice(0, 160) || media.origin?.title || "媒体素材", status: "completed", payload,
             x: command.position?.x ?? 0, y: command.position?.y ?? 0 } });
           if (command.placement !== "reference") placements.push({ shapeId: `shape:generated-media-${command.mutationId}`, nodeId, ...(command.position ? { position: command.position } : {}) });
         } else if (command.type === "place_generated_asset") {

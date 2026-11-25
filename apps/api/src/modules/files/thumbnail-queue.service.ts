@@ -1,87 +1,55 @@
-import { THUMBNAIL_QUEUE_NAME, type ThumbnailJobData } from "@fashion/shared";
-import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
-import { Queue } from "bullmq";
+import type { PrismaClient } from "@fashion/db";
+import { THUMBNAIL_FAILURE, THUMBNAIL_QUEUE_NAME, thumbnailFailureMessage, thumbnailJobOptions, type ThumbnailJobData } from "@fashion/shared";
+import { Injectable } from "@nestjs/common";
+import { RecoverableProducerQueue } from "../../queue-producer-connection";
 
-import { queueProducerConnection } from "../../queue-producer-connection";
+type FailureReceipt = { failure: string };
 
 export interface ThumbnailJobs {
-  enqueue(fileId: string): Promise<void>;
+  enqueue(fileId: string, completedAt: Date): Promise<void> | Promise<FailureReceipt | undefined>;
+}
+
+/** A terminal Bull receipt can outlive the worker that was writing its DB status. */
+export async function ensureThumbnailJob(
+  database: Pick<PrismaClient, "fileAsset">, jobs: ThumbnailJobs, fileId: string, completedAt: Date | null,
+) {
+  if (!completedAt) throw new Error("缩略图任务缺少上传完成时间");
+  const receipt = await jobs.enqueue(fileId, completedAt);
+  if (receipt) {
+    await database.fileAsset.updateMany({
+      where: { id: fileId, completedAt, status: "PROCESSING" },
+      data: { status: "FAILED", errorMessage: thumbnailFailureMessage(receipt.failure) },
+    });
+  }
 }
 
 @Injectable()
-export class BullThumbnailJobs implements ThumbnailJobs, OnModuleDestroy {
-  private queue: Queue<ThumbnailJobData> | undefined;
+export class BullThumbnailJobs extends RecoverableProducerQueue<ThumbnailJobData> implements ThumbnailJobs {
+  constructor() { super(THUMBNAIL_QUEUE_NAME, "缩略图"); }
 
-  async enqueue(fileId: string): Promise<void> {
-    const queue = this.getQueue();
-    const existing = await queue.getJob(fileId);
+  async enqueue(fileId: string, completedAt: Date): Promise<FailureReceipt | undefined> {
+    const queue = await this.getQueue();
+    const options = thumbnailJobOptions(fileId, completedAt);
+    const existing = await queue.getJob(options.jobId);
     if (existing) {
       const state = await existing.getState();
-      if (state === "failed") {
-        try {
-          await existing.retry("failed", {
-            resetAttemptsMade: true,
-            resetAttemptsStarted: true,
-          });
-          return;
-        } catch (error) {
-          const current = await queue.getJob(fileId);
-          if (current) {
-            const currentState = await current.getState();
-            if (currentState === "failed") {
-              throw error;
-            }
-            if (currentState !== "completed" && currentState !== "unknown") {
-              return;
-            }
-            if (currentState === "completed") {
-              await current.remove();
-            }
-          }
-        }
-      } else if (state === "completed") {
-        await existing.remove();
-      } else if (state !== "unknown") {
-        return;
-      }
+      if (state === "failed") return { failure: existing.failedReason || "缩略图处理失败，请重新上传" };
+      if (state === "completed") return { failure: THUMBNAIL_FAILURE.incomplete };
+      if (state !== "unknown") return;
     }
-
+    // Keep an in-flight legacy job if it was created for this upload; newer generations
+    // get their own ID even while the previous upload still has a retained receipt.
+    const legacy = await queue.getJob(fileId);
+    if (legacy && (legacy.data.completedAt ? legacy.data.completedAt === completedAt.toISOString() : legacy.timestamp >= completedAt.getTime())) {
+      const state = await legacy.getState();
+      if (state === "failed") return { failure: legacy.failedReason || "缩略图处理失败，请重新上传" };
+      if (state !== "completed" && state !== "unknown") return;
+    }
     try {
-      await this.addJob(queue, fileId);
+      await queue.add("generate", { fileId, completedAt: completedAt.toISOString() }, options);
     } catch (error) {
-      const reconciled = await queue.getJob(fileId).catch(() => undefined);
-      if (reconciled) {
-        return;
-      }
-      throw error;
+      if (!(await queue.getJob(options.jobId).catch(() => undefined))) throw error;
     }
-  }
-
-  private async addJob(
-    queue: Queue<ThumbnailJobData>,
-    fileId: string,
-  ): Promise<void> {
-    await queue.add(
-      "generate",
-      { fileId },
-      {
-        attempts: 5,
-        backoff: { delay: 1_000, type: "exponential" },
-        jobId: fileId,
-        removeOnComplete: { age: 7 * 24 * 60 * 60 },
-        removeOnFail: { age: 30 * 24 * 60 * 60 },
-      },
-    );
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.queue?.close();
-  }
-
-  private getQueue(): Queue<ThumbnailJobData> {
-    this.queue ??= new Queue<ThumbnailJobData>(THUMBNAIL_QUEUE_NAME, {
-      connection: queueProducerConnection(),
-    }).on("error", () => Logger.warn("缩略图队列连接异常，已确认上传将自动重试派发", "ThumbnailQueue"));
-    return this.queue;
+    return undefined;
   }
 }

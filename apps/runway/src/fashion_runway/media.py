@@ -110,15 +110,17 @@ class ObjectStorage:
         self.client.upload_file(str(path), self.settings.s3_bucket, key, ExtraArgs={"ContentType": content_type})
         return key, digest, path.stat().st_size
 
-    def exists(self, key: str) -> bool:
+    def head(self, key: str) -> dict | None:
         from botocore.exceptions import ClientError
         try:
-            self.client.head_object(Bucket=self.settings.s3_bucket, Key=key)
-            return True
+            return self.client.head_object(Bucket=self.settings.s3_bucket, Key=key)
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
-                return False
+                return None
             raise
+
+    def exists(self, key: str) -> bool:
+        return self.head(key) is not None
 
     def download(self, object_key: str, path: Path) -> None:
         self.client.download_file(self.settings.s3_bucket, object_key, str(path))

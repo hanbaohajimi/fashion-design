@@ -5,14 +5,51 @@ function harness() {
   const generationTask = { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 1 }) };
   const exportJob = { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 1 }) };
   const workflowAttempt = { findMany: vi.fn().mockResolvedValue([]) };
-  const database = { generationTask, exportJob, workflowAttempt, $transaction: vi.fn() };
+  const collectionLook = { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn(), updateMany: vi.fn() };
+  const workflowOutbox = { update: vi.fn(), updateMany: vi.fn() };
+  const database = { generationTask, exportJob, workflowAttempt, collectionLook, workflowOutbox, $queryRaw: vi.fn().mockResolvedValue([]), $transaction: vi.fn() };
   database.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(database));
   const generations = { state: vi.fn().mockResolvedValue("missing"), enqueue: vi.fn() };
   const exports = { state: vi.fn().mockResolvedValue("missing"), enqueue: vi.fn() };
-  return { database, generations, exports, service: new TaskDispatchService(database as never, generations as never, exports as never, { delete: vi.fn() }) };
+  const similarities = { state: vi.fn().mockResolvedValue("missing"), enqueue: vi.fn() };
+  return { database, generations, exports, similarities, service: new TaskDispatchService(database as never, generations as never, exports as never, { delete: vi.fn() }, similarities) };
 }
 
 describe("durable task reconciliation", () => {
+  const similarityJob = { collectionId: "collection", designAssetId: "asset", analysisAttemptId: "attempt" };
+  it.each(["accepted", "stale", "unavailable"])("dispatches a similarity request with its persisted attempt (%s)", async (outcome) => {
+    const h = harness();
+    h.database.$queryRaw.mockResolvedValueOnce([{ id: "event" }]);
+    h.database.workflowOutbox.update.mockResolvedValue({ id: "event", leaseToken: "lease", projectId: "project", attempts: 1,
+      eventType: "collection.similarity.dispatch", payload: similarityJob });
+    h.database.collectionLook.findFirst.mockResolvedValue(outcome === "stale" ? null : { designAssetId: "asset" });
+    if (outcome === "unavailable") h.similarities.enqueue.mockRejectedValue(new Error("Redis offline"));
+    await h.service.drain();
+    expect(h.database.collectionLook.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ...similarityJob, collection: { projectId: "project" }, analysisStatus: { in: ["PENDING", "RUNNING"] } },
+    }));
+    if (outcome === "stale") expect(h.similarities.enqueue).not.toHaveBeenCalled();
+    else expect(h.similarities.enqueue).toHaveBeenCalledExactlyOnceWith(similarityJob);
+    expect(h.database.workflowOutbox.updateMany).toHaveBeenCalledWith({
+      where: { id: "event", status: "processing", leaseToken: "lease" },
+      data: expect.objectContaining(outcome === "unavailable" ? { status: "pending", lastError: "Redis offline" } : { status: "completed" }),
+    });
+  });
+
+  it.each(["missing", "waiting", "active", "failed", "completed", "offline"])("recovers a missing manual analysis and respects terminal attempts (%s)", async (state) => {
+    const h = harness();
+    h.database.collectionLook.findMany.mockResolvedValue([similarityJob]);
+    if (state === "offline") h.similarities.state.mockRejectedValue(new Error("Redis offline"));
+    else h.similarities.state.mockResolvedValue(state);
+    await h.service.reconcile();
+    if (state === "missing") expect(h.similarities.enqueue).toHaveBeenCalledExactlyOnceWith(similarityJob);
+    else expect(h.similarities.enqueue).not.toHaveBeenCalled();
+    if (state === "failed" || state === "completed") {
+      expect(h.database.collectionLook.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { ...similarityJob, analysisStatus: { in: ["PENDING", "RUNNING"] } }, data: { analysisStatus: "FAILED" },
+      });
+    } else expect(h.database.collectionLook.updateMany).not.toHaveBeenCalled();
+  });
   it("repairs missing queued jobs without creating another database task", async () => {
     const h = harness();
     h.database.generationTask.findMany.mockResolvedValue([{ id: "task", status: "QUEUED", userId: "owner" }]);

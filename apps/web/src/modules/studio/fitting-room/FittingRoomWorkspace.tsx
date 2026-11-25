@@ -73,7 +73,8 @@ function FittingRoomEditor({
   const [layering, setLayering] = useState<{ item: WardrobeRevisionView; replace: string[] } | null>(null);
   const [setName, setSetName] = useState<string | null>(null);
   const [saveAsNew, setSaveAsNew] = useState(false);
-  const [viewer, setViewer] = useState<string | null>(null);
+  const [view, setView] = useState<{ kind: "orbit" | "reference"; id: string } | null>(null);
+  const viewer = view?.kind === "orbit" ? view.id : null;
   const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const flight = useRef(false);
@@ -121,6 +122,7 @@ function FittingRoomEditor({
   const front = fullSelection && model ? frontLookup.data : null;
   const asset = front?.status === "ready" ? front.results[0] : undefined;
   const orbit = front?.orbit;
+  const showReference = view?.kind === "reference" && view.id === asset?.assetId;
   const inOrbit = Boolean(viewer && viewer === orbit?.id && orbit.status === "ready" && asset);
   const player = useQuery({
     queryKey: ["fitting-player", FITTING_ROOM_ATLAS_VERSION, accountId, projectId, viewer],
@@ -166,12 +168,12 @@ function FittingRoomEditor({
   function openCategory(id: string) {
     const revision = revisions.get(id);
     if (!revision) return;
-    setViewer(null);
+    setView(null);
     setFilter(categoryGroup(revision.category));
     setTab("closet");
   }
   function updateItems(items: FittingDraft["items"], keepLayering = draft.layeringConfirmed) {
-    setViewer(null);
+    setView(null);
     setDraft(current => ({ ...current, items: orderFittingItems(items), layeringConfirmed: keepLayering }));
   }
   function addToDraft(revision: WardrobeRevisionView, replace: string[], layered = false) {
@@ -202,7 +204,7 @@ function FittingRoomEditor({
     updateItems(items);
   }
   function pickSet(outfit: OutfitView) {
-    setViewer(null);
+    setView(null);
     setDraft(current => ({ ...current, name: outfit.name, outfit: { id: outfit.id, version: outfit.version },
       layeringConfirmed: outfit.currentSnapshot.layeringConfirmed,
       items: orderFittingItems(outfit.currentSnapshot.items.map(item =>
@@ -225,7 +227,7 @@ function FittingRoomEditor({
     const body = { model: selection };
     const bound = await fittingRoomApi.bindModel(projectId, { ...body, requestKey: key("bind", body) });
     queryClient.setQueryData(boundKey(bound.id), bound);
-    setViewer(null);
+    setView(null);
     setDraft(current => ({ ...current, modelId: bound.id }));
     if (selection.kind === "account") void queryClient.invalidateQueries({ queryKey: ["fitting-models", accountId] });
     setTab("outfit");
@@ -313,15 +315,20 @@ function FittingRoomEditor({
     : orbit?.status === "failed" ? "重试 360° 展示"
     : asset ? "生成 360° 展示" : "试穿这套";
 
-  const status = inOrbit ? "左右拖动查看角度"
-    : orbitPending || isFitting(front) ? "生成期间可继续搭配"
-    : asset ? "正面试穿已完成"
-    : null;
+  const status = inOrbit ? (player.data ? "左右拖动查看角度" : null)
+    : front?.status === "queued" ? "正面试穿已排队，可继续搭配"
+    : front?.status === "running" ? "正在生成正面试穿图"
+    : orbit?.status === "queued" ? "360° 展示已排队"
+    : orbit?.status === "submitting" ? "正在提交 360° 展示任务"
+    : orbit?.status === "polling" ? "正在等待 360° 生成结果"
+    : orbit?.status === "processing" ? "正在制作可拖动的转台"
+    : showReference ? "正在查看模特参考图"
+    : asset ? "正面试穿已完成" : null;
 
   function mainAction() {
-    if (inOrbit) setViewer(null);
+    if (inOrbit) setView(null);
     else if (!draft.items.length) openAdd();
-    else if (orbit?.status === "ready") setViewer(orbit.id);
+    else if (orbit?.status === "ready") setView({ kind: "orbit", id: orbit.id });
     else if (asset) generateOrbit();
     else tryOn(failedFront ? front.id : undefined);
   }
@@ -330,7 +337,7 @@ function FittingRoomEditor({
   const allowRedo = !busy && history.future.length > 0;
   const travel = useCallback((kind: "undo" | "redo") => {
     if (kind === "undo" ? !allowUndo : !allowRedo) return;
-    setViewer(null);
+    setView(null);
     setNotice(null);
     dispatch({ kind });
   }, [allowUndo, allowRedo]);
@@ -362,7 +369,7 @@ function FittingRoomEditor({
         <div className={styles.contactShadow} aria-hidden="true" />
         {model && (!inOrbit || !player.data) ? <FittingFrontStage
           key={model.id + ":" + content} model={model} front={asset} fallbackUrl={front?.previousResult?.url}
-          pins={inOrbit ? [] : pins} zoom={zoom} onPick={openCategory} /> : null}
+          run={front ?? null} showReference={showReference} pins={inOrbit ? [] : pins} zoom={zoom} onPick={openCategory} /> : null}
         {inOrbit && player.data ? <FittingTurntable key={viewer} media={player.data} pins={pins} onPick={openCategory} />
           : inOrbit ? <div className={styles.orbitControls}>{player.isError
             ? <Button onClick={() => void player.refetch()}>重新读取转台</Button> : "正在读取转台画面…"}</div>
@@ -451,7 +458,13 @@ function FittingRoomEditor({
           {unavailable && fullSelection ? <p className={styles.muted}>
             {asset ? "360° 展示暂不可用。" : "正面试穿暂不可用。"}
           </p> : null}
-          {status && <div className={styles.status} role="status">{status}</div>}
+          {status && <div className={styles.resultRow}>
+            <span className={styles.status} role="status">{status}</span>
+            {asset && !inOrbit && <button type="button" className={styles.compare} aria-pressed={showReference}
+              onClick={() => setView(showReference ? null : { kind: "reference", id: asset.assetId })}>
+              对比模特参考图
+            </button>}
+          </div>}
           <Button variant="primary" className={styles.primary} onClick={mainAction}
             disabled={inOrbit || orbit?.status === "ready" && !isFitting(front) ? false
               : !canEdit || Boolean(busy) || Boolean(draft.items.length && (

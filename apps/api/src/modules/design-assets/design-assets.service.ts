@@ -25,7 +25,8 @@ import {
 } from "@fashion/shared";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { S3FileStorage } from "../files/storage.service";
-import { readPrivateRaster } from "../files/private-raster";
+import { browserImage, readPrivateRaster } from "../files/private-raster";
+import { inspectOriginal } from "../files/stored-original";
 import { requireRestoreSourceFile } from "./restore-source-file";
 import { requireProjectFile } from "../files/project-file-access";
 import { designStepSnapshotSchema } from "./design-path.schemas";
@@ -34,7 +35,7 @@ export const DESIGN_ASSETS_DB = Symbol("DESIGN_ASSETS_DB");
 
 type DesignAssetDatabase = Pick<
   PrismaClient,
-  "designAsset" | "fileAsset" | "project"
+  "$transaction" | "designAsset" | "fileAsset" | "project"
 > & Partial<Pick<PrismaClient, "workflowNode" | "workflowEdge" | "workflowAttempt" | "workflowNodeVersion" | "workflowExecution">>;
 
 interface OwnedDesignAsset extends DesignAsset {
@@ -52,6 +53,7 @@ interface PathBudget {
   steps: number;
 }
 const createPathBudget = (): PathBudget => ({ assetReads: DESIGN_PATH_MAX_ASSETS, versions: DESIGN_PATH_MAX_ASSETS, steps: DESIGN_PATH_MAX_ASSETS });
+const archivedProject = () => new ForbiddenException({ code: "PROJECT_ARCHIVED", message: "项目已归档，请先恢复项目" });
 
 export interface DesignAssetView {
   readonly id: string;
@@ -83,8 +85,15 @@ export class DesignAssetsService {
     projectId: string,
     fileId: string,
   ): Promise<DesignAssetView> {
-    await this.access.require(userId, projectId);
+    const permission = await this.access.require(userId, projectId);
+    const where = { projectId_sourceFileId: { projectId, sourceFileId: fileId } };
+    const previous = await this.database.designAsset.findUnique({ where });
+    if (previous) return this.toView(previous);
+    if (permission.archived) throw archivedProject();
     const file = await requireProjectFile(this.database, this.access, userId, fileId, projectId);
+    if (!file.mimeType.startsWith("image/")) {
+      throw new BadRequestException({ code: "IMPORT_IMAGE_REQUIRED", message: "设计素材需要使用图片文件" });
+    }
     if (file.status !== FileStatus.READY) {
       throw new BadRequestException({
         code: "FILE_NOT_READY",
@@ -92,26 +101,42 @@ export class DesignAssetsService {
       });
     }
 
-    const id = randomUUID();
-    const imported = await this.database.designAsset.upsert({
-      where: {
-        projectId_sourceFileId: { projectId, sourceFileId: fileId },
-      },
-      update: {},
-      create: {
-        height: file.height,
+    const inspected = await inspectOriginal(this.storage, file);
+    if (inspected === "missing" || inspected === "mismatch") {
+      throw new ConflictException({ code: "IMPORT_SOURCE_UNAVAILABLE", message: "原图已不可用，请重新选择同一个文件以恢复图片" });
+    }
+    const imported = await this.database.$transaction(async tx => {
+      // The asset creation trigger also writes the project. Serialize first-time imports
+      // in that project and hold ownership, archive state and the verified file through commit.
+      await tx.$queryRaw`
+        SELECT p.id FROM projects p JOIN workspaces w ON w.id = p.ws_id
+        JOIN file_assets f ON f.id = ${fileId}
+        WHERE p.id = ${projectId} FOR NO KEY UPDATE OF p FOR SHARE OF w, f
+      `;
+      const current = await this.access.require(userId, projectId, tx);
+      const replay = await tx.designAsset.findUnique({ where });
+      if (replay) return replay;
+      if (current.archived) throw archivedProject();
+      const source = await requireProjectFile(tx, this.access, userId, fileId, projectId, tx);
+      if (source.status !== FileStatus.READY || source.objectKey !== file.objectKey || source.mimeType !== file.mimeType ||
+        source.sha256 !== file.sha256 || source.sizeBytes !== file.sizeBytes) {
+        throw new ConflictException({ code: "IMPORT_SOURCE_CHANGED", message: "图片状态已变化，请重新读取后导入" });
+      }
+      const id = randomUUID();
+      return tx.designAsset.create({ data: {
+        height: source.height,
         id,
         operation: DesignAssetOperation.IMPORTED,
         projectId,
         rootAssetId: id,
-        sourceFileId: file.id,
-        thumbnailUrl: file.thumbnail1024Key
-          ? `s3://${file.thumbnail1024Key}`
-          : file.thumbnail256Key
-            ? `s3://${file.thumbnail256Key}`
+        sourceFileId: source.id,
+        thumbnailUrl: source.thumbnail1024Key
+          ? `s3://${source.thumbnail1024Key}`
+          : source.thumbnail256Key
+            ? `s3://${source.thumbnail256Key}`
             : null,
-        url: `s3://${file.objectKey}`,
-        width: file.width,
+        url: `s3://${source.objectKey}`,
+        width: source.width,
         designStep: {
           create: {
             projectId,
@@ -122,10 +147,10 @@ export class DesignAssetsService {
               version: 1,
               sources: [
                 {
-                  elementId: file.id,
-                  fileAssetId: file.id,
+                  elementId: source.id,
+                  fileAssetId: source.id,
                   role: "import_source",
-                  title: file.originalName,
+                  title: source.originalName,
                 },
               ],
               constraints: {
@@ -138,7 +163,7 @@ export class DesignAssetsService {
             },
           },
         },
-      },
+      } });
     });
     return this.toView(imported);
   }
@@ -153,10 +178,28 @@ export class DesignAssetsService {
     return objectKey ? this.storage.createDownloadUrl(objectKey, 60) : stored;
   }
 
-  async inlineImage(userId: string, assetId: string, variant: "content" | "thumbnail") {
+  async inlineImage(userId: string, assetId: string, variant: "content" | "thumbnail", display = false) {
     const stored = await this.storedImage(userId, assetId, variant);
     const objectKey = objectKeyFrom(stored);
-    return objectKey ? readPrivateRaster(this.storage, objectKey) : stored;
+    if (!objectKey) return stored;
+    const result = await readPrivateRaster(this.storage, objectKey, display);
+    if (result.convertedFromHeif) await this.confirmDisplaySource(userId, assetId, variant, stored);
+    return result;
+  }
+
+  async displayImage(userId: string, assetId: string) {
+    const stored = await this.storedImage(userId, assetId, "content");
+    const key = objectKeyFrom(stored);
+    if (!key) return stored;
+    const result = await browserImage(this.storage, key, 60);
+    if (typeof result !== "string") await this.confirmDisplaySource(userId, assetId, "content", stored);
+    return result;
+  }
+
+  private async confirmDisplaySource(userId: string, assetId: string, variant: "content" | "thumbnail", stored: string) {
+    if (await this.storedImage(userId, assetId, variant) !== stored) {
+      throw new ConflictException("预览期间图源已变化，请重新打开图片");
+    }
   }
 
   private async storedImage(userId: string, assetId: string, variant: "content" | "thumbnail") {
@@ -603,7 +646,7 @@ export class DesignAssetsService {
       });
     }
     const permission = await this.access.require(userId, asset.projectId);
-    if (action !== "read" && permission.archived) throw new ForbiddenException({ code: "PROJECT_ARCHIVED", message: "项目已归档，请先恢复项目" });
+    if (action !== "read" && permission.archived) throw archivedProject();
     return asset;
   }
 

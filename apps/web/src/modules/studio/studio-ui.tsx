@@ -4,11 +4,13 @@ import { discardWorkspaceDrafts, flushWorkspaceDrafts } from "../../components/d
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
   type SelectHTMLAttributes,
 } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import {
   Button,
@@ -68,6 +70,8 @@ export function errorMessage(error: unknown): string {
   return userFacingError(error);
 }
 
+const ASSET_PICKER_BATCH_SIZE = 24;
+
 export function AssetPicker({
   assets,
   selected,
@@ -96,13 +100,46 @@ export function AssetPicker({
   const [browsing, setBrowsing] = useState(false);
   const [draft, setDraft] = useState<string[]>([]);
   const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(ASSET_PICKER_BATCH_SIZE);
+  const composing = useRef(false);
   const searchInput = useRef<HTMLInputElement>(null);
-  const clearSearch = () => { setSearch(""); searchInput.current?.focus(); };
+  const results = useRef<HTMLDivElement>(null);
+  const focusAfterMore = useRef<string | null>(null);
+  const applySearch = (value: string) => {
+    const term = value.normalize("NFKC").trim().toLocaleLowerCase();
+    if (term === query) return;
+    setQuery(term);
+    setVisibleCount(ASSET_PICKER_BATCH_SIZE);
+    focusAfterMore.current = null;
+    if (results.current) results.current.scrollTop = 0;
+  };
+  const clearSearch = () => {
+    composing.current = false;
+    setSearch(""); applySearch(""); searchInput.current?.focus();
+  };
   const assetName = useStudioAssetName();
-  const nameOf = (id: string) => assets.find(asset => asset.id === id)?.name ?? assetName(id);
-  const closePicker = () => { setBrowsing(false); setLimit(false); };
-  const query = search.trim().toLocaleLowerCase();
-  const matching = browsing ? assets.filter(asset => !query || nameOf(asset.id).toLocaleLowerCase().includes(query)) : [];
+  const byId = useMemo(() => new Map(assets.map((asset, index) => [asset.id, { asset, number: index + 1 }])), [assets]);
+  const nameOf = (id: string) => byId.get(id)?.asset.name || assetName(id);
+  const openPicker = () => {
+    setDraft([...selected]); setSearch(""); setQuery(""); setLimit(false);
+    setVisibleCount(ASSET_PICKER_BATCH_SIZE); setBrowsing(true);
+  };
+  const closePicker = () => {
+    composing.current = false; focusAfterMore.current = null;
+    setBrowsing(false); setLimit(false);
+  };
+  const matching = !browsing ? [] : query ? assets.filter(asset => nameOf(asset.id).normalize("NFKC").toLocaleLowerCase().includes(query)) : assets;
+  const batch = matching.slice(0, visibleCount);
+  useLayoutEffect(() => {
+    const id = focusAfterMore.current;
+    if (!id || !browsing) return;
+    focusAfterMore.current = null;
+    const buttons = results.current?.querySelectorAll<HTMLButtonElement>("[data-picker-choice]");
+    const next = buttons && [...buttons].find(button => button.dataset.pickerChoice === id);
+    next?.focus({ preventScroll: true });
+    next?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [browsing, visibleCount]);
   const visibleAssets = (
     selected.length && (max === 1 || selected.length > 4)
       ? assets.filter((asset) => selected.includes(asset.id))
@@ -135,7 +172,8 @@ export function AssetPicker({
       {items.map((asset) => (
         <article className={styles.materialCard} key={asset.id}>
           <button
-            aria-label={"选择图片 " + (assets.indexOf(asset) + 1)}
+            aria-label={"选择图片 " + byId.get(asset.id)?.number}
+            data-picker-choice={asset.id}
             title={nameOf(asset.id)}
             aria-pressed={ids.includes(asset.id)}
             className={styles.assetButton}
@@ -172,7 +210,7 @@ export function AssetPicker({
   return (
     <div className={styles.stack}>
       {renderControl ? renderControl({
-        openPicker: () => { setDraft([...selected]); setSearch(""); setLimit(false); setBrowsing(true); },
+        openPicker,
         openPreview: () => { const asset = assets.find((item) => selected.includes(item.id)); if (asset) { setPreviewSource(document.activeElement as HTMLElement); setPreviewKeyboard(true); setPreview(asset); } },
       }) : <>
       <div className={styles.recordHeader}>
@@ -184,12 +222,7 @@ export function AssetPicker({
       {assets.length ? (
         <Button
           disabled={disabled}
-          onClick={() => {
-            setDraft([...selected]);
-            setSearch("");
-            setLimit(false);
-            setBrowsing(true);
-          }}
+          onClick={openPicker}
         >
           {selected.length ? "更换或添加图片" : "浏览全部图片"} {" "}
           {assets.length}
@@ -221,7 +254,7 @@ export function AssetPicker({
         <Notice tone="error">最多选择 {max} 张，请先取消一张。</Notice>
       ) : null}
       </>}
-      {browsing ? (
+      {browsing ? createPortal(
         <Dialog
           label={label}
           className={styles.assetPickerDialog}
@@ -233,17 +266,35 @@ export function AssetPicker({
             aria-label="搜索设计图片"
             placeholder="按图片名称搜索"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={event => {
+              setSearch(event.target.value);
+              if (!composing.current) applySearch(event.target.value);
+            }}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={event => {
+              composing.current = false;
+              setSearch(event.currentTarget.value);
+              applySearch(event.currentTarget.value);
+            }}
+            onKeyDown={event => {
+              if (event.key !== "Enter") return;
+              event.stopPropagation();
+              if (!composing.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) event.preventDefault();
+            }}
           />
           <p className={styles.muted} role="status">
             已选 {draft.length} / {max} 张
           </p>
           </div>
-          <div className={styles.pickerResults}>
-          {matching.length ? choices(matching, draft, setDraft) : <div className={styles.pickerNoMatches}>
+          <div ref={results} className={styles.pickerResults}>
+          {matching.length ? choices(batch, draft, setDraft) : <div className={styles.pickerNoMatches}>
             <strong>{query ? "没有匹配的图片，请调整搜索。" : "还没有可选图片"}</strong>
             {query && <Button size="small" onClick={clearSearch}>清空搜索</Button>}
           </div>}
+          {batch.length < matching.length && <Button type="button" size="small" variant="ghost" onClick={() => {
+            focusAfterMore.current = matching[batch.length]?.id ?? null;
+            setVisibleCount(count => count + ASSET_PICKER_BATCH_SIZE);
+          }}>加载更多图片（{batch.length} / {matching.length}）</Button>}
           {limit ? (
             <Notice tone="error">最多选择 {max} 张，请先取消一张。</Notice>
           ) : null}
@@ -261,7 +312,7 @@ export function AssetPicker({
               确认选择 {draft.length} 张
             </Button>
           </DialogFooter>
-        </Dialog>
+        </Dialog>, document.body,
       ) : null}
       {preview ? (
         <PicturePreview
@@ -280,6 +331,7 @@ export function SaveBar({
   busy,
   dirty,
   canEdit = true,
+  submitDisabled = false,
   children,
   formId,
   primary = true,
@@ -294,6 +346,7 @@ export function SaveBar({
   readonly busy: boolean;
   readonly dirty: boolean;
   readonly canEdit?: boolean;
+  readonly submitDisabled?: boolean;
   readonly children?: ReactNode;
   readonly formId?: string;
   readonly primary?: boolean;
@@ -335,7 +388,7 @@ export function SaveBar({
         loading={busy}
         feedback={feedback}
         feedbackAction={feedbackAction}
-        disabled={!canEdit || (!dirty && !isNew)}
+        disabled={!canEdit || submitDisabled || (!dirty && !isNew)}
       >
         {busy ? "正在保存…" : label}
       </Button>

@@ -18,6 +18,7 @@ import {
 import type { Fabric } from "./fabric-types";
 import { canManageFabric } from "./fabric-filters";
 import { FabricFlipCard } from "./FabricFlipCard";
+import compareStyles from "./fabric-comparison.module.css";
 import styles from "./fabrics.module.css";
 import { useCoutureMotion } from "../../components/motion/use-couture-motion";
 import {
@@ -280,7 +281,10 @@ interface FabricCardProps {
   readonly onFlipChange?: ((flipped: boolean) => void) | undefined;
   readonly fabric: Fabric;
   readonly onAdd?: ((fabric: Fabric) => void) | undefined;
-  readonly onChanged?: (() => void) | undefined;
+  readonly onChanged?: ((id: string, updated: Fabric | null) => void) | undefined;
+  readonly onCompare?: ((fabric: Fabric) => void) | undefined;
+  readonly compared?: boolean;
+  readonly compareFull?: boolean;
 }
 
 export function FabricCard({
@@ -292,6 +296,9 @@ export function FabricCard({
   fabric: sourceFabric,
   onAdd,
   onChanged,
+  onCompare,
+  compared = false,
+  compareFull = false,
 }: FabricCardProps) {
   const [updatedFabric, setUpdatedFabric] = useState<Fabric | null>(null);
   const fabric =
@@ -357,7 +364,7 @@ export function FabricCard({
       });
       setUpdatedFabric(updated);
       setEditing(false);
-      onChanged?.();
+      onChanged?.(fabric.id, updated);
     } catch (cause) {
       setActionError(
         cause instanceof Error ? cause.message : "面料档案保存失败",
@@ -373,7 +380,7 @@ export function FabricCard({
     try {
       await deleteFabric(fabric.id);
       setDialogOpen(false);
-      onChanged?.();
+      onChanged?.(fabric.id, null);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : "面料删除失败");
     } finally {
@@ -459,6 +466,12 @@ export function FabricCard({
         />
       )}
 
+      {onCompare && <button type="button" className={compareStyles.pick} aria-label={`对比选项：${label}`}
+        aria-pressed={compared} disabled={compareFull && !compared}
+        onClick={() => onCompare(fabric)}>
+        <span className={compareStyles.check} aria-hidden="true">{compared ? "✓" : ""}</span>
+        <span className={compareStyles.pickLabel}>{label}</span>
+      </button>}
       {dialogOpen ? (
         <Dialog
           busy={saving}

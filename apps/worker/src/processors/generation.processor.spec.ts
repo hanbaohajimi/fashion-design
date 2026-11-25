@@ -699,8 +699,10 @@ describe("Generation processor", () => {
     }
   });
 
-  it("物化后并发取消会删除对象且不落资产", async () => {
+  it.each(["用户取消", "项目删除"])("物化后%s会删除对象且不落资产", async (action) => {
     const fixture = await createTask();
+    const projectId = fixture.task.projectId;
+    if (!projectId) throw new Error("测试项目缺失");
     const source = await generatedSource();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(Uint8Array.from(source), {
@@ -712,6 +714,10 @@ describe("Generation processor", () => {
       get: vi.fn(),
       put: vi.fn().mockImplementation(async (key: string) => {
         if (key.endsWith("/thumbnail-1024.webp")) {
+          if (action === "项目删除") {
+            await prisma.project.update({ where: { id: projectId }, data: { deletedAt: new Date() } });
+            return;
+          }
           await prisma.generationTask.update({
             where: { id: fixture.task.id },
             data: {
@@ -742,8 +748,73 @@ describe("Generation processor", () => {
         });
       expect(assets).toHaveLength(0);
       expect(storage.delete).toHaveBeenCalledTimes(2);
+      expect(await prisma.generationTask.findUniqueOrThrow({ where: { id: fixture.task.id } }))
+        .toMatchObject({ status: "CANCELED", providerJob: null, canceledAt: expect.any(Date) });
     } finally {
       fetchMock.mockRestore();
+      await cleanup(fixture.userId);
+    }
+  });
+
+  it.each([true, false])("重新领取时校验项目生命周期（deleted=%s）", async deleted => {
+    const fixture = await createTask();
+    const projectId = fixture.task.projectId;
+    if (!projectId) throw new Error("测试项目缺失");
+    const ai = successfulAi();
+    const process = createGenerationProcessor({ ai, database: prisma, moderator: approvedModerator() });
+    try {
+      await prisma.project.update({
+        where: { id: projectId },
+        data: deleted ? { deletedAt: new Date() } : { archived: true },
+      });
+      const result = await process(fakeJob(fixture.task));
+      expect(result.status).toBe(deleted ? "canceled" : "succeeded");
+      expect(ai.submit).toHaveBeenCalledTimes(deleted ? 0 : 1);
+      expect(await prisma.designAsset.count({ where: { generationTaskId: fixture.task.id } })).toBe(deleted ? 0 : 1);
+    } finally { await cleanup(fixture.userId); }
+  });
+
+  it.each([true, false])("异步提交返回迟到句柄后仅在任务已取消时撤销远端（canceled=%s）", async canceled => {
+    const fixture = await createTask();
+    const projectId = fixture.task.projectId;
+    if (!projectId) throw new Error("测试项目缺失");
+    const ai = successfulAi();
+    let entered: () => void = () => undefined;
+    const submitEntered = new Promise<void>(resolve => { entered = resolve; });
+    let release: () => void = () => undefined;
+    const allowReply = new Promise<void>(resolve => { release = resolve; });
+    ai.submit.mockImplementation(async () => {
+      entered();
+      await allowReply;
+      return providerJob;
+    });
+    const process = createGenerationProcessor({ ai, database: prisma, moderator: approvedModerator() });
+    const running = process(fakeJob(fixture.task));
+    try {
+      await Promise.race([submitEntered, running.then(() => { throw new Error("未进入远端提交"); })]);
+      const canceledAt = new Date();
+      await prisma.$transaction(async tx => {
+        if (canceled) await tx.project.update({ where: { id: projectId }, data: { deletedAt: canceledAt } });
+        await tx.generationTask.update({
+          where: { id: fixture.task.id },
+          data: canceled ? { status: "CANCELED", canceledAt, completedAt: canceledAt } : { attemptCount: { increment: 1 } },
+        });
+      });
+      release();
+      if (canceled) {
+        await expect(running).resolves.toMatchObject({ status: "canceled", skipped: true });
+        expect(ai.cancel).toHaveBeenCalledExactlyOnceWith(providerJob);
+        expect(await prisma.generationTask.findUniqueOrThrow({ where: { id: fixture.task.id } }))
+          .toMatchObject({ canceledAt, completedAt: canceledAt, providerJob: null, status: "CANCELED" });
+      } else {
+        await expect(running).rejects.toThrow("生成任务执行租约已失效");
+        expect(ai.cancel).not.toHaveBeenCalled();
+      }
+      expect(ai.getStatus).not.toHaveBeenCalled();
+      expect(await prisma.designAsset.count({ where: { generationTaskId: fixture.task.id } })).toBe(0);
+    } finally {
+      release();
+      await Promise.allSettled([running]);
       await cleanup(fixture.userId);
     }
   });
@@ -1551,7 +1622,8 @@ describe("Generation processor", () => {
   it("成功 CAS 失败且当前不是 succeeded/canceled 时抛不可恢复冲突", async () => {
     const fixture = await createTask();
     const ai = successfulAi();
-    ai.getResult.mockImplementation(async () => {
+    const moderator = approvedModerator();
+    moderator.moderate.mockImplementation(async () => {
       await prisma.generationTask.update({
         where: { id: fixture.task.id },
         data: {
@@ -1559,12 +1631,12 @@ describe("Generation processor", () => {
           status: GenerationTaskStatus.FAILED,
         },
       });
-      return providerResult;
+      return { status: "approved" as const, categories: [] };
     });
     const process = createGenerationProcessor({
       ai,
       database: prisma,
-      moderator: approvedModerator(),
+      moderator,
       pollIntervalMs: 1,
     });
 

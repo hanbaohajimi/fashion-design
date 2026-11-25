@@ -1,206 +1,84 @@
-import {
-  GENERATION_QUEUE_NAME,
-  type GenerationTaskEvent,
-  type GenerationTaskEventStatus,
-} from "@fashion/shared";
-import {
-  Inject,
-  Injectable,
-  type MessageEvent,
-  type OnModuleDestroy,
-  Optional,
-} from "@nestjs/common";
+import { GENERATION_QUEUE_NAME, type GenerationTaskEvent } from "@fashion/shared";
+import { Inject, Injectable, Optional, type MessageEvent, type OnModuleDestroy } from "@nestjs/common";
 import { QueueEvents } from "bullmq";
-import { Observable, type Subscriber } from "rxjs";
+import {
+  EMPTY, Observable, Subject, concatMap, defer, finalize, merge, of, startWith,
+  takeUntil, takeWhile, timer,
+} from "rxjs";
 import { queueConnection } from "../../queue-producer-connection";
 
-const EVENT_STATUSES = new Set<GenerationTaskEventStatus>([
-  "queued",
-  "running",
-  "succeeded",
-  "failed",
-  "moderation_failed",
-  "canceled",
-]);
-export const GENERATION_EVENTS_QUEUE_NAME = Symbol(
-  "GENERATION_EVENTS_QUEUE_NAME",
-);
+export const GENERATION_EVENTS_QUEUE_NAME = Symbol("GENERATION_EVENTS_QUEUE_NAME");
+const HEARTBEAT_MS = 15_000;
+
+function generationMessage(event: GenerationTaskEvent): MessageEvent {
+  return { data: event, type: "generation" };
+}
+
+function isTerminal(status: GenerationTaskEvent["status"]): boolean {
+  return status !== "queued" && status !== "running";
+}
 
 @Injectable()
 export class GenerationEventsService implements OnModuleDestroy {
-  private readonly subscribers = new Map<
-    string,
-    Set<Subscriber<MessageEvent>>
-  >();
-  private queueEvents: QueueEvents | undefined;
+  private readonly wakeups = new Map<string, Subject<void>>();
+  private readonly shutdown = new Subject<void>();
+  private queueEvents?: QueueEvents;
 
   constructor(
-    @Optional()
-    @Inject(GENERATION_EVENTS_QUEUE_NAME)
+    @Optional() @Inject(GENERATION_EVENTS_QUEUE_NAME)
     private readonly queueName: string = GENERATION_QUEUE_NAME,
   ) {}
 
-  async stream(
+  stream(
     initial: GenerationTaskEvent,
-  ): Promise<Observable<MessageEvent>> {
-    await this.ensureQueueEvents();
-    return new Observable<MessageEvent>((subscriber) => {
-      subscriber.next({ data: initial, type: "generation" });
-      if (
-        initial.status === "succeeded" ||
-        initial.status === "failed" ||
-        initial.status === "moderation_failed" ||
-        initial.status === "canceled"
-      ) {
-        subscriber.complete();
-        return undefined;
-      }
+    readCurrent: () => Promise<GenerationTaskEvent>,
+  ): Observable<MessageEvent> {
+    if (isTerminal(initial.status)) return of(generationMessage(initial));
 
-      const taskSubscribers =
-        this.subscribers.get(initial.taskId) ??
-        new Set<Subscriber<MessageEvent>>();
-      taskSubscribers.add(subscriber);
-      this.subscribers.set(initial.taskId, taskSubscribers);
-
-      const heartbeat = setInterval(() => {
-        subscriber.next({
-          data: { timestamp: new Date().toISOString() },
-          type: "heartbeat",
-        });
-      }, 15_000);
-
-      return () => {
-        clearInterval(heartbeat);
-        taskSubscribers.delete(subscriber);
-        if (taskSubscribers.size === 0) {
-          this.subscribers.delete(initial.taskId);
-        }
-      };
+    return defer(() => {
+      const wakeup = this.wakeups.get(initial.taskId) ?? new Subject<void>();
+      this.wakeups.set(initial.taskId, wakeup);
+      this.listenToQueue();
+      let status = initial.status;
+      // Redis only wakes the stream. The initial check closes the subscription
+      // race, and heartbeats recover terminal changes made while Redis is offline.
+      return merge(wakeup, timer(0, HEARTBEAT_MS)).pipe(
+        concatMap((tick) => readCurrent().then((event) => ({ event, tick }))),
+        concatMap(({ event, tick }) => {
+          if (event.status !== status) {
+            status = event.status;
+            return of(generationMessage(event));
+          }
+          return typeof tick === "number" && tick > 0
+            ? of<MessageEvent>({ type: "heartbeat", data: { timestamp: new Date().toISOString() } })
+            : EMPTY;
+        }),
+        takeWhile(() => !isTerminal(status), true),
+        startWith(generationMessage(initial)),
+        takeUntil(this.shutdown),
+        finalize(() => { if (!wakeup.observed) this.wakeups.delete(initial.taskId); }),
+      );
     });
   }
 
   async onModuleDestroy(): Promise<void> {
-    for (const taskSubscribers of this.subscribers.values()) {
-      for (const subscriber of taskSubscribers) {
-        subscriber.complete();
-      }
-    }
-    this.subscribers.clear();
+    this.shutdown.next();
+    this.shutdown.complete();
     await this.queueEvents?.close();
   }
 
-  private async ensureQueueEvents(): Promise<void> {
-    if (this.queueEvents) {
-      return;
-    }
+  private listenToQueue(): void {
+    if (this.queueEvents) return;
+    // This optional listener only reads the event stream. Its lifecycle must
+    // remain independent of the initial Redis handshake, including on shutdown.
     this.queueEvents = new QueueEvents(this.queueName, {
       connection: queueConnection(),
+      skipWaitingForReady: true,
+      skipVersionCheck: true,
     });
-    this.queueEvents.on("progress", ({ data, jobId }) => {
-      const event = this.parseEvent(data, jobId);
-      if (event) {
-        this.publish(event);
-      }
-    });
-    this.queueEvents.on("completed", ({ jobId, returnvalue }) => {
-      this.publish(
-        this.fallbackEvent(
-          jobId,
-          this.completedStatus(returnvalue),
-        ),
-      );
-    });
-    this.queueEvents.on("failed", ({ jobId }) => {
-      this.publish(this.fallbackEvent(jobId, "failed"));
-    });
-    await this.queueEvents.waitUntilReady();
-  }
-
-  private publish(event: GenerationTaskEvent): void {
-    const taskSubscribers = this.subscribers.get(event.taskId);
-    if (!taskSubscribers) {
-      return;
-    }
-    for (const subscriber of taskSubscribers) {
-      subscriber.next({ data: event, type: "generation" });
-      if (
-        event.status === "succeeded" ||
-        event.status === "failed" ||
-        event.status === "moderation_failed" ||
-        event.status === "canceled"
-      ) {
-        subscriber.complete();
-      }
-    }
-    if (
-      event.status === "succeeded" ||
-      event.status === "failed" ||
-      event.status === "moderation_failed" ||
-      event.status === "canceled"
-    ) {
-      this.subscribers.delete(event.taskId);
-    }
-  }
-
-  private parseEvent(
-    data: unknown,
-    jobId: string,
-  ): GenerationTaskEvent | null {
-    if (
-      typeof data !== "object" ||
-      data === null ||
-      !("taskId" in data) ||
-      !("status" in data) ||
-      !("timestamp" in data)
-    ) {
-      return null;
-    }
-    const candidate = data as Record<string, unknown>;
-    if (
-      candidate.taskId !== jobId ||
-      typeof candidate.status !== "string" ||
-      !EVENT_STATUSES.has(candidate.status as GenerationTaskEventStatus) ||
-      typeof candidate.timestamp !== "string"
-    ) {
-      return null;
-    }
-    return {
-      taskId: jobId,
-      status: candidate.status as GenerationTaskEventStatus,
-      timestamp: candidate.timestamp,
-    };
-  }
-
-  private fallbackEvent(
-    taskId: string,
-    status: GenerationTaskEventStatus,
-  ): GenerationTaskEvent {
-    return {
-      taskId,
-      status,
-      timestamp: new Date().toISOString(),
-    };
-  }
-
-  private completedStatus(value: unknown): GenerationTaskEventStatus {
-    let parsed = value;
-    if (typeof value === "string") {
-      try {
-        parsed = JSON.parse(value) as unknown;
-      } catch {
-        return "succeeded";
-      }
-    }
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "status" in parsed &&
-      (parsed.status === "succeeded" ||
-        parsed.status === "moderation_failed" ||
-        parsed.status === "canceled")
-    ) {
-      return parsed.status;
-    }
-    return "succeeded";
+    const wake = ({ jobId }: { jobId: string }) => this.wakeups.get(jobId)?.next();
+    this.queueEvents.on("progress", wake);
+    this.queueEvents.on("completed", wake);
+    this.queueEvents.on("failed", wake);
   }
 }

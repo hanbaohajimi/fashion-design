@@ -9,12 +9,39 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import type { Editor, TLShape } from "tldraw";
 import { useReferenceNavigation } from "./use-reference-navigation";
-vi.mock("../../../components/ui", () => ({
-  Tooltip: ({ children }: { children: React.ReactNode }) => children,
-}));
-vi.mock("../../../components/ui-config", () => ({ motionOptions: () => ({}) }));
+import { motionOptions } from "../../../components/ui-config";
+vi.mock("../../../components/ui-config", () => ({ motionOptions: vi.fn(() => ({})) }));
 vi.mock("./canvas-visibility", () => ({ visibleCanvasBounds: vi.fn() }));
 afterEach(cleanup);
+it("返回动画中仍记住原视野，新手势打断后继续记录实际位置", () => {
+  const editor = {
+    getCamera: () => ({ x: 10, y: 20, z: 1 }),
+    getViewportScreenBounds: () => ({ w: 1200, h: 800 }),
+    getShapePageBounds: () => ({ x: 450, y: 160, w: 200, h: 320 }),
+    isShapeHidden: () => false, zoomToBounds: vi.fn(), setCamera: vi.fn(), once: vi.fn(),
+  };
+  let visit: (id: string) => boolean = () => false;
+  let workingView: ReturnType<typeof useReferenceNavigation>["workingView"] = () => null;
+  function View({ scope }: { scope: string }) {
+    const nav = useReferenceNavigation(editor as unknown as Editor, scope, () => [{ id: "shape:a" } as TLShape]);
+    visit = nav.visit;
+    workingView = nav.workingView;
+    return nav.hud;
+  }
+  const view = render(<View scope="project-a" />);
+  act(() => { visit("a"); });
+  vi.mocked(motionOptions).mockReturnValueOnce({ animation: { duration: 220 } });
+  fireEvent.click(screen.getByRole("button", { name: "返回节点" }));
+  expect(workingView()).toEqual({ x: 10, y: 20, z: 1, w: 1200, h: 800 });
+  const [event, release] = editor.once.mock.calls[0] ?? [];
+  expect(event).toBe("stop-camera-animation");
+  release();
+  expect(workingView()).toBeNull();
+  act(() => { visit("a"); });
+  view.rerender(<View scope="project-b" />);
+  expect(workingView()).toBeNull();
+  expect(screen.queryByRole("button", { name: "返回节点" })).toBeNull();
+});
 it("引用定位只移动视野，连续查看后返回最初视野而不切换选择", () => {
   const editor = {
     getCamera: () => ({ x: 10, y: 20, z: 0.7 }),
@@ -70,6 +97,6 @@ it("不可见引用不伪造定位，关闭提示不改变当前视野", () => {
     expect(visit("missing")).toBe(false);
     visit("a");
   });
-  fireEvent.click(screen.getByRole("button", { name: "关闭引用定位提示" }));
+  fireEvent.click(screen.getByRole("button", { name: "留在此处" }));
   expect(editor.setCamera).not.toHaveBeenCalled();
 });

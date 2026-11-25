@@ -44,7 +44,7 @@ import { boardShapeUtils } from "../shapes";
 import { MountTool } from "../tools/MountTool";
 import { CanvasLicenseRequired } from "../CanvasLicenseRequired";
 import { tldrawLicenseKey, tldrawLicenseRequired } from "../canvas-license";
-import { createSwatchColor } from "../shapes/swatch-colors";
+import { computeSwatchHeight, computeSwatchWidth, getSwatchColors, projectSwatchColors } from "../shapes/swatch-colors";
 import {
   completeUpload,
   putOriginal,
@@ -55,7 +55,6 @@ import { CanvasInteractionContext } from "./canvas-interaction-context";
 import {
   CanvasApiError,
   fetchCanvas,
-  initializeCanvas,
   isRejectedCanvasCommand,
   saveCanvas,
 } from "./canvas-api";
@@ -68,6 +67,7 @@ import { nodeImageUrl } from "./workflow-graph";
 import { CanvasTools, type CanvasToolActions } from "./CanvasTools";
 import { canvasProjectFunctions } from "./canvas-project-functions";
 import { CreationWorkspace, CreationShapeUtil, type CreationWorkspaceHandle } from "./CreationWorkspace";
+import type { CanvasUploadReceipt } from "./import-canvas-upload";
 import type { AssistantCreationContext } from "./assistant-creation-context";
 import { AssistantCanvasExecutor, waitForCanvasPanel } from "./assistant-canvas-executor";
 import type { AssistantCanvasEnvelope, AssistantCanvasObservation } from "@fashion/shared";
@@ -89,7 +89,15 @@ import { projectCanvasMedia } from "./canvas-media";
 import { CanvasMediaActivity } from "./canvas-media-context";
 import styles from "./infinite-workspace.module.css";
 import { useReferenceNavigation } from "./use-reference-navigation";
+import { useCanvasViewPreference } from "./use-canvas-view-preference";
 export { selectedMaterialShapes } from "./canvas-placements";
+
+function readPersonalCamera(key: string, editor: Editor) {
+  try {
+    return key ? readCanvasCamera(JSON.parse(localStorage.getItem(key) ?? "null"), editor.getViewportScreenBounds()) : null;
+  } catch { return null; }
+}
+
 type CanvasMaterialResult = Awaited<
   ReturnType<typeof import("./canvas-api").runCanvasCommand>
 >;
@@ -115,6 +123,7 @@ export interface InfiniteWorkspaceHandle {
 interface Props {
   projectId: string;
   graph: WorkflowGraph;
+  loadDocument: () => Promise<CanvasDocumentView>;
   mediaActive?: boolean;
   onGraph: (graph: WorkflowGraph) => void;
   onEditor: (editor: Editor | null) => void;
@@ -191,7 +200,7 @@ export function InfiniteWorkspace(props: Props) {
   );
 }
 
-function projection(node: WorkflowNode, projectId: string) {
+function projection(node: WorkflowNode, projectId: string, existing?: TLShape) {
   const media = projectCanvasMedia(node, projectId);
   if (media) return media;
   const payload = node.payload;
@@ -218,14 +227,15 @@ function projection(node: WorkflowNode, projectId: string) {
     };
   }
   if (node.type === "swatch") {
-    const colors = readSwatchColors(payload, node.title).map((color) =>
-      createSwatchColor(color.hex, color.name),
+    const colors = projectSwatchColors(
+      readSwatchColors(payload, node.title),
+      existing?.type === "fashion-swatch" && existing.meta.canvasNodeId === node.id ? getSwatchColors(existing.props) : [],
     );
     return {
       type: "fashion-swatch" as const,
       props: {
-        w: Math.max(160, colors.length * 90),
-        h: 180,
+        w: computeSwatchWidth(colors.length),
+        h: computeSwatchHeight(colors.length),
         color: colors[0]?.color ?? "#c8ab84",
         label: colors[0]?.label ?? node.title,
         role: "reference",
@@ -328,6 +338,7 @@ function WorkspaceDocument(props: Props) {
   const layoutSelections = useRef(new Set<TLShapeId>());
   const queue = useRef(Promise.resolve());
   const savingPacket = useRef<CanvasSave | null>(null);
+  const rejectedSave = useRef<CanvasSave | null>(null);
   const sequence = useRef(0);
   const persisted = useRef(0);
   const [ready, setReady] = useState(false);
@@ -353,14 +364,19 @@ function WorkspaceDocument(props: Props) {
     (snapshot: Record<string, unknown>) => {
       lastProjection.current = null;
       const cleaned = sanitizeCanvasRecords(snapshot, live.current.graph.nodes, document.current?.bindings).snapshot;
+      // Recover artwork and its selection without moving a designer who already
+      // has a personal view of this page. Legacy drafts can still supply a view.
+      const page = editor.getCurrentPageId();
+      const camera = readPersonalCamera(cameraKey, editor) && editor.getCamera();
       loadSnapshot(editor.store, cleaned as unknown as TLStoreSnapshot);
+      if (camera && page === editor.getCurrentPageId()) editor.setCamera(camera);
       for (const shape of editor.getCurrentPageShapes())
         if (typeof shape.meta.canvasNodeId === "string")
           bindings.current.set(shape.id, shape.meta.canvasNodeId);
       sequence.current++;
-      setDraftValue(cleaned);
+      setDraftValue(stripCanvasTransientDrafts(object(getSnapshot(editor.store))));
     },
-    [editor],
+    [editor, cameraKey],
   );
   const draft = usePersistentDraft({
     value: draftValue,
@@ -432,7 +448,9 @@ function WorkspaceDocument(props: Props) {
         materialBaselines.current.clear();
         pendingMaterials.current.clear();
         savingPacket.current = null;
-        editor.store.mergeRemoteChanges(() => loadSnapshot(editor.store, next ? data.snapshot as unknown as TLStoreSnapshot : { document: emptyLayout }));
+        rejectedSave.current = null;
+        const snapshot = next && !previous ? data.snapshot as unknown as TLStoreSnapshot : { document: next ?? emptyLayout };
+        editor.store.mergeRemoteChanges(() => loadSnapshot(editor.store, snapshot));
       }
       setCanEdit(data.canEdit);
       editor.updateInstanceState({ isReadonly: false });
@@ -442,9 +460,10 @@ function WorkspaceDocument(props: Props) {
         editor.store.mergeRemoteChanges(() => editor.run(() => {
           if (!load && !matchesPacket && withdrawn.length)
             editor.deleteShapes(withdrawn.map(binding => binding.shapeId as TLShapeId));
+          const nodesById = new Map(graph.nodes.map(node => [node.id, node]));
           for (const binding of data.bindings) {
             if (binding.removed) continue;
-            const node = graph.nodes.find((item) => item.id === binding.nodeId);
+            const node = nodesById.get(binding.nodeId);
             const id = binding.shapeId as TLShapeId;
             const existing = editor.getShape(id);
             if (!node) {
@@ -453,7 +472,7 @@ function WorkspaceDocument(props: Props) {
             }
             const known = bindings.current.has(id);
             bindings.current.set(id, node.id);
-            const material = projection(node, data.projectId);
+            const material = projection(node, data.projectId, existing);
             if (!existing && (load || !known || remoteChanged && !dirty)) {
               const count = editor.getCurrentPageShapes().length;
               const hint = object(object(data.snapshot.placementHints)[id]);
@@ -867,11 +886,15 @@ function WorkspaceDocument(props: Props) {
           const acknowledge = await draftRef.current.captureAcknowledgement(snapshot);
           setStatus("正在保存…");
           try {
-            const saved = await saveCanvas(live.current.projectId, packet);
+            const saved = await saveCanvas(live.current.projectId, packet).catch((error: unknown) => {
+              if (error instanceof CanvasApiError && error.status === 409) rejectedSave.current = packet;
+              throw error;
+            });
             // The API reads the document after commit. Its response may already
             // contain someone else's later save, including on an idempotent replay.
             project(saved, live.current.graph, false, packet);
             savingPacket.current = null;
+            rejectedSave.current = null;
             // A replay may contain an older snapshot; only acknowledge that exact capture.
             const savedCapture = packet.snapshot === snapshot || isEqual(packet.snapshot, snapshot);
             if (savedCapture) {
@@ -914,26 +937,39 @@ function WorkspaceDocument(props: Props) {
     [editor, project],
   );
 
+  const applyUploadReceipt = useCallback(async (receipt: CanvasUploadReceipt, signal: AbortSignal) => {
+    let layoutNeedsSave = false;
+    const work = queue.current.catch(() => undefined).then(() => {
+      signal.throwIfAborted();
+      project(receipt.canvas, receipt.graph);
+      live.current.onGraph(receipt.graph);
+      const rejected = rejectedSave.current;
+      // Only a definitive 409 releases the old write identity. project() first
+      // rebases compatible local edits, and throws if the two layouts conflict.
+      if (rejected && savingPacket.current === rejected && document.current && document.current.revision > rejected.baseRevision) {
+        savingPacket.current = null;
+        rejectedSave.current = null;
+        layoutNeedsSave = true;
+      }
+    });
+    queue.current = work;
+    await work;
+    signal.throwIfAborted();
+    if (layoutNeedsSave) await flush();
+  }, [flush, project]);
+
+  const { loadDocument } = props;
   useEffect(() => {
     let active = true;
     setLoadError(null);
     setStatus("正在载入白板…");
-    void initializeCanvas(props.projectId)
+    void Promise.resolve().then(() => active ? loadDocument() : null)
       .then((data) => {
-        if (!active) return;
+        if (!active || !data) return;
         project(data, live.current.graph, document.current === null);
         setReady(true);
-        setStatus(data.canEdit ? "已保存" : "只读");
-        let savedCamera = null;
-        try {
-          if (cameraKey)
-            savedCamera = readCanvasCamera(
-              JSON.parse(localStorage.getItem(cameraKey) ?? "null"),
-              editor.getViewportScreenBounds(),
-            );
-        } catch {
-          /* Optional view preferences. */
-        }
+        setStatus("已保存");
+        const savedCamera = readPersonalCamera(cameraKey, editor);
         if (savedCamera) editor.setCamera(savedCamera);
         else if (
           !data.snapshot.session &&
@@ -954,7 +990,7 @@ function WorkspaceDocument(props: Props) {
     return () => {
       active = false;
     };
-  }, [editor, project, props.projectId, cameraKey, loadAttempt]);
+  }, [editor, project, loadDocument, cameraKey, loadAttempt]);
 
   useEffect(() => {
     if (!ready) return;
@@ -977,39 +1013,6 @@ function WorkspaceDocument(props: Props) {
 
   useEffect(() => protectHiddenCanvasSelection(editor), [editor]);
 
-  useEffect(() => {
-    if (!ready || !cameraKey) return;
-    let timer: ReturnType<typeof setTimeout>;
-    let signature = "";
-    const save = () => {
-      const { x, y, z } = editor.getCamera();
-      const { w, h } = editor.getViewportScreenBounds();
-      if (w <= 1 || h <= 1) return;
-      const next = JSON.stringify({ x, y, z, w, h });
-      if (next === signature) return;
-      try {
-        localStorage.setItem(cameraKey, next);
-        signature = next;
-      } catch {
-        /* Browsing stays available without storage. */
-      }
-    };
-    const unlisten = editor.store.listen(
-      () => {
-        clearTimeout(timer);
-        timer = setTimeout(save, 180);
-      },
-      { scope: "session", source: "user" },
-    );
-    window.addEventListener("pagehide", save);
-    return () => {
-      clearTimeout(timer);
-      unlisten();
-      save();
-      window.removeEventListener("pagehide", save);
-    };
-  }, [cameraKey, editor, ready]);
-
   const referenceNavigation = useReferenceNavigation(editor, `${scope?.accountId ?? "anonymous"}:${props.projectId}`, (nodeId, instances) => {
     const node = live.current.graph.nodes.find(item => item.id === nodeId);
     const creationId = node?.payload.canvasCreationId;
@@ -1019,6 +1022,7 @@ function WorkspaceDocument(props: Props) {
     return instances?.length ? [...candidates.filter(item => instances.includes(item.id)), ...candidates.filter(item => !instances.includes(item.id))] : candidates;
   });
   const visitReference = referenceNavigation.visit;
+  useCanvasViewPreference(editor, cameraKey, ready, referenceNavigation.workingView, Boolean(referenceNavigation.hud));
   const assistantExecutor = useMemo(() => new AssistantCanvasExecutor({
     editor, projectId: props.projectId, accountId: scope?.accountId ?? "anonymous", revision: () => document.current?.revision ?? 0,
     flush, applyResult: (data, graph) => { live.current.onGraph(graph); project(data, graph); },
@@ -1273,7 +1277,7 @@ function WorkspaceDocument(props: Props) {
   }, [editor, open]);
   return (
     <>
-      <CreationWorkspace ref={creationWorkspace} key={`${scope?.accountId ?? "anonymous"}:${props.projectId}`} projectId={props.projectId} graph={props.graph} ready={ready} canEdit={canEdit} actions={props.toolActions} onGraph={props.onGraph} onError={props.onError} flush={flush} refreshCanvas={async () => { const data = await fetchCanvas(props.projectId); project(data, live.current.graph); }} onVisitReference={visitReference} {...(props.onEnsureConversation ? { onEnsureConversation: props.onEnsureConversation } : {})}><CanvasTools
+      <CreationWorkspace ref={creationWorkspace} key={`${scope?.accountId ?? "anonymous"}:${props.projectId}`} projectId={props.projectId} graph={props.graph} ready={ready} canEdit={canEdit} actions={props.toolActions} onGraph={props.onGraph} onError={props.onError} flush={flush} applyUploadReceipt={applyUploadReceipt} refreshCanvas={async () => { const data = await fetchCanvas(props.projectId); project(data, live.current.graph); }} onVisitReference={visitReference} {...(props.onEnsureConversation ? { onEnsureConversation: props.onEnsureConversation } : {})}><CanvasTools
         projectId={props.projectId}
         actions={props.toolActions}
         ready={ready}
@@ -1304,7 +1308,7 @@ function WorkspaceDocument(props: Props) {
       ) : null}
       <CanvasSaveStatus
         className={styles.status}
-        label={status}
+        label={ready && !canEdit && status === "已保存" ? "只读" : status}
       >
         {status.includes("未完成") ? (
           <button

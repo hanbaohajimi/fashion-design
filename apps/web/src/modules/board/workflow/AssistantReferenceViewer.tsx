@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Dialog } from "../../../components/ui";
 import { ImageViewer } from "./ImageViewer";
-import { nodeImageUrl } from "./workflow-graph";
+import { displayNodeTitle, nodeImageUrl } from "./workflow-graph";
+import { referenceInspectionUrl } from "./assistant-reference-catalog";
 import type { WorkflowNode } from "./workflow-api";
 import { useImagePlacement, type PlacementResult } from "./use-image-placement";
 import styles from "./assistant-reference-viewer.module.css";
@@ -42,6 +43,7 @@ export function AssistantReferenceViewer({
   removedFocusSelector?: string;
 }) {
   const [zoom, setZoom] = useState<number | null>(null);
+  const [unavailableOriginal, setUnavailableOriginal] = useState<string | null>(null);
   const [placedHere, setPlacedHere] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +113,14 @@ export function AssistantReferenceViewer({
       if (active.current) setPreparing(false);
     }
   };
-  const url = nodeImageUrl(node);
+  const original = referenceInspectionUrl(node);
+  const thumbnail = nodeImageUrl(node);
+  const usingThumbnail = Boolean(original && unavailableOriginal === original && thumbnail && thumbnail !== original);
+  const url = usingThumbnail ? thumbnail : original;
+  const previewResolution = usingThumbnail || Boolean(url && (url === node.payload.thumbnailUrl ||
+    /^\/api\/(files\/[^/]+\/thumbnail\/(256|1024)|design-assets\/[^/]+\/thumbnail)(?:$|[?#])/u.test(url)));
+  const title = displayNodeTitle(node);
+  const sourceName = typeof node.payload.sourceName === "string" ? node.payload.sourceName.trim() : "";
   return (
     <Dialog
       open
@@ -122,8 +131,9 @@ export function AssistantReferenceViewer({
     >
       <header className={styles.header}>
         <div>
-          <h2>{node.title}</h2>
+          <h2 title={title}>{title}</h2>
           <span>{referenceTypeLabel(node)}</span>
+          {sourceName && sourceName !== title && <span title={sourceName}>来源文件：{sourceName}</span>}
         </div>
         <Button variant="ghost" onClick={onClose}>
           关闭预览
@@ -132,8 +142,9 @@ export function AssistantReferenceViewer({
       <div className={styles.viewer}>
         {url ? (
           <ImageViewer
+            key={url}
             url={url}
-            title={node.title}
+            title={title}
             zoom={zoom}
             onZoom={setZoom}
             onSize={noop}
@@ -143,6 +154,10 @@ export function AssistantReferenceViewer({
             pen={{ kind: "pen", color: "#1d4d3b", width: 2, text: "" }}
             onAnnotation={noop}
             onPoint={noop}
+            onLoadError={() => {
+              if (!usingThumbnail && thumbnail && original !== thumbnail) { setUnavailableOriginal(original); setZoom(null); }
+            }}
+            previewLabel={usingThumbnail ? "原图暂未载入，当前使用预览图" : previewResolution ? "文件预览图" : undefined}
           />
         ) : isReferenceImage ? (
           <p role="alert">参考图片暂时无法读取。</p>
@@ -166,7 +181,8 @@ export function AssistantReferenceViewer({
           <p role="alert">{error ?? placement.error}</p>
         ) : null}
         <div className={styles.actions}>
-          {url ? <Button onClick={() => setZoom(100)}>原始大小</Button> : null}
+          {usingThumbnail && <Button onClick={() => { setUnavailableOriginal(null); setZoom(null); }}>重试原图</Button>}
+          {url ? <Button onClick={() => setZoom(100)}>{previewResolution ? "预览图实际大小" : "原始大小"}</Button> : null}
           {onInsert ? <Button disabled={removeDisabled} onClick={() => { onInsert(); onClose(); }}>{insertLabel}</Button> : null}
           {onRemove ? (
             <Button

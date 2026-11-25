@@ -1,9 +1,11 @@
 import { DesignAssetOperation, ExportFormat, ExportStatus, Prisma, type PrismaClient } from "@fashion/db";
-import { GoneException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
-import type { GeneratedFileDomain, ProjectGeneratedFile, ProjectGeneratedFilePage } from "@fashion/shared";
+import { Inject, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { exportNameSearchAlternatives, type GeneratedFileDomain, type ProjectGeneratedFile, type ProjectGeneratedFilePage } from "@fashion/shared";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { S3FileStorage, storedAssetObjectKey } from "../files/storage.service";
+import { ExportDelivery } from "../exports/export-delivery";
 import { visibleStudioAssets } from "../studio/studio-asset-visibility";
+import { findProjectMediaSnapshot } from "../runway/project-canvas-media";
 import { decodeGeneratedFileCursor, fileView, generatedFileBoundary, mediaLabels, mergeGeneratedFiles, operationLabels, type GeneratedFileQuery } from "./generated-file-query";
 
 export const PROJECT_GENERATED_FILES_DB = Symbol("PROJECT_GENERATED_FILES_DB");
@@ -12,9 +14,13 @@ const liveRunwayRun = { modelSnapshot: { path: ["mode"], equals: "live" } } sati
 
 @Injectable()
 export class ProjectGeneratedFilesService {
+  private readonly exportDelivery: ExportDelivery;
+
   constructor(@Inject(PROJECT_GENERATED_FILES_DB) private readonly db: PrismaClient,
     @Inject(ProjectAccessPolicy) private readonly access: ProjectAccessPolicy,
-    @Inject(S3FileStorage) private readonly storage: S3FileStorage) {}
+    @Inject(S3FileStorage) private readonly storage: S3FileStorage) {
+    this.exportDelivery = new ExportDelivery(db, access, storage);
+  }
 
   async list(userId: string, projectId: string, input: GeneratedFileQuery): Promise<ProjectGeneratedFilePage> {
     await this.access.require(userId, projectId);
@@ -29,16 +35,32 @@ export class ProjectGeneratedFilesService {
       { OR: [{ source: { equals: Prisma.AnyNull } }, { source: { path: ["input"], equals: Prisma.AnyNull } }, { NOT: { source: { path: ["input"], equals: true } } }] },
       ...(input.kind === "all" ? [] : [{ mimeType: { startsWith: `${input.kind}/` } }]),
       ...(q ? [{ OR: [{ id: contains }, { originalName: contains }, { run: { show: { title: contains } } }, { kind: { in: Object.entries(mediaLabels).filter(([, label]) => label.includes(q)).map(([kind]) => kind) } }] }] : [])] };
+    const snapshotsWhere: Prisma.ProjectMediaSnapshotWhereInput = {
+      projectId,
+      AND: [
+        generatedFileBoundary(cursor, "runway"),
+        ...(input.kind === "all" ? [] : [{ mimeType: { startsWith: `${input.kind}/` } }]),
+        ...(q ? [{ OR: [
+          { id: contains }, { originalName: contains },
+          { kind: { in: Object.entries(mediaLabels).filter(([, label]) => label.includes(q)).map(([kind]) => kind) } },
+        ] }] : []),
+      ],
+    };
     const matchingFallbackFormats = Object.values(ExportFormat).filter(format => `${format} 导出文件`.toLowerCase().includes(q.toLowerCase()));
     const exportWhere: Prisma.ExportJobWhereInput = { projectId, status: { in: [ExportStatus.SUCCEEDED, ExportStatus.EXPIRED] },
       AND: [generatedFileBoundary(cursor, "export"), ...(input.kind === "document" ? [{ format: "PDF" as const }] : input.kind === "image" ? [{ format: { in: ["PNG" as const, "JPG" as const, "WEBP" as const] } }] : []),
         ...(q && !"导出文件".includes(q) ? [{ OR: [
           { id: contains }, { fileName: contains }, { collection: { name: contains } },
+          ...exportNameSearchAlternatives(q).map(name => ({ fileName: { contains: name.replace(/[\\%_]/gu, "\\$&"), mode: "insensitive" as const } })),
           ...(matchingFallbackFormats.length ? [{ OR: [{ fileName: null }, { fileName: "" }], format: { in: matchingFallbackFormats } }] : []),
         ] }] : [])] };
-    const [assets, media, exports] = await Promise.all([
+    const [assets, media, snapshots, exports] = await Promise.all([
       ["all", "image"].includes(input.kind) ? this.db.designAsset.findMany({ where: assetWhere, orderBy, take, select: { id: true, operation: true, createdAt: true, archivedAt: true, width: true, height: true, designStep: { select: { intent: true } } } }) : [],
       input.kind !== "document" ? this.db.runwayMedia.findMany({ where: mediaWhere, orderBy, take, select: { id: true, kind: true, mimeType: true, createdAt: true, width: true, height: true, durationMs: true, sizeBytes: true, originalName: true, runId: true, run: { select: { showId: true, show: { select: { title: true, archived: true } } } } } }) : [],
+      ["all", "video", "audio"].includes(input.kind) ? this.db.projectMediaSnapshot.findMany({
+        where: snapshotsWhere, orderBy, take,
+        select: { id: true, kind: true, mimeType: true, createdAt: true, width: true, height: true, durationMs: true, sizeBytes: true, originalName: true },
+      }) : [],
       ["all", "image", "document"].includes(input.kind) ? this.db.exportJob.findMany({ where: exportWhere, orderBy, take, select: { id: true, createdAt: true, expiresAt: true, status: true, fileName: true, mimeType: true, sizeBytes: true, format: true, objectKey: true, designAssetId: true, collectionId: true } }) : [],
     ]);
     const base = `/${encodeURIComponent(projectId)}`;
@@ -52,6 +74,12 @@ export class ProjectGeneratedFilesService {
         previewUrl: row.mimeType.startsWith("image/") ? `/api/projects/${encodeURIComponent(projectId)}/runway/media/${encodeURIComponent(row.id)}/content` : null,
         contentUrl: `/api/projects/${encodeURIComponent(projectId)}/runway/media/${encodeURIComponent(row.id)}/content`,
         sourceHref: `${base}/studio?tab=runway&showId=${encodeURIComponent(row.run.showId)}&runId=${encodeURIComponent(row.runId)}` })),
+      ...snapshots.map(row => ({
+        ...fileView("runway", row.id, row.createdAt), kind: row.mimeType.startsWith("video/") ? "video" as const : "audio" as const,
+        title: row.originalName, operation: mediaLabels[row.kind] ?? row.kind, mimeType: row.mimeType,
+        width: row.width, height: row.height, sizeBytes: row.sizeBytes, durationMs: row.durationMs,
+        contentUrl: `/api/projects/${encodeURIComponent(projectId)}/runway/media/${encodeURIComponent(row.id)}/content`,
+      })),
       ...exports.map(row => {
         const expired = row.status === "EXPIRED" || Boolean(row.expiresAt && row.expiresAt.getTime() <= Date.now());
         const ready = !expired && Boolean(row.objectKey && row.expiresAt && row.fileName);
@@ -77,8 +105,9 @@ export class ProjectGeneratedFilesService {
   }
 
   async download(userId: string, projectId: string, domain: GeneratedFileDomain, id: string) {
+    if (domain === "export") return this.exportDelivery.download(userId, id, { projectId });
     await this.access.require(userId, projectId);
-    let key: string, fileName = "", expiry = 60, expiresAt: Date | null = null;
+    let key: string, fileName: string;
     if (domain === "asset") {
       const asset = await this.db.designAsset.findFirst({ where: { AND: [visibleStudioAssets(projectId), { id, operation: { not: DesignAssetOperation.IMPORTED } }] } });
       if (!asset) throw new NotFoundException("生成文件不存在或不可访问");
@@ -86,28 +115,26 @@ export class ProjectGeneratedFilesService {
       if (!storedKey) throw new NotFoundException("历史外部图片未保存在项目中，暂不能下载原文件。");
       key = storedKey;
       const head = await this.fileHead(key);
-      const extension: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/avif": "avif", "image/heic": "heic" };
+      const extension: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/avif": "avif", "image/heic": "heic", "image/heif": "heif" };
       fileName = `${operationLabels[asset.operation] ?? "生成图片"}-${id}.${extension[head.contentType ?? ""] ?? "bin"}`;
-    } else if (domain === "runway") {
-      const media = await this.db.runwayMedia.findFirst({ where: { id, projectId, run: liveRunwayRun } });
-      if (!media || (media.source as Record<string, unknown>)?.input === true) throw new NotFoundException("生成文件不存在或不可访问");
-      key = media.objectKey; fileName = media.originalName; await this.fileHead(key);
     } else {
-      const job = await this.db.exportJob.findFirst({ where: { id, projectId } });
-      if (!job) throw new NotFoundException("生成文件不存在或不可访问");
-      if (job.status === "EXPIRED" || job.expiresAt && job.expiresAt.getTime() <= Date.now()) throw new GoneException("导出文件已过期，请回到来源重新导出。");
-      if (job.status !== "SUCCEEDED" || !job.objectKey || !job.fileName || !job.expiresAt) throw new NotFoundException("导出文件尚未就绪");
-      key = job.objectKey; fileName = job.fileName; expiry = Math.min(60, Math.floor((job.expiresAt.getTime() - Date.now()) / 1000));
-      expiresAt = job.expiresAt;
-      if (expiry < 1) throw new GoneException("导出文件已过期，请回到来源重新导出。");
-      await this.fileHead(key);
+      const generated = await this.db.runwayMedia.findFirst({ where: { id, projectId, run: liveRunwayRun } });
+      const media = generated ?? await findProjectMediaSnapshot(this.db, projectId, id);
+      if (!media || (generated?.source as Record<string, unknown>)?.input === true) throw new NotFoundException("生成文件不存在或不可访问");
+      key = media.objectKey;
+      fileName = media.originalName;
+      await this.fileHead(key, media.sizeBytes);
+      await this.access.require(userId, projectId);
     }
-    if (expiresAt) { expiry = Math.min(60, Math.floor((expiresAt.getTime() - Date.now()) / 1000)); if (expiry < 1) throw new GoneException("导出文件已过期，请回到来源重新导出。"); }
-    return { url: await this.storage.createDownloadUrl(key, expiry, fileName), fileName };
+    return { url: await this.storage.createDownloadUrl(key, 60, fileName), fileName };
   }
 
-  private async fileHead(key: string) {
-    try { const head = await this.storage.head(key); if (head.contentLength < 1) throw new Error("Empty file"); return head; }
+  private async fileHead(key: string, expectedSize?: number) {
+    try {
+      const head = await this.storage.head(key);
+      if (head.contentLength < 1 || (expectedSize !== undefined && head.contentLength !== expectedSize)) throw new Error("File size mismatch");
+      return head;
+    }
     catch { throw new ServiceUnavailableException("文件暂时无法读取，请稍后重试；生成记录仍已保留。"); }
   }
 }

@@ -1,5 +1,6 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { expect, test, type Locator } from "@playwright/test";
+import sharp from "../../apps/worker/node_modules/sharp";
 import { prepareImageOrientation } from "./image-orientation-fixture";
 import { prepareImageComparison } from "./image-comparison-fixture";
 
@@ -10,6 +11,58 @@ async function boundsFor(locator: Locator) {
   return bounds;
 }
 test.beforeAll(async () => { await mkdir(output, { recursive: true }); });
+
+test("预览不可用时按原图像素导出标注，解码失败可重试，普通下载保留原文件", async ({ page }) => {
+  await prepareImageOrientation(page);
+  const original = await sharp({ create: { width: 120, height: 80, channels: 3, background: "#ffffff" } }).png().toBuffer();
+  let corrupt = true;
+  await page.route("**/api/design-assets/look-0/content", route => route.fulfill({ status: 503 }));
+  await page.route("**/api/design-assets/look-0/file", route => route.fulfill({
+    contentType: "image/png", body: corrupt ? Buffer.from("incomplete PNG") : original,
+  }));
+  await page.route("**/api/design-assets/look-0/feedback", route => route.fulfill({ json: {
+    revision: 1, comments: [], annotations: [
+      { id: "seam", kind: "pen", color: "#e62a2a", width: 6, text: "", points: [{ x: .25, y: .5 }, { x: .75, y: .5 }] },
+    ],
+  } }));
+  const url = new URL(page.url());
+  url.searchParams.set("assetId", "look-0");
+  await page.goto(url.href);
+  const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
+  await expect(workspace.getByRole("alert").filter({ hasText: "图片加载失败" })).toBeVisible();
+  const trigger = workspace.getByRole("button", { name: "导出", exact: true });
+  await trigger.click();
+  const menu = workspace.getByRole("group", { name: "导出选项" });
+  const annotate = menu.getByRole("checkbox", { name: "包含标注" });
+  const download = menu.getByRole("button", { name: "下载图片" });
+  const filenames: string[] = [];
+  page.on("download", file => filenames.push(file.suggestedFilename()));
+  await annotate.check();
+  await download.click();
+  await expect(menu.getByRole("alert")).toHaveText("原图解码失败，请重试下载标注图片。");
+  await expect(annotate).toBeChecked();
+  expect(filenames).toEqual([]);
+
+  corrupt = false;
+  const annotatedEvent = page.waitForEvent("download");
+  await download.click();
+  const annotatedPath = await (await annotatedEvent).path();
+  if (!annotatedPath) throw new Error("缺少标注下载文件");
+  const { data, info } = await sharp(annotatedPath).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  expect([info.width, info.height]).toEqual([120, 80]);
+  const center = (40 * info.width + 60) * info.channels;
+  expect([...data.subarray(center, center + 3)]).toEqual([230, 42, 42]);
+  expect([...data.subarray(0, 3)]).toEqual([255, 255, 255]);
+
+  await trigger.click();
+  await annotate.uncheck();
+  const plainEvent = page.waitForEvent("download");
+  await download.click();
+  const plainPath = await (await plainEvent).path();
+  if (!plainPath) throw new Error("缺少原图下载文件");
+  expect((await readFile(plainPath)).equals(original)).toBe(true);
+  expect(filenames).toEqual(["藏蓝通勤外套-标注.png", "藏蓝通勤外套.png"]);
+});
 
 for (const width of [1440, 320]) test(`${width}px 私有图片下载与键盘复位`, async ({ page }) => {
   const state = await prepareImageOrientation(page, width);

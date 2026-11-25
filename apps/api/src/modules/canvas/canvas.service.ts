@@ -87,6 +87,7 @@ export class CanvasService {
       });
       if (document) {
         const represented = new Set(bindings.map((binding) => binding.nodeId));
+        const occupied = new Set(bindings.map(binding => binding.shapeId));
         const nodes = await tx.workflowNode.findMany({
           where: { projectId, kind: "asset", type: { in: [...materialTypes] } },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -98,7 +99,10 @@ export class CanvasService {
             projectId,
             shapeId: `shape:canvas-${node.id}`,
             nodeId: node.id,
-          }));
+          }))
+          // Forking a consumed material rebinds its existing shape. Keep both that placement
+          // and its removal history rather than recreating the original material over it.
+          .filter(binding => !occupied.has(binding.shapeId));
         if (additions.length) {
           if (canEdit) canEdit = await lockActiveProject(tx, projectId);
           if (canEdit) {
@@ -243,6 +247,23 @@ export class CanvasService {
     const permission = await this.access.require(userId, projectId, tx);
     if (permission.archived)
       throw new ForbiddenException("项目已归档，请先恢复项目");
+  }
+
+  async writeIncrement<T>(
+    userId: string, projectId: string,
+    write: (tx: Prisma.TransactionClient) => Promise<T>,
+    options?: { timeout: number },
+  ): Promise<T> {
+    return this.database.$transaction(async tx => {
+      await this.lock(tx, projectId);
+      await this.writable(userId, projectId, tx);
+      const result = await write(tx);
+      // Graph/creation writes and their edit-time triggers acquire the project row late.
+      // Use the same order and hold it through commit, including writes without a trigger.
+      await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId} FOR NO KEY UPDATE`;
+      await this.writable(userId, projectId, tx);
+      return result;
+    }, options);
   }
 
   async lock(tx: Prisma.TransactionClient, projectId: string) {

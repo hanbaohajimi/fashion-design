@@ -3,24 +3,24 @@ import {
   type GenerationJobData,
   type GenerationTaskEvent,
 } from "@fashion/shared";
-import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
-import { Queue, type Job } from "bullmq";
+import { Injectable } from "@nestjs/common";
 
-import { queueProducerConnection } from "../../queue-producer-connection";
+import { RecoverableProducerQueue } from "../../queue-producer-connection";
 
 import type { GenerationJobs } from "./generation.service";
 
 @Injectable()
-export class BullGenerationJobs implements GenerationJobs, OnModuleDestroy {
-  private queue: Queue<GenerationJobData> | undefined;
+export class BullGenerationJobs extends RecoverableProducerQueue<GenerationJobData> implements GenerationJobs {
+  constructor() { super(GENERATION_QUEUE_NAME, "生成"); }
 
   async state(taskId: string): Promise<string> {
-    const job = await this.getQueue().getJob(taskId);
+    const queue = await this.getQueue();
+    const job = await queue.getJob(taskId);
     return job ? job.getState() : "missing";
   }
 
   async enqueue(taskId: string, userId: string): Promise<void> {
-    const queue = this.getQueue();
+    const queue = await this.getQueue();
     let job = await queue.getJob(taskId);
     if (job) {
       const state = await job.getState();
@@ -48,7 +48,8 @@ export class BullGenerationJobs implements GenerationJobs, OnModuleDestroy {
   }
 
   async cancel(taskId: string): Promise<void> {
-    const job = await this.getQueue().getJob(taskId);
+    const queue = await this.getQueue();
+    const job = await queue.getJob(taskId);
     if (!job) {
       return;
     }
@@ -59,33 +60,6 @@ export class BullGenerationJobs implements GenerationJobs, OnModuleDestroy {
     const state = await job.getState();
     if (state !== "active") {
       await job.remove();
-    }
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.queue?.close();
-  }
-
-  private getQueue(): Queue<GenerationJobData> {
-    this.queue ??= new Queue<GenerationJobData>(GENERATION_QUEUE_NAME, {
-      connection: queueProducerConnection(),
-    }).on("error", () => Logger.warn("生成队列连接异常，持久化任务将重试派发", "GenerationQueue"));
-    return this.queue;
-  }
-
-  private async retryFinishedJob(
-    job: Job<GenerationJobData>,
-    state: "completed" | "failed",
-  ): Promise<void> {
-    try {
-      await job.retry(state, {
-        resetAttemptsMade: true,
-        resetAttemptsStarted: true,
-      });
-    } catch (error) {
-      if ((await job.getState()) === state) {
-        throw error;
-      }
     }
   }
 

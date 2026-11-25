@@ -50,6 +50,53 @@ it("预览与取消不更新宿主，应用只追加并保留原色名称与顺�
   expect(next[2].name).toBe("晨雾");
 });
 
+it("同一探索中按 HEX 保留命名与勾选，切换策略、数量、宿主改名和暂时锁定不丢草稿", () => {
+  const apply = vi.fn();
+  const view = render(<PaletteExplorer colors={colors} onApply={apply} />);
+  open();
+  const pick = (index: number) => screen.getByRole("checkbox", { name: new RegExp(`^追加建议色 ${index} `) }) as HTMLInputElement;
+  const firstHex = pick(1).getAttribute("aria-label")?.split(" ").at(-1)?.toLowerCase();
+  fireEvent.change(screen.getByLabelText("建议色 1 名称"), { target: { value: "  晨雾蓝  " } });
+  fireEvent.click(pick(2));
+  fireEvent.change(screen.getByLabelText("建议色 3 名称"), { target: { value: "" } });
+  expect(screen.getByRole("button", { name: "应用配色" })).toHaveProperty("disabled", true);
+  fireEvent.click(pick(3));
+  chooseValue("追加数量", "1");
+  chooseValue("追加数量", "3");
+  chooseValue("配色策略", "analogous");
+  chooseValue("配色策略", "tonal");
+  const renamed = [colors[1], { ...colors[0], name: "雾蓝主色" }];
+  view.rerender(<PaletteExplorer colors={renamed} disabled onApply={apply} />);
+  expect(screen.queryByRole("region", { name: "配色探索" })).toBeNull();
+  view.rerender(<PaletteExplorer colors={renamed} onApply={apply} />);
+  expect(screen.getByRole("radio", { name: /雾蓝主色/ })).toHaveProperty("checked", true);
+  expect(screen.getByLabelText("建议色 1 名称")).toHaveProperty("value", "  晨雾蓝  ");
+  expect(pick(2).checked).toBe(false);
+  expect(pick(3).checked).toBe(false);
+  expect(within(screen.getByRole("list", { name: "应用后色板" })).getAllByRole("listitem")).toHaveLength(3);
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "应用配色" }));
+  expect(apply).toHaveBeenCalledExactlyOnceWith([...renamed, { hex: firstHex, name: "晨雾蓝" }]);
+});
+
+it("同 HEX 基准只列一次，原色不合并；全部取消或宿主有无效色号时不能应用", () => {
+  const apply = vi.fn();
+  const duplicates = [...colors, { name: "雾蓝滚边", hex: colors[0].hex.toLowerCase() }];
+  const view = render(<PaletteExplorer colors={duplicates} onApply={apply} />);
+  open();
+  expect(within(screen.getByRole("group", { name: "基准色" })).getAllByRole("radio")).toHaveLength(2);
+  expect(screen.getByText("同色 2 项")).toBeTruthy();
+  expect(screen.getByText("第 1 色与第 3 色均为 #40536D")).toBeTruthy();
+  for (const input of screen.getAllByRole("checkbox", { name: /^追加建议色/ })) fireEvent.click(input);
+  expect(within(screen.getByRole("list", { name: "应用后色板" })).getAllByRole("listitem")).toHaveLength(3);
+  expect(screen.getByRole("button", { name: "应用配色" })).toHaveProperty("disabled", true);
+  view.rerender(<PaletteExplorer colors={[colors[0], { name: "历史色样", hex: "red" }]} onApply={apply} />);
+  expect(screen.getByText(/第 2 项包含无效色号/)).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "建议颜色" })).toBeNull();
+  expect(screen.getByRole("button", { name: "应用配色" })).toHaveProperty("disabled", true);
+  expect(apply).not.toHaveBeenCalled();
+});
+
 it("宿主改变会重算预览，使用最新颜色而非旧草稿", () => {
   const onApply = vi.fn();
   const { rerender } = render(

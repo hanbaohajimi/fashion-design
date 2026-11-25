@@ -3,7 +3,7 @@ import {
   RawImage,
   type ImageFeatureExtractionPipelineType,
 } from "@huggingface/transformers";
-import sharp from "sharp";
+import { openUprightImage } from "@fashion/image";
 import type { ThumbnailStorage } from "./storage";
 
 const DEFAULT_CLIP_MODEL = "Xenova/clip-vit-base-patch32";
@@ -46,21 +46,8 @@ export class ClipImageEmbedder implements ImageEmbedder {
       throw new Error("私有系列资产缺少对象存储读取器");
     }
     const body = await this.storage.get(imageUrl.slice("s3://".length));
-    const metadata = await sharp(body, { failOn: "error" }).metadata();
-    if (!metadata.format) {
-      throw new Error("无法识别私有系列资产的图片格式");
-    }
-    const normalized = await sharp(body, { failOn: "error" })
-      .rotate()
-      .resize({
-        fit: "inside",
-        height: 512,
-        width: 512,
-        withoutEnlargement: true,
-      })
-      .removeAlpha()
-      .png()
-      .toBuffer();
+    const { image } = await openUprightImage(body, { maxEdge: 512 });
+    const normalized = await image.removeAlpha().png().toBuffer();
     return RawImage.fromBlob(
       new Blob([Uint8Array.from(normalized).buffer], { type: "image/png" }),
     );

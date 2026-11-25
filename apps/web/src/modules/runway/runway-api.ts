@@ -4,6 +4,7 @@ import type {
   RunwayDraft,
   RunwayRunView,
   RunwayShowView,
+  RunwayShowDirectoryPage,
   RunwayStage,
 } from "@fashion/shared";
 import { privateFetch } from "../auth/private-fetch";
@@ -42,12 +43,21 @@ export const fetchRunwayCapabilities = (
     "/capabilities",
     signal ? { signal } : undefined,
   );
-export const fetchRunwayShows = (projectId: string, signal?: AbortSignal) =>
-  request<RunwayShowView[]>(
-    projectId,
-    "/shows",
-    signal ? { signal } : undefined,
-  );
+export async function fetchRunwayDirectory(projectId: string, options: {
+  q?: string; archived?: "all" | "active" | "archived"; limit?: number; cursor?: string;
+}, signal?: AbortSignal): Promise<RunwayShowDirectoryPage> {
+  const query = new URLSearchParams({ view: "directory", archived: options.archived ?? "all", limit: String(options.limit ?? 30) });
+  if (options.q?.trim()) query.set("q", options.q.trim());
+  if (options.cursor) query.set("cursor", options.cursor);
+  const page = await request<RunwayShowDirectoryPage | RunwayShowView[]>(projectId, `/shows?${query}`, signal ? { signal } : undefined);
+  if (!Array.isArray(page)) return page;
+  // Older API deployments ignore directory options and return full records.
+  const term = options.q?.trim().toLocaleLowerCase() ?? "";
+  const items = page.filter(show => show.title.toLocaleLowerCase().includes(term) && (
+    !options.archived || options.archived === "all" || show.archived === (options.archived === "archived")
+  )).map(({ id, title, archived, updatedAt }) => ({ id, title, archived, updatedAt }));
+  return { items, nextCursor: null };
+}
 export const fetchRunwayShow = (
   projectId: string,
   showId: string,
@@ -89,7 +99,7 @@ export function saveRunwayShow(
 }
 export const startRunway = (
   projectId: string,
-  show: RunwayShowView,
+  show: Pick<RunwayShowView, "id" | "version">,
   requestKey: string,
 ) =>
   request<RunwayRunView>(
@@ -164,8 +174,8 @@ export async function watchRunway(
   signal: AbortSignal,
   onChange: () => void,
   onDisconnect?: () => void,
+  checkpoint: { lastEventId: string } = { lastEventId: "" },
 ) {
-  let cursor = "";
   while (!signal.aborted) {
     try {
       const response = await privateFetch(
@@ -174,7 +184,7 @@ export async function watchRunway(
           signal,
           credentials: "include",
           cache: "no-store",
-          headers: cursor ? { "Last-Event-ID": cursor } : {},
+          headers: checkpoint.lastEventId ? { "Last-Event-ID": checkpoint.lastEventId } : {},
         },
       );
       if (response.status !== 204 && (!response.ok || !response.body)) throw new Error("进度连接中断");
@@ -186,15 +196,13 @@ export async function watchRunway(
           while (!signal.aborted) {
             const chunk = await reader.read();
             if (chunk.done) break;
-            buffer += decoder
-              .decode(chunk.value, { stream: true })
-              .replace(/\r\n/g, "\n");
+            buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n/g, "\n");
             let end: number;
             while ((end = buffer.indexOf("\n\n")) >= 0) {
               const packet = buffer.slice(0, end);
               buffer = buffer.slice(end + 2);
               const id = /^id:\s*(.+)$/m.exec(packet)?.[1];
-              if (id) cursor = id;
+              if (id) checkpoint.lastEventId = id;
               if (/^data:/m.test(packet) && !/^event:\s*heartbeat$/m.test(packet))
                 onChange();
             }

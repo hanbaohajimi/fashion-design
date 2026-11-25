@@ -8,6 +8,7 @@ import {
 } from "@fashion/db";
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -19,8 +20,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES } from "../files/files.schemas";
 import { detectImageMime } from "../files/files.service";
 import { readPrivateRaster } from "../files/private-raster";
+import { isHeifContentType } from "../files/heif-display";
 import type { S3FileStorage } from "../files/storage.service";
-import type { ThumbnailJobs } from "../files/thumbnail-queue.service";
+import { ensureThumbnailJob, type ThumbnailJobs } from "../files/thumbnail-queue.service";
 import type {
   CreateFabricInput,
   ListFabricsInput,
@@ -190,8 +192,25 @@ export class FabricsService {
     return this.storage.createDownloadUrl(await this.imageObjectKey(userId, fabricId), 60);
   }
 
-  async inlineImage(userId: string, fabricId: string) {
-    return readPrivateRaster(this.storage, await this.imageObjectKey(userId, fabricId));
+  async inlineImage(userId: string, fabricId: string, display = false) {
+    const key = await this.imageObjectKey(userId, fabricId);
+    return this.readImage(userId, fabricId, key, display);
+  }
+
+  async displayImage(userId: string, fabricId: string) {
+    const record = await this.findRecord(fabricId, true);
+    await this.assertReadable(userId, record);
+    const key = record.mainFile.objectKey;
+    if (!isHeifContentType(record.mainFile.mimeType)) return this.storage.createDownloadUrl(key, 60);
+    return this.readImage(userId, fabricId, key, true);
+  }
+
+  private async readImage(userId: string, fabricId: string, key: string, display: boolean) {
+    const image = await readPrivateRaster(this.storage, key, display);
+    if (image.convertedFromHeif && await this.imageObjectKey(userId, fabricId) !== key) {
+      throw new ConflictException("预览期间面料图片已变化，请重新打开");
+    }
+    return image;
   }
 
   private async imageObjectKey(userId: string, fabricId: string) {
@@ -264,7 +283,7 @@ export class FabricsService {
         return file.id;
       }
       if (file.status === FileStatus.PROCESSING) {
-        await this.enqueueThumbnail(file.id);
+        await this.enqueueThumbnail(file.id, file.completedAt);
         return file.id;
       }
     } else {
@@ -325,15 +344,16 @@ export class FabricsService {
       );
     }
 
+    const completedAt = new Date();
     await this.database.fileAsset.update({
       data: {
-        completedAt: new Date(),
+        completedAt,
         errorMessage: null,
         status: FileStatus.PROCESSING,
       },
       where: { id: file.id },
     });
-    await this.enqueueThumbnail(file.id);
+    await this.enqueueThumbnail(file.id, completedAt);
     return file.id;
   }
 
@@ -354,7 +374,7 @@ export class FabricsService {
         message: "面料主图仅支持 JPG、PNG、WebP 或 HEIC",
       });
     }
-    if (detectImageMime(image.buffer) !== image.mimetype) {
+    if (detectImageMime(image.buffer, image.mimetype) !== image.mimetype) {
       throw new BadRequestException({
         code: "FABRIC_IMAGE_CONTENT_INVALID",
         message: "面料主图内容与声明的文件类型不一致",
@@ -362,9 +382,9 @@ export class FabricsService {
     }
   }
 
-  private async enqueueThumbnail(fileId: string): Promise<void> {
+  private async enqueueThumbnail(fileId: string, completedAt: Date | null): Promise<void> {
     try {
-      await this.thumbnailJobs.enqueue(fileId);
+      await ensureThumbnailJob(this.database, this.thumbnailJobs, fileId, completedAt);
     } catch (error) {
       await this.database.fileAsset
         .update({

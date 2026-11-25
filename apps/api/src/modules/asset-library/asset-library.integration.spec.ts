@@ -11,6 +11,8 @@ import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { S3FileStorage } from "../files/storage.service";
 import { AssetLibraryService } from "./asset-library.service";
 import { AssetLibraryController } from "./asset-library.controller";
+import { ProjectGeneratedFilesService } from "../project-generated-files/project-generated-files.service";
+import { ProjectGeneratedFilesController } from "../project-generated-files/project-generated-files.controller";
 import { assetQuerySchema, type AssetQuery } from "./asset-library.schemas";
 
 function required<T>(value: T | null | undefined): T {
@@ -23,6 +25,7 @@ const service = new AssetLibraryService(
   new ProjectAccessPolicy(prisma),
   storage,
 );
+const generated = new ProjectGeneratedFilesService(prisma, new ProjectAccessPolicy(prisma), storage);
 const at = new Date("2026-11-14T00:00:00Z");
 const query = (overrides: Partial<AssetQuery> = {}) =>
   assetQuerySchema.parse(overrides);
@@ -38,6 +41,27 @@ let app: INestApplication,
   exportId = "",
   objectKey = "";
 let bytes: Buffer;
+it("用系列新名或带空格的历史名称查找样册，两处目录都保留完成时的文件名", async () => {
+  const assetId = randomUUID();
+  await prisma.designAsset.create({ data: { id: assetId, projectId: project, rootAssetId: assetId, operation: "GENERATED", url: `s3://${objectKey}` } });
+  const series = await prisma.collection.create({ data: { projectId: project, heroAssetId: assetId, name: "晚秋 · 松影" } });
+  const fileName = "春港-100%_亚麻-lookbook.pdf";
+  const pdf = await prisma.exportJob.create({ data: { projectId: project, collectionId: series.id, userId: owner, format: "PDF",
+    quality: "STANDARD", watermark: false, status: "SUCCEEDED", mimeType: "application/pdf", fileName,
+    objectKey: `integration/record-only/${randomUUID()}`, sizeBytes: 100, expiresAt: new Date(Date.now() + 600000) } });
+  try {
+    for (const q of ["晚秋 · 松影", "春港 100%_亚麻"]) {
+      const library = await service.list(owner, query({ q, kind: "document" }));
+      expect(library.items).toEqual([expect.objectContaining({ title: fileName, sourceHref: `/${project}?collectionId=${series.id}` })]);
+      const results = await generated.list(owner, project, { q, kind: "document", limit: 20 });
+      expect(results.items).toEqual([expect.objectContaining({ title: fileName })]);
+      expect((await service.list(stranger, query({ q, kind: "document" }))).items).toEqual([]);
+    }
+  } finally {
+    await prisma.exportJob.delete({ where: { id: pdf.id } }); await prisma.collection.delete({ where: { id: series.id } });
+    await prisma.designAsset.delete({ where: { id: assetId } });
+  }
+});
 beforeAll(async () => {
   const user = await prisma.user.create({
     data: {
@@ -222,8 +246,8 @@ beforeAll(async () => {
     if (expired) exportId = record.id;
   }
   const module = await Test.createTestingModule({
-    controllers: [AssetLibraryController],
-    providers: [{ provide: AssetLibraryService, useValue: service }],
+    controllers: [AssetLibraryController, ProjectGeneratedFilesController],
+    providers: [{ provide: AssetLibraryService, useValue: service }, { provide: ProjectGeneratedFilesService, useValue: generated }],
   }).compile();
   app = module.createNestApplication();
   app.use(
@@ -256,6 +280,65 @@ async function allPages(options: Partial<AssetQuery>) {
   return result;
 }
 describe("跨项目资产库真实数据库与存储", () => {
+  it("对象读取期间删除项目后拒绝签发资产库预览，也不改写导出记录", async () => {
+    const isolated = await prisma.project.create({ data: { wsId: workspace, name: "交付中删除的项目" } });
+    const job = await prisma.exportJob.create({ data: { projectId: isolated.id, userId: owner, format: "PNG", quality: "STANDARD",
+      status: "SUCCEEDED", watermark: false, objectKey, fileName: "样图.png", sizeBytes: bytes.length, expiresAt: new Date(Date.now() + 60000) } });
+    const readHead = storage.head.bind(storage);
+    const head = vi.spyOn(storage, "head").mockImplementationOnce(async key => {
+      const metadata = await readHead(key);
+      await prisma.project.update({ where: { id: isolated.id }, data: { deletedAt: new Date() } });
+      return metadata;
+    });
+    const sign = vi.spyOn(storage, "createDownloadUrl");
+    try {
+      await request(app.getHttpServer()).get(`/assets/export/${job.id}/content`).expect(404);
+      expect(head).toHaveBeenCalledOnce();
+      expect(sign).not.toHaveBeenCalled();
+      expect(await prisma.exportJob.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: "SUCCEEDED", objectKey, errorCode: null });
+    } finally {
+      sign.mockRestore();
+      head.mockRestore();
+      await prisma.project.delete({ where: { id: isolated.id } });
+    }
+  });
+  it.each(["library-download", "library-content", "generated-download"] as const)(
+    "%s 只交付原文件，文件被截短后两个目录都保留失效记录", async entry => {
+      const key = `integration/asset-library/${randomUUID()}/lookbook.pdf`;
+      const fileName = `松影样册-${randomUUID()}.pdf`;
+      const pdf = Buffer.from("%PDF-1.4\ncollection fixture\n%%EOF");
+      const put = (body: Buffer) => storage.uploadBuffer(key, body, "application/pdf", createHash("sha256").update(body).digest("base64"));
+      const job = await prisma.exportJob.create({ data: { projectId: project, userId: owner, status: "SUCCEEDED", format: "PDF",
+        quality: "STANDARD", watermark: false, objectKey: key, fileName, sizeBytes: pdf.length, expiresAt: new Date(Date.now() + 60000) } });
+      const projectPath = (id: string) => `/projects/${id}/generated-files/export/${job.id}/download`;
+      const preview = entry === "library-content";
+      const path = entry === "generated-download" ? projectPath(project) : `/assets/export/${job.id}/${preview ? "content" : "download"}`;
+      const http = request(app.getHttpServer());
+      try {
+        await put(pdf);
+        await http.get(projectPath(second)).expect(404);
+        await http.get(path).set("x-test-user", stranger).expect(entry === "generated-download" ? 403 : 404);
+        const ticket = await http.get(path).expect(preview ? 307 : 200);
+        const url = new URL(preview ? ticket.headers.location : ticket.body.url);
+        if (!preview) expect(ticket.body.fileName).toBe(fileName);
+        expect(url.searchParams.has("response-content-disposition")).toBe(!preview);
+        const response = await fetch(url);
+        expect(response.ok).toBe(true);
+        expect(Buffer.from(await response.arrayBuffer())).toEqual(pdf);
+        await put(pdf.subarray(0, 5));
+        const failed = await http.get(path).expect(410);
+        expect(failed.body.code).toBe("EXPORT_FILE_UNAVAILABLE");
+        expect(await prisma.exportJob.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({
+          status: "EXPIRED", errorCode: "EXPORT_FILE_UNAVAILABLE", sizeBytes: pdf.length, fileName, objectKey: key,
+        });
+        expect((await service.list(owner, query({ q: fileName }))).items).toMatchObject([{ status: "expired", contentUrl: null }]);
+        expect((await generated.list(owner, project, { kind: "document", q: fileName, limit: 5 })).items).toMatchObject([{ status: "expired", contentUrl: null }]);
+      } finally {
+        await storage.delete(key);
+        await prisma.exportJob.delete({ where: { id: job.id } });
+      }
+    },
+  );
   it("聚合四种资源、去重上传、保留归档项目且过滤内部及删除资源", async () => {
     const page = await service.list(owner, query({ limit: 60 }));
     expect(page.items).toHaveLength(12);

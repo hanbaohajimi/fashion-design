@@ -19,6 +19,7 @@ import {
   VISUAL_SUMMARY_QUEUE_NAME,
   VISUAL_SUMMARY_SCHEMA_VERSION,
   type CollectionSimilarityJobData,
+  collectionSimilarityJobOptions,
   type ExportJobData,
   type GenerationJobData,
   type ThumbnailJobData,
@@ -49,7 +50,7 @@ import {
   validateExportFont,
   markExportFailed,
 } from "./processors/export.processor";
-import { createThumbnailProcessor } from "./processors/thumbnail.processor";
+import { bindLegacyThumbnailJob, createThumbnailProcessor, markThumbnailFailed } from "./processors/thumbnail.processor";
 import { createVisualSummaryProcessor } from "./processors/visual-summary.processor";
 import { createFittingRoomProcessor } from "./processors/fitting-room.processor";
 import { S3ThumbnailStorage } from "./storage";
@@ -125,23 +126,21 @@ const processGeneration = createGenerationProcessor({
   visualSummaryJobs,
   similarityJobs: {
     async enqueue(collectionId, designAssetId) {
+      const data = { collectionId, designAssetId };
       await collectionSimilarityQueue.add(
         "analyze-collection",
-        { collectionId, designAssetId },
-        {
-          attempts: 2,
-          backoff: { delay: 2_000, type: "exponential" },
-          jobId: designAssetId,
-          removeOnComplete: { age: 7 * 24 * 60 * 60 },
-          removeOnFail: { age: 30 * 24 * 60 * 60 },
-        },
+        data,
+        collectionSimilarityJobOptions(data),
       );
     },
   },
 });
 const thumbnailWorker = new Worker<ThumbnailJobData>(
   THUMBNAIL_QUEUE_NAME,
-  async (job) => processThumbnail(job.data.fileId),
+  async (job) => {
+    const completedAt = job.data.completedAt ?? await bindLegacyThumbnailJob(prisma, job);
+    if (completedAt) await processThumbnail(job.data.fileId, completedAt);
+  },
   {
     concurrency: 2,
     connection: redisConnection(),
@@ -187,7 +186,8 @@ const exportWorker = new Worker<ExportJobData>(
       );
       return;
     }
-    const result = await processExport(job.data.exportId);
+    const willRetry = job.attemptsMade + 1 < (job.opts.attempts ?? 1);
+    const result = await processExport(job.data.exportId, { willRetry });
     await exportQueue.add(
       "cleanup",
       {
@@ -290,6 +290,9 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
 thumbnailWorker.on("failed", (job, error) => {
   console.error(`缩略图任务 ${job?.id ?? "unknown"} 失败：`, error);
   captureWorkerException(error, { phase: "failed", queue: "thumbnail" });
+  if (job) trackFailureWrite(markThumbnailFailed(prisma, job, error).catch(cause => {
+    captureWorkerException(cause, { phase: "fallback", queue: "thumbnail" });
+  }));
 });
 visualSummaryWorker.on("failed", (job, error) => {
   console.error(`视觉摘要任务 ${job?.id ?? "unknown"} 失败：`, error);
@@ -305,8 +308,8 @@ collectionSimilarityWorker.on("failed", (job, error) => {
     phase: "failed",
     queue: "collection-similarity",
   });
-  if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
-    trackFailureWrite(markCollectionSimilarityFailed(prisma, job.data).catch(
+  if (job) {
+    trackFailureWrite(markCollectionSimilarityFailed(prisma, job).catch(
       (fallbackError) => {
         console.error("系列参考相似度失败状态写入失败：", fallbackError);
         captureWorkerException(fallbackError, {

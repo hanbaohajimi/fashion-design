@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Header,
+  Headers,
   Inject,
   Param,
   Post,
@@ -18,6 +19,7 @@ import { CurrentUser } from "../auth/current-user.decorator";
 import type { AuthenticatedUser } from "../auth/auth.types";
 import { signUploadSchema } from "./files.schemas";
 import { FilesService } from "./files.service";
+import { acceptsPngDisplay } from "./heif-display";
 import { RateLimit, RateLimitGuard } from "../../security/rate-limit.guard";
 
 const fileIdSchema = z.string().min(1).max(100);
@@ -102,14 +104,15 @@ export class FilesController {
     @Param("id") fileId: string,
     @Query("inline") inline: string | undefined,
     @Res() response: Response,
+    @Headers("accept") accept?: string,
   ) {
     const id = parseOrThrow(fileIdSchema, fileId);
     response.setHeader("Cache-Control", PRIVATE_NO_STORE);
-    if (inline === "1") {
-      const image = await this.filesService.inlineImage(user.userId, id);
-      response.set("X-Content-Type-Options", "nosniff").type(image.contentType).send(image.body);
-      return;
-    }
-    response.redirect(307, await this.filesService.contentUrl(user.userId, id));
+    response.vary("Accept");
+    const display = acceptsPngDisplay(accept);
+    const image = inline === "1" ? await this.filesService.inlineImage(user.userId, id, undefined, display)
+      : display ? await this.filesService.displayContent(user.userId, id) : await this.filesService.contentUrl(user.userId, id);
+    if (typeof image === "string") response.redirect(307, image);
+    else response.set("X-Content-Type-Options", "nosniff").type(image.contentType).send(image.body);
   }
 }

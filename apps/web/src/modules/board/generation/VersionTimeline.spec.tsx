@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DesignAssetVersion } from "./generation-types";
@@ -7,7 +7,18 @@ import { VersionTimeline } from "./VersionTimeline";
 
 const mocks = vi.hoisted(() => ({ fetchAssetVersions: vi.fn(), restoreAssetVersion: vi.fn() }));
 vi.mock("./generation-api", () => mocks);
-vi.mock("../workflow/ImageComparison", () => ({ ImageComparison: ({ onRestore, onClose }: { onRestore?: () => void; onClose: () => void }) => <section aria-label="历史对比"><button onClick={onClose}>返回版本历史</button>{onRestore ? <button onClick={onRestore}>恢复为新版本</button> : null}</section> }));
+vi.mock("../workflow/ImageComparison", () => ({
+  ImageComparison: ({ choices, selectedId, onSelect, onRestore, onClose }: {
+    choices: { id: string; optionLabel: string }[]; selectedId: string; onSelect: (id: string) => void;
+    onRestore?: (id: string) => void; onClose: () => void;
+  }) => <section aria-label="历史对比">
+    <select aria-label="选择历史对比版本" value={selectedId} onChange={event => onSelect(event.target.value)}>
+      {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.optionLabel}</option>)}
+    </select>
+    <button onClick={onClose}>返回版本历史</button>
+    {onRestore ? <button onClick={() => onRestore(selectedId)}>恢复为新版本</button> : null}
+  </section>,
+}));
 const version = (id: string): DesignAssetVersion => ({ id, projectId: "p", operation: "generated", parentAssetId: null, restoredFromAssetId: null, width: 600, height: 800, url: "/test.png", thumbnailUrl: null, archivedAt: null, seed: null, createdAt: "2026-11-10T00:00:00Z" });
 function mount(readOnly = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -37,6 +48,24 @@ it("普通图片工作区继续保留版本恢复", async () => {
   mount();
   fireEvent.click(await screen.findByRole("button", { name: "恢复此版" }));
   await waitFor(() => expect(mocks.restoreAssetVersion).toHaveBeenCalledWith("old", "current", expect.any(String)));
+});
+
+it("同一时间的两次修改仍可区分，恢复只使用比较中最后选中的版本", async () => {
+  mocks.fetchAssetVersions.mockResolvedValue({ items: [version("current"), version("first"), version("second")], nextCursor: null });
+  mocks.restoreAssetVersion.mockResolvedValue(version("restored"));
+  mount();
+  const buttons = await screen.findAllByRole("button", { name: "对比当前版本" });
+  const second = buttons[1];
+  if (!second) throw new Error("缺少第二个历史版本");
+  fireEvent.click(second);
+  const picker = screen.getByRole("combobox", { name: "选择历史对比版本" });
+  const options = within(picker).getAllByRole("option");
+  expect(options.map(option => option.textContent?.trim().slice(0, 2))).toEqual(["02", "03"]);
+  expect((picker as HTMLSelectElement).value).toBe("second");
+  fireEvent.change(picker, { target: { value: "first" } });
+  expect(mocks.restoreAssetVersion).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "恢复为新版本" }));
+  await waitFor(() => expect(mocks.restoreAssetVersion).toHaveBeenCalledExactlyOnceWith("first", "current", expect.any(String)));
 });
 
 it("历史查询卸载时取消读取，防止迟到响应继续工作", async () => {

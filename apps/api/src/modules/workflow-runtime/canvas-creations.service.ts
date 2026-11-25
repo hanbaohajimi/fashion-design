@@ -31,6 +31,7 @@ import { CanvasCommandService } from "./canvas-command.service";
 import { directMutationId } from "./direct-execution";
 import type { PlannerDecision } from "./workflow-planner";
 import { readCreationResource, snapshotCreationResource, type ResourceSnapshot } from "./canvas-creation-resources";
+import { projectCopiedMediaPayloads } from "../runway/project-canvas-media";
 
 type Graph = Awaited<ReturnType<WorkflowsService["get"]>>;
 function validatedNumbering(...args: Parameters<typeof numberCreationDraft>) {
@@ -185,9 +186,7 @@ export class CanvasCreationsService {
   async create(userId: string, projectId: string, input: CreateCanvasCreationInput) {
     await this.canvas.initialize(userId, projectId);
     const hash = canvasHash(input);
-    await this.database.$transaction(async (tx) => {
-      await this.canvas.writable(userId, projectId, tx);
-      await this.canvas.lock(tx, projectId);
+    await this.canvas.writeIncrement(userId, projectId, async (tx) => {
       const replay = await tx.canvasMutation.findUnique({ where: { projectId_mutationId: { projectId, mutationId: input.mutationId } } });
       if (replay) {
         if (replay.requestHash !== hash) throw new ConflictException("操作编号已用于其他创作请求");
@@ -213,15 +212,14 @@ export class CanvasCreationsService {
   }
 
   async update(userId: string, projectId: string, id: string, input: UpdateCanvasCreationInput, beforeApply?: (tx: Prisma.TransactionClient) => Promise<void>) {
+    await this.canvas.writable(userId, projectId);
     const hash = canvasHash({ id, ...input });
     const source = input.currentResultNodeId ? await this.read(userId, projectId, id) : null;
     const adoptedRun = source?.runs.find((run) => run.results.some((result) => result.nodeId === input.currentResultNodeId));
     const adoptedResult = adoptedRun?.results.find((result) => result.nodeId === input.currentResultNodeId);
     if (input.currentResultNodeId && !adoptedRun) throw new BadRequestException("只能采用该节点真实生成过的结果");
     if (adoptedRun && input.draft) throw new BadRequestException("采用历史结果与保存草稿请分别操作");
-    await this.database.$transaction(async (tx) => {
-      await this.canvas.writable(userId, projectId, tx);
-      await this.canvas.lock(tx, projectId);
+    await this.canvas.writeIncrement(userId, projectId, async (tx) => {
       const replay = await tx.canvasMutation.findUnique({ where: { projectId_mutationId: { projectId, mutationId: input.mutationId } } });
       if (replay) {
         if (replay.requestHash !== hash) throw new ConflictException("操作编号已用于其他创作请求");
@@ -271,8 +269,10 @@ export class CanvasCreationsService {
         } else {
           if (!input.mediaNodeId) throw new BadRequestException("请选择视频资源");
           const source = await tx.workflowNode.findFirst({ where: { id: input.mediaNodeId, projectId, kind: "asset", type: "media" } });
-          const media = canvasMediaPayloadSchema.safeParse(source?.payload);
-          if (!source || !media.success || media.data.mediaKind !== "video") throw new BadRequestException("视频资源不可用，请重新选择");
+          if (!source) throw new BadRequestException("视频资源不可用，请重新选择");
+          const copied = await projectCopiedMediaPayloads(tx, projectId, [source]);
+          const media = canvasMediaPayloadSchema.safeParse(copied.get(source.id) ?? source.payload);
+          if (!media.success || media.data.mediaKind !== "video") throw new BadRequestException("视频资源不可用，请重新选择");
           payload = { ...media.data, sourceNodeId: source.id };
         }
         const graph = await tx.workflowGraph.findUniqueOrThrow({ where: { projectId } });
@@ -338,9 +338,7 @@ export class CanvasCreationsService {
     let reservation = await this.database.canvasCreationRun.findUnique({ where: { projectId_mutationId: { projectId, mutationId: input.mutationId } } });
     if (reservation && reservation.requestHash !== hash) throw new ConflictException("操作编号已用于其他生成请求");
     if (!reservation) {
-      reservation = await this.database.$transaction(async (tx) => {
-        await this.canvas.writable(userId, projectId, tx);
-        await this.canvas.lock(tx, projectId);
+      reservation = await this.canvas.writeIncrement(userId, projectId, async (tx) => {
         const replay = await tx.canvasCreationRun.findUnique({ where: { projectId_mutationId: { projectId, mutationId: input.mutationId } } });
         if (replay) {
           if (replay.requestHash !== hash) throw new ConflictException("操作编号已用于其他生成请求");

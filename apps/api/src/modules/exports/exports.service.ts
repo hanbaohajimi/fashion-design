@@ -11,7 +11,6 @@ import {
 import { EXPORT_RETENTION_MS, STANDARD_EXPORT_MAX_EDGE } from "@fashion/shared";
 import {
   ConflictException,
-  GoneException,
   Inject,
   Injectable,
   NotFoundException,
@@ -21,12 +20,12 @@ import { createHash } from "node:crypto";
 import type { CreateExportInput } from "./exports.schemas";
 import type { ExportJobs } from "./export-queue.service";
 import type { FileStorage } from "../files/storage.service";
+import { deliveryRecord, ExportDelivery } from "./export-delivery";
+import { captureLookbook } from "./lookbook-snapshot";
 
 export const EXPORTS_DB = Symbol("EXPORTS_DB");
 export const EXPORT_JOBS = Symbol("EXPORT_JOBS");
 export const EXPORT_STORAGE = Symbol("EXPORT_STORAGE");
-
-const DOWNLOAD_SIGNATURE_SECONDS = 60;
 
 const MIME_BY_FORMAT = {
   [ExportFormat.JPG]: "image/jpeg",
@@ -37,13 +36,17 @@ const MIME_BY_FORMAT = {
 
 @Injectable()
 export class ExportsService {
+  private readonly delivery: ExportDelivery;
+
   constructor(
     @Inject(EXPORTS_DB) private readonly database: PrismaClient,
     @Inject(EXPORT_JOBS) private readonly jobs: ExportJobs,
-    @Inject(EXPORT_STORAGE) private readonly storage: FileStorage,
+    @Inject(EXPORT_STORAGE) storage: FileStorage,
     @Inject(ProjectAccessPolicy)
     private readonly access: ProjectAccessPolicy = new ProjectAccessPolicy(database),
-  ) {}
+  ) {
+    this.delivery = new ExportDelivery(database, this.access, storage);
+  }
 
   async capabilities(userId: string) {
     const user = await this.database.user.findUnique({
@@ -80,6 +83,7 @@ export class ExportsService {
     };
     const [rows, total] = await Promise.all([
       this.database.exportJob.findMany({
+        omit: { lookbookSnapshot: true },
         where,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (input.page - 1) * input.limit,
@@ -102,6 +106,7 @@ export class ExportsService {
     const replay = async () => {
       if (!requestKey) return null;
       const previous = await this.database.exportJob.findUnique({
+        omit: { lookbookSnapshot: true },
         where: { userId_requestKey: { userId, requestKey } },
       });
       if (previous && previous.requestFingerprint !== fingerprint)
@@ -143,10 +148,11 @@ export class ExportsService {
       exportJob = await this.database.$transaction(async (tx) => {
         await this.access.require(userId, source.projectId, tx);
         const created = await tx.exportJob.create({
+          omit: { lookbookSnapshot: true },
           data: {
             ...(input.sourceType === "asset"
               ? { designAssetId: input.assetId }
-              : { collectionId: input.collectionId }),
+              : { collectionId: input.collectionId, lookbookSnapshot: await captureLookbook(tx, userId, source.projectId, input.collectionId) }),
             format,
             aspect,
             maxEdge,
@@ -184,88 +190,20 @@ export class ExportsService {
     return this.toView(exportJob);
   }
 
-  private async readableJob(userId: string, exportId: string) {
-    let exportJob = await this.database.exportJob.findUnique({
-      where: { id: exportId },
-    });
-    if (!exportJob) {
-      throw new NotFoundException({
-        code: "EXPORT_NOT_FOUND",
-        message: "导出任务不存在",
-      });
-    }
-    await this.access.require(userId, exportJob.projectId);
-
-    if (
-      exportJob.status === ExportStatus.SUCCEEDED &&
-      exportJob.expiresAt &&
-      exportJob.expiresAt.getTime() <= Date.now()
-    ) {
-      exportJob = await this.database.exportJob.update({
-        where: { id: exportJob.id },
-        data: { status: ExportStatus.EXPIRED },
-      });
-    }
-
-    return exportJob;
-  }
-
-  private isDownloadable(
-    exportJob: Awaited<ReturnType<ExportsService["readableJob"]>>,
-  ) {
-    return (
-      exportJob.status === ExportStatus.SUCCEEDED &&
-      !!exportJob.objectKey &&
-      !!exportJob.fileName &&
-      !!exportJob.expiresAt &&
-      exportJob.expiresAt.getTime() > Date.now()
-    );
-  }
-
   async get(userId: string, exportId: string) {
-    const exportJob = await this.readableJob(userId, exportId);
+    const exportJob = await this.delivery.readableJob(userId, exportId);
+    const view = this.toView(exportJob);
     return {
-      ...this.toView(exportJob),
-      downloadUrl: this.isDownloadable(exportJob)
+      ...view,
+      downloadUrl: view.status === "succeeded"
         ? "/api/exports/" + encodeURIComponent(exportJob.id) + "/content"
         : null,
-      retryAllowed:
-        exportJob.status === ExportStatus.EXPIRED ||
-        exportJob.status === ExportStatus.FAILED,
+      retryAllowed: view.status === "expired" || view.status === "failed",
     };
   }
 
-  /** Stable app URLs recheck project ownership on every click; object-storage URLs live at most a minute. */
   async downloadUrl(userId: string, exportId: string): Promise<string> {
-    const exportJob = await this.readableJob(userId, exportId);
-    const remainingSeconds = exportJob.expiresAt
-      ? Math.floor((exportJob.expiresAt.getTime() - Date.now()) / 1_000)
-      : 0;
-    if (
-      exportJob.status === ExportStatus.EXPIRED ||
-      (exportJob.expiresAt && remainingSeconds <= 0)
-    ) {
-      throw new GoneException({
-        code: "EXPORT_EXPIRED",
-        message: "导出文件已过期，请重新生成",
-      });
-    }
-    if (
-      exportJob.status !== ExportStatus.SUCCEEDED ||
-      !exportJob.objectKey ||
-      !exportJob.fileName ||
-      remainingSeconds <= 0
-    ) {
-      throw new ConflictException({
-        code: "EXPORT_NOT_READY",
-        message: "导出文件尚未就绪，请等待导出完成",
-      });
-    }
-    return this.storage.createDownloadUrl(
-      exportJob.objectKey,
-      Math.min(DOWNLOAD_SIGNATURE_SECONDS, remainingSeconds),
-      exportJob.fileName,
-    );
+    return (await this.delivery.download(userId, exportId)).url;
   }
 
   private async ownedAsset(userId: string, assetId: string) {
@@ -314,23 +252,30 @@ export class ExportsService {
     return collection;
   }
 
-  private toView(exportJob: {
+  private toView(record: {
     readonly completedAt: Date | null;
     readonly createdAt: Date;
     readonly errorCode: string | null;
     readonly errorMessage: string | null;
     readonly expiresAt: Date | null;
     readonly fileName: string | null;
+    readonly objectKey: string | null;
     readonly format: ExportFormat;
     readonly aspect?: ExportAspect;
     readonly id: string;
     readonly maxEdge: number | null;
+    readonly lookbookVersion: Prisma.JsonValue | null;
     readonly mimeType: string | null;
     readonly quality: ExportQuality;
     readonly sizeBytes: number | null;
     readonly status: ExportStatus;
   }) {
+    const exportJob = deliveryRecord(record);
+    const version = exportJob.lookbookVersion;
     return {
+      ...(version && typeof version === "object" && !Array.isArray(version) &&
+        typeof version.collectionName === "string" && typeof version.lookCount === "number" && version.lookCount > 0
+        ? { lookbookVersion: { collectionName: version.collectionName, lookCount: version.lookCount } } : {}),
       completedAt: exportJob.completedAt,
       createdAt: exportJob.createdAt,
       error: exportJob.errorMessage
@@ -345,12 +290,7 @@ export class ExportsService {
       mimeType: exportJob.mimeType ?? MIME_BY_FORMAT[exportJob.format],
       quality: exportJob.quality.toLowerCase(),
       sizeBytes: exportJob.sizeBytes,
-      status: (
-        exportJob.status === ExportStatus.SUCCEEDED &&
-        exportJob.expiresAt && exportJob.expiresAt.getTime() <= Date.now()
-          ? ExportStatus.EXPIRED
-          : exportJob.status
-      ).toLowerCase(),
+      status: exportJob.status.toLowerCase(),
     };
   }
 }

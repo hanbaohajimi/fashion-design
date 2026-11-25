@@ -1,6 +1,6 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { markMotion } from "../../components/motion/events";
 import { useArchiveOpening } from "../../components/motion/use-archive-opening";
 import { AppHeader } from "../../components/AppHeader";
@@ -12,11 +12,12 @@ import { useSlidingIndicator } from "../../components/interactions/use-sliding-i
 import { notifyOperation } from "../../components/operation-notice";
 import controls from "../../components/ui.module.css";
 import { userFacingError } from "../../components/user-facing-error";
-import { useGuardedRouter as useRouter } from "../use-guarded-router";
+import { navigateAfterSave } from "../navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchQuery } from "./use-search-query";
+import { useLibrarySearchInput } from "./use-search-query";
 import { useProjectArchiveUndo } from "./project-archive-undo";
 import { writeProjectIntake } from "./project-intake";
+import { useProjectCopy } from "./use-project-copy";
 
 import { useAuth } from "../auth/AuthProvider";
 import { CreateProjectDialog } from "./CreateProjectDialog";
@@ -24,17 +25,24 @@ import { EmptyState } from "./EmptyState";
 import { PageStatus } from "../../components/PageStatus";
 import { ProjectGrid } from "./ProjectGrid";
 import type { Project, ProjectStatusFilter } from "./project-types";
+import { ProjectApiError } from "./projects-api";
 import styles from "./projects.module.css";
 import {
   useCreateProject,
   useDeleteProject,
-  useDuplicateProject,
   useProjects,
   useUpdateProject,
 } from "./use-projects";
 
 function errorMessage(error: unknown): string {
   return userFacingError(error, "操作失败，请稍后重试");
+}
+
+function replaceLibraryParam(key: "status" | "new", value: string) {
+  const url = new URL(window.location.href);
+  if (value) url.searchParams.set(key, value);
+  else url.searchParams.delete(key);
+  window.history.replaceState(null, "", url);
 }
 
 export function ProjectLibrary() {
@@ -47,22 +55,21 @@ export function ProjectLibrary() {
     refresh: refreshAuth,
     session,
   } = useAuth();
-  const [search, setSearch] = useState("");
-  const [projectStatus, setProjectStatus] =
-    useState<ProjectStatusFilter>("active");
+  const urlSearch = (searchParams.get("q") ?? "").slice(0, 80);
+  const projectStatus: ProjectStatusFilter = searchParams.get("status") === "archived" ? "archived" : "active";
   const [createOpen, setCreateOpen] = useState(false);
   const createDialogOpen = createOpen || openCreateFromNavigation;
   const navigatingToProject = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [duplicatingProjectIds, setDuplicatingProjectIds] = useState<
-    ReadonlySet<string>
-  >(() => new Set());
-  const duplicateFlightsRef = useRef(new Map<string, Promise<void>>());
+  const { copyProject, duplicatingProjectIds } = useProjectCopy(session?.user.id, setNotice);
   const removalFocus = useRef<{ id: string; next: HTMLElement | null } | null>(
     null,
   );
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchState = useSearchQuery(search);
+  const pageButton = useRef<HTMLButtonElement>(null);
+  const keyboardPage = useRef<{ scope: string; trigger: HTMLElement; seen: Set<string> } | null>(null);
+  const searchState = useLibrarySearchInput("q", urlSearch, 80);
+  const { value: search, setValue: setSearch } = searchState;
   const deferredSearch = searchState.query;
   const indicator = useSlidingIndicator(projectStatus, true);
   const projectsQuery = useProjects(
@@ -76,13 +83,45 @@ export function ProjectLibrary() {
     id: project.id, input: { archived: false }, source: project,
   }));
   const deleteMutation = useDeleteProject();
-  const duplicateMutation = useDuplicateProject();
-  const projects = useMemo(
-    () => projectsQuery.data?.pages.flatMap((page) => page.items) ?? [],
-    [projectsQuery.data],
-  );
-  const total = projectsQuery.data?.pages[0]?.total ?? 0;
+  const displayedData = projectsQuery.data ?? projectsQuery.previousList?.data;
+  const projects = useMemo(() => {
+    const unique = new Map<string, Project>();
+    for (const page of displayedData?.pages ?? []) {
+      for (const project of page.items) {
+        if (!unique.has(project.id)) unique.set(project.id, project);
+      }
+    }
+    return [...unique.values()];
+  }, [displayedData]);
+  const total = displayedData?.pages[0]?.total;
+  const searching = searchState.pending || projectsQuery.isPlaceholderData;
+  const previousList = projectsQuery.previousList;
+  const resultKey = JSON.stringify([projectStatus, previousList?.search ?? deferredSearch]);
+  const nextPageFailed = projectsQuery.isFetchNextPageError;
+  const invalidPage = nextPageFailed && projectsQuery.error instanceof ProjectApiError && projectsQuery.error.status === 400;
+  let countLabel = "";
+  if (searching && displayedData) countLabel = "正在搜索，暂显示上次结果…";
+  else if (previousList) countLabel = previousList.search ? `上次搜索“${previousList.search}”的结果` : "上次载入的项目";
+  else if (total !== undefined) countLabel = `${total} 个${projectStatus === "archived" ? "归档项目" : "项目"}`;
   const motionRoot = useRef<HTMLElement>(null);
+  const loadPage = (trigger: HTMLButtonElement, keyboard: boolean) => {
+    keyboardPage.current = keyboard
+      ? { scope: resultKey, trigger, seen: new Set(projects.map((item) => item.id)) }
+      : null;
+    void (invalidPage ? projectsQuery.refetch() : projectsQuery.fetchNextPage());
+  };
+  useEffect(() => {
+    const pending = keyboardPage.current;
+    if (!pending || projectsQuery.isFetching) return;
+    keyboardPage.current = null;
+    if (pending.scope !== resultKey ||
+        (document.activeElement !== document.body && document.activeElement !== pending.trigger)) return;
+    const added = projects.find((item) => !pending.seen.has(item.id));
+    const link = added && motionRoot.current?.querySelector<HTMLAnchorElement>(
+      `[data-project-id="${CSS.escape(added.id)}"] a[href]`,
+    );
+    (link || pageButton.current || searchInputRef.current)?.focus();
+  }, [projects, resultKey, projectsQuery.isFetching]);
   useArchiveOpening(
     motionRoot,
     Boolean(session) && !authLoading && projectsQuery.isSuccess,
@@ -126,7 +165,7 @@ export function ProjectLibrary() {
     const handleSearchShortcut = (event: KeyboardEvent): void => {
       const searchInput = searchInputRef.current;
 
-      if (!searchInput) {
+      if (!searchInput || event.isComposing || event.defaultPrevented || document.querySelector("dialog:modal")) {
         return;
       }
 
@@ -148,28 +187,35 @@ export function ProjectLibrary() {
 
     window.addEventListener("keydown", handleSearchShortcut);
     return () => window.removeEventListener("keydown", handleSearchShortcut);
-  }, [search]);
+  }, [search, setSearch]);
 
   const runCreate = async (
     name: string,
+    idempotencyKey: string,
     prompt?: string,
   ): Promise<void> => {
     setNotice(null);
     const created = await createMutation.mutateAsync({
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey,
       name,
     });
-    setProjectStatus("active");
-    if (prompt) {
-      try {
-        writeProjectIntake(window.sessionStorage, created.id, prompt);
-      } catch {
-        // The new project can still open if session storage is unavailable.
+    let intakeError: Error | undefined;
+    navigatingToProject.current = await navigateAfterSave(() => {
+      if (prompt) {
+        try {
+          writeProjectIntake(window.sessionStorage, created.id, prompt);
+        } catch {
+          intakeError = new Error("项目已创建。第一条消息暂存失败，请重试，或清空消息后进入画布。");
+          throw intakeError;
+        }
       }
+      markMotion(`project:${created.id}`, "signature");
+      router.push(`/${created.id}`);
+    });
+    if (intakeError) throw intakeError;
+    if (!navigatingToProject.current) {
+      throw new Error("项目已创建。请处理尚未保存的修改后重试进入。");
     }
-    markMotion(`project:${created.id}`, "signature");
-    navigatingToProject.current = true;
-    router.push(`/${created.id}`);
   };
 
   const runRename = async (project: Project, name: string): Promise<void> => {
@@ -229,53 +275,10 @@ export function ProjectLibrary() {
     }
   };
 
-  const runDuplicate = async (project: Project): Promise<void> => {
-    const existingFlight = duplicateFlightsRef.current.get(project.id);
-
-    if (existingFlight) {
-      return existingFlight;
-    }
-
-    setNotice(null);
-    setDuplicatingProjectIds((current) => {
-      const next = new Set(current);
-      next.add(project.id);
-      return next;
-    });
-
-    const idempotencyKey = crypto.randomUUID();
-    const flight = duplicateMutation
-      .mutateAsync({
-        idempotencyKey,
-        projectId: project.id,
-      })
-      .then(() => {
-        notifyOperation({
-          id: `duplicate:${project.id}`,
-          title: "已复制当前设计；历史对话和执行记录保留在原项目",
-        });
-      })
-      .catch((error: unknown) => {
-        setNotice(errorMessage(error));
-      })
-      .finally(() => {
-        duplicateFlightsRef.current.delete(project.id);
-
-        setDuplicatingProjectIds((current) => {
-          const next = new Set(current);
-          next.delete(project.id);
-          return next;
-        });
-      });
-
-    duplicateFlightsRef.current.set(project.id, flight);
-    return flight;
-  };
-
   const closeCreate = (): void => {
     setCreateOpen(false);
     if (openCreateFromNavigation && !navigatingToProject.current) {
-      router.replace("/projects", { scroll: false });
+      void navigateAfterSave(() => replaceLibraryParam("new", ""));
     }
     navigatingToProject.current = false;
   };
@@ -317,7 +320,7 @@ export function ProjectLibrary() {
                 ? styles.statusFilterActive
                 : styles.statusFilter
             }
-            onClick={() => setProjectStatus("active")}
+            onClick={() => replaceLibraryParam("status", "")}
             type="button"
           >
             进行中
@@ -330,7 +333,7 @@ export function ProjectLibrary() {
                 ? styles.statusFilterActive
                 : styles.statusFilter
             }
-            onClick={() => setProjectStatus("archived")}
+            onClick={() => replaceLibraryParam("status", "archived")}
             type="button"
           >
             已归档
@@ -350,7 +353,7 @@ export function ProjectLibrary() {
           />
         </div>
         <span aria-live="polite" className={styles.projectCount} role="status">
-          {searchState.pending || projectsQuery.isPlaceholderData ? "正在搜索，暂显示上次结果…" : `${total} 个${projectStatus === "archived" ? "归档项目" : "项目"}`}
+          {countLabel}
         </span>
         <Button
           data-guide="projects-create"
@@ -377,7 +380,7 @@ export function ProjectLibrary() {
         </Notice>
       ) : null}
 
-      {projectsQuery.isError && projectsQuery.data ? (
+      {projectsQuery.isError && displayedData && !nextPageFailed ? (
         <Notice tone="error">
           项目列表刷新失败，仍显示上次载入的资料。
           <Button size="small" loading={projectsQuery.isFetching} onClick={() => void projectsQuery.refetch()}>
@@ -400,8 +403,8 @@ export function ProjectLibrary() {
             </div>
           ))}
         </SkeletonGroup></section>
-      ) : projectsQuery.isError && !projectsQuery.data ? (
-        <section className={styles.errorState}>
+      ) : projectsQuery.isError && !displayedData ? (
+        <section className={styles.errorState} role="alert">
           <p>{errorMessage(projectsQuery.error)}</p>
           <Button
             className={styles.secondaryButton}
@@ -415,26 +418,36 @@ export function ProjectLibrary() {
       ) : (
         <>
           <ProjectGrid
+            resultKey={projectsQuery.isPlaceholderData ? null : resultKey}
             duplicatingProjectIds={duplicatingProjectIds}
             onArchive={runArchive}
             onDelete={runDelete}
-            onDuplicate={runDuplicate}
+            onDuplicate={(project) => copyProject(project.id)}
             onRename={runRename}
             onRestore={runRestore}
             projects={projects}
             busy={searchState.pending || projectsQuery.isFetching}
           />
-          {projects.length === 0 ? <EmptyState
+          {projects.length === 0 && !searching && !projectsQuery.isError ? <EmptyState
             archived={projectStatus === "archived"}
             onClearSearch={() => { setSearch(""); searchInputRef.current?.focus(); }}
             searching={Boolean(deferredSearch)}
           /> : null}
-          {projectsQuery.hasNextPage ? (
+          {nextPageFailed ? (
+            <Notice tone="error" action={
+              <Button ref={pageButton} loading={projectsQuery.isFetching} onClick={(event) => loadPage(event.currentTarget, event.detail === 0)}>
+                {invalidPage ? "刷新项目列表" : "重试加载下一页"}
+              </Button>
+            }>
+              {invalidPage ? "分页位置已失效，请刷新项目列表。" : "下一页读取失败，已加载的项目仍可打开。"}
+            </Notice>
+          ) : projectsQuery.hasNextPage && !searching ? (
             <div className={styles.loadMore}>
               <button
                 className={styles.secondaryButton}
-                disabled={projectsQuery.isFetchingNextPage}
-                onClick={() => void projectsQuery.fetchNextPage()}
+                disabled={projectsQuery.isFetching}
+                ref={pageButton}
+                onClick={(event) => loadPage(event.currentTarget, event.detail === 0)}
                 type="button"
               >
                 {projectsQuery.isFetchingNextPage

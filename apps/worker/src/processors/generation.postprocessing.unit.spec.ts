@@ -37,7 +37,12 @@ function createHarness(imageCount = 1) {
     slotKey: null,
   };
   const assets: Array<{ id: string }> = [];
-  const looks = [
+  const looks: Array<{
+    designAssetId: string;
+    generationTaskId: string;
+    analysisStatus: SimilarityAnalysisStatus;
+    analysisAttemptId?: string;
+  }> = [
     {
       designAssetId: "ready-asset",
       generationTaskId: "older-task",
@@ -76,7 +81,13 @@ function createHarness(imageCount = 1) {
       create: vi.fn(async ({ data }) => {
         assets.push({ id: data.id });
       }),
-      findMany: vi.fn(async () => [...assets]),
+      findMany: vi.fn(async ({ where }) => assets.filter((asset) => {
+        const scope = where.collectionLook?.is;
+        if (!scope) return true;
+        const look = looks.find((row) => row.designAssetId === asset.id);
+        return look && look.analysisStatus === scope.analysisStatus &&
+          (scope.analysisAttemptId !== null || look.analysisAttemptId === undefined);
+      })),
     },
     collectionLook: {
       aggregate: vi.fn().mockResolvedValue({ _max: { ordinal: 1 } }),
@@ -92,6 +103,7 @@ function createHarness(imageCount = 1) {
           if (
             (!where.analysisStatus ||
               look.analysisStatus === where.analysisStatus) &&
+            (where.analysisAttemptId !== null || look.analysisAttemptId === undefined) &&
             (!where.designAsset ||
               look.generationTaskId === where.designAsset.generationTaskId) &&
             (!where.designAssetId ||
@@ -291,5 +303,27 @@ describe("generation postprocessing", () => {
     expect(h.looks.at(-1)?.analysisStatus).toBe(
       SimilarityAnalysisStatus.PENDING,
     );
+  });
+
+  it("重投原生成回执及其失败补偿都不会接管手动重新分析的款式", async () => {
+    const h = createHarness();
+    await h.process(h.job);
+    const look = h.looks.at(-1);
+    if (!look) throw new Error("Missing generated look");
+    look.analysisAttemptId = "new-manual-attempt";
+    h.similarityJobs.enqueue.mockClear();
+
+    await h.process(h.job);
+    expect(h.similarityJobs.enqueue).not.toHaveBeenCalled();
+    h.database.designAsset.findMany.mockImplementation(async ({ where }) => {
+      if (where.collectionLook) throw new Error("DB lookup failed");
+      return h.assets;
+    });
+    await h.process(h.job);
+    expect(h.database.collectionLook.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ designAsset: { generationTaskId: h.task.id }, analysisAttemptId: null }),
+    }));
+    expect(look.analysisStatus).toBe(SimilarityAnalysisStatus.PENDING);
+    expect(h.ai.getResult).toHaveBeenCalledOnce();
   });
 });

@@ -1,30 +1,24 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { Button, Input, Textarea } from "../../../components/ui";
 
 import type { CollectionDna, PaletteColor } from "./collection-types";
 import styles from "./collection-workbench.module.css";
 import { PaletteExplorer } from "../../palette/PaletteExplorer";
+import { parseDnaTerms, validateDnaTermField, type DnaTermField } from "./collection-dna-validation";
 
 type LockKey = keyof CollectionDna["locks"];
 
 export function DNACard({
   dna,
   onChange,
+  onSampleImage,
 }: {
   readonly dna: CollectionDna;
   readonly onChange: (dna: CollectionDna) => void;
+  readonly onSampleImage?: (() => void) | undefined;
 }) {
-  const [silhouettesText, setSilhouettesText] = useState(
-    dna.silhouettes.join("，"),
-  );
-  const [fabricsText, setFabricsText] = useState(dna.fabrics.join("，"));
-  const [moodWordsText, setMoodWordsText] = useState(dna.moodWords.join("，"));
-  const [signatureDetailsText, setSignatureDetailsText] = useState(
-    dna.signatureDetails.join("，"),
-  );
-
   const setLock = (key: LockKey, locked: boolean): void => {
     onChange({ ...dna, locks: { ...dna.locks, [key]: locked } });
   };
@@ -84,16 +78,20 @@ export function DNACard({
             ))}
           </div>
         )}
-        <Button
-          className={styles.dnaAdd}
-          disabled={dna.locks.palette || dna.palette.length >= 12}
-          onClick={() =>
-            setPalette([...dna.palette, { hex: "#D8C8B6", name: "新系列色" }])
-          }
-          type="button"
-        >
-          {dna.palette.length >= 12 ? "已达上限" : "添加颜色"}
-        </Button>
+        <div className={styles.paletteActions}>
+          <Button
+            className={styles.dnaAdd}
+            disabled={dna.locks.palette || dna.palette.length >= 12}
+            onClick={() =>
+              setPalette([...dna.palette, { hex: "#D8C8B6", name: "新系列色" }])
+            }
+            type="button"
+          >
+            {dna.palette.length >= 12 ? "已达上限" : "添加颜色"}
+          </Button>
+          {onSampleImage && <Button type="button" data-collection-pick-color disabled={dna.locks.palette || dna.palette.length >= 12}
+            onClick={onSampleImage}>从图取色</Button>}
+        </div>
         <PaletteExplorer
           colors={dna.palette}
           disabled={dna.locks.palette}
@@ -108,12 +106,10 @@ export function DNACard({
       >
         <TokenTextarea
           disabled={dna.locks.silhouettes}
+          field="silhouettes"
           label="廓形关键词，以逗号或换行分隔"
-          onChange={(text, values) => {
-            setSilhouettesText(text);
-            onChange({ ...dna, silhouettes: values });
-          }}
-          value={silhouettesText}
+          onChange={values => onChange({ ...dna, silhouettes: values })}
+          values={dna.silhouettes}
         />
       </DnaSection>
 
@@ -124,12 +120,10 @@ export function DNACard({
       >
         <TokenTextarea
           disabled={dna.locks.fabrics}
+          field="fabrics"
           label="面料关键词，以逗号或换行分隔"
-          onChange={(text, values) => {
-            setFabricsText(text);
-            onChange({ ...dna, fabrics: values });
-          }}
-          value={fabricsText}
+          onChange={values => onChange({ ...dna, fabrics: values })}
+          values={dna.fabrics}
         />
       </DnaSection>
 
@@ -140,24 +134,20 @@ export function DNACard({
       >
         <TokenTextarea
           disabled={dna.locks.moodWords}
+          field="moodWords"
           label="情绪关键词，以逗号或换行分隔"
-          onChange={(text, values) => {
-            setMoodWordsText(text);
-            onChange({ ...dna, moodWords: values });
-          }}
-          value={moodWordsText}
+          onChange={values => onChange({ ...dna, moodWords: values })}
+          values={dna.moodWords}
         />
       </DnaSection>
 
       <DnaSection title="标志性细节">
         <TokenTextarea
           disabled={false}
+          field="signatureDetails"
           label="需要跨品类保留的细节，以逗号或换行分隔"
-          onChange={(text, values) => {
-            setSignatureDetailsText(text);
-            onChange({ ...dna, signatureDetails: values });
-          }}
-          value={signatureDetailsText}
+          onChange={values => onChange({ ...dna, signatureDetails: values })}
+          values={dna.signatureDetails}
         />
       </DnaSection>
     </div>
@@ -200,31 +190,45 @@ function DnaSection({
 
 function TokenTextarea({
   disabled,
+  field,
   label,
   onChange,
-  value,
+  values,
 }: {
   readonly disabled: boolean;
+  readonly field: DnaTermField;
   readonly label: string;
-  readonly onChange: (text: string, values: readonly string[]) => void;
-  readonly value: string;
+  readonly onChange: (values: readonly string[]) => void;
+  readonly values: readonly string[];
 }) {
-  return (
-    <Textarea
-      aria-label={label}
-      disabled={disabled}
-      maxLength={780}
-      onChange={(event) => {
-        const text = event.target.value;
-        const values = text
-          .split(/[，,\n]/)
-          .map((item) => item.trim())
-          .filter(Boolean)
-          .slice(0, 12);
-        onChange(text, values);
+  const signature = JSON.stringify(values);
+  const [entry, setEntry] = useState(() => ({ signature, text: values.join("，"), composing: false }));
+  const composing = useRef(false);
+  const errorId = useId();
+  const error = validateDnaTermField(field, values);
+  if (!entry.composing && entry.signature !== signature) setEntry({ signature, text: values.join("，"), composing: false });
+  const commit = (text: string) => {
+    const next = parseDnaTerms(text);
+    const nextSignature = JSON.stringify(next);
+    setEntry({ signature: nextSignature, text, composing: false });
+    if (signature !== nextSignature) onChange(next);
+  };
+  return <>
+    <Textarea aria-label={label} aria-invalid={Boolean(error) || undefined} aria-describedby={error ? errorId : undefined}
+      disabled={disabled} rows={2} value={entry.text}
+      onCompositionStart={() => {
+        composing.current = true;
+        setEntry(current => ({ ...current, composing: true }));
       }}
-      rows={2}
-      value={value}
-    />
-  );
+      onCompositionEnd={event => {
+        composing.current = false;
+        commit(event.currentTarget.value);
+      }}
+      onChange={event => {
+        const text = event.currentTarget.value;
+        if (composing.current) setEntry({ signature, text, composing: true });
+        else commit(text);
+      }} />
+    {error && <small id={errorId} role="alert" aria-live="polite" style={{ color: "var(--color-error)" }}>{error}</small>}
+  </>;
 }

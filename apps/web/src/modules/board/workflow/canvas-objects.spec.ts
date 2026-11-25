@@ -7,6 +7,26 @@ const object = (id: string, options: Partial<CanvasObject> = {}): CanvasObject =
 });
 
 describe("画布对象目录", () => {
+  it("按画布正在展示的资产选择缩略图，不使用外部 URL 或尚未就绪的版本", () => {
+    const specs = [
+      { id: "version", type: "fashion-image", props: { url: "/api/design-assets/current/content", assetId: "previous" } },
+      { id: "uploaded", type: "fashion-image", props: { url: "/api/files/f-2/thumbnail/1024" } },
+      { id: "generated", type: "fashion-creation", props: { imageUrl: "/api/design-assets/look-3/content?inline=1" } },
+      { id: "fabric", type: "fashion-fabric", props: { thumbnailUrl: "/api/fabrics/linen/image" } },
+      { id: "legacy", type: "fashion-image", props: { url: "https://historical.example/image", assetId: "look-4" } },
+      { id: "unbound", type: "fashion-image", props: { url: "https://unknown.example/tracking" } },
+      { id: "empty", type: "fashion-image", props: { url: "", assetId: "old-result" } },
+      { id: "audio", type: "fashion-media", props: { mediaUrl: "/api/design-assets/some/content" } },
+    ];
+    const shapes = specs.map(({ id, type, props }) => ({ ...object(id, { type }), props, meta: {} }));
+    const editor = { getCurrentPageShapes: () => shapes } as unknown as Editor;
+    expect(Object.fromEntries(readCanvasObjects(editor).map(row => [row.id, row.thumbnailUrl]))).toEqual({
+      "shape:version": "/api/design-assets/current/thumbnail", "shape:uploaded": "/api/files/f-2/thumbnail/256",
+      "shape:generated": "/api/design-assets/look-3/thumbnail", "shape:fabric": "/api/fabrics/linen/image",
+      "shape:legacy": "/api/design-assets/look-4/thumbnail", "shape:unbound": undefined,
+      "shape:empty": undefined, "shape:audio": undefined,
+    });
+  });
   it("前景先列出，子对象保留容器层级并继承父级锁定", () => {
     const rows = buildCanvasObjectTree([
       object("behind", { index: "a0" }),

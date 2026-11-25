@@ -1,32 +1,16 @@
 import { FileStatus, type FileAsset, type PrismaClient } from "@fashion/db";
-import decodeHeic from "heic-decode";
-import sharp, { type SharpOptions } from "sharp";
-import type { VisualSummarySource } from "@fashion/shared";
+import { randomUUID } from "node:crypto";
+import { isHeifImage, openUprightImage, type UprightImage } from "@fashion/image";
+import sharp from "sharp";
+import { THUMBNAIL_FAILURE, thumbnailFailureMessage, type ThumbnailJobData, type VisualSummarySource } from "@fashion/shared";
+import { UnrecoverableError, type Job } from "bullmq";
 
 import type { ThumbnailStorage } from "../storage";
 
-const MAX_INPUT_PIXELS = 100_000_000;
 const THUMBNAIL_SIZES = [256, 1024] as const;
 
 type ThumbnailDatabase = Pick<PrismaClient, "fileAsset">;
 
-interface PreparedImage {
-  readonly height: number;
-  readonly input: Buffer;
-  readonly options: SharpOptions;
-  readonly shouldAutoOrient: boolean;
-  readonly width: number;
-}
-
-interface HeicImageHandle {
-  readonly height: number;
-  readonly width: number;
-  decode(): Promise<{
-    readonly data: Uint8ClampedArray;
-    readonly height: number;
-    readonly width: number;
-  }>;
-}
 
 export interface ThumbnailProcessorDependencies {
   readonly database: ThumbnailDatabase;
@@ -34,111 +18,28 @@ export interface ThumbnailProcessorDependencies {
   readonly visualSummaryJobs?: { enqueue(source: VisualSummarySource): Promise<void> };
 }
 
-function isHeic(mimeType: string): boolean {
-  return mimeType === "image/heic" || mimeType === "image/heif";
-}
-
-async function prepareImage(
-  input: Buffer,
-  mimeType: string,
-): Promise<PreparedImage> {
-  try {
-    const metadata = await sharp(input, {
-      limitInputPixels: MAX_INPUT_PIXELS,
-    }).metadata();
-    const oriented = metadata.autoOrient;
-    const width = oriented.width ?? metadata.width;
-    const height = oriented.height ?? metadata.height;
-    if (!width || !height) {
-      throw new Error("无法读取图片尺寸");
-    }
-    return {
-      height,
-      input,
-      options: { limitInputPixels: MAX_INPUT_PIXELS },
-      shouldAutoOrient: true,
-      width,
-    };
-  } catch (error) {
-    if (!isHeic(mimeType)) {
-      throw error;
-    }
-  }
-
-  const images = (await decodeHeic.all({
-    buffer: input,
-  })) as HeicImageHandle[] & {
-    dispose?: () => void;
-  };
-  const primary = images[0];
-  try {
-    if (!primary) {
-      throw new Error("HEIC 文件没有主图像");
-    }
-    if (primary.width * primary.height > MAX_INPUT_PIXELS) {
-      throw new Error("HEIC 图片像素数量超过处理上限");
-    }
-    const decoded = await primary.decode();
-    return {
-      height: decoded.height,
-      input: Buffer.from(
-        decoded.data.buffer,
-        decoded.data.byteOffset,
-        decoded.data.byteLength,
-      ),
-      options: {
-        limitInputPixels: MAX_INPUT_PIXELS,
-        raw: {
-          channels: 4,
-          height: decoded.height,
-          width: decoded.width,
-        },
-      },
-      shouldAutoOrient: false,
-      width: decoded.width,
-    };
-  } finally {
-    images.dispose?.();
-  }
-}
-
-async function renderThumbnail(
-  prepared: PreparedImage,
-  size: number,
-): Promise<Buffer> {
-  let pipeline = sharp(prepared.input, prepared.options);
-  if (prepared.shouldAutoOrient) {
-    pipeline = pipeline.autoOrient();
-  }
-  return pipeline
-    .resize({
-      fit: "inside",
-      height: size,
-      width: size,
-      withoutEnlargement: true,
-    })
+function renderThumbnail(prepared: UprightImage, size: number): Promise<Buffer> {
+  return prepared.image.clone()
+    .resize({ fit: "inside", width: size, height: size, withoutEnlargement: true })
     .webp({ effort: 4, quality: 82 })
     .toBuffer();
 }
 
-function thumbnailKey(file: FileAsset, size: number): string {
+function thumbnailKey(file: FileAsset, size: number, attemptId: string): string {
   if (!file.completedAt) {
     throw new Error("缩略图任务缺少上传完成时间");
   }
-  return `thumbnails/${file.ownerId}/${file.id}/${file.completedAt.getTime()}/${size}.webp`;
+  return `thumbnails/${file.ownerId}/${file.id}/${file.completedAt.getTime()}/${attemptId}/${size}.webp`;
 }
 
-function isReadyWithExpectedThumbnails(
+function isReadyForGeneration(
   current: FileAsset | null | undefined,
   completedAt: Date,
-  thumbnail256Key: string,
-  thumbnail1024Key: string,
 ): boolean {
   return (
     current?.status === FileStatus.READY &&
     current.completedAt?.getTime() === completedAt.getTime() &&
-    current.thumbnail256Key === thumbnail256Key &&
-    current.thumbnail1024Key === thumbnail1024Key
+    Boolean(current.thumbnail256Key && current.thumbnail1024Key)
   );
 }
 
@@ -164,13 +65,14 @@ export function createThumbnailProcessor({
   storage,
   visualSummaryJobs,
 }: ThumbnailProcessorDependencies) {
-  return async (fileId: string): Promise<void> => {
+  return async (fileId: string, expectedCompletedAt?: string): Promise<void> => {
     const file = await database.fileAsset.findUnique({
       where: { id: fileId },
     });
     if (!file) {
       throw new Error(`缩略图文件记录不存在：${fileId}`);
     }
+    if (expectedCompletedAt !== undefined && file.completedAt?.toISOString() !== expectedCompletedAt) return;
     if (file.status === FileStatus.READY && file.thumbnail1024Key) {
       await visualSummaryJobs?.enqueue({ kind: "file", id: file.id }).catch(() => undefined);
       return;
@@ -178,43 +80,44 @@ export function createThumbnailProcessor({
     if (
       !file.completedAt ||
       (file.status !== FileStatus.PROCESSING &&
-        file.status !== FileStatus.FAILED)
+        (file.status !== FileStatus.FAILED || expectedCompletedAt !== undefined))
     ) {
       return;
     }
 
-    const thumbnail256Key = thumbnailKey(file, 256);
-    const thumbnail1024Key = thumbnailKey(file, 1024);
+    const attemptId = randomUUID();
+    const thumbnail256Key = thumbnailKey(file, 256, attemptId);
+    const thumbnail1024Key = thumbnailKey(file, 1024, attemptId);
     const attemptedKeys: string[] = [];
     let reconciledCurrent: FileAsset | null | undefined;
+    let stage: "read" | "decode" | "write" | "finalize" = "read";
 
     try {
       const original = await storage.get(file.objectKey);
-      const prepared = await prepareImage(original, file.mimeType);
-      const outputs = new Map<number, string>();
-
+      stage = "decode";
+      const prepared = await openUprightImage(original, isHeifImage(original) ? { maxEdge: 1024 } : {});
       for (const size of THUMBNAIL_SIZES) {
-        const key = thumbnailKey(file, size);
+        const key = size === 256 ? thumbnail256Key : thumbnail1024Key;
+        stage = "decode";
         const thumbnail = await renderThumbnail(prepared, size);
         attemptedKeys.push(key);
+        stage = "write";
         await storage.put(key, thumbnail, "image/webp");
-        outputs.set(size, key);
       }
 
+      stage = "finalize";
       const finalized = await database.fileAsset.updateMany({
         where: {
           completedAt: file.completedAt,
           id: file.id,
-          status: {
-            in: [FileStatus.PROCESSING, FileStatus.FAILED],
-          },
+          status: expectedCompletedAt === undefined ? { in: [FileStatus.PROCESSING, FileStatus.FAILED] } : FileStatus.PROCESSING,
         },
         data: {
           errorMessage: null,
           height: prepared.height,
           status: FileStatus.READY,
-          thumbnail1024Key: outputs.get(1024) ?? thumbnail1024Key,
-          thumbnail256Key: outputs.get(256) ?? thumbnail256Key,
+          thumbnail1024Key,
+          thumbnail256Key,
           width: prepared.width,
         },
       });
@@ -222,14 +125,8 @@ export function createThumbnailProcessor({
         reconciledCurrent = await database.fileAsset.findUnique({
           where: { id: file.id },
         });
-        if (
-          isReadyWithExpectedThumbnails(
-            reconciledCurrent,
-            file.completedAt,
-            thumbnail256Key,
-            thumbnail1024Key,
-          )
-        ) {
+        if (isReadyForGeneration(reconciledCurrent, file.completedAt)) {
+          await cleanupUnreferencedThumbnails(storage, attemptedKeys, reconciledCurrent);
           await visualSummaryJobs?.enqueue({ kind: "file", id: file.id }).catch(() => undefined);
           return;
         }
@@ -253,17 +150,6 @@ export function createThumbnailProcessor({
           // 数据库完成写可能已经提交；无法对账时保留对象比误删已引用对象更安全。
         }
       }
-      if (
-        isReadyWithExpectedThumbnails(
-          reconciledCurrent,
-          file.completedAt,
-          thumbnail256Key,
-          thumbnail1024Key,
-        )
-      ) {
-        await visualSummaryJobs?.enqueue({ kind: "file", id: file.id }).catch(() => undefined);
-        return;
-      }
       if (reconciledCurrent !== undefined) {
         await cleanupUnreferencedThumbnails(
           storage,
@@ -271,10 +157,13 @@ export function createThumbnailProcessor({
           reconciledCurrent,
         );
       }
-      const message =
-        error instanceof Error
-          ? error.message.slice(0, 500)
-          : "未知图片处理错误";
+      if (isReadyForGeneration(reconciledCurrent, file.completedAt)) {
+        await visualSummaryJobs?.enqueue({ kind: "file", id: file.id }).catch(() => undefined);
+        return;
+      }
+      const failure = thumbnailAttemptFailure(stage, error);
+      // BullMQ decides whether this attempt is terminal after the processor throws.
+      if (expectedCompletedAt !== undefined) throw failure;
       await database.fileAsset
         .updateMany({
           where: {
@@ -285,14 +174,54 @@ export function createThumbnailProcessor({
             },
           },
           data: {
-            errorMessage: message,
+            errorMessage: thumbnailFailureMessage(failure.message),
             status: FileStatus.FAILED,
           },
         })
         .catch(() => undefined);
-      throw error;
+      throw failure;
     }
   };
+}
+
+function thumbnailAttemptFailure(stage: "read" | "decode" | "write" | "finalize", cause: unknown): Error {
+  if (stage === "read" || stage === "write") return new Error(THUMBNAIL_FAILURE[stage], { cause });
+  if (stage === "decode") {
+    const message = thumbnailFailureMessage(cause instanceof Error ? cause.message : undefined);
+    if (message === THUMBNAIL_FAILURE.decode || message === THUMBNAIL_FAILURE.pixels) {
+      const failure = new UnrecoverableError(message);
+      failure.cause = cause;
+      return failure;
+    }
+  }
+  return cause instanceof Error ? cause : new Error(THUMBNAIL_FAILURE.unknown, { cause });
+}
+
+export async function markThumbnailFailed(
+  database: ThumbnailDatabase, job: Pick<Job<ThumbnailJobData>, "data" | "finishedOn">, error: Error,
+) {
+  if (typeof job.finishedOn !== "number" || !job.data.completedAt) return;
+  await database.fileAsset.updateMany({
+    where: { id: job.data.fileId, completedAt: new Date(job.data.completedAt), status: FileStatus.PROCESSING },
+    data: { status: FileStatus.FAILED, errorMessage: thumbnailFailureMessage(error.message) },
+  });
+}
+
+/** Bind jobs left by the fileId-only producer before they read or publish any bytes. */
+export async function bindLegacyThumbnailJob(
+  database: ThumbnailDatabase, job: Pick<Job<ThumbnailJobData>, "data" | "timestamp" | "attemptsMade" | "updateData">,
+) {
+  const file = await database.fileAsset.findUnique({ where: { id: job.data.fileId },
+    select: { id: true, completedAt: true, status: true } });
+  if (!file?.completedAt || file.completedAt.getTime() > job.timestamp) return;
+  const completedAt = file.completedAt.toISOString();
+  // Previous workers reported FAILED before BullMQ scheduled the next attempt.
+  if (file.status === FileStatus.FAILED && job.attemptsMade > 0) {
+    await database.fileAsset.updateMany({ where: { id: file.id, completedAt: file.completedAt, status: FileStatus.FAILED },
+      data: { status: FileStatus.PROCESSING, errorMessage: null } });
+  }
+  await job.updateData({ fileId: file.id, completedAt });
+  return completedAt;
 }
 
 // Sharp 的默认全局缓存会让压力测试看起来像持续增长；worker 使用受控并发，

@@ -149,6 +149,7 @@ export type StudioDocumentInput = z.infer<typeof studioDocumentInputSchema>;
 export type StudioDocumentPayload = StudioDocumentInput["payload"];
 export interface StudioAssetView {
   id: string;
+  name?: string;
   url: string;
   thumbnailUrl: string | null;
 }

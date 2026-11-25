@@ -54,6 +54,7 @@ export interface Project {
 
 export interface ProjectPage {
   readonly hasMore: boolean;
+  readonly nextCursor?: string | null;
   readonly items: readonly Project[];
   readonly page: number;
   readonly pageSize: number;

@@ -427,11 +427,13 @@ model Project {
   runwayShows RunwayShow[]
   runwayRuns RunwayRun[]
   runwayMedia RunwayMedia[]
+  mediaSnapshots ProjectMediaSnapshot[]
   id                 String              @id @default(cuid(2))
   wsId               String              @map("ws_id")
   name               String
   coverAssetId       String?             @map("cover_asset_id")
   idempotencyKey     String?             @map("idempotency_key")
+  requestFingerprint String?             @map("request_fingerprint")
   archived           Boolean             @default(false)
   workflowAgentVersion Int                @default(2) @map("workflow_agent_version")
   lastEditedAt       DateTime            @default(now()) @map("last_edited_at")
@@ -587,6 +589,26 @@ model RunwayMedia {
   @@map("runway_media")
 }
 
+// A copied canvas shares completed media bytes, never the original run's identity or permissions.
+model ProjectMediaSnapshot {
+  id           String   @map("media_id")
+  projectId    String   @map("project_id")
+  kind         String
+  objectKey    String   @map("object_key")
+  mimeType     String   @map("mime_type")
+  originalName String   @map("original_name")
+  sizeBytes    Int      @map("size_bytes")
+  width        Int?
+  height       Int?
+  durationMs   Int?     @map("duration_ms")
+  createdAt    DateTime @map("created_at")
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, id])
+  @@index([projectId, createdAt, id])
+  @@map("project_media_snapshots")
+}
+
 model RunwayEvent {
   id String @id @default(uuid())
   runId String @map("run_id")
@@ -635,6 +657,8 @@ model ExportJob {
   projectId     String        @map("project_id")
   designAssetId String?       @map("design_asset_id")
   collectionId  String?       @map("collection_id")
+  lookbookSnapshot Json?      @map("lookbook_snapshot")
+  lookbookVersion Json?       @map("lookbook_version")
   format        ExportFormat
   quality       ExportQuality
   aspect        ExportAspect  @default(ORIGINAL)
@@ -680,9 +704,11 @@ model CollectionLook {
   slotKey          String?                  @map("slot_key")
   similarityScore  Float?                   @map("similarity_score")
   analysisStatus   SimilarityAnalysisStatus @default(PENDING) @map("analysis_status")
+  analysisAttemptId String?                 @map("analysis_attempt_id") @db.Uuid
   warningIgnored   Boolean                  @default(false) @map("warning_ignored")
   isHero           Boolean                  @default(false) @map("is_hero")
   createdAt        DateTime                 @default(now()) @map("created_at")
+  /// A database trigger orders concurrent API and worker versions at millisecond precision.
   updatedAt        DateTime                 @updatedAt @map("updated_at")
   collection       Collection               @relation(fields: [collectionId], references: [id], onDelete: Cascade)
   designAsset      DesignAsset              @relation(fields: [designAssetId], references: [id], onDelete: Cascade)
@@ -714,6 +740,9 @@ model CollectionLookSimilarity {
 model CollectionDna {
   collectionId      String              @id @map("collection_id")
   extractionStatus  DnaExtractionStatus @default(READY) @map("extraction_status")
+  extractionPhase   String?             @map("extraction_phase")
+  extractionAttemptId String?           @unique @map("extraction_attempt_id") @db.Uuid
+  extractionDeadlineAt DateTime?        @map("extraction_deadline_at")
   palette           Json
   silhouettes       String[]
   fabrics           String[]

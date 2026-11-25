@@ -42,7 +42,9 @@ export const GARMENT_TYPE_OPTIONS: readonly GarmentType[] = [
 ];
 
 export interface CollectionDna {
-  readonly extractionStatus: "failed" | "ready";
+  readonly extractionStatus: "failed" | "running" | "unconfirmed" | "manual" | "ready";
+  readonly extractionRetryable?: boolean;
+  readonly extractionDeadlineAt?: string | null;
   readonly fabrics: readonly string[];
   readonly locks: {
     readonly fabrics: boolean;
@@ -74,6 +76,7 @@ export interface CollectionDetail {
 }
 
 export interface UpdateDnaInput {
+  readonly expectedUpdatedAt?: string;
   readonly fabrics?: readonly string[];
   readonly locks?: Partial<CollectionDna["locks"]>;
   readonly moodWords?: readonly string[];
@@ -91,6 +94,7 @@ export type SimilarityAnalysisStatus =
 
 export interface CollectionLook {
   readonly analysisStatus: SimilarityAnalysisStatus;
+  readonly analysisUpdatedAt?: string;
   readonly assetId: string;
   readonly garmentType: GarmentType | null;
   readonly isHero: boolean;
@@ -103,9 +107,12 @@ export interface CollectionLook {
   readonly warningIgnored: boolean;
 }
 
-export interface CollectionConsistency {
+export interface CollectionLookSummary {
   readonly looks: readonly CollectionLook[];
   readonly referenceLabel: "参考相似度";
+}
+
+export interface CollectionConsistency extends CollectionLookSummary {
   readonly similarities: readonly {
     readonly leftAssetId: string;
     readonly rightAssetId: string;

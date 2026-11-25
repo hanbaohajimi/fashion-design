@@ -18,6 +18,8 @@ import { AssistantReferencePreview, referenceLabel } from "./AssistantReferenceP
 import referenceStyles from "./assistant-redesign.module.css";
 import WarmTooltip from "../../../components/WarmTooltip";
 import { CanvasAction } from "./CanvasAction";
+import { CanvasUploadProgress } from "./CanvasUploadProgress";
+import { useCanvasUploadBatch, type CanvasUploadAttempt, type CanvasUploadCache } from "./use-canvas-upload-batch";
 
 const aspectOptions = [
   { value: "768:1024", label: "3:4" }, { value: "1024:1024", label: "1:1" }, { value: "1024:768", label: "4:3" },
@@ -57,14 +59,15 @@ interface Props {
   onChange: (draft: CanvasCreationDraft) => void;
   onSave: (draft: CanvasCreationDraft, revision?: number) => Promise<void>;
   onGenerate: (draft: CanvasCreationDraft, revision?: number) => Promise<void>;
-  onUpload: (files: readonly File[]) => Promise<CreationInputBinding[]>;
+  onUpload: (attempt: CanvasUploadAttempt) => Promise<CreationInputBinding>;
+  uploadCache?: CanvasUploadCache;
   onDraftState?: (state: { key: string; ready: boolean }) => void;
   creations?: readonly CanvasCreation[];
   onVisitReference?: ((nodeId: string) => boolean) | undefined;
   onPreviewReference?: (view: CreationResultView, actions: { insert: () => void; remove?: (() => void) | undefined }) => void;
 }
 
-export function CreationComposer({ ref, creation, source, resultEditing, value, graph, canEdit, pending, submitting, pendingSave, onRetrySave, style, bottomLimit, onChange, onSave, onGenerate, onUpload, onDraftState, creations = [], onVisitReference, onPreviewReference }: Props) {
+export function CreationComposer({ ref, creation, source, resultEditing, value, graph, canEdit, pending, submitting, pendingSave, onRetrySave, style, bottomLimit, onChange, onSave, onGenerate, onUpload, uploadCache, onDraftState, creations = [], onVisitReference, onPreviewReference }: Props) {
   const [initial] = useState(() => value ?? resultEditing?.baseline ?? creation?.draft ?? (() => {
     const draft = emptyCanvasCreationDraft();
     if (source) { const input = nodeInput(source); draft.inputs.push(input); draft.basedOnInputId = nodeImageUrl(source) ? input.id : null; }
@@ -83,7 +86,7 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
   useLayoutEffect(() => { latestDraft.current = draft; }, [draft]);
   const baseline = serializeDraft(resultEditing?.baseline ?? creation?.draft ?? initial);
   const revision = useRef(creation?.revision);
-  const [busy, setBusy] = useState(false);
+  const [otherBusy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState(false);
   const [query, setQuery] = useState("");
@@ -178,6 +181,23 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
   const referenceNodes = graph.nodes.filter((node) => !ownResults.has(node.id) && node.kind === "asset" && node.type !== "legacy" && node.type !== "media" && node.status !== "proposed");
   const available = referenceNodes.filter(node => !query || `${displayNodeTitle(node)} ${node.title}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const candidates = available.slice(0, 60);
+  const uploadTarget = resultEditing?.key ?? creation?.id ?? source?.id ?? "new";
+  const uploads = useCanvasUploadBatch(draftScope ? JSON.stringify(["canvas-upload", draftScope.accountId, graph.projectId, "composer", uploadTarget]) : null,
+    uploadCache, async attempt => {
+      if (!canEdit || !recovery.ready || recovery.conflict) throw new Error("请先恢复可编辑的创作草稿");
+      if (!attempt.row.command && !attempt.row.nodeId && latestDraft.current.inputs.length >= 16) {
+        throw new Error("当前已有16项引用，请移除一项后继续，或跳过这个文件。");
+      }
+      const binding = await onUpload(attempt);
+      attempt.signal.throwIfAborted();
+      const current = latestDraft.current;
+      if (!current.inputs.some(input => input.nodeId === binding.nodeId)) {
+        if (current.inputs.length >= 16) throw new Error("素材已放入画布。请先移除一个引用，再继续导入。");
+        change({ ...current, inputs: [...current.inputs, binding] });
+      }
+      if (draftScope) await recovery.checkpoint(latestDraft.current, baseline);
+    });
+  const busy = otherBusy || Boolean(uploads.active);
   const runActive = creation?.runs.some((run) => ["preparing", "queued", "running"].includes(run.status));
   const transform = draft.operation?.toolKey === "transform_image";
   const maskedEdit = draft.operation?.parameters.taskType === "inpaint";
@@ -347,16 +367,11 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
     </div> : null}
     {error ? <p role="alert" className={styles.error}>{error}</p> : null}
     {pendingSave && !busy ? <button type="button" onClick={() => { setBusy(true); void onRetrySave().then(() => { revision.current = undefined; setError(null); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "保存回执仍未确认")).finally(() => setBusy(false)); }}>确认上次保存，保留当前输入</button> : null}
-    <input ref={files} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple hidden onChange={(event) => {
+    {uploads.rows.length > 0 && <CanvasUploadProgress batch={uploads} disabled={!canEdit || !recovery.ready || Boolean(recovery.conflict) || otherBusy} />}
+    <input ref={files} type="file" aria-label="上传创作参考图" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple hidden onChange={(event) => {
       const selected = [...(event.currentTarget.files ?? [])]; event.currentTarget.value = "";
-      if (selected.length + draft.inputs.length > 16) { setError("每次最多引用16项素材"); return; }
-      setBusy(true); setError(null);
-      void onUpload(selected).then((inputs) => {
-        if (!mounted.current) return;
-        const current = latestDraft.current;
-        if (current.inputs.length + inputs.length > 16) throw new Error("素材已上传，本次引用已达16项，请先移除部分参考后从画布选择。");
-        change({ ...current, inputs: [...current.inputs, ...inputs] });
-      }).catch((cause: unknown) => { if (mounted.current) setError(cause instanceof Error ? cause.message : "上传失败"); }).finally(() => { if (mounted.current) setBusy(false); });
+      if (disabled) return;
+      setError(null); uploads.select(selected);
     }} />
   </section>;
 }

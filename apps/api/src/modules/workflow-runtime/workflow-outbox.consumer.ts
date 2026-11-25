@@ -7,6 +7,7 @@ import { HiddenIntentMiner } from "../design-context/hidden-intent-miner.service
 import { WorkflowAssistantService } from "./workflow-assistant.service";
 import { WorkflowRuntimeService } from "./workflow-runtime.service";
 import { WORKFLOW_RUNTIME_DB } from "./workflow-runtime.tokens";
+import { taskDispatchEventTypes } from "./outbox-lanes";
 
 const OBSERVATION_QUEUE = "workflow-observation-wakeup";
 const LEASE_MS = 15 * 60_000;
@@ -66,7 +67,7 @@ export class WorkflowOutboxConsumer implements OnModuleInit, OnModuleDestroy {
     return this.database.$transaction(async (tx) => {
       const filter = lane === "observation" ? Prisma.sql`"event_type" = 'execution.terminal'`
         : lane === "mining" ? Prisma.sql`"event_type" = 'workflow.semantic_changed'`
-          : Prisma.sql`"event_type" NOT IN ('execution.terminal', 'workflow.semantic_changed', 'generation.dispatch', 'export.dispatch', 'export.cleanup')`;
+          : Prisma.sql`"event_type" NOT IN ('execution.terminal', 'workflow.semantic_changed', ${taskDispatchEventTypes})`;
       const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
         SELECT "id" FROM "workflow_outbox"
         WHERE ${filter} AND "available_at" <= NOW()

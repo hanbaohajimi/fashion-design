@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openCanvasFunction } from "./canvas-function-navigation";
 import type { WorkflowMessageView } from "../../apps/web/src/modules/board/agent/agent-api";
 import { assistantExecutionFixture } from "./assistant-execution-fixture";
 const task = (page: Page) => page.locator("[data-assistant-task]");
@@ -47,6 +46,42 @@ test("部分停止失败可以重试剩余任务，界面不显示中间状态",
   await expect.poll(() => state.cancelRequests.filter(id => id === "task-2")).toHaveLength(2);
   expect(state.executionRequests).toEqual([]);
   expect(state.errors).toEqual([]);
+});
+
+test("停止请求挂起时仍可核对已停止项，并继续操作其余任务", async ({ page }) => {
+  const state = await assistantExecutionFixture(page);
+  let secondStops = 0;
+  let secondReads = 0;
+  let release = () => {};
+  const stalled = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/generations/task-2", async route => {
+    const method = route.request().method();
+    if (method === "GET") {
+      secondReads++;
+      return route.fulfill({ json: { id: "task-2", status: "running" } });
+    }
+    if (method === "DELETE" && ++secondStops === 1) {
+      await stalled;
+      return route.abort().catch(() => undefined);
+    }
+    return route.fallback();
+  });
+  await state.open();
+  await page.clock.install();
+  try {
+    await stop(page).click();
+    await expect.poll(() => secondStops).toBe(1);
+    await expect(stop(page)).toBeDisabled();
+    await page.clock.fastForward(12_100);
+    await expect(task(page).getByRole("alert")).toContainText("未能确认停止结果");
+    expect(secondReads).toBe(1);
+    await stop(page).click();
+    await expect.poll(() => secondStops).toBe(2);
+    expect(state.cancelRequests.filter(id => id === "task-1")).toHaveLength(1);
+    state.finish("canceled");
+    await expect(page.getByText("已停止生成。", { exact: true })).toBeVisible();
+    expect(state.executionRequests).toEqual([]);
+  } finally { release(); }
 });
 
 test("对话同步失败保留可执行的停止按钮和后续结果", async ({ page }) => {

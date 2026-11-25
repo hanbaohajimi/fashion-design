@@ -831,13 +831,14 @@
   color: var(--color-ink-secondary);
 }
 .referencePicker {
-  width: min(480px, calc(100vw - 32px));
+  width: min(540px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   padding: 0;
 }
 .referencePicker[open] {
   display: flex;
   flex-direction: column;
+  height: min(650px, calc(100dvh - 32px));
 }
 .referencePicker .drawerHeader,
 .pickerFooter {
@@ -848,15 +849,42 @@
   background: var(--assistant-tools-surface);
 }
 .pickerContents {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
   padding: var(--space-4);
   min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
 }
 .referenceList {
   display: grid;
+  align-content: start;
+  min-height: 0;
   gap: var(--space-1);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
+.referenceScope { display: flex; align-self: flex-start; gap: 3px; padding: 3px; border-radius: var(--radius-md); background: var(--surface-1); }
+.referenceScope button, .inspectReference {
+  min-height: 32px; padding: 4px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--color-ink-secondary); font: inherit; font-size: 13px; cursor: pointer;
+}
+.referenceScope button[aria-pressed="true"] { background: var(--color-selection-bg); color: var(--color-selection-ink); font-weight: 600; }
+.referenceChoice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+.inspectReference { color: var(--color-action); }
+.inspectReference:hover { background: var(--color-action-subtle); }
+.inspectReference:focus-visible, .referenceScope button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
+.referenceCaptionText { min-width: 0; }
+.referenceOption .referenceCaptionText strong, .referenceDetail {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.referenceDetail { margin-top: 3px; color: var(--color-ink-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.pickerOrdinal { margin-inline-start: 8px; font-variant-numeric: tabular-nums; }
+.pickerContents > .helper { margin: 0; }
+.pickerEmpty { padding: 12px; }
+.referenceTextDialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); padding: 0; }
+.referenceTextDialog > p { margin: 0; padding: var(--space-4); overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.7; }
 .referenceList summary {
   min-height: var(--control-height-touch);
   padding-block: var(--space-3);

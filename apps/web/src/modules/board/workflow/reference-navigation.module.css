@@ -32,8 +32,8 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.hud button[aria-label] {
-  padding: 6px;
+.hud .stay {
+  color: var(--color-ink);
   background: transparent;
 }
 .hud button:focus-visible {

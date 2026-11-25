@@ -15,6 +15,32 @@ const row = (page: Page, id: string) => panel(page).locator(`[data-generated-fil
 const open = async (page: Page) => { await openCanvasFunction(page, "生成文件"); await expect(panel(page)).toBeVisible(); };
 const close = async (page: Page) => panel(page).getByRole("button", { name: "关闭生成文件", exact: true }).click();
 
+test("生成文件下载遇到暂时断线仍可重试，确认文件失效后改为回到来源", async ({ page }) => {
+  const state = await generatedFilesFixture(page);
+  let requests = 0;
+  await page.route("**/generated-files/export/result-15/download", route => {
+    requests++;
+    return requests === 1
+      ? route.fulfill({ status: 503, json: { code: "EXPORT_STORAGE_UNAVAILABLE", message: "存储暂时不可用" } })
+      : route.fulfill({ status: 410, json: { code: "EXPORT_FILE_UNAVAILABLE", message: "文件已不可用，请重新导出" } });
+  });
+  await loadZhiya(page);
+  await open(page);
+  const item = row(page, "export:result-15");
+  const download = item.getByRole("button", { name: /^下载/ });
+  await download.click();
+  await expect(item.getByRole("alert")).toHaveText("存储暂时不可用");
+  await expect(download).toBeEnabled();
+  await download.click();
+  await expect(item.getByRole("alert")).toHaveText("文件已不可用，请重新导出");
+  await expect(download).toBeDisabled();
+  await expect(download).toHaveText("文件已失效");
+  await expect(item.getByRole("link", { name: "回到来源重新导出" })).toBeVisible();
+  await expect(row(page, "export:result-25").getByRole("button", { name: /^下载/ })).toBeEnabled();
+  expect(requests).toBe(2);
+  expect(state.errors).toEqual([]);
+});
+
 test("生成文件独立于画布完整分页，筛选搜索到未加载的结果", async ({ page }) => {
   const state = await generatedFilesFixture(page); await loadZhiya(page);
   expect(state.requests).toEqual([]); await open(page); await expect(rows(page)).toHaveCount(30);
@@ -156,14 +182,37 @@ test("迟到列表响应不覆盖新筛选，面板关闭停止读取", async ({
 });
 
 test("文件到期立即提示，无额外轮询，失效画布定位保留预览", async ({ page }) => {
-  const state = await generatedFilesFixture(page); const first = state.files[0]; if (!first) throw new Error("Missing file");
+  const state = await generatedFilesFixture(page); const first = state.files[2]; if (!first) throw new Error("Missing file");
   first.nodeId = "removed-node"; first.expiresAt = new Date(Date.now() + 8000).toISOString();
   await loadZhiya(page); await open(page); await expect(rows(page)).toHaveCount(30);
   const loadedRequests = state.requests.length;
-  await row(page, "asset:look-0").getByRole("button", { name: "定位到画布", exact: true }).click();
+  await row(page, first.id).getByRole("button", { name: "定位到画布", exact: true }).click();
   await expect(panel(page).getByRole("status")).toContainText("已没有这个结果");
-  await expect(row(page, "asset:look-0").getByRole("button", { name: /^下载/ })).toBeDisabled({ timeout: 12000 });
+  await expect(row(page, first.id).getByRole("button", { name: /^下载/ })).toBeDisabled({ timeout: 12000 });
   expect(state.requests).toHaveLength(loadedRequests); expect(state.downloads).toEqual([]); expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
+});
+
+test("历史文件定位核对当前显示版本，保留旧图预览并找到重新摆放的原图", async ({ page }) => {
+  const state = await generatedFilesFixture(page, { canvasCount: 1 });
+  const [current, historical] = state.files;
+  if (!current || !historical) throw new Error("缺少可见作品或历史文件");
+  // The server's historical node hint can be stale while the open canvas shows a newer result.
+  historical.nodeId = current.nodeId;
+  current.nodeId = null;
+  await loadZhiya(page);
+  await open(page);
+  await row(page, historical.id).getByRole("button", { name: /^预览/ }).click();
+  await panel(page).getByRole("button", { name: "定位到画布", exact: true }).click();
+  await expect(panel(page).getByRole("heading", { name: historical.title })).toBeVisible();
+  await expect(panel(page).getByRole("status").filter({ hasText: "已没有这个结果的可见摆放" })).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: `下载 ${historical.title}` })).toBeEnabled();
+  await expect(panel(page).getByRole("button", { name: "以新版本放入画布" })).toBeEnabled();
+  await panel(page).getByRole("button", { name: "返回文件列表" }).click();
+  await row(page, current.id).getByRole("button", { name: "定位到画布" }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page.locator('.tl-shape[data-shape-id="shape:canvas-material-0"]')).toBeInViewport();
+  expect(state.mutations).toEqual([]);
+  expect(state.saves).toEqual([]);
 });
 
 test("媒体预览失败有重试，关闭后移除播放器", async ({ page }) => {
@@ -247,7 +296,7 @@ for (const missing of [false, true]) test(`系列导出来源${missing ? "已删
     calls.push(route.request().url());
     return route.fulfill(missing ? { status: 404, json: { message: "这个系列已不存在或无法访问" } } : { json: collection });
   });
-  await page.route("**/api/collections/original-collection/consistency", route => route.fulfill({ json: { looks: [], referenceLabel: "参考相似度", similarities: [] } }));
+  await page.route("**/api/collections/original-collection/consistency?view=looks", route => route.fulfill({ json: { looks: [], referenceLabel: "参考相似度" } }));
   await loadZhiya(page); await open(page);
   await row(page, file.id).getByRole("link", { name: "回到来源重新导出" }).click();
   const drawer = page.getByRole("dialog", { name: "系列工作台", exact: true });

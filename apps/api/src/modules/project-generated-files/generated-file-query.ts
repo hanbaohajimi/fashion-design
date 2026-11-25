@@ -26,9 +26,11 @@ export function generatedFileBoundary(cursor: Cursor | null, domain: GeneratedFi
 }
 
 export function mergeGeneratedFiles(rows: ProjectGeneratedFile[], project: string, input: GeneratedFileQuery) {
-  // Each domain is already ordered by its database ID collation. A stable
-  // merge keeps that ordering consistent with the SQL cursor on tied dates.
-  const sorted = [...rows].sort((a, b) => descending(a.createdAt, b.createdAt) || descending(a.domain, b.domain));
+  // Owned and copied Runway media arrive from separate queries; their UUIDs
+  // must be merged on the same ID tie-breaker as the per-table cursors.
+  const sorted = [...rows].sort((a, b) =>
+    descending(a.createdAt, b.createdAt) || descending(a.domain, b.domain)
+    || (a.domain === "runway" ? descending(a.resourceId, b.resourceId) : 0));
   const items = sorted.slice(0, input.limit), last = items.at(-1);
   return { items, nextCursor: sorted.length > input.limit && last ? Buffer.from(JSON.stringify({ project, kind: input.kind, q: input.q, date: last.createdAt, domain: last.domain, id: last.resourceId })).toString("base64url") : null };
 }

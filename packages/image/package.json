@@ -1,0 +1,28 @@
+{
+  "name": "@fashion/image",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "eslint src tests --max-warnings=0",
+    "test": "pnpm run build && vitest run tests",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "libheif-js": "1.19.8",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

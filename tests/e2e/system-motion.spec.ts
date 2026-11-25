@@ -32,8 +32,10 @@ test("弹窗退场、返回焦点和运行中减弱动态", async ({ page }) => 
 });
 
 test("登录格式校验和真实返回驱动的等待结果", async ({ page }) => {
+  let release!: () => void;
+  const mailResponse = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/api/auth/login", async route => {
-    await new Promise(resolve => setTimeout(resolve, 700));
+    await mailResponse;
     await route.fulfill({ json: { ok: true } });
   });
   await page.goto("/login");
@@ -46,10 +48,17 @@ test("登录格式校验和真实返回驱动的等待结果", async ({ page }) 
   await expect(email).not.toHaveAttribute("aria-invalid");
   await page.getByRole("button", { name: "发送注册邮件" }).click();
   const send = page.locator('button[type="submit"]');
-  await expect(send).toHaveAttribute("aria-busy", "true");
-  await expect(send).toHaveAttribute("data-feedback", "pending");
-  await expect(page.getByRole("status")).toContainText("motion@example.com");
-  await expect(send).toHaveAttribute("data-feedback", "success");
+  try {
+    await expect(send).toHaveAttribute("aria-busy", "true");
+    await expect(send).toHaveAttribute("data-feedback", "pending");
+    await expect(page.getByRole("heading", { name: "请查收邮件" })).toHaveCount(0);
+  } finally {
+    release();
+  }
+  const sent = page.getByRole("region", { name: "请查收邮件", exact: true });
+  await expect(sent.getByRole("status")).toContainText("motion@example.com");
+  await expect(sent.getByRole("status")).toBeFocused();
+  await expect(sent.getByRole("button", { name: "重新发送", exact: true })).toBeEnabled();
   await page.screenshot({ path: `${artifacts}/login-success.png` });
 });
 

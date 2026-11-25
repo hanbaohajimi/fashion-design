@@ -5,6 +5,8 @@ import uuid
 from pathlib import Path
 from typing import TypedDict
 
+import psycopg
+from botocore.exceptions import BotoCoreError, ClientError
 from PIL import Image
 
 from .config import Settings
@@ -249,8 +251,6 @@ class Pipeline:
                 if edit.get("interruptId") == pending.get("interruptId"):
                     state = self.edit(run, state, edit, previous["id"])
         elif action == "keep_silent":
-            if not state["mediaByStage"]["silent_video"]:
-                raise ValueError("NO_SILENT_VIDEO")
             state["keepSilent"] = True
             run["stage"] = "finished"
         else:
@@ -360,22 +360,65 @@ class Pipeline:
                             media["silent_video"] = [self.register(run, attempt, output, "silent_video")]
                     self.persist(run, state)
                 self.poster(run, state)
-                with_music = self.settings.music_enabled and run["input_snapshot"]["withMusic"]
+                with_music = run["input_snapshot"]["withMusic"]
                 self.persist(run, state, stage="music" if with_music else "finished")
                 continue
             if stage == "music":
                 if not media["silent_video"]:
                     raise ValueError("MISSING_SILENT_VIDEO")
-                if self.settings.music_enabled:
+                if media["final_video"]:
+                    self.poster(run, state)
+                else:
+                    if not media["music"] and not self.settings.music_enabled:
+                        raise ProviderError("RUNWAY_MUSIC_DISABLED")
                     self.music(run, state)
                 self.persist(run, state, stage="finished")
                 continue
             if stage == "finished":
-                if not media["final_video"] and not media["silent_video"]:
-                    raise ValueError("MISSING_FINAL_VIDEO")
+                with_music = run["input_snapshot"]["withMusic"] and not state.get("keepSilent")
+                # Legacy work may have advanced here before composing the requested soundtrack.
+                # A retry at delivery must only check the existing file, even if its identity was lost.
+                if with_music and not media["final_video"] and media["silent_video"] and self.repo.command["kind"] != "retry":
+                    self.persist(run, state, stage="music")
+                    continue
+                kind = "final_video" if with_music else "silent_video"
+                self.verify_delivery(run, media[kind], kind)
+                if not with_music:
+                    media["final_video"] = []
                 self.persist(run, state, "SUCCEEDED", "finished")
                 return None
             raise ValueError("INVALID_PIPELINE_STAGE")
+
+    def verify_delivery(self, run, candidates, kind):
+        """Check the selected private object before publishing success. Retrying this stage makes no model call."""
+        unavailable = "RUNWAY_DELIVERY_FILE_UNAVAILABLE"
+        if not isinstance(candidates, list) or not candidates or not isinstance(candidates[-1], str) or not candidates[-1]:
+            raise ValueError(unavailable)
+        media_id = candidates[-1]
+        try:
+            record = self.repo.media(media_id)
+        except (ValueError, KeyError) as error:
+            raise ValueError(unavailable) from error
+        except psycopg.Error as error:
+            raise ValueError("RUNWAY_DELIVERY_STORAGE_UNAVAILABLE") from error
+        key = record.get("object_key")
+        expected = record.get("size_bytes")
+        if (record.get("id") != media_id or record.get("run_id") != run["id"]
+                or record.get("project_id") != run["project_id"] or record.get("kind") != kind
+                or record.get("mime_type") != "video/mp4" or type(expected) is not int or expected <= 0
+                or not isinstance(key, str) or not key.startswith(f"runway/{run['project_id']}/{run['id']}/")):
+            raise ValueError(unavailable)
+        try:
+            head = self.storage.head(key)
+        except (BotoCoreError, ClientError, OSError) as error:
+            raise ValueError("RUNWAY_DELIVERY_STORAGE_UNAVAILABLE") from error
+        if head is None:
+            raise ValueError(unavailable)
+        size, content_type = head.get("ContentLength"), head.get("ContentType")
+        if type(size) is not int or size < 0 or not isinstance(content_type, str) or not content_type:
+            raise ValueError("RUNWAY_DELIVERY_STORAGE_UNAVAILABLE")
+        if size != expected or content_type.partition(";")[0].strip().lower() != "video/mp4":
+            raise ValueError(unavailable)
 
     def video(self, run, state, index, image_id):
         provider = "mock" if self.settings.mode == "mock" else ("jimeng" if self.settings.legacy else "ark")

@@ -5,6 +5,7 @@ import type { GeneratedFileFilter, ProjectGeneratedFile } from "@fashion/shared"
 import { Button, Dialog, EmptyState, ImagePreview, Notice, SegmentedControl, Skeleton } from "../../../components/ui";
 import { SearchField } from "../../../components/SearchField";
 import { useAuth } from "../../auth/AuthProvider";
+import { FileDownloadError, fileExpiryLabel } from "../../file-download";
 import { DesignPathPanel } from "../generation/DesignPathPanel";
 import { FittingRoomSourceActions } from "../../studio/fitting-room/FittingRoomSourceActions";
 import { downloadGeneratedFile, generatedFileSize } from "./generated-files-api";
@@ -15,6 +16,7 @@ import panel from "./canvas-panel.module.css";
 import styles from "./generated-files.module.css";
 import { useGeneratedFilePlacement } from "./use-generated-file-placement";
 import type { runCanvasCommand } from "./canvas-api";
+import { generatedFileIdForNode } from "./canvas-placements";
 
 const filters = [
   { value: "all", label: "全部" },
@@ -26,12 +28,13 @@ const filters = [
 const kindLabels = { image: "图片", video: "视频", audio: "音频", document: "文档" };
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 type Props = {
-  projectId: string; onClose: () => void; onLocate: (nodeId: string) => boolean;
+  projectId: string; onClose: () => void; onLocate: (fileId: string, preferredNodeId: string | null) => boolean;
   canPlace?: boolean;
-  isPlaced?: (resourceId: string, domain?: "asset" | "runway") => boolean;
+  isPlaced?: (fileId: string) => boolean;
   onPreparePlacement?: () => Promise<{ x: number; y: number }>;
   onPlaced?: (result: Awaited<ReturnType<typeof runCanvasCommand>>) => Promise<void>;
 };
+type PlacedFile = { fileId: string; nodeId: string };
 
 export function GeneratedFilesPanel(props: Props) {
   const { session } = useAuth();
@@ -46,24 +49,32 @@ function GeneratedFilesContent({ projectId, accountId, onClose, onLocate, canPla
   const [pathOpen, setPathOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<{ id: string; message: string } | null>(null);
+  const [goneExports, setGoneExports] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const [placementPreparing, setPlacementPreparing] = useState(false);
   const [placementError, setPlacementError] = useState<string | null>(null);
-  const [placedNode, setPlacedNode] = useState<string | null>(null);
-  const [placedMedia, setPlacedMedia] = useState(false);
-  const [placedFiles, setPlacedFiles] = useState<ReadonlyMap<string, string>>(new Map());
-  const placementLock = useRef(false);
+  const [lastPlaced, setLastPlaced] = useState<PlacedFile | null>(null);
+  const [placedFiles, setPlacedFiles] = useState<ReadonlyMap<string, PlacedFile>>(new Map());
+  const active = useRef(true);
+  const placingFile = useRef<string | null>(null);
   const placement = useGeneratedFilePlacement(projectId, async result => {
     if (!onPlaced) throw new Error("当前白板尚未就绪，请返回后重试。");
     await onPlaced(result);
-    setPlacedMedia(result.graph.nodes.some(node => node.id === result.nodeId && node.type === "media"));
-    setPlacedNode(result.nodeId); setNotice("已放入白板，可关闭列表继续编辑。");
+    if (!active.current) return;
+    const fileId = generatedFileIdForNode(result.graph.nodes.find(node => node.id === result.nodeId));
+    const original = placingFile.current;
+    if (fileId && original) {
+      // Restoring an archived asset creates a different file. Keep that exact receipt.
+      const target = { fileId, nodeId: result.nodeId };
+      setLastPlaced(target);
+      setPlacedFiles(previous => new Map(previous).set(original, target));
+    }
+    setNotice("已放入白板，可关闭列表继续编辑。");
   });
   const flight = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
-  const active = useRef(true);
   const query = useGeneratedFiles(accountId, projectId, kind, q);
   useEffect(() => { const timer = setTimeout(() => setQuery(search.trim()), 250); return () => clearTimeout(timer); }, [search]);
   useEffect(() => { if (list.current) list.current.scrollTop = 0; }, [kind, q]);
@@ -81,22 +92,21 @@ function GeneratedFilesContent({ projectId, accountId, onClose, onLocate, canPla
     const timer = setTimeout(() => setNow(Date.now()), Math.min(2_147_483_647, Math.max(0, nextExpiry - Date.now()) + 20));
     return () => clearTimeout(timer);
   }, [nextExpiry]);
-  const expired = (file: ProjectGeneratedFile) => file.status === "expired" || Boolean(file.expiresAt && Date.parse(file.expiresAt) <= now);
+  const expiry = (file: ProjectGeneratedFile) => fileExpiryLabel(file, now, goneExports);
   const place = async (file?: ProjectGeneratedFile) => {
-    if (placementLock.current || !canPlace || !placement.ready) return;
-    placementLock.current = true; setPlacementPreparing(true); setPlacementError(null);
+    const pending = placement.pending?.command;
+    const original = file?.id ?? (pending?.type === "place_generated_media" ? `runway:${pending.mediaId}` : pending ? `asset:${pending.assetId}` : null);
+    if (placingFile.current || !original || !canPlace || !placement.ready) return;
+    placingFile.current = original; setPlacementPreparing(true); setPlacementError(null);
     try {
       const position = await onPreparePlacement?.();
       if (!active.current) return;
       const mediaPosition = file?.domain === "runway" && position && window.innerWidth < 768
         ? { x: position.x - 155, y: position.y + 110 }
         : position;
-      const pending = placement.pending?.command;
-      const resourceKey = file?.id ?? (pending?.type === "place_generated_media" ? `runway:${pending.mediaId}` : pending ? `asset:${pending.assetId}` : undefined);
-      const nodeId = await placement.execute(file ? { assetId: file.resourceId, title: file.title, archived: file.archived, domain: file.domain === "runway" ? "runway" : "asset", ...(mediaPosition ? { position: mediaPosition } : {}) } : undefined);
-      if (active.current && resourceKey && nodeId) setPlacedFiles(previous => new Map(previous).set(resourceKey, nodeId));
+      await placement.execute(file ? { assetId: file.resourceId, title: file.title, archived: file.archived, domain: file.domain === "runway" ? "runway" : "asset", ...(mediaPosition ? { position: mediaPosition } : {}) } : undefined);
     } catch (cause) { if (active.current) setPlacementError(cause instanceof Error ? cause.message : "放入白板尚未完成，请重试。"); }
-    finally { placementLock.current = false; if (active.current) setPlacementPreparing(false); }
+    finally { placingFile.current = null; if (active.current) setPlacementPreparing(false); }
   };
   const download = async (file: ProjectGeneratedFile) => {
     if (flight.current) return;
@@ -105,7 +115,12 @@ function GeneratedFilesContent({ projectId, accountId, onClose, onLocate, canPla
       await downloadGeneratedFile(projectId, file, controller);
       if (active.current && !controller.signal.aborted) setNotice("已交给浏览器下载，可在浏览器中查看进度。");
     } catch (cause) {
-      if (active.current && !controller.signal.aborted) setDownloadError({ id: file.id, message: cause instanceof Error ? cause.message : "下载暂未开始，请重试。" });
+      if (active.current && !controller.signal.aborted) {
+        if (file.domain === "export" && cause instanceof FileDownloadError && cause.status === 410) {
+          setGoneExports(current => new Set(current).add(file.id));
+        }
+        setDownloadError({ id: file.id, message: cause instanceof Error ? cause.message : "下载暂未开始，请重试。" });
+      }
     } finally { if (flight.current === controller) { flight.current = null; if (active.current) setBusy(null); } }
   };
   const close = () => { flight.current?.abort(); onClose(); };
@@ -113,28 +128,30 @@ function GeneratedFilesContent({ projectId, accountId, onClose, onLocate, canPla
     const id = selected?.id; setSelected(null); setPathOpen(false);
     requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>(`[data-file-preview="${CSS.escape(id ?? "")}"]`)?.focus({ preventScroll: true }));
   };
-  const actions = (file: ProjectGeneratedFile) => <div className={styles.actions}>
-    <button type="button" disabled={Boolean(busy) || expired(file) || file.status === "unavailable"} onClick={() => void download(file)} aria-label={`下载 ${file.title}`}>
-      <WorkspaceIcon name="download" />{busy === file.id ? "准备下载…" : expired(file) ? "文件已过期" : file.status === "unavailable" ? "暂不可下载" : "下载"}
+  const locate = (fileId: string, nodeId: string | null) => {
+    if (onLocate(fileId, nodeId)) close();
+    else setNotice("当前画布中已没有这个结果的可见摆放，仍可在这里查看生成记录。");
+  };
+  const actions = (file: ProjectGeneratedFile) => {
+    const placed = placedFiles.get(file.id);
+    const visible = isPlaced?.(file.id);
+    return <div className={styles.actions}>
+    <button type="button" disabled={Boolean(busy || expiry(file)) || file.status === "unavailable"} onClick={() => void download(file)} aria-label={`下载 ${file.title}`}>
+      <WorkspaceIcon name="download" />{busy === file.id ? "准备下载…" : expiry(file) ? `文件${expiry(file)}` : file.status === "unavailable" ? "暂不可下载" : "下载"}
     </button>
-    {file.nodeId ? <button type="button" onClick={() => {
-      if (onLocate(file.nodeId ?? "")) close();
-      else setNotice("当前画布中已没有这个结果，仍可在这里预览和下载。");
-    }}>定位到画布</button> : null}
-    {placedFiles.has(file.id) ? <button type="button" onClick={() => {
-      if (file.domain === "runway") { close(); return; }
-      const id = placedFiles.get(file.id); if (id && onLocate(id)) close();
-    }}>查看已放入的{file.domain === "runway" ? "媒体" : "版本"}</button> : canPlace && ((file.domain === "asset" && file.kind === "image") || (file.domain === "runway" && ["video", "audio"].includes(file.kind))) && !isPlaced?.(file.resourceId, file.domain as "asset" | "runway") ? <button type="button" disabled={!placement.ready || placementPreparing || placement.busy || Boolean(placement.pending) || file.status !== "ready"} onClick={() => void place(file)}>{file.domain === "asset" && file.archived ? "以新版本放入画布" : "放入画布"}</button> : null}
-    {file.sourceHref ? <a href={file.sourceHref} onClick={close}>{expired(file) ? "回到来源重新导出" : "查看来源"}</a> : null}
+    {!placed && (file.nodeId || visible) ? <button type="button" onClick={() => locate(file.id, file.nodeId)}>定位到画布</button> : null}
+    {placed ? <button type="button" onClick={() => locate(placed.fileId, placed.nodeId)}>查看已放入的{file.domain === "runway" ? "媒体" : "版本"}</button> : canPlace && ((file.domain === "asset" && file.kind === "image") || (file.domain === "runway" && ["video", "audio"].includes(file.kind))) && !visible ? <button type="button" disabled={!placement.ready || placementPreparing || placement.busy || Boolean(placement.pending) || file.status !== "ready"} onClick={() => void place(file)}>{file.domain === "asset" && file.archived ? "以新版本放入画布" : "放入画布"}</button> : null}
+    {file.sourceHref ? <a href={file.sourceHref} onClick={close}>{expiry(file) ? "回到来源重新导出" : "查看来源"}</a> : null}
   </div>;
+  };
   return <Dialog label="生成文件" onClose={() => selected ? back() : close()} returnFocusSelector='[data-guide="workspace-functions"]' className={panel.picker}>
     <div className={styles.shell} data-generated-files>
       <CanvasPanelHeader title="生成文件" closeLabel="关闭生成文件" onClose={close} />
-      {placement.pending || placement.error || placementError || placementPreparing || placedNode ? <section className={styles.placement} aria-label="文件放置状态">
+      {placement.pending || placement.error || placementError || placementPreparing || lastPlaced ? <section className={styles.placement} aria-label="文件放置状态">
         {placement.pending ? <><span>{placement.pending.title} 的放置尚待确认</span>{canPlace ? <button type="button" disabled={placement.busy || placementPreparing} onClick={() => void place()}>{placement.busy || placementPreparing ? "正在放入画布…" : "继续确认放置"}</button> : <span>当前只能查看，请恢复编辑权限后继续。</span>}</> : placementPreparing ? <span role="status">正在准备白板…</span> : null}
         {placement.error || placementError ? <p role="alert">{placement.error ?? placementError}</p> : null}
         {!placement.ready && placement.error ? <button type="button" onClick={() => void placement.reload()}>重新读取放置记录</button> : null}
-        {placedNode && !placement.pending ? <><span role="status">已放入白板</span><button type="button" onClick={() => { if (placedMedia) close(); else if (onLocate(placedNode)) close(); }}>{placedMedia ? "返回白板" : "查看已放入的图片"}</button></> : null}
+        {lastPlaced && !placement.pending ? <><span role="status">已放入白板</span><button type="button" onClick={() => { if (lastPlaced.fileId.startsWith("runway:")) close(); else locate(lastPlaced.fileId, lastPlaced.nodeId); }}>{lastPlaced.fileId.startsWith("runway:") ? "返回白板" : "查看已放入的图片"}</button></> : null}
       </section> : null}
       <div hidden={Boolean(selected)} className={styles.listView} inert={Boolean(selected)}>
         <div className={styles.controls}>
@@ -180,8 +197,8 @@ function GeneratedFilesContent({ projectId, accountId, onClose, onLocate, canPla
         <h3 ref={previewHeading} tabIndex={-1}>{selected.title}</h3>
         <div className={styles.detailLayout}>
           <div className={styles.previewStage}>
-            {selected.status !== "ready" || expired(selected) ? (
-              <p>{expired(selected) ? selected.sourceHref ? "文件已过期，生成记录仍保留。请回到来源重新导出。" : "文件已过期，原来源已不可用，导出记录仍保留。" : "文件暂不可用，生成记录仍保留。"}</p>
+            {selected.status !== "ready" || expiry(selected) ? (
+              <p>{expiry(selected) ? `文件${expiry(selected)}，${selected.sourceHref ? "生成记录仍保留。请回到来源重新导出。" : "原来源已不可用，导出记录仍保留。"}` : "文件暂不可用，生成记录仍保留。"}</p>
             ) : selected.kind === "image" ? (
               <div className={styles.largePreview}><ImagePreview src={selected.contentUrl ?? undefined} alt={selected.title} revealOnLoad={false} /></div>
             ) : selected.kind === "video" || selected.kind === "audio" ? (

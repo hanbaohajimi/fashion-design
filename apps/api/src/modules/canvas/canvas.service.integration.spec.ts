@@ -1,10 +1,12 @@
 import { prisma } from "@fashion/db";
+import { createCanvasCreationSchema } from "@fashion/shared";
 import { describe, expect, it, vi } from "vitest";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { WorkflowsService } from "../workflows/workflows.service";
 import { CanvasService } from "./canvas.service";
 import { ProjectsService } from "../projects/projects.service";
 import { CanvasCommandService } from "../workflow-runtime/canvas-command.service";
+import { CanvasCreationsService } from "../workflow-runtime/canvas-creations.service";
 import type { WorkflowRuntimeService } from "../workflow-runtime/workflow-runtime.service";
 
 const workflows = new WorkflowsService(prisma);
@@ -176,6 +178,56 @@ describe("independent canvas persistence", () => {
     } finally {
       await prisma.user.delete({ where: { id: user.id } });
     }
+  });
+
+  it("单一默认摆放分叉后可重开、移除和撤销，且不补写旧素材", async () => {
+    const { user, project } = await fixture();
+    try {
+      await canvas.initialize(user.id, project.id);
+      const original = await commands.execute(user.id, project.id, {
+        type: "create_material", mutationId: crypto.randomUUID(), materialType: "reference_text",
+        title: "原需求", payload: { text: "原需求" },
+      });
+      const shapeId = `shape:canvas-${original.nodeId}`;
+      expect(original.canvas.bindings).toEqual([{ shapeId, nodeId: original.nodeId, removed: false }]);
+      const execution = await prisma.workflowExecution.create({ data: {
+        projectId: project.id, userId: user.id, toolNodeId: "historical", executionKey: crypto.randomUUID(),
+        status: "completed", requestSnapshot: { inputNodeIds: [original.nodeId] },
+      } });
+      const command = { type: "update_material" as const, mutationId: crypto.randomUUID(),
+        nodeId: original.nodeId, shapeId, payload: { text: "新需求" } };
+      const forked = await commands.execute(user.id, project.id, command);
+      expect(forked.nodeId).not.toBe(original.nodeId);
+      expect(forked.canvas.bindings).toEqual([{ shapeId, nodeId: forked.nodeId, removed: false }]);
+      expect((await commands.execute(user.id, project.id, command)).canvas.revision).toBe(forked.canvas.revision);
+      const removed = await canvas.save(user.id, project.id, { mutationId: crypto.randomUUID(),
+        baseRevision: forked.canvas.revision, snapshot: { store: {} }, bindings: [] });
+      expect((await canvas.read(user.id, project.id)).bindings).toEqual([{ shapeId, nodeId: forked.nodeId, removed: true }]);
+      const restored = await canvas.save(user.id, project.id, { mutationId: crypto.randomUUID(), baseRevision: removed.revision,
+        snapshot: { store: { [shapeId]: { id: shapeId, typeName: "shape", type: "fashion-text", props: { text: "新需求" } } } },
+        bindings: [{ shapeId, nodeId: forked.nodeId }] });
+      expect(restored.bindings).toEqual(forked.canvas.bindings);
+      expect((await prisma.workflowNode.findUniqueOrThrow({ where: { id: original.nodeId } })).payload).toEqual({ text: "原需求" });
+      expect((await prisma.workflowExecution.findUniqueOrThrow({ where: { id: execution.id } })).requestSnapshot).toEqual({ inputNodeIds: [original.nodeId] });
+    } finally { await prisma.user.delete({ where: { id: user.id } }); }
+  });
+
+  it("创作节点保存期间归档项目时，业务修改及请求回执一起回滚", async () => {
+    const { user, project } = await fixture();
+    const creations = new CanvasCreationsService(canvas, commands, workflows, access);
+    try {
+      const creation = await creations.create(user.id, project.id, createCanvasCreationSchema.parse({
+        id: crypto.randomUUID(), mutationId: crypto.randomUUID(), title: "原创作名称",
+      }));
+      const update = { mutationId: crypto.randomUUID(), expectedRevision: creation.revision, title: "新的创作名称" };
+      await expect(creations.update(user.id, project.id, creation.id, update, async () => {
+        await prisma.project.update({ where: { id: project.id }, data: { archived: true } });
+      })).rejects.toMatchObject({ status: 403 });
+      expect(await prisma.canvasCreation.findUniqueOrThrow({ where: { id: creation.id } })).toMatchObject({
+        revision: creation.revision, title: creation.title,
+      });
+      expect(await prisma.canvasMutation.count({ where: { projectId: project.id, mutationId: update.mutationId } })).toBe(0);
+    } finally { await prisma.user.delete({ where: { id: user.id } }); }
   });
 
   it("round-trips a copied placement reserved before the browser saves its shape", async () => {

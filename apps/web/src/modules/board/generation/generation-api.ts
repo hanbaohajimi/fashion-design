@@ -148,10 +148,11 @@ export async function cancelGeneration(
 
 export async function fetchGenerationTask(
   taskId: string,
+  signal?: AbortSignal,
 ): Promise<GenerationTaskDetail> {
   const response = await fetch(
     `/api/generations/${encodeURIComponent(taskId)}`,
-    { cache: "no-store", credentials: "include" },
+    { cache: "no-store", credentials: "include", ...(signal ? { signal } : {}) },
   );
   if (!response.ok) {
     throw await apiError(response, "生成任务状态读取失败");

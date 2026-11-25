@@ -160,6 +160,7 @@ test("手动加单品、快速换模特、失败重试、拖动 360° 并恢复�
   await expect(page.getByRole("alert").getByText("正面试穿未成功，请重新试穿")).toBeVisible();
   await page.getByRole("button", { name: "重新试穿", exact: true }).click();
   await expect(page.getByRole("button", { name: "正在试穿", exact: true })).toBeDisabled();
+  await expect(page.getByRole("status").filter({ hasText: "正面试穿已排队" })).toBeVisible();
   await page.getByRole("tab", { name: "模特", exact: true }).click();
   await page.getByRole("button", { name: alternate.name, exact: true }).click();
   await expect(page.getByAltText("工作室模特参考图")).toBeVisible();
@@ -195,6 +196,15 @@ test("手动加单品、快速换模特、失败重试、拖动 360° 并恢复�
   await expect(page.locator("html")).toHaveAttribute("data-fitting-reveal", "1.05s");
   await expect(page.locator("html")).toHaveAttribute("data-fitting-scan", "1.05s");
   await expect(page.getByRole("button", { name: "更换燕麦卫衣", exact: true })).toBeVisible();
+  const compare = page.getByRole("button", { name: "对比模特参考图" });
+  await compare.click();
+  await expect(compare).toHaveAttribute("aria-pressed", "true");
+  await expect(stage.getByAltText("工作室模特参考图")).toBeVisible();
+  await expect(stage.getByRole("button", { name: "更换燕麦卫衣" })).toBeHidden();
+  await compare.press("Space");
+  await expect(compare).toHaveAttribute("aria-pressed", "false");
+  await expect(stage.getByAltText("工作室模特正面试穿")).toBeVisible();
+  await expect(stage.getByRole("button", { name: "更换燕麦卫衣" })).toBeVisible();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.getByRole("button", { name: "生成 360° 展示", exact: true }).click();
   await page.getByRole("button", { name: "查看 360° 展示", exact: true }).click();
@@ -216,8 +226,16 @@ test("手动加单品、快速换模特、失败重试、拖动 360° 并恢复�
   await openCanvasFunction(page, "试衣间");
   await expect(page).toHaveURL(`/fitting-room?projectId=${PROJECT}&fromProjectId=${PROJECT}`);
   await expect(page.getByRole("button", { name: "查看 360° 展示", exact: true })).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    document.addEventListener("animationstart", event => {
+      if (event.animationName.includes("fitting-room-reveal")) document.documentElement.dataset.replayedTryOn = "true";
+    });
+  });
   await page.reload();
   await expect(page.getByRole("button", { name: "查看 360° 展示", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "更换燕麦卫衣", exact: true })).toBeVisible();
+  await expect(page.locator("html")).not.toHaveAttribute("data-replayed-try-on", "true");
   await expect(page.getByRole("button", { name: "知道了", exact: true })).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "本机草稿恢复" })).toHaveCount(0);
   await expect(page.locator("header").getByText("Atelier", { exact: true })).toHaveCount(0);

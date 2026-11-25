@@ -6,9 +6,29 @@ import {
   placementNodeId,
   readCanvasCamera,
   selectedMaterialShapes,
+  visibleGeneratedFilePlacements,
 } from "./canvas-placements";
 
 describe("explicit canvas placements", () => {
+  it("indexes only visible copies of the exact current result, including creation nodes and typed media IDs", () => {
+    const nodes = [
+      { id: "past", kind: "asset", type: "candidate", payload: { assetId: "past-file", canvasCreationId: "same-creation" } },
+      { id: "current", kind: "asset", type: "candidate", payload: { assetId: "result", canvasCreationId: "same-creation" } },
+      { id: "clip", kind: "asset", type: "media", payload: { mediaId: "result" } },
+    ];
+    const shapes = [
+      { id: "creation", type: "fashion-creation", props: { creationId: "same-creation" }, meta: { canvasNodeId: "current" } },
+      { id: "copy", type: "fashion-image", props: { assetId: "result" }, meta: { canvasNodeId: "current" } },
+      { id: "hidden", type: "fashion-image", props: { assetId: "past-file" }, meta: { canvasNodeId: "past" } },
+      { id: "syncing", type: "fashion-image", props: { assetId: "result" }, meta: { canvasNodeId: "past" } },
+      { id: "media", type: "fashion-media", props: { mediaId: "result" }, meta: { canvasNodeId: "clip" } },
+    ];
+    const editor = { getCurrentPageShapes: () => shapes, isShapeHidden: (shape: { id: string }) => shape.id === "hidden" } as unknown as Editor;
+    const placements = visibleGeneratedFilePlacements(editor, { nodes } as unknown as WorkflowGraph);
+    expect([...placements.keys()]).toEqual(["asset:result", "runway:result"]);
+    expect(placements.get("asset:result")?.map(shape => shape.id)).toEqual(["creation", "copy"]);
+    expect(placements.get("runway:result")?.map(shape => shape.id)).toEqual(["media"]);
+  });
   it("expands nested containers, deduplicates children and tolerates stale selection or a cycle", () => {
     const records = [
       { id: "frame", type: "frame" },

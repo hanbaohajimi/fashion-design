@@ -4,8 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Editor, TLShape } from "tldraw";
 import { motionOptions } from "../../../components/ui-config";
 import { centerCameraForViewport } from "./canvas-placements";
-import { WorkspaceIcon } from "./WorkspaceIcon";
-import { Tooltip } from "../../../components/ui";
 import styles from "./reference-navigation.module.css";
 
 /** Temporary camera navigation never changes selection, materials, or the edited draft. */
@@ -15,8 +13,11 @@ export function useReferenceNavigation(
   resolve: (id: string, instances?: readonly string[]) => readonly TLShape[],
 ) {
   const origin = useRef<{
+    scope: string;
+    editor: Editor;
     camera: { x: number; y: number; z: number };
     viewport: { w: number; h: number };
+    returning: boolean;
     onReturn?: (() => void) | undefined;
   } | null>(null);
   const [target, setTarget] = useState<{ id: string; scope: string } | null>(
@@ -31,20 +32,33 @@ export function useReferenceNavigation(
     origin.current = null;
     setTarget(null);
   }, []);
+  const workingView = useCallback(() => {
+    const saved = origin.current;
+    return saved?.scope === scope && saved.editor === editor ? { ...saved.camera, ...saved.viewport } : null;
+  }, [scope, editor]);
   const goBack = useCallback(() => {
     const saved = origin.current;
-    if (!saved) return;
+    if (!saved || saved.scope !== scope || saved.editor !== editor) return;
+    const options = motionOptions();
+    saved.returning = true;
     editor.setCamera(
       centerCameraForViewport(
         saved.camera,
         saved.viewport,
         editor.getViewportScreenBounds(),
       ),
-      motionOptions(),
+      options,
     );
-    dismiss();
+    setTarget(null);
+    if (options.animation) {
+      // A reload during the return flight still belongs to its destination. A
+      // later gesture or camera command takes ownership of the viewport again.
+      editor.once("stop-camera-animation", () => {
+        if (origin.current === saved && saved.returning) origin.current = null;
+      });
+    } else origin.current = null;
     saved.onReturn?.();
-  }, [dismiss, editor]);
+  }, [editor, scope]);
   const visit = useCallback(
     (id: string, instances?: readonly string[], onReturn?: () => void) => {
       if (!id) return false;
@@ -53,15 +67,17 @@ export function useReferenceNavigation(
         .find((item) => !editor.isShapeHidden(item));
       const bounds = shape && editor.getShapePageBounds(shape);
       if (!bounds) return false;
-      if (!origin.current) {
+      if (!origin.current || origin.current.scope !== scope || origin.current.editor !== editor) {
         const camera = editor.getCamera(),
           viewport = editor.getViewportScreenBounds();
         origin.current = {
+          editor, scope, returning: false,
           camera: { x: camera.x, y: camera.y, z: camera.z },
           viewport: { w: viewport.w, h: viewport.h },
           onReturn,
         };
       }
+      origin.current.returning = false;
       editor.zoomToBounds(bounds, {
         targetZoom: 1,
         inset: Math.min(100, editor.getViewportScreenBounds().w * 0.12),
@@ -73,11 +89,8 @@ export function useReferenceNavigation(
     [editor, scope],
   );
   useEffect(() => {
-    origin.current = null;
-    return () => {
-      origin.current = null;
-    };
-  }, [scope]);
+    if (origin.current && (origin.current.scope !== scope || origin.current.editor !== editor)) origin.current = null;
+  }, [editor, scope]);
   useEffect(() => {
     if (!target) return;
     const key = (event: KeyboardEvent) => {
@@ -107,6 +120,7 @@ export function useReferenceNavigation(
   return {
     visit,
     dismiss,
+    workingView,
     hud: target ? (
       <div
         className={styles.hud}
@@ -118,11 +132,7 @@ export function useReferenceNavigation(
         <button type="button" onClick={goBack}>
           返回节点
         </button>
-        <Tooltip content="关闭定位提示">
-          <button type="button" aria-label="关闭引用定位提示" onClick={dismiss}>
-            <WorkspaceIcon name="close" />
-          </button>
-        </Tooltip>
+        <button type="button" className={styles.stay} onClick={dismiss}>留在此处</button>
       </div>
     ) : null,
   };

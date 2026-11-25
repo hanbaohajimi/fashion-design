@@ -16,12 +16,14 @@ import { StudioAssetNames } from "./studio-object-context";
 export function CollectionPlanning({
   projectId,
   collectionId,
+  collectionName,
   canEdit,
   onDirty,
   onSaved,
 }: {
   projectId: string;
   collectionId: string;
+  collectionName?: string | undefined;
   canEdit: boolean;
   onDirty?: ((dirty: boolean) => void) | undefined;
   onSaved?: (() => Promise<unknown>) | undefined;
@@ -87,6 +89,14 @@ export function CollectionPlanning({
     return !dirty.current || recordChange.confirm();
   };
   const editable = canEdit && Boolean(data?.capabilities.edit);
+  const summary = useMemo(() => {
+    if (!data || !collectionName) return data;
+    const current = data.collections.find(item => item.id === collectionId);
+    if (current?.name === collectionName) return data;
+    const named = { id: collectionId, name: collectionName };
+    return { ...data, collections: current
+      ? data.collections.map(item => item.id === collectionId ? named : item) : [...data.collections, named] };
+  }, [data, collectionId, collectionName]);
   return (
     <>
       {error ? (
@@ -95,16 +105,16 @@ export function CollectionPlanning({
         </Notice>
       ) : null}
       {!data && !error ? <Skeleton label="正在读取款式规划" /> : null}
-      {data ? (
+      {summary ? (
         <DraftScopeProvider scope={scope}>
           <StudioHeaderContext
             value={{ readOnly: !editable, embedded: true }}
           >
-            <StudioAssetNames data={data}>
+            <StudioAssetNames data={summary}>
               <PlanningBoard
                 key={collectionId}
                 projectId={projectId}
-                data={data}
+                data={summary}
                 collectionId={collectionId}
                 canEdit={editable}
                 onDirty={reportDirty}

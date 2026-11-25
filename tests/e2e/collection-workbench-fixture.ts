@@ -8,17 +8,20 @@ export async function seedCollectionWorkbench(
 ) {
   const now = "2026-11-15T00:00:00Z";
   const writes: { path: string; body: Record<string, unknown> }[] = [];
+  const heroes = new Map<string, string>();
+  function hero(id: string) {
+    const index = Math.max(0, data.collections.findIndex(item => item.id === id));
+    const assetId = heroes.get(id) ?? data.assets[index]?.id ?? data.assets[0]?.id ?? "asset-front";
+    const asset = data.assets.find(item => item.id === assetId);
+    return { assetId, url: asset?.url ?? "/visual-garment.svg", thumbnailUrl: asset?.thumbnailUrl ?? null };
+  }
   const details = (id: string) => ({
     id,
     projectId,
     name: data.collections.find((item) => item.id === id)?.name ?? "新系列",
     createdAt: now,
     updatedAt: now,
-    hero: {
-      assetId: data.assets[0]?.id ?? "asset-front",
-      url: "/visual-garment.svg",
-      thumbnailUrl: null,
-    },
+    hero: hero(id),
     sourceGarmentType: { code: "jacket", label: "夹克" },
     dna: {
       extractionStatus: "ready",
@@ -44,9 +47,28 @@ export async function seedCollectionWorkbench(
     if (method !== "GET")
       writes.push({ path, body: route.request().postDataJSON() });
     if (path === "/api/collections" && method === "POST") {
-      const collection = { id: "collection-created", name: "新建系列" };
+      const body = route.request().postDataJSON();
+      const existing = data.collections.find(item => details(item.id).hero.assetId === body.heroAssetId);
+      if (existing) return route.fulfill({ json: details(existing.id) });
+      const collection = { id: "collection-created", name: body.name ?? "新建系列" };
+      heroes.set(collection.id, body.heroAssetId);
       data.collections.push(collection);
       return route.fulfill({ json: details(collection.id) });
+    }
+    if (path === "/api/collections" && new URL(route.request().url()).searchParams.get("view") === "directory") {
+      const params = new URL(route.request().url()).searchParams;
+      const query = params.get("q")?.toLocaleLowerCase() ?? "";
+      const matches = data.collections.map(item => details(item.id)).filter(item => [item.name, item.sourceGarmentType.label].some(label => label.toLocaleLowerCase().includes(query)));
+      const start = params.has("cursor") ? matches.findIndex(item => item.id === params.get("cursor")) + 1 : 0;
+      const items = matches.slice(start, start + Number(params.get("limit") ?? 30)).map(item => ({
+        id: item.id, name: item.name, heroAssetId: item.hero.assetId, previewUrl: item.hero.url, garmentTypeLabel: item.sourceGarmentType.label,
+        updatedAt: item.updatedAt, lookCount: 1,
+      }));
+      return route.fulfill({ json: { items, nextCursor: start + items.length < matches.length ? items.at(-1)?.id : null } });
+    }
+    if (id === "by-hero") {
+      const item = data.collections.map(item => details(item.id)).find(item => item.hero.assetId === decodeURIComponent(path.split("/")[4] ?? ""));
+      return route.fulfill({ body: JSON.stringify(item ?? null), contentType: "application/json" });
     }
     if (path === "/api/collections")
       return route.fulfill({
@@ -58,7 +80,7 @@ export async function seedCollectionWorkbench(
       return route.fulfill({
         json: {
           referenceLabel: "参考相似度",
-          similarities: [],
+          ...(new URL(route.request().url()).searchParams.get("view") === "looks" ? {} : { similarities: [] }),
           looks: [
             {
               assetId: "asset-front",

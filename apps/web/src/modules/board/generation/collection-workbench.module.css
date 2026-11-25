@@ -59,6 +59,14 @@
   white-space: nowrap;
 }
 
+.nameEditor { flex: 1; min-width: 0; }
+.nameControls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.nameControls input { flex: 1 1 160px; width: auto; min-width: min(100%, 140px); max-width: 32em; }
+.nameControls button { flex: none; }
+.nameMessage { margin-top: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.nameMessage p { margin: 0; }
+.nameMessage [role="alert"] { color: var(--color-error); }
+
 .saveIndicator {
   display: inline-flex;
   align-items: center;
@@ -250,6 +258,7 @@
 .dnaAdd {
   justify-self: start;
 }
+.paletteActions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 .collectionPlanning {
   min-width: 0;
@@ -316,6 +325,23 @@
   background: var(--color-paper);
   font-size: var(--text-base);
   font-weight: var(--font-medium);
+}
+
+.lookScoreHint,
+.lookAnalysis {
+  color: var(--color-ink-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-normal);
+}
+
+.lookScoreHint {
+  margin: 0;
+}
+
+.lookAnalysis {
+  display: block;
+  margin-top: var(--space-1);
+  font-variant-numeric: tabular-nums;
 }
 
 @container (max-width: 660px) {

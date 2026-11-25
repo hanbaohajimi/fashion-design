@@ -6,6 +6,7 @@ export type PaletteStrategy = "tonal" | "analogous" | "complementary";
 export const PALETTE_LIMIT = 12;
 export const NEAR_COLOR_DELTA_E = 5;
 const HEX = /^#[\da-f]{6}$/iu;
+export const isPaletteHex = (value: unknown): value is string => typeof value === "string" && HEX.test(value);
 
 export interface PaletteWarning {
   readonly left: number;
@@ -75,11 +76,14 @@ export function explorePalette({
     : 3;
   const capacity = Math.max(0, PALETTE_LIMIT - existing.length);
   const target = Math.min(requested, capacity);
-  if (!HEX.test(baseHex) || existing.some((color) => !HEX.test(color.hex))) {
+  const invalid = existing.flatMap((color, index) => isPaletteHex(color.hex) ? [] : [index + 1]);
+  if (!isPaletteHex(baseHex) || invalid.length > 0) {
     return {
       suggestions: [],
       warnings: [],
-      message: "请先修正无效色号，再探索配色。",
+      message: invalid.length
+        ? `原色板第 ${invalid.join("、")} 项包含无效色号。请改为六位 HEX，例如 #40536D。`
+        : "请先修正基准色的无效色号，再探索配色。",
     };
   }
   if (!target)
@@ -134,6 +138,6 @@ export function explorePalette({
         ? `去除重复颜色后，可追加 ${suggestions.length} 色。`
         : capacity < requested
           ? `受 12 色上限限制，本次可追加 ${suggestions.length} 色。`
-          : null,
+          : neutral && strategy !== "tonal" ? "基准色接近中性，本次按明度生成候选色。" : null,
   };
 }

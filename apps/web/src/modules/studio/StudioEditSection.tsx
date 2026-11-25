@@ -134,6 +134,7 @@ export function StudioEditSection({
         aria-label={title}
         className={styles.panel}
         onCancel={(event) => {
+          if (event.target !== event.currentTarget || event.defaultPrevented) return;
           event.preventDefault();
           close();
         }}

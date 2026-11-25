@@ -98,6 +98,31 @@ test("悬停预览、编号插入、双击定位与返回保留草稿和编辑�
   expect(state.errors).toEqual([]);
 });
 
+test("临时查看引用期间刷新回到原工作区，选择留在此处后恢复引用所在视野", async ({ page }) => {
+  const state = await start(page);
+  await addReference(page);
+  await input(page).fill("继续调整原款的领口");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const anchor = page.locator('.tl-shape[data-shape-id="shape:canvas-material-1"]');
+  const thumb = assistant(page).locator('[data-reference-preview="material-0"]');
+  const original = await elementBox(anchor);
+  await thumb.dblclick();
+  await expect(page.getByRole("button", { name: "返回节点" })).toBeVisible();
+  await expect.poll(async () => Math.abs((await elementBox(anchor)).x - original.x)).toBeGreaterThan(20);
+  await page.reload();
+  await expect(thumb).toBeVisible();
+  await expect.poll(async () => Math.abs((await elementBox(anchor)).x - original.x), { timeout: 5000 }).toBeLessThan(3);
+  await expect(input(page)).toHaveValue("继续调整原款的领口");
+  await thumb.dblclick();
+  await expect.poll(async () => Math.abs((await elementBox(anchor)).x - original.x)).toBeGreaterThan(20);
+  await page.getByRole("button", { name: "留在此处", exact: true }).click();
+  const chosen = await elementBox(anchor);
+  await page.reload();
+  await expect.poll(async () => Math.abs((await elementBox(anchor)).x - chosen.x)).toBeLessThan(3);
+  expect(state.saves).toHaveLength(0);
+  expect(state.mutations).toEqual([]);
+});
+
 test("画布创作框同样使用缩略图、插入编号与返回定位", async ({ page }) => {
   const state = await prepareZhiya(page, { realClock: true, count: 3 });
   await useCanvasPhotograph(page);

@@ -153,6 +153,18 @@ describe("GenerationService", () => {
     expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 
+  it.each(["提交前", "编译期间"])("%s归档项目时拒绝受理新的生成任务", async (when) => {
+    const requireProject = vi.fn().mockResolvedValue({ archived: true });
+    if (when === "编译期间") requireProject.mockResolvedValueOnce({ archived: false });
+    const generation = new GenerationService(database as never, jobs, compiler as never, storage as never,
+      { require: requireProject } as unknown as ProjectAccessPolicy);
+    await expect(generation.create("user-1", { ...request, projectId: "project-1" }, "new-archived-key"))
+      .rejects.toMatchObject({ response: { code: "PROJECT_ARCHIVED" }, status: 403 });
+    expect(compiler.compile).toHaveBeenCalledTimes(when === "提交前" ? 0 : 1);
+    expect(database.generationTask.create).not.toHaveBeenCalled();
+    expect(jobs.enqueue).not.toHaveBeenCalled();
+  });
+
   it("blocks reading and cancellation of tasks owned by another project owner", async () => {
     const access = {
       require: vi.fn().mockRejectedValue(new ForbiddenException("revoked")),
@@ -467,6 +479,31 @@ describe("GenerationService", () => {
     ]));
   });
 
+  it("已受理的多图局部编辑可在同项目参考素材归档后回放，缺失归属证明时仍拒绝", async () => {
+    const edit = { taskType: "inpaint" as const, projectId: "project-1", parentAssetId: "source",
+      referenceImageUrl: "s3://source.png", referenceImageUrls: ["s3://source.png", "s3://detail.png"],
+      maskImageUrl: "s3://mask.png", prompt: "修正袖口", width: 1024, height: 1024 };
+    const assets = ["source", "detail", "mask"].map((id) => ({ id, projectId: edit.projectId, url: `s3://${id}.png` }));
+    database.designAsset.findMany.mockResolvedValue(assets);
+    database.designAsset.findUnique.mockResolvedValue(assets[0]);
+    storage.createDownloadUrl.mockImplementation(async (key: string) => `https://private.example/${key}`);
+    const submit = () => service.create("user-1", edit, "archived-inpaint-replay");
+    const accepted = await submit();
+    const compiledPrompt = database.generationTask.create.mock.calls[0]?.[0].data.compiledPrompt;
+    vi.clearAllMocks();
+    database.generationTask.findUnique.mockResolvedValue(taskRecord({ id: accepted.taskId, compiledPrompt }));
+    const archivedCopy = { id: "older-source", projectId: edit.projectId, url: edit.referenceImageUrl };
+    database.designAsset.findMany.mockImplementation(async ({ where }) =>
+      where.projectId === edit.projectId && where.archivedAt === undefined ? [archivedCopy, ...assets] : []);
+    await expect(submit()).resolves.toEqual(accepted);
+    expect(compiler.compile).not.toHaveBeenCalled();
+    expect(database.generationTask.create).not.toHaveBeenCalled();
+    expect(jobs.enqueue).toHaveBeenCalledOnce();
+    database.designAsset.findMany.mockResolvedValue(assets.filter(({ id }) => id !== "detail"));
+    await expect(submit()).rejects.toThrow("不属于当前项目");
+    expect(jobs.enqueue).toHaveBeenCalledOnce();
+  });
+
   it("上传文件蒙版保存稳定私有键，过期签名不成为执行依赖", async () => {
     vi.stubEnv("S3_ENDPOINT", "https://private.example");
     vi.stubEnv("S3_BUCKET", "assets");
@@ -509,11 +546,13 @@ describe("GenerationService", () => {
           : ["s3://source.png", kind === "external-url" ? "https://outside.example/texture.png" : "s3://texture.png"],
         maskImageUrl: "s3://mask.png", prompt: "修正袖部", width: 1024, height: 1536,
       }, "inpaint-invalid", "修正袖部")).rejects.toThrow();
-      expect(database.designAsset.findMany).toHaveBeenCalledTimes(kind === "external-url" || kind === "missing-project" ? 0 : 1);
-      if (kind !== "external-url" && kind !== "missing-project") expect(database.designAsset.findMany).toHaveBeenCalledWith({
+      const needsOwnershipCheck = kind === "foreign-reference" || kind === "foreign-mask";
+      expect(database.designAsset.findMany).toHaveBeenCalledTimes(needsOwnershipCheck ? 1 : 0);
+      if (needsOwnershipCheck) expect(database.designAsset.findMany).toHaveBeenCalledWith({
         where: { projectId: "project-1", archivedAt: null, url: { in: expect.any(Array) } },
+        select: { id: true, url: true },
       });
-      expect(database.generationTask.findUnique).not.toHaveBeenCalled();
+      expect(database.generationTask.findUnique).toHaveBeenCalledTimes(needsOwnershipCheck ? 1 : 0);
       expect(database.$transaction).not.toHaveBeenCalled();
       expect(jobs.enqueue).not.toHaveBeenCalled();
     },
@@ -891,12 +930,14 @@ describe("GenerationService", () => {
       compiledPrompt,
     });
     jobs.enqueue.mockResolvedValue(undefined);
+    compiler.compile.mockRejectedValue(new Error("画布已变更"));
 
     await expect(
       service.create("user-1", request, "same-generation-key"),
     ).resolves.toEqual({ taskId: "existing-task" });
 
     expect(database.$transaction).not.toHaveBeenCalled();
+    expect(compiler.compile).not.toHaveBeenCalled();
     expect(database.generationTask.create).not.toHaveBeenCalled();
     expect(jobs.enqueue).toHaveBeenCalledWith("existing-task", "user-1");
   });
@@ -925,6 +966,7 @@ describe("GenerationService", () => {
     });
     expect(database.$transaction).not.toHaveBeenCalled();
     expect(jobs.enqueue).not.toHaveBeenCalled();
+    expect(compiler.compile).not.toHaveBeenCalled();
   });
 
   it("幂等指纹包含系列上下文", async () => {
@@ -992,14 +1034,12 @@ describe("GenerationService", () => {
     expect(input?.prompt).toContain("必须替换面料，不得沿用 Hero 的原面料");
   });
 
-  it("入队响应丢失时保留 queued，并允许同幂等键补投", async () => {
+  it("入队响应丢失时返回已受理的任务，重放只补投同一任务", async () => {
     jobs.enqueue.mockRejectedValue(new Error("redis unavailable"));
 
     await expect(
       service.create("user-1", request, "response-lost-key"),
-    ).rejects.toMatchObject({
-      status: HttpStatus.SERVICE_UNAVAILABLE,
-    });
+    ).resolves.toEqual({ taskId: "task-1" });
     expect(database.generationTask.update).not.toHaveBeenCalled();
 
     const compiledPrompt =
@@ -1010,12 +1050,12 @@ describe("GenerationService", () => {
       status: GenerationTaskStatus.QUEUED,
       userId: "user-1",
     });
-    jobs.enqueue.mockResolvedValue(undefined);
-
     await expect(
       service.create("user-1", request, "response-lost-key"),
     ).resolves.toEqual({ taskId: "task-1" });
     expect(jobs.enqueue).toHaveBeenCalledTimes(2);
+    expect(database.generationTask.create).toHaveBeenCalledOnce();
+    expect(compiler.compile).toHaveBeenCalledOnce();
   });
 
   it("取消 queued task 后更新数据库并移除队列任务", async () => {

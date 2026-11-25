@@ -1,6 +1,30 @@
 import type { Editor, TLShape, TLShapeId } from "tldraw";
-import type { WorkflowGraph } from "./workflow-api";
+import type { WorkflowGraph, WorkflowNode } from "./workflow-api";
 import { visibleCanvasBounds } from "./canvas-visibility";
+
+export function generatedFileIdForNode(node: WorkflowNode | undefined): string | null {
+  if (node?.kind !== "asset") return null;
+  if (node.type === "media" && typeof node.payload.mediaId === "string") return `runway:${node.payload.mediaId}`;
+  return typeof node.payload.assetId === "string" ? `asset:${node.payload.assetId}` : null;
+}
+
+/** A creation placement changes its displayed result without changing its shape ID. */
+export function visibleGeneratedFilePlacements(editor: Editor, graph: WorkflowGraph) {
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  const placements = new Map<string, TLShape[]>();
+  for (const shape of editor.getCurrentPageShapes()) {
+    if (!["fashion-image", "fashion-creation", "fashion-media"].includes(shape.type) || editor.isShapeHidden(shape)) continue;
+    const node = typeof shape.meta.canvasNodeId === "string" ? nodes.get(shape.meta.canvasNodeId) : undefined;
+    const fileId = generatedFileIdForNode(node);
+    if (!fileId) continue;
+    if (shape.type === "fashion-image" && shape.props.assetId && fileId !== `asset:${shape.props.assetId}`) continue;
+    if (shape.type === "fashion-media" && fileId !== `runway:${shape.props.mediaId}`) continue;
+    const copies = placements.get(fileId);
+    if (copies) copies.push(shape);
+    else placements.set(fileId, [shape]);
+  }
+  return placements;
+}
 
 /** Fit the working set with room for controls, without enlarging small assets. */
 export function fitCanvasContents(editor: Editor, options?: Parameters<Editor["zoomToBounds"]>[1]) {

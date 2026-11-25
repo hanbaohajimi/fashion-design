@@ -15,6 +15,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1095.0",
     "@fashion/ai": "workspace:*",
     "@fashion/db": "workspace:*",
+    "@fashion/image": "workspace:*",
     "@fashion/shared": "workspace:*",
     "@nestjs/common": "^11.1.28",
     "@nestjs/core": "^11.1.28",

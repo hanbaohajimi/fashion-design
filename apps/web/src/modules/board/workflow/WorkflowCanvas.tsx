@@ -5,8 +5,8 @@ import { discardWorkspaceDrafts } from "../../../components/drafts/draft-reposit
 import { WorkspaceSplit } from "../../../components/WorkspaceSplit";
 import { PageStatus } from "../../../components/PageStatus";
 import { useFeatureGuide } from "../../../components/feature-guide/FeatureGuideProvider";
-import { visibleCanvasShapes } from "./canvas-visibility";
-import { selectedMaterialShapes } from "./canvas-placements";
+import { locateCanvasMaterial, visibleCanvasShapes } from "./canvas-visibility";
+import { selectedMaterialShapes, visibleGeneratedFilePlacements } from "./canvas-placements";
 import { RUNWAY_REFERENCE_LABELS, type RunwayReferenceKind, type RunwayReferencePicker } from "../../runway/runway-ui";
 import type { RunwayEntry } from "./CanvasProjectWorkspace";
 import { renderCanvasExport } from "./canvas-export-images";
@@ -18,13 +18,13 @@ import { useWorkspaceLayout } from "./use-workspace-layout";
 import { GeneratedFilesPanel } from "./GeneratedFilesPanel";
 import type { ImageToolEntryRequest } from "./image-tool-entry";
 import { InfiniteWorkspace, type InfiniteWorkspaceHandle } from "./InfiniteWorkspace";
-import { initializeCanvas, prepareCanvasImageAsset, runCanvasCommand } from "./canvas-api";
+import { fetchCanvas, initializeCanvas, prepareCanvasImageAsset, runCanvasCommand } from "./canvas-api";
 import { useCanvasCommand } from "./use-canvas-command";
 import { useCanvasNavigationGuard } from "./use-canvas-navigation-guard";
 import { CanvasAction } from "./CanvasAction";
 import { CanvasPanelHeader } from "./CanvasPanelHeader";
 import panelStyles from "./canvas-panel.module.css";
-import { canvasMaterialTypeSchema, workflowInputPorts, workflowToolKeySchema } from "@fashion/shared";
+import { canvasMaterialTypeSchema, workflowInputPorts, workflowToolKeySchema, type CanvasDocumentView } from "@fashion/shared";
 import { markMotion } from "../../../components/motion/events";
 import { useAuth } from "../../auth/AuthProvider";
 import { WorkflowImageInputs } from "./WorkflowImageInputs";
@@ -71,7 +71,6 @@ import {
 } from "../agent/agent-api";
 import { BoardProjectContext } from "../board-context";
 import { CollectionDrawer } from "../generation/CollectionDrawer";
-import { GenerationWorkspace } from "../generation/GenerationWorkspace";
 import { userFacingError } from "../../../components/user-facing-error";
 import { BoardSkeleton } from "../BoardSkeleton";
 import { WorkflowAssetWorkspace } from "./WorkflowAssetWorkspace";
@@ -210,7 +209,8 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
   }, []);
   const [sourceEditor, setSourceEditor] = useState<Editor | null>(null);
   const sourceReadOnly = useValue("canvas-image-tool-permission", () => sourceEditor?.getIsReadonly() ?? true, [sourceEditor]);
-  const [canvasCanEdit, setCanvasCanEdit] = useState(false);
+  const [initialCanEdit, setInitialCanEdit] = useState(false);
+  const canvasCanEdit = sourceEditor ? !sourceReadOnly : initialCanEdit;
   useEffect(() => {
     if (!sourceEditor || !requestedRunwayKind || !Object.hasOwn(RUNWAY_REFERENCE_LABELS, requestedRunwayKind)) return;
     const frame = requestAnimationFrame(() => {
@@ -375,18 +375,30 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [canvasInitAttempt, setCanvasInitAttempt] = useState(0);
+  const initFlight = useRef<Promise<CanvasDocumentView> | null>(null);
+  const initialDocument = useRef<CanvasDocumentView | null>(null);
+  const loadEditorDocument = useCallback(() => {
+    // Consume the session's initialized snapshot once. A retry or a later
+    // editor mount reads the current revision and permissions from the API.
+    const snapshot = initialDocument.current;
+    initialDocument.current = null;
+    return snapshot ? Promise.resolve(snapshot) : fetchCanvas(projectId);
+  }, [projectId]);
   const [canvasInitResult, setCanvasInitResult] = useState<{ projectId: string; attempt: number; error: string | null } | null>(null);
   const canvasInitializing = canvasInitResult?.projectId !== projectId || canvasInitResult.attempt !== canvasInitAttempt;
   const canvasInitError = canvasInitializing ? null : canvasInitResult.error;
   useEffect(() => {
     let active = true;
-    void initializeCanvas(projectId)
+    const request = initFlight.current ??= initializeCanvas(projectId);
+    void request
       .then((document) => {
         if (!active) return;
-        setCanvasCanEdit(document.canEdit);
+        initialDocument.current = document;
+        setInitialCanEdit(document.canEdit);
         setCanvasInitResult({ projectId, attempt: canvasInitAttempt, error: null });
       })
-      .catch((cause: unknown) => { if (active) setCanvasInitResult({ projectId, attempt: canvasInitAttempt, error: cause instanceof Error ? cause.message : "白板初始化失败，原数据保持不变" }); });
+      .catch((cause: unknown) => { if (active) setCanvasInitResult({ projectId, attempt: canvasInitAttempt, error: cause instanceof Error ? cause.message : "白板初始化失败，原数据保持不变" }); })
+      .finally(() => { if (initFlight.current === request) initFlight.current = null; });
     return () => { active = false; };
   }, [projectId, canvasInitAttempt]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -398,6 +410,9 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
   const [canvasPanelOpen, setCanvasPanelOpen] = useState(false);
   const [objectHistoryOpen, setObjectHistoryOpen] = useState(false);
   const [generatedFilesOpen, setGeneratedFilesOpen] = useState(false);
+  const generatedFileLocations = useValue("generated-file-placements", () =>
+    generatedFilesOpen && sourceEditor && graph ? visibleGeneratedFilePlacements(sourceEditor, graph) : null,
+  [generatedFilesOpen, sourceEditor, graph]);
   useEffect(() => {
     if (!menuTab) return;
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -661,7 +676,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     const controller = new AbortController();
     void Promise.all([
       loadGraph(controller.signal),
-      fetchProject(projectId),
+      fetchProject(projectId, controller.signal),
     ]).then(
       ([next, project]) => {
         if (!active) return;
@@ -1047,6 +1062,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                       key={projectId}
                       projectId={projectId}
                       graph={graph}
+                      loadDocument={loadEditorDocument}
                       onEnsureConversation={ensureConversation}
                       mediaActive={!detailOpen && !generatedFilesOpen && !objectHistoryOpen && !collectionId && !helpOpen && !sketchOpen && !menuTab && !projectWorkspace.active && !(layoutMode === "mobile" && canvasPanelOpen)}
                       onEditor={(editor) => { editorRef.current = editor; }}
@@ -1669,9 +1685,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
         /> : null}
         {generatedFilesOpen ? <GeneratedFilesPanel projectId={projectId} onClose={() => setGeneratedFilesOpen(false)}
           canPlace={!sourceReadOnly}
-          isPlaced={(resourceId, domain = "asset") => Boolean(sourceEditor?.getCurrentPageShapes().some(shape => domain === "runway"
-            ? "mediaId" in shape.props && shape.props.mediaId === resourceId
-            : "assetId" in shape.props && shape.props.assetId === resourceId))}
+          isPlaced={fileId => generatedFileLocations?.has(fileId) ?? false}
           onPreparePlacement={async () => {
             const handle = canvasHandle.current;
             if (!handle || handle.editor.getIsReadonly()) throw new Error("当前白板不可编辑，请核对权限后重试。");
@@ -1698,22 +1712,23 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
               await handle.flushLayout();
             }
           }}
-          onLocate={nodeId => {
-          if (!graph.nodes.some(node => node.id === nodeId)) return false;
-          setGeneratedFilesOpen(false);
-          if (canvasHandle.current) canvasHandle.current.locate(nodeId); else openDetails(nodeId);
-          return true;
-        }} /> : null}
+          onLocate={(fileId, preferredNodeId) => {
+            const editor = canvasHandle.current?.editor;
+            const currentGraph = graphRef.current;
+            if (!editor || !currentGraph) return false;
+            const copies = visibleGeneratedFilePlacements(editor, currentGraph).get(fileId);
+            if (!copies?.length) return false;
+            const preferred = copies.find(shape => shape.meta.canvasNodeId === preferredNodeId);
+            return locateCanvasMaterial(editor, preferred ? [preferred] : copies);
+          }} /> : null}
         {collectionId ? (
           <BoardProjectContext.Provider value={projectId}>
-            <GenerationWorkspace>
-              <CollectionDrawer
-                key={collectionId}
-                collectionId={collectionId}
-                canEdit={canvasCanEdit}
-                onClose={() => setCollectionId(null)}
-              />
-            </GenerationWorkspace>
+            <CollectionDrawer
+              key={collectionId}
+              collectionId={collectionId}
+              canEdit={canvasCanEdit}
+              onClose={() => setCollectionId(null)}
+            />
           </BoardProjectContext.Provider>
         ) : null}
       </main>

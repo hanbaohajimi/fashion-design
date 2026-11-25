@@ -69,3 +69,18 @@ def test_seedance_discards_a_malformed_submission_receipt(adapter, monkeypatch, 
     with pytest.raises(ProviderError, match="VIDEO_SUBMISSION_ID_MISSING") as error:
         adapter.submit_video(frame)
     assert error.value.uncertain
+
+
+@pytest.mark.parametrize("body", [b'{"id":', b"[]"])
+def test_successful_http_submit_without_a_readable_receipt_is_uncertain(adapter, monkeypatch, tmp_path, body):
+    import requests
+
+    response = requests.Response()
+    response.status_code = 200
+    response._content = body
+    monkeypatch.setattr(requests, "request", lambda *args, **kwargs: response)
+    frame = tmp_path / "frame.png"
+    Image.new("RGB", (32, 32), "white").save(frame)
+    with pytest.raises(ProviderError, match="VIDEO_SUBMISSION_ID_MISSING") as error:
+        adapter.submit_video(frame)
+    assert error.value.uncertain

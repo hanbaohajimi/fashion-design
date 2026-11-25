@@ -36,6 +36,7 @@ describe("ExportsService", () => {
   const database = {
     project: { findUnique: vi.fn().mockResolvedValue({ deletedAt: null, workspace: { ownerId: "user-a" } }) },
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
     workflowOutbox: { upsert: vi.fn() },
     collection: { findUnique: vi.fn() },
     designAsset: { findUnique: vi.fn() },
@@ -45,6 +46,7 @@ describe("ExportsService", () => {
       create: vi.fn(),
       findUnique: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     studioDocument: { findFirst: vi.fn() },
     user: { findUnique: vi.fn() },
@@ -66,6 +68,8 @@ describe("ExportsService", () => {
       (operation: (tx: unknown) => unknown) => operation(database),
     );
     jobs.enqueue.mockResolvedValue(undefined);
+    storage.head.mockResolvedValue({ contentLength: 1200 });
+    database.exportJob.updateMany.mockResolvedValue({ count: 1 });
     database.user.findUnique.mockResolvedValue({ id: "user-a" });
     database.designAsset.findUnique.mockResolvedValue({
       projectId: "project-a",
@@ -82,9 +86,15 @@ describe("ExportsService", () => {
       },
     });
     database.studioDocument.findFirst.mockResolvedValue({ id: "brand-r1" });
+    database.$queryRaw.mockResolvedValue([{
+      projectName: "秋冬项目", collectionName: "羊毛外套", heroProjectId: "project-a",
+      palette: [{ hex: "#112233" }, { hex: "invalid" }],
+      looks: [{ projectId: "project-a", assetId: "asset-a", url: "s3://private/asset-a", ordinal: 1, garmentTypeLabel: "外套" }],
+    }]);
     database.exportJob.create.mockImplementation(
       ({ data }: { data: Record<string, unknown> }) =>
         exportRecord({
+          designAssetId: null,
           ...data,
           id: "export-a",
           createdAt: new Date("2026-07-28T08:00:00.000Z"),
@@ -98,10 +108,25 @@ describe("ExportsService", () => {
     });
   });
 
+  it.each(["冬季样衣-lookbook.pdf", "冬季样衣-lookbook-20261124T023000Z-a12cda22.pdf"])(
+    "系列更名后仍按完成时记录的文件名交付 PDF：%s", async fileName => {
+      const objectKey = "temporary/exports/lookbooks/old.pdf";
+      database.collection.findUnique.mockResolvedValue({ name: "春夏成衣新系列" });
+      database.exportJob.findUnique.mockResolvedValue(exportRecord({ collectionId: "series", designAssetId: null,
+        format: ExportFormat.PDF, quality: ExportQuality.STANDARD, status: ExportStatus.SUCCEEDED,
+        fileName, objectKey, sizeBytes: 1200, expiresAt: new Date(Date.now() + 120_000) }));
+      storage.createDownloadUrl.mockResolvedValue("https://example.invalid/old.pdf");
+      expect((await service.get("user-a", "export-a")).fileName).toBe(fileName);
+      await expect(service.downloadUrl("user-a", "export-a")).resolves.toBe("https://example.invalid/old.pdf");
+      expect(storage.createDownloadUrl).toHaveBeenCalledExactlyOnceWith(objectKey, 60, fileName);
+      expect(database.collection.findUnique).not.toHaveBeenCalled();
+    },
+  );
+
   it("后台尚未清理时，历史列表仍按实际期限展示已过期导出", async () => {
     database.exportJob.findMany.mockResolvedValue([
       exportRecord({ id: "expired", status: ExportStatus.SUCCEEDED, expiresAt: new Date(Date.now() - 1_000) }),
-      exportRecord({ id: "available", status: ExportStatus.SUCCEEDED, expiresAt: new Date(Date.now() + 60_000) }),
+      exportRecord({ id: "available", status: ExportStatus.SUCCEEDED, expiresAt: new Date(Date.now() + 60_000), objectKey: "a.png", fileName: "a.png" }),
       exportRecord({ id: "failed", status: ExportStatus.FAILED, expiresAt: new Date(0) }),
     ]);
     database.exportJob.count.mockResolvedValue(3);
@@ -165,6 +190,7 @@ describe("ExportsService", () => {
     });
     expect(result).not.toHaveProperty("watermark");
     expect(database.exportJob.create).toHaveBeenCalledWith({
+      omit: { lookbookSnapshot: true },
       data: expect.objectContaining({
         designAssetId: "asset-a",
         maxEdge: 2_048,
@@ -188,6 +214,7 @@ describe("ExportsService", () => {
       quality: "high",
     });
     expect(database.exportJob.create).toHaveBeenCalledWith({
+      omit: { lookbookSnapshot: true },
       data: expect.objectContaining({ maxEdge: null, watermark: false }),
     });
   });
@@ -203,12 +230,15 @@ describe("ExportsService", () => {
 
     expect(result).toMatchObject({ aspect: "square" });
     expect(database.exportJob.create).toHaveBeenCalledWith({
+      omit: { lookbookSnapshot: true },
       data: expect.objectContaining({ aspect: ExportAspect.SQUARE }),
     });
   });
 
 
   it("系列 PDF 统一不加水印", async () => {
+    database.exportJob.create.mockResolvedValueOnce(exportRecord({ designAssetId: null, collectionId: "collection-a",
+      format: ExportFormat.PDF, maxEdge: 2_048, lookbookVersion: { collectionName: "羊毛外套", lookCount: 1 } }));
     const result = await service.create("user-a", {
       collectionId: "collection-a",
       format: "pdf",
@@ -216,11 +246,17 @@ describe("ExportsService", () => {
       sourceType: "collection",
     });
 
-    expect(result).toMatchObject({ format: "pdf", maxEdge: 2_048 });
+    expect(result).toMatchObject({ format: "pdf", maxEdge: 2_048, lookbookVersion: { collectionName: "羊毛外套", lookCount: 1 } });
+    expect(result).not.toHaveProperty("lookbookSnapshot");
+    expect(JSON.stringify(result)).not.toContain("s3://");
     expect(result).not.toHaveProperty("watermark");
     expect(database.exportJob.create).toHaveBeenCalledWith({
+      omit: { lookbookSnapshot: true },
       data: expect.objectContaining({
         collectionId: "collection-a",
+        lookbookSnapshot: { version: 1, projectId: "project-a", projectName: "秋冬项目", collectionId: "collection-a",
+          collectionName: "羊毛外套", palette: [{ hex: "#112233", name: "" }],
+          looks: [{ assetId: "asset-a", url: "s3://private/asset-a", ordinal: 1, garmentTypeLabel: "外套" }] },
         watermark: false,
       }),
     });
@@ -238,6 +274,22 @@ describe("ExportsService", () => {
     const result = await service.get("user-a", "export-a");
     expect(result.downloadUrl).toBe("/api/exports/export-a/content");
     expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it.each(["objectKey", "fileName", "expiresAt"])("历史回执缺 %s 时可重新导出并保留已有文件", async (field) => {
+    const row = exportRecord({ status: ExportStatus.SUCCEEDED, objectKey: "a.png", fileName: "a.png",
+      expiresAt: new Date(Date.now() + 60_000), [field]: null });
+    database.exportJob.findUnique.mockResolvedValue(row);
+    database.exportJob.findMany.mockResolvedValue([row]);
+    database.exportJob.count.mockResolvedValue(1);
+    const query = { projectId: "project-a", sourceType: "asset" as const, sourceId: "asset-a", page: 1, limit: 10 };
+    const unavailable = { status: "expired", error: { code: "EXPORT_FILE_UNAVAILABLE" } };
+    await expect(service.list("user-a", query)).resolves.toMatchObject({ items: [unavailable] });
+    await expect(service.get("user-a", "export-a")).resolves.toMatchObject({ ...unavailable, downloadUrl: null, retryAllowed: true });
+    await expect(service.downloadUrl("user-a", "export-a")).rejects.toMatchObject({ status: 410, response: { code: "EXPORT_FILE_UNAVAILABLE" } });
+    expect(storage.head).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(database.exportJob.updateMany).not.toHaveBeenCalled();
   });
 
   it("保留期仍为24小时，每次下载仅签发最多60秒的存储地址", async () => {
@@ -302,6 +354,64 @@ describe("ExportsService", () => {
       "project-a",
     );
     expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+    expect(storage.head).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "empty", "truncated"])("对象%s时拒绝签名，按原文件标记可重新导出", async (kind) => {
+    const expiresAt = new Date(Date.now() + 60_000);
+    const objectKey = "temporary/exports/a.png";
+    database.exportJob.findUnique.mockResolvedValue(exportRecord({
+      status: ExportStatus.SUCCEEDED, objectKey, fileName: "a.png", expiresAt, sizeBytes: 1200,
+    }));
+    if (kind === "missing") storage.head.mockRejectedValueOnce(Object.assign(new Error(), { name: "NotFound" }));
+    else storage.head.mockResolvedValueOnce({ contentLength: kind === "empty" ? 0 : 42 });
+    await expect(service.downloadUrl("user-a", "export-a")).rejects.toMatchObject({
+      status: 410, response: { code: "EXPORT_FILE_UNAVAILABLE" },
+    });
+    expect(database.exportJob.updateMany).toHaveBeenCalledWith({
+      where: { id: "export-a", projectId: "project-a", status: "SUCCEEDED", expiresAt, objectKey },
+      data: expect.objectContaining({ status: "EXPIRED", errorCode: "EXPORT_FILE_UNAVAILABLE" }),
+    });
+    expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("对象核验期间撤销访问权时不签发临时下载地址", async () => {
+    const requireProject = vi.fn().mockResolvedValueOnce({}).mockRejectedValue(new ForbiddenException());
+    const checked = new ExportsService(database as never, jobs, storage,
+      { require: requireProject } as unknown as ProjectAccessPolicy);
+    database.exportJob.findUnique.mockResolvedValue(exportRecord({
+      status: ExportStatus.SUCCEEDED, objectKey: "a.png", fileName: "a.png", expiresAt: new Date(Date.now() + 60_000),
+    }));
+    await expect(checked.downloadUrl("owner", "export-a")).rejects.toMatchObject({ status: 403 });
+    expect(storage.head).toHaveBeenCalledOnce();
+    expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it.each(["read", "sign"])("存储%s暂时不可用时保留任务，重试可使用原记录", async (stage) => {
+    database.exportJob.findUnique.mockResolvedValue(exportRecord({
+      status: ExportStatus.SUCCEEDED, objectKey: "a.png", fileName: "a.png", expiresAt: new Date(Date.now() + 60_000),
+    }));
+    (stage === "read" ? storage.head : storage.createDownloadUrl).mockRejectedValueOnce(new Error("temporary"));
+    await expect(service.downloadUrl("user-a", "export-a")).rejects.toMatchObject({
+      status: 503, response: { code: "EXPORT_STORAGE_UNAVAILABLE" },
+    });
+    storage.createDownloadUrl.mockResolvedValue("https://download.test/original");
+    await expect(service.downloadUrl("user-a", "export-a")).resolves.toBe("https://download.test/original");
+    expect(database.exportJob.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("对象核验期间到期时不签发越过保留期的下载地址", async () => {
+    vi.useFakeTimers();
+    try {
+      const expiresAt = new Date(Date.now() + 3000);
+      database.exportJob.findUnique.mockResolvedValue(exportRecord({
+        status: ExportStatus.SUCCEEDED, objectKey: "a.png", fileName: "a.png", expiresAt,
+      }));
+      storage.head.mockImplementationOnce(async () => { vi.setSystemTime(expiresAt); return { contentLength: 1200 }; });
+      await expect(service.downloadUrl("user-a", "export-a")).rejects.toMatchObject({ status: 410, response: { code: "EXPORT_EXPIRED" } });
+      expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 
   it("未就绪或已过期的下载入口不会签名", async () => {
@@ -317,9 +427,6 @@ describe("ExportsService", () => {
         fileName: "look.png",
       }),
     );
-    database.exportJob.update.mockResolvedValue(
-      exportRecord({ status: ExportStatus.EXPIRED }),
-    );
     await expect(
       service.downloadUrl("user-a", "export-a"),
     ).rejects.toMatchObject({ status: 410 });
@@ -334,16 +441,16 @@ describe("ExportsService", () => {
         status: ExportStatus.SUCCEEDED,
       }),
     );
-    database.exportJob.update.mockResolvedValue(
-      exportRecord({ status: ExportStatus.EXPIRED }),
-    );
-
     const result = await service.get("user-a", "export-a");
 
     expect(result).toMatchObject({
       downloadUrl: null,
       retryAllowed: true,
       status: "expired",
+    });
+    expect(database.exportJob.updateMany).toHaveBeenCalledWith({
+      where: { id: "export-a", status: "SUCCEEDED", expiresAt: expect.any(Date), objectKey: "temporary/exports/user-a/export-a.png" },
+      data: { status: "EXPIRED" },
     });
     expect(storage.createDownloadUrl).not.toHaveBeenCalled();
   });

@@ -8,6 +8,7 @@ import styles from "./image-comparison.module.css";
 export interface ComparisonImage {
   readonly id: string;
   readonly title: string;
+  readonly optionLabel?: string;
 }
 const noop = () => {};
 const empty = { annotations: [], comments: [] };
@@ -16,6 +17,8 @@ const pen = { kind: "pen" as const, color: "#000000", width: 1, text: "" };
 export function ImageComparison({
   current,
   choices,
+  selectedId,
+  onSelect,
   onClose,
   onOpen,
   onRestore,
@@ -25,6 +28,8 @@ export function ImageComparison({
 }: {
   readonly current: ComparisonImage;
   readonly choices: readonly ComparisonImage[];
+  readonly selectedId?: string;
+  readonly onSelect?: (id: string) => void;
   readonly onClose: () => void;
   readonly onOpen?: (assetId: string) => void;
   readonly onRestore?: (assetId: string) => void;
@@ -32,9 +37,9 @@ export function ImageComparison({
   readonly compactHeader?: boolean;
   readonly busy?: boolean;
 }) {
-  const [selectedId, setSelectedId] = useState(choices[0]?.id);
+  const [localId, setLocalId] = useState(choices[0]?.id);
   const selected =
-    choices.find((choice) => choice.id === selectedId) ?? choices[0];
+    choices.find((choice) => choice.id === (selectedId ?? localId)) ?? choices[0];
   const [zoom, setZoom] = useState<number | null>(null);
   const [side, setSide] = useState<"current" | "comparison">("comparison");
   const back = useRef<HTMLButtonElement>(null);
@@ -126,17 +131,18 @@ export function ImageComparison({
                 {kind === "comparison" && choices.length > 1 ? (
                   <Select
                     compact
-                    aria-label="选择对比图片"
+                    aria-label={history ? "选择历史对比版本" : "选择对比图片"}
                     disabled={busy}
                     value={image.id}
                     onChange={(event) => {
-                      setSelectedId(event.target.value);
-                      setZoom(null);
+                      if (onSelect) onSelect(event.target.value);
+                      else setLocalId(event.target.value);
+                      if (!history) setZoom(null);
                     }}
                   >
                     {choices.map((choice) => (
                       <option key={choice.id} value={choice.id}>
-                        {choice.title}
+                        {choice.optionLabel ?? choice.title}
                       </option>
                     ))}
                   </Select>

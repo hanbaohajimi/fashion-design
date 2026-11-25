@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 
 import type { Fabric } from "./fabric-types";
 import { FabricCard } from "./FabricCard";
+import { MAX_COMPARED_FABRICS } from "./FabricComparison";
 import styles from "./fabrics.module.css";
 
 interface FabricVirtualGridProps {
@@ -14,8 +15,9 @@ interface FabricVirtualGridProps {
   readonly scrollMode?: "window" | "container";
   readonly addingId?: string | null;
   readonly onAdd?: ((fabric: Fabric) => void) | undefined;
-  readonly onChanged?: (() => void) | undefined;
-  readonly onNearEnd?: () => void;
+  readonly onChanged?: ((id: string, updated: Fabric | null) => void) | undefined;
+  readonly compared?: readonly Fabric[] | null;
+  readonly onCompare?: ((fabric: Fabric) => void) | undefined;
 }
 
 export function FabricVirtualGrid({
@@ -26,7 +28,8 @@ export function FabricVirtualGrid({
   addingId,
   onAdd,
   onChanged,
-  onNearEnd,
+  compared,
+  onCompare,
 }: FabricVirtualGridProps) {
   const [flippedIds, setFlippedIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -52,7 +55,6 @@ export function FabricVirtualGrid({
         data={fabrics}
         computeItemKey={(_, fabric) => fabric.id}
         overscan={200}
-        endReached={() => onNearEnd?.()}
         listClassName={`${styles.virtualGrid} ${compact ? "" : styles.libraryVirtualGrid}`}
         itemClassName={`${styles.virtualCell} ${compact ? "" : styles.libraryVirtualCell}`}
         itemContent={(_, fabric) => {
@@ -71,6 +73,9 @@ export function FabricVirtualGrid({
               adding={addingId === fabric.id}
               addDisabled={Boolean(addingId)}
               onChanged={onChanged}
+              onCompare={compared ? onCompare : undefined}
+              compared={compared?.some(item => item.id === fabric.id) ?? false}
+              compareFull={compared?.length === MAX_COMPARED_FABRICS}
             />
           );
         }}

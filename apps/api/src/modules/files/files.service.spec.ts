@@ -8,7 +8,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SignUploadInput } from "./files.schemas";
-import { detectVideoMime, FilesService } from "./files.service";
+import { detectImageMime, detectVideoMime, FilesService } from "./files.service";
 import { BullThumbnailJobs } from "./thumbnail-queue.service";
 
 const input: SignUploadInput = {
@@ -42,6 +42,22 @@ function fileRecord(overrides: Record<string, unknown> = {}) {
 }
 
 describe("FilesService", () => {
+  it("HEIF 检查实际 ftyp 兼容品牌，排除 AVIF、MP4 和后续 box 的伪品牌", () => {
+    const ftyp = (major: string, compatible: string[], tail = "") => {
+      const fields = Buffer.from("ftyp" + major + "\0\0\0\0" + compatible.join("") + tail, "latin1");
+      const size = Buffer.alloc(4);
+      size.writeUInt32BE(16 + 4 * compatible.length);
+      return Buffer.concat([size, fields]);
+    };
+    const picture = ftyp("mif1", ["mif1", "miaf", "MiHB", "heic"]);
+    expect(detectImageMime(picture, "image/heic")).toBe("image/heic");
+    expect(detectImageMime(picture, "image/heif")).toBe("image/heif");
+    expect(detectImageMime(ftyp("avif", ["mif1", "avif"]))).toBeNull();
+    expect(detectImageMime(ftyp("mif1", ["mif1", "miaf", "avif"]), "image/heif")).toBeNull();
+    expect(detectImageMime(ftyp("mp42", ["isom"]))).toBeNull();
+    expect(detectImageMime(ftyp("mif1", ["mif1"], "heic"), "image/heic")).toBe("image/heif");
+    expect(detectImageMime(picture.subarray(0, 24))).toBeNull();
+  });
   it("视频内容签名与扩展名分开校验，不将图片或随机字节当作视频", () => {
     expect(detectVideoMime(Buffer.from("0000ftypisom0000"))).toBe("video/mp4");
     expect(detectVideoMime(Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.from("0000webm0000")]))).toBe("video/webm");
@@ -71,6 +87,15 @@ describe("FilesService", () => {
   const jobs = { enqueue: vi.fn() };
   const service = new FilesService(database as never, storage, jobs);
 
+  it("读取旧 Worker 已落库的失败记录时仅返回可公开的错误提示", async () => {
+    database.fileAsset.findUnique.mockResolvedValueOnce(fileRecord({
+      status: FileStatus.FAILED, completedAt: new Date(), errorMessage: "source: bad seek in originals/private-path/source",
+    }));
+    const file = await service.get("user-a", "file-1");
+    expect(file.error).toBe("图片无法解码，请重新导出图片后上传。");
+    expect(database.fileAsset.updateMany).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     jobs.enqueue.mockReset();
@@ -81,6 +106,7 @@ describe("FilesService", () => {
     });
     storage.createUploadUrl.mockResolvedValue("https://upload.test/signed");
     storage.delete.mockResolvedValue(undefined);
+    storage.head.mockResolvedValue({ contentLength: input.size, contentType: input.mimeType });
     database.fileAsset.updateMany.mockResolvedValue({ count: 1 });
     storage.readPrefix.mockResolvedValue(
       Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -107,6 +133,7 @@ describe("FilesService", () => {
       checksumSha256,
     );
     expect(database.fileAsset.create).toHaveBeenCalledOnce();
+    expect(storage.head).not.toHaveBeenCalled();
   });
 
   it("SHA256 命中 READY 文件时不创建记录也不重新上传", async () => {
@@ -125,6 +152,73 @@ describe("FilesService", () => {
       "/api/files/file-1/thumbnail/1024",
     );
     expect(database.fileAsset.create).not.toHaveBeenCalled();
+    expect(jobs.enqueue).not.toHaveBeenCalled();
+    expect(storage.head).toHaveBeenCalledExactlyOnceWith("originals/user-a/file-1/source");
+    expect(storage.readPrefix).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["原件丢失", null],
+    ["原件被截短", { contentLength: 7, contentType: "image/png" }],
+    ["只返回了截短长度", { contentLength: 7, contentType: undefined }],
+    ["类型不符", { contentLength: input.size, contentType: "image/jpeg" }],
+    ["存储摘要不符", { contentLength: input.size, contentType: "image/png", checksumSha256: "another" }],
+  ])("READY %s 时允许按相同摘要修复，不改动历史缩略图或重新派发", async (_case, head) => {
+    const ready = fileRecord({ status: FileStatus.READY, width: 40, height: 60, thumbnail256Key: "thumb/verified" });
+    database.fileAsset.findUnique.mockResolvedValue(ready);
+    if (head) storage.head.mockResolvedValueOnce(head);
+    else storage.head.mockRejectedValueOnce({ $metadata: { httpStatusCode: 404 } });
+    const signed = await service.signUpload("user-a", input);
+    expect(signed).toMatchObject({ deduplicated: true, file: { id: ready.id, status: "READY", width: 40, height: 60,
+      thumbnail256Url: "/api/files/file-1/thumbnail/256" }, upload: { method: "PUT" } });
+    expect(storage.createUploadUrl).toHaveBeenCalledWith(ready.objectKey, input.mimeType, input.size, Buffer.from(input.sha256, "hex").toString("base64"));
+    await expect(service.complete("user-a", ready.id)).resolves.toMatchObject({ id: ready.id, status: "READY" });
+    expect(storage.head).toHaveBeenCalledTimes(2);
+    expect(database.fileAsset.updateMany).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(jobs.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("READY 的确认回执检查原件，未修复时保留该文件及既有引用", async () => {
+    database.fileAsset.findUnique.mockResolvedValue(fileRecord({ status: FileStatus.READY }));
+    storage.head.mockRejectedValueOnce({ name: "NoSuchKey" }).mockResolvedValueOnce({ contentLength: 1, contentType: "image/png" });
+    await expect(service.complete("user-a", "file-1")).rejects.toMatchObject({ response: { code: "UPLOAD_NOT_FOUND" } });
+    await expect(service.complete("user-a", "file-1")).rejects.toMatchObject({ response: { code: "UPLOAD_MISMATCH" } });
+    expect(database.fileAsset.updateMany).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("READY 的存储检查失败或返回不完整信息时可重试，不覆盖私有原件", async () => {
+    database.fileAsset.findUnique.mockResolvedValue(fileRecord({ status: FileStatus.READY }));
+    storage.head.mockRejectedValueOnce(new Error("storage timeout")).mockResolvedValueOnce({ contentLength: -1, contentType: undefined });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(service.signUpload("user-a", input)).rejects.toMatchObject({ status: 503, response: { code: "UPLOAD_STORAGE_UNAVAILABLE" } });
+    }
+    expect(storage.createUploadUrl).not.toHaveBeenCalled();
+    expect(database.fileAsset.updateMany).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("PENDING 已收到准确字节时，重新签名只核验前缀并受理缩略图处理", async () => {
+    database.fileAsset.findUnique.mockResolvedValueOnce(fileRecord({ updatedAt: new Date() }))
+      .mockResolvedValueOnce(fileRecord({ status: FileStatus.PROCESSING }));
+    storage.head.mockResolvedValue({ contentLength: input.size, contentType: input.mimeType, checksumSha256: Buffer.from(input.sha256, "hex").toString("base64") });
+    const result = await service.signUpload("user-a", input);
+    expect(result).toMatchObject({ deduplicated: true, upload: null, file: { id: "file-1", status: "PROCESSING" } });
+    expect(storage.createUploadUrl).not.toHaveBeenCalled();
+    expect(storage.head).toHaveBeenCalledOnce();
+    expect(storage.readPrefix).toHaveBeenCalledOnce();
+    expect(jobs.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("两个项目同时签名尚未上传的同一文件可取得同键直传，未记录对象摘要时仍要求 PUT", async () => {
+    database.fileAsset.findUnique.mockResolvedValue(fileRecord({ updatedAt: new Date() }));
+    storage.head.mockRejectedValueOnce({ name: "NotFound" });
+    const signed = await Promise.all(["project-a", "project-b"].map(projectId => service.signUpload("user-a", { ...input, projectId })));
+    expect(signed.map(item => [item.file.id, item.file.status, item.upload?.method])).toEqual([
+      ["file-1", "PENDING", "PUT"], ["file-1", "PENDING", "PUT"],
+    ]);
+    expect(database.fileAsset.updateMany).not.toHaveBeenCalled();
     expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 
@@ -459,83 +553,51 @@ describe("FilesService", () => {
 });
 
 describe("BullThumbnailJobs", () => {
-  it("同 fixed jobId 已失败时重试原缩略图任务", async () => {
-    const existing = {
-      getState: vi.fn().mockResolvedValue("failed"),
-      retry: vi.fn().mockResolvedValue(undefined),
-    };
-    const queue = {
-      add: vi.fn(),
-      getJob: vi.fn().mockResolvedValue(existing),
-    };
+  const epoch = new Date("2026-01-02T03:04:05.000Z");
+  const jobId = `thumbnail-file-1-${epoch.getTime()}`;
+  function fixture() {
+    const queue = { getJob: vi.fn(), add: vi.fn() };
     const jobs = new BullThumbnailJobs();
     Object.assign(jobs, { queue });
+    return { jobs, queue };
+  }
 
-    await jobs.enqueue("file-1");
-
-    expect(existing.retry).toHaveBeenCalledWith("failed", {
-      resetAttemptsMade: true,
-      resetAttemptsStarted: true,
-    });
+  it.each(["failed", "completed"])("终态 %s 保留回执以便恢复数据库，不重置执行次数", async state => {
+    const { jobs, queue } = fixture();
+    queue.getJob.mockResolvedValueOnce({ getState: async () => state, failedReason: "无法解码" });
+    const result = await jobs.enqueue("file-1", epoch);
+    expect(result?.failure).toBe(state === "failed" ? "无法解码" : "缩略图任务已结束但文件尚未就绪，请重新上传");
     expect(queue.add).not.toHaveBeenCalled();
   });
 
-  it("同 fixed jobId 已完成但数据库仍需处理时删除旧任务并重建", async () => {
-    const existing = {
-      getState: vi.fn().mockResolvedValue("completed"),
-      remove: vi.fn().mockResolvedValue(undefined),
-    };
-    const queue = {
-      add: vi.fn().mockResolvedValue(undefined),
-      getJob: vi.fn().mockResolvedValue(existing),
-    };
-    const jobs = new BullThumbnailJobs();
-    Object.assign(jobs, { queue });
-
-    await jobs.enqueue("file-1");
-
-    expect(existing.remove).toHaveBeenCalledOnce();
-    expect(queue.add).toHaveBeenCalledWith(
-      "generate",
-      { fileId: "file-1" },
-      expect.objectContaining({
-        attempts: 5,
-        jobId: "file-1",
-      }),
-    );
-  });
-
-  it("同 fixed jobId 正在等待或执行时不重复添加", async () => {
-    const existing = {
-      getState: vi.fn().mockResolvedValue("waiting"),
-    };
-    const queue = {
-      add: vi.fn(),
-      getJob: vi.fn().mockResolvedValue(existing),
-    };
-    const jobs = new BullThumbnailJobs();
-    Object.assign(jobs, { queue });
-
-    await jobs.enqueue("file-1");
-
+  it("正在等待或执行的同世代任务不重复添加", async () => {
+    const { jobs, queue } = fixture();
+    queue.getJob.mockResolvedValueOnce({ getState: async () => "delayed" });
+    await jobs.enqueue("file-1", epoch);
+    expect(queue.getJob).toHaveBeenCalledExactlyOnceWith(jobId);
     expect(queue.add).not.toHaveBeenCalled();
   });
 
-  it("queue.add 响应丢失但任务已存在时按成功对账", async () => {
-    const reconciled = {
-      getState: vi.fn().mockResolvedValue("waiting"),
-    };
-    const queue = {
-      add: vi.fn().mockRejectedValue(new Error("redis response lost")),
-      getJob: vi
-        .fn()
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(reconciled),
-    };
-    const jobs = new BullThumbnailJobs();
-    Object.assign(jobs, { queue });
+  it("新一代忽略旧 fileId 的失败任务，按完成时间生成唯一任务编号", async () => {
+    const { jobs, queue } = fixture();
+    queue.getJob.mockResolvedValueOnce(null).mockResolvedValueOnce({ data: {}, timestamp: epoch.getTime() - 1, getState: async () => "failed" });
+    await jobs.enqueue("file-1", epoch);
+    expect(queue.add).toHaveBeenCalledExactlyOnceWith("generate", { fileId: "file-1", completedAt: epoch.toISOString() },
+      expect.objectContaining({ attempts: 5, jobId }));
+  });
 
-    await expect(jobs.enqueue("file-1")).resolves.toBeUndefined();
-    expect(queue.getJob).toHaveBeenCalledTimes(2);
+  it("仍在执行的旧版同世代任务沿用原任务", async () => {
+    const { jobs, queue } = fixture();
+    queue.getJob.mockResolvedValueOnce(null).mockResolvedValueOnce({ data: { fileId: "file-1" }, timestamp: epoch.getTime(), getState: async () => "active" });
+    await jobs.enqueue("file-1", epoch);
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it("queue.add 回执丢失时按相同世代核对，保留已经受理的请求", async () => {
+    const { jobs, queue } = fixture();
+    queue.getJob.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: jobId });
+    queue.add.mockRejectedValueOnce(new Error("redis response lost"));
+    await expect(jobs.enqueue("file-1", epoch)).resolves.toBeUndefined();
+    expect(queue.getJob).toHaveBeenLastCalledWith(jobId);
   });
 });

@@ -52,7 +52,9 @@ function fixture() {
   };
   let command: { kind: string; payload: unknown } | null = null;
   const database = {
-    $queryRaw: vi.fn().mockResolvedValue([]),
+    $queryRaw: vi.fn((query: TemplateStringsArray): Promise<Record<string, unknown>[]> =>
+      Promise.resolve(query.join("").includes("FROM runway_shows") ? [{ archived: false }] : []),
+    ),
     $transaction: vi.fn(),
     runwayRun: {
       findFirst: vi.fn().mockImplementation(() => Promise.resolve(run)),
@@ -67,7 +69,6 @@ function fixture() {
     },
     runwayCommand: {
       findUnique: vi.fn().mockImplementation(() => Promise.resolve(command)),
-      count: vi.fn().mockResolvedValue(0),
       create: vi.fn().mockImplementation(({ data }) => {
         command = data;
         return Promise.resolve(data);
@@ -253,13 +254,25 @@ describe("服装秀操作契约", () => {
   it("执行中取消立即保存意图，不虚构远端取消成功", async () => {
     const { service, database, run } = fixture();
     run.status = "RUNNING";
-    database.runwayCommand.count.mockResolvedValueOnce(1);
+    database.$queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ archived: false }])
+      .mockResolvedValueOnce([{ status: "RUNNING" }]);
     await service.cancel("editor-a", "project-a", "run-a", {
       requestKey: "cancel-a",
       expectedVersion: 3,
     });
     expect(run.cancelRequestedAt).toBeInstanceOf(Date);
     expect(run.status).toBe("RUNNING");
+    expect(database.$queryRaw.mock.calls.map(([query]) => query.join("?"))).toEqual([
+      expect.stringContaining("FROM projects WHERE id = ? FOR SHARE"),
+      expect.stringContaining("FOR NO KEY UPDATE OF s"),
+      expect.stringContaining("AND status IN ('QUEUED', 'RUNNING') FOR UPDATE"),
+      expect.stringContaining("FROM runway_runs WHERE id = ? FOR UPDATE"),
+    ]);
+    expect(database.runwayCommand.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runId: "run-a", status: "QUEUED" },
+    }));
     expect(database.runwayEvent.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -501,6 +514,20 @@ describe("输入素材私有快照", () => {
     expect(storage.delete).toHaveBeenCalledTimes(1);
     expect(database.runwayCommand.create).not.toHaveBeenCalled();
   });
+
+  it.each(["accepted", "absent", "unknown"])("开始制作丢失提交回执后依据受理结果处理副本：%s", async outcome => {
+    const { database, storage, service } = sources("file");
+    const lost = new Error("commit response lost");
+    database.$transaction.mockImplementationOnce(async callback => { await callback(database); throw lost; });
+    if (outcome === "unknown") database.$transaction.mockRejectedValueOnce(new Error("offline"));
+    database.runwayRun.findUnique.mockImplementation(async ({ where }) =>
+      outcome === "accepted" && where.id ? { id: where.id } : null);
+    const result = service.start("owner-a", "project-a", "show-a", { requestKey: "lost", expectedVersion: 1 });
+    if (outcome === "accepted") await expect(result).resolves.toMatchObject({ id: "created-run" });
+    else await expect(result).rejects.toBe(lost);
+    expect(database.runwayRun.create).toHaveBeenCalledOnce();
+    expect(storage.delete).toHaveBeenCalledTimes(outcome === "absent" ? 1 : 0);
+  });
 });
 
 describe("按镜头建立历史分支", () => {
@@ -539,6 +566,7 @@ describe("按镜头建立历史分支", () => {
       })),
     );
     const source = {
+      show: { archived: false },
       id: "parent",
       showId: "show-a",
       projectId: "project-a",
@@ -561,7 +589,7 @@ describe("按镜头建立历史分支", () => {
     };
     const database = {
       $transaction: vi.fn(),
-      $queryRaw: vi.fn().mockResolvedValue([]),
+      $queryRaw: vi.fn().mockResolvedValue([{ archived: false }]),
       runwayWorkerHeartbeat: { findFirst: vi.fn().mockResolvedValue(readyWorker) },
       runwayRun: {
         findFirst: vi.fn().mockResolvedValue(source),
@@ -663,6 +691,26 @@ describe("按镜头建立历史分支", () => {
     })).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(storage.copy).not.toHaveBeenCalled();
     expect(database.runwayCommand.create).not.toHaveBeenCalled();
+  });
+
+  it("分支提交回执丢失时找回新运行，同时保留全部已经绑定的复制素材", async () => {
+    const { service, database, storage } = history();
+    database.$transaction.mockImplementationOnce(async callback => { await callback(database); throw new Error("lost"); });
+    database.runwayRun.findUnique.mockImplementation(async ({ where }) => where.id ? { id: where.id } : null);
+    const run = await service.fork("owner-a", "project-a", "parent", { requestKey: "lost", expectedVersion: 12, stage: "video" });
+    expect(run.id).toBe("fork");
+    expect(database.runwayRun.create).toHaveBeenCalledOnce();
+    expect(storage.copy).toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("归档后的历史记录可读，但不能再发起制作分支", async () => {
+    const { service, source, database, storage } = history();
+    source.show.archived = true;
+    await expect(service.fork("owner-a", "project-a", "parent", { requestKey: "new", expectedVersion: 12, stage: "video" }))
+      .rejects.toMatchObject({ status: 409, response: { code: "RUNWAY_SHOW_ARCHIVED" } });
+    expect(storage.copy).not.toHaveBeenCalled();
+    expect(database.runwayRun.create).not.toHaveBeenCalled();
   });
 
   it("早期分支中明确标记模拟来源的镜头不能用于真实重做", async () => {

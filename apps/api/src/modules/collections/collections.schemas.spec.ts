@@ -1,12 +1,31 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  collectionRetrySchema,
   createCollectionLookSchema,
+  createCollectionSchema,
   garmentTypeSchema,
+  updateCollectionSchema,
   updateDnaSchema,
 } from "./collections.schemas";
 
 describe("collections schemas", () => {
+  it("重试请求必须提供服务端返回的 ISO 时间，不能指定任务标识或状态", () => {
+    const expectedUpdatedAt = "2026-11-25T12:30:34.581Z";
+    expect(collectionRetrySchema.parse({ expectedUpdatedAt })).toEqual({ expectedUpdatedAt });
+    for (const input of [{}, { expectedUpdatedAt: "2026-11-25" }, { expectedUpdatedAt, analysisAttemptId: "old" }]) {
+      expect(collectionRetrySchema.safeParse(input).success).toBe(false);
+    }
+  });
+
+  it("创建名称可省略或去除首尾空白，改名必须带原名，原有类别更新仍兼容", () => {
+    expect(createCollectionSchema.parse({ heroAssetId: "hero" })).toEqual({ heroAssetId: "hero" });
+    expect(createCollectionSchema.parse({ heroAssetId: "hero", name: "  春分  " }).name).toBe("春分");
+    expect(updateCollectionSchema.parse({ name: "  春分  ", expectedName: " 原名 " })).toEqual({ name: "春分", expectedName: " 原名 " });
+    expect(updateCollectionSchema.safeParse({ sourceGarmentType: null }).success).toBe(true);
+    for (const value of [{}, { name: "春分" }, { expectedName: "旧名" }, { name: " ", expectedName: "旧名" },
+      { name: "织".repeat(81), expectedName: "旧名" }]) expect(updateCollectionSchema.safeParse(value).success).toBe(false);
+  });
   it("接受标准类型和自定义类型", () => {
     expect(
       garmentTypeSchema.safeParse({ code: "dress", label: "连衣裙" }).success,

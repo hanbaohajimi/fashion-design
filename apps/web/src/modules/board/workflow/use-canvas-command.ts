@@ -32,13 +32,13 @@ export function useCanvasCommand(projectId: string, objectKey: string) {
   const execute = useCallback(
     async (command?: CanvasCommand) => {
       await ready.current;
-      if (flight.current) return flight.current;
       if (
         current.current &&
         command &&
         JSON.stringify(command) !== JSON.stringify(current.current)
       )
         throw new Error("上一项操作尚未确认，请先重试原操作");
+      if (flight.current) return flight.current;
       const request = current.current ?? command;
       if (!request) throw new Error("没有可恢复的操作");
       current.current = request;

@@ -135,9 +135,15 @@ class Providers:
                     raise ProviderError("ARK_MODEL_NOT_OPEN", details=details)
                 raise ProviderError(f"{operation}_HTTP_{response.status_code}",
                                     uncertain=response.status_code >= 500 or response.status_code == 408, details=details)
-            result = response.json()
-            if not isinstance(result, dict):
-                raise ValueError("Expected a provider response object")
+            try:
+                result = response.json()
+                if not isinstance(result, dict):
+                    raise ValueError("Expected a provider response object")
+            except ValueError as error:
+                # A successful HTTP submission with an unreadable receipt may already be producing a video.
+                if operation == "VIDEO_SUBMIT":
+                    raise ProviderError("VIDEO_SUBMISSION_ID_MISSING", uncertain=True) from error
+                raise
             return result
         except ProviderError:
             raise

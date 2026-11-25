@@ -31,7 +31,8 @@ async function validatedImageData(source: string, signal: AbortSignal): Promise<
   const url = new URL(source, window.location.href);
   // A canvas export reads the actual bytes. Use the authorized same-origin representation of private images.
   if (url.origin === window.location.origin && privateCanvasRaster.test(url.pathname)) url.searchParams.set("inline", "1");
-  const response = await fetch(url, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
+  const response = await fetch(url, { credentials: "same-origin", headers: { Accept: "image/png,image/*;q=0.9" },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
   if (!response.ok) throw new Error("图片读取失败");
   const blob = await response.blob();
   signal.throwIfAborted();

@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { assistantTool, prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
+import { withCanvasPan } from "./canvas-performance-pan";
 
 test.skip(process.env.OBJECT_HISTORY_PERF !== "1", "单独测量历史浏览与返回白板的响应");
 test.setTimeout(150_000);
@@ -10,7 +11,6 @@ test.use({ trace: "off", video: "off" });
 
 async function sample(page: Page, target: "canvas" | "history") {
   const list = page.getByRole("dialog", { name: "对象历史" }).locator('[data-object-history-scroll]');
-  if (target === "canvas") await page.getByRole("button", { name: "抓手工具", exact: true }).click();
   const box = await (target === "canvas" ? page.getByLabel("无限白板", { exact: true }) : list).boundingBox();
   if (!box) throw new Error("测量区域未就绪");
   const x = box.x + box.width * .6, y = box.y + box.height * .5;
@@ -53,7 +53,7 @@ test("100对象白板与60项图片历史浏览，关闭后恢复平移", async 
   });
   await loadZhiya(page); await canvasAction(page, "查看全图"); await page.waitForTimeout(1200);
   expect(await page.evaluate(() => Boolean((Date as DateConstructor & { isFake?: boolean }).isFake))).toBe(false);
-  const before = await sample(page, "canvas");
+  const before = await withCanvasPan(page, () => sample(page, "canvas"));
   await openCanvasFunction(page, "画布对象");
   const start = Date.now();
   await page.getByRole("button", { name: "查看 通勤外套 1 的历史", exact: true }).click();
@@ -67,7 +67,7 @@ test("100对象白板与60项图片历史浏览，关闭后恢复平移", async 
   await panel.getByRole("button", { name: "关闭对象历史" }).click();
   await page.getByRole("button", { name: "关闭画布对象" }).click();
   await expect(assistantTool(page)).toBeVisible(); await canvasAction(page, "查看全图"); await page.waitForTimeout(1200);
-  const after = await sample(page, "canvas");
+  const after = await withCanvasPan(page, () => sample(page, "canvas"));
   const report = { measuredAt: new Date().toISOString(), browser: browser.version(), headless: info.project.use.headless !== false,
     environment: await page.evaluate(() => ({ userAgent: navigator.userAgent, dpr: devicePixelRatio, cpuThreads: navigator.hardwareConcurrency })),
     canvasObjects: 100, historyRows: 60, secondsPerSample: 30, firstPageMs,

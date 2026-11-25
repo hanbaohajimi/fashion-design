@@ -9,6 +9,7 @@ export interface CanvasObject {
   isLocked: boolean;
   isHidden: boolean;
   assetId?: string;
+  thumbnailUrl?: string;
 }
 
 export interface CanvasObjectRow extends CanvasObject {
@@ -26,6 +27,8 @@ const names: Record<string, string> = {
   "fashion-text": "文本",
   "fashion-swatch": "色卡",
   "fashion-frame": "画框",
+  "fashion-fabric": "面料",
+  "fashion-creation": "创作节点",
   image: "图片",
   text: "文字",
   note: "便签",
@@ -43,6 +46,25 @@ export function canvasObjectType(type: string) {
 
 const cleanName = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 160);
 
+/** Render previews through the same private media identities used by the canvas. */
+function thumbnailFor(type: string, props: Record<string, unknown>): string | undefined {
+  const source = type === "fashion-image" ? props.url :
+    type === "fashion-creation" ? props.imageUrl :
+    type === "fashion-fabric" ? props.thumbnailUrl : undefined;
+  if (typeof source !== "string" || !source) return undefined;
+  const path = source.split(/[?#]/u, 1)[0] ?? "";
+  const asset = /^\/api\/design-assets\/([\w-]+)\/(?:content|thumbnail)$/u.exec(path);
+  if (asset) return `/api/design-assets/${asset[1]}/thumbnail`;
+  const file = /^\/api\/files\/([\w-]+)\/(?:content|thumbnail\/(?:256|1024))$/u.exec(path);
+  if (file) return `/api/files/${file[1]}/thumbnail/256`;
+  if (/^\/api\/fabrics\/[\w-]+\/image$/u.test(path)) return path;
+  if (type === "fashion-image") {
+    if (typeof props.assetId === "string" && /^[\w-]+$/u.test(props.assetId)) return `/api/design-assets/${props.assetId}/thumbnail`;
+    if (typeof props.fileId === "string" && /^[\w-]+$/u.test(props.fileId)) return `/api/files/${props.fileId}/thumbnail/256`;
+  }
+  return undefined;
+}
+
 /** Only list properties are observed; position, size and camera never enter the projection. */
 export function readCanvasObjects(editor: Editor): CanvasObjectRow[] {
   return buildCanvasObjectTree(editor.getCurrentPageShapes().map(shape => {
@@ -50,6 +72,7 @@ export function readCanvasObjects(editor: Editor): CanvasObjectRow[] {
     const value = ["text", "note"].includes(shape.type)
       ? editor.getShapeUtil(shape).getText(shape)
       : [props.title, props.text, props.label, props.name].find(item => typeof item === "string" && item.trim());
+    const thumbnailUrl = thumbnailFor(shape.type, props);
     return {
       id: shape.id,
       parentId: shape.parentId,
@@ -58,6 +81,7 @@ export function readCanvasObjects(editor: Editor): CanvasObjectRow[] {
       name: typeof value === "string" ? cleanName(value) : "",
       isLocked: shape.isLocked,
       isHidden: shape.meta.canvasHidden === true,
+      ...(thumbnailUrl ? { thumbnailUrl } : {}),
       ...(shape.type === "fashion-image" && typeof props.assetId === "string" && props.assetId ? { assetId: props.assetId } : {}),
     };
   }));

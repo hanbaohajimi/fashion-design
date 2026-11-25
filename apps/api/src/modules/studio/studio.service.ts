@@ -65,7 +65,7 @@ export class StudioService {
   private async assets(projectId: string): Promise<StudioAssetView[]> {
     const rows = await this.database.designAsset.findMany({
       where: visibleStudioAssets(projectId),
-      select: { id: true, url: true, thumbnailUrl: true },
+      select: { id: true, url: true, thumbnailUrl: true, sourceFile: { select: { originalName: true } } },
       orderBy: { createdAt: "desc" },
     });
     // Resolve short-lived storage signatures only when the image is requested.
@@ -74,6 +74,7 @@ export class StudioService {
       const base = "/api/design-assets/" + encodeURIComponent(row.id);
       return {
         id: row.id,
+        ...(row.sourceFile?.originalName ? { name: row.sourceFile.originalName } : {}),
         url: base + "/content",
         thumbnailUrl: row.thumbnailUrl ? base + "/thumbnail" : null,
       };
@@ -111,7 +112,7 @@ export class StudioService {
         where: {
           projectId,
         },
-        orderBy: { revision: "desc" },
+        orderBy: [{ revision: "desc" }, { createdAt: "desc" }, { documentId: "asc" }],
       }),
       this.database.collection.findMany({
         where: { projectId },

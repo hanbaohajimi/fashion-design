@@ -1,271 +1,56 @@
 "use client";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import {
-  Button,
-  Dialog,
-  EmptyState,
-  ImagePreview,
-  Notice,
-  Skeleton,
-  UploadInput,
-} from "../../../components/ui";
-import {
-  useUploadFeedback,
-  UploadFeedbackPreview,
-} from "../../../components/interactions/use-upload-feedback";
-import {
-  createCollection,
-  importDesignAsset,
-  listCollections,
-} from "../generation/collection-api";
+
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Dialog } from "../../../components/ui";
+import type { StudioAsset } from "../../studio/studio-ui";
 import type { CollectionDetail } from "../generation/collection-types";
+import { CreateCollectionForm } from "./CreateCollectionForm";
+import { CollectionDirectory } from "./CollectionDirectory";
+import { clearSeriesIntent } from "../../studio/collection-view-preference";
 import { CanvasPanelHeader } from "./CanvasPanelHeader";
 import panelStyles from "./canvas-panel.module.css";
 import styles from "./workflow-project-panels.module.css";
-import {
-  completeUpload,
-  putOriginal,
-  signImageUpload,
-  validateImage,
-  waitForThumbnail,
-} from "../file-upload-api";
 
-export function WorkflowProjectPanels({
-  projectId,
-  onCollection,
-  collectionsOpen,
-  onCollectionsOpenChange,
-  hideTrigger = false,
-  embedded = false,
-  initialHeroAssetId,
-  initialHeroLabel = "以所选图片建立系列",
-  canEdit = true,
+export function WorkflowProjectPanels({ projectId, accountId, onCollection, assets, initialHeroAssetId,
+  startCreating = false, text, onSearch, canEdit = true, active = true, embedded = false, collectionsOpen,
+  onCollectionsOpenChange, hideTrigger = false,
 }: {
-  projectId: string;
-  onCollection: (id: string) => void;
-  collectionsOpen?: boolean;
-  onCollectionsOpenChange?: (open: boolean) => void;
-  hideTrigger?: boolean;
-  embedded?: boolean;
-  initialHeroAssetId?: string | undefined;
-  initialHeroLabel?: string;
-  canEdit?: boolean;
+  projectId: string; accountId: string | undefined; onCollection: (id: string, admission?: CollectionDetail) => void; assets: readonly StudioAsset[];
+  initialHeroAssetId?: string | undefined; startCreating?: boolean; text: string; onSearch: (text: string) => void;
+  canEdit?: boolean; active?: boolean; embedded?: boolean; collectionsOpen?: boolean; onCollectionsOpenChange?: (open: boolean) => void; hideTrigger?: boolean;
 }) {
-  const [localPanel, setLocalPanel] = useState<"collections" | null>(null);
-  const panel =
-    collectionsOpen === undefined
-      ? localPanel
-      : collectionsOpen
-        ? "collections"
-        : null;
-  const setPanel = (value: "collections" | null) => {
-    setLocalPanel(value);
-    onCollectionsOpenChange?.(value === "collections");
-  };
-  const [collections, setCollections] = useState<readonly CollectionDetail[]>(
-    [],
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const uploadFeedback = useUploadFeedback();
-  const load = useCallback(async () => {
-    if (panel === "collections") {
-      setCollections(await listCollections(projectId));
-      setLoaded(true);
-    }
-  }, [panel, projectId]);
-  useEffect(() => {
-    if (!panel) return;
-    let active = true;
-    const refresh = () => {
-      if (active)
-        void load().catch((cause: unknown) => {
-          if (active)
-            setError(
-              cause instanceof Error ? cause.message : "系列列表读取失败",
-            );
-        });
-    };
-    refresh();
-    const timer = setInterval(refresh, 10000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [load, panel]);
-  const action = async (operation: () => Promise<unknown>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await operation();
-      await load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "操作失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const openCollection = (id: string) => {
-    onCollection(id);
-    if (!embedded) setPanel(null);
-  };
-
-  return (
-    <>
-      {!hideTrigger ? (
-        <Button onClick={() => setPanel("collections")}>系列</Button>
-      ) : null}
-      {panel ? (
-        <CollectionPanelSurface
-          embedded={embedded}
-          label={embedded ? "选择系列" : "系列工作台"}
-          returnFocusSelector={
-            hideTrigger ? '[data-guide="workspace-functions"]' : undefined
-          }
-          onClose={() => {
-            if (!busy) setPanel(null);
-          }}
-        >
-          <div className={styles.picker}>
-            {embedded ? (
-              <header className={styles.heading}>
-                <h2>选择系列</h2>
-              </header>
-            ) : null}
-            {error ? (
-              <Notice
-                tone="error"
-                action={
-                  <Button loading={busy} onClick={() => void action(load)}>
-                    重试
-                  </Button>
-                }
-              >
-                {error}
-              </Notice>
-            ) : null}
-            {canEdit ? (
-              <div className={styles.actions}>
-                {initialHeroAssetId ? (
-                  <Button
-                    variant="primary"
-                    disabled={busy}
-                    onClick={() =>
-                      void action(async () => {
-                        const collection =
-                          await createCollection(initialHeroAssetId);
-                        openCollection(collection.id);
-                      })
-                    }
-                  >
-                    {initialHeroLabel}
-                  </Button>
-                ) : null}
-                <UploadInput
-                  label="上传主推款"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
-                  disabled={busy}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (!file) return;
-                    void action(async () => {
-                      const invalid = validateImage(file);
-                      if (invalid) throw new Error(invalid);
-                      const upload = uploadFeedback.start(file);
-                      try {
-                        upload.stage("signing");
-                        const signed = await signImageUpload(
-                          projectId,
-                          file,
-                          upload.signal,
-                        );
-                        upload.stage(
-                          signed.upload ? "uploading" : "processing",
-                        );
-                        const processing = signed.upload
-                          ? await putOriginal(signed.upload, file, {
-                              signal: upload.signal,
-                              onProgress: upload.onProgress,
-                            }).then(() => {
-                              upload.stage("processing");
-                              return completeUpload(
-                                signed.file.id,
-                                upload.signal,
-                              );
-                            })
-                          : signed.file;
-                        const ready = await waitForThumbnail(
-                          signed.file.id,
-                          processing,
-                          60_000,
-                          upload.signal,
-                        );
-                        upload.signal.throwIfAborted();
-                        upload.stage("adding");
-                        const asset = await importDesignAsset(
-                          projectId,
-                          ready.id,
-                        );
-                        const collection = await createCollection(asset.id);
-                        upload.done(
-                          ready.thumbnail256Url ?? ready.thumbnail1024Url,
-                        );
-                        openCollection(collection.id);
-                      } catch (cause) {
-                        upload.fail();
-                        if (!upload.signal.aborted) throw cause;
-                      }
-                    });
-                    event.target.value = "";
-                  }}
-                />
-              </div>
-            ) : null}
-            <UploadFeedbackPreview
-              preview={uploadFeedback.preview}
-              onCancel={
-                uploadFeedback.preview?.stage === "adding"
-                  ? undefined
-                  : uploadFeedback.cancel
-              }
-              onClear={uploadFeedback.clear}
-            />
-            {!loaded && !error ? <Skeleton label="正在读取系列列表" /> : null}
-            {collections.length ? (
-              <ul className={styles.list}>
-                {collections.map((collection) => (
-                  <li key={collection.id}>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => openCollection(collection.id)}
-                    >
-                      <span className={styles.thumb}>
-                        <ImagePreview
-                          src={
-                            collection.hero.thumbnailUrl ?? collection.hero.url
-                          }
-                          alt=""
-                          retryable={false}
-                          revealOnLoad={false}
-                        />
-                      </span>
-                      <strong>{collection.name}</strong>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : loaded && !error ? (
-              <EmptyState title="还没有系列">
-                {canEdit ? "选择一张主推款图片来创建系列。" : null}
-              </EmptyState>
-            ) : null}
+  const [localOpen, setLocalOpen] = useState(false);
+  const [creating, setCreating] = useState(startCreating || Boolean(initialHeroAssetId));
+  const open = collectionsOpen ?? localOpen;
+  const showForm = creating && canEdit;
+  const frame = useRef<HTMLDivElement>(null);
+  const wasForm = useRef(showForm);
+  useLayoutEffect(() => {
+    if (wasForm.current === showForm) return;
+    wasForm.current = showForm;
+    if (active && open) frame.current?.querySelector<HTMLElement>(showForm ? "[data-series-create-heading]" : "[data-series-create],input[type=search]")?.focus({ preventScroll: true });
+  }, [showForm, active, open]);
+  function toggle(next: boolean) { setLocalOpen(next); onCollectionsOpenChange?.(next); }
+  function select(id: string, admission?: CollectionDetail) { onCollection(id, admission); if (!embedded) toggle(false); }
+  return <>
+    {!hideTrigger && <Button onClick={() => toggle(true)}>系列</Button>}
+    {open && <CollectionPanelSurface embedded={embedded} label={embedded ? "选择系列" : "系列工作台"}
+      returnFocusSelector={hideTrigger ? '[data-guide="workspace-functions"]' : undefined} onClose={() => toggle(false)}>
+      <div ref={frame} className={styles.picker}>
+        <section hidden={showForm}>
+          <div className={styles.catalog}>
+            <header className={styles.heading}><h2>选择系列</h2>
+              {canEdit && <Button data-series-create onClick={() => setCreating(true)}>新建系列</Button>}
+            </header>
+            <CollectionDirectory projectId={projectId} accountId={accountId} text={text} onSearch={onSearch} active={active && !showForm}
+              onSelect={(id, hero) => { clearSeriesIntent(accountId, projectId, hero); select(id); }} />
           </div>
-        </CollectionPanelSurface>
-      ) : null}
-    </>
-  );
+        </section>
+        {showForm && <CreateCollectionForm projectId={projectId} accountId={accountId} assets={assets}
+          active={active} initialHero={initialHeroAssetId} onOpen={select} onBack={() => setCreating(false)} />}
+      </div>
+    </CollectionPanelSurface>}
+  </>;
 }
 
 function CollectionPanelSurface({

@@ -5,8 +5,259 @@ import { seedVisualApp, settleImages, PROJECT, NOW } from "../visual/fixtures";
 import { workspaceFixture } from "../visual/workspace-fixture";
 import { openCanvasFunction, returnCanvasHome } from "./canvas-function-navigation";
 import { seedCollectionWorkbench } from "./collection-workbench-fixture";
+import { useCanvasPhotograph } from "./canvas-photo-fixture";
 
 const output = "output/home-assets-redesign";
+test("资产库按规格交付，同一批次重新打开可只确认丢回执的比例", async ({ page }) => {
+  await seed(page);
+  await useCanvasPhotograph(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const submissions: { key?: string; aspect: string; assetId: string; format: string; quality: string }[] = [];
+  const job = (aspect: string) => ({
+    id: `proof-${aspect}`, status: "succeeded", format: "webp", quality: "high", aspect,
+    createdAt: NOW, fileName: `通勤外套-${aspect}.webp`, sizeBytes: 483200, error: null,
+  });
+  await page.route("**/api/exports/capabilities", route => route.fulfill({ json: { downloadLinkHours: 24 } }));
+  await page.route("**/api/exports?**", route => route.fulfill({ json: { items: [] } }));
+  await page.route("**/api/exports/proof-*", route =>
+    route.fulfill({ json: job(new URL(route.request().url()).pathname.split("proof-")[1] ?? "") }));
+  await page.route("**/api/exports", route => {
+    const body = route.request().postDataJSON();
+    submissions.push({ ...body, key: route.request().headers()["idempotency-key"] });
+    if (body.aspect === "square" && submissions.filter(item => item.aspect === "square").length === 1) {
+      return route.abort("connectionreset");
+    }
+    return route.fulfill({ json: job(body.aspect), status: 202 });
+  });
+  await page.goto("/assets?kind=image");
+  await page.getByRole("button", { name: "预览 藏蓝通勤外套" }).click();
+  const open = page.getByRole("button", { name: "按规格导出" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "导出成果", exact: true });
+  await dialog.getByRole("button", { name: "WEBP", exact: true }).click();
+  await dialog.getByRole("button", { name: "原图高清" }).click();
+  expect(submissions).toHaveLength(0);
+  await dialog.getByRole("button", { name: "批量导出四种比例" }).click();
+  const batch = dialog.getByRole("status", { name: "批量导出进度" });
+  await expect(batch.getByRole("button", { name: "下载 WEBP" })).toHaveCount(3);
+  await expect(batch).toContainText("提交待确认");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await open.press("Enter");
+  await expect(batch.getByRole("button", { name: "下载 WEBP" })).toHaveCount(3);
+  expect(submissions).toHaveLength(4);
+  await batch.getByRole("button", { name: "重试" }).click();
+  await expect(batch.getByRole("button", { name: "下载 WEBP" })).toHaveCount(4);
+  const square = submissions.filter(item => item.aspect === "square");
+  expect(square).toHaveLength(2);
+  expect(square[0]?.key).toBeTruthy();
+  expect(square[1]?.key).toBe(square[0]?.key);
+  expect(submissions.every(item => item.assetId === "look-0" && item.format === "webp" && item.quality === "high")).toBe(true);
+  await mkdir("output/delivery-review", { recursive: true });
+  await page.screenshot({ path: "output/delivery-review/asset-batch-1440.png", animations: "disabled" });
+  await dialog.getByRole("button", { name: "新建导出" }).click();
+  await dialog.getByRole("button", { name: "批量导出四种比例" }).click();
+  await expect(batch).toContainText("4 / 4 项已结束");
+  expect(new Set(submissions.map(item => item.key)).size).toBe(8);
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+  await expect(page).toHaveURL(/kind=image/);
+});
+test("资产快速输入保留完整关键词，等待搜索时保留已有作品", async ({ page }) => {
+  await seed(page);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const searches: string[] = [];
+  await page.route("**/api/assets?**", async (route) => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    if (q) { searches.push(q); await pending; }
+    return route.fallback();
+  });
+  await page.goto("/assets?kind=image");
+  const field = page.getByRole("searchbox", { name: "搜索资产" });
+  const cards = page.locator("[data-asset-id]");
+  await expect(cards).toHaveCount(6);
+  try {
+    await field.pressSequentially("羊毛");
+    await expect(field).toHaveValue("羊毛");
+    await expect.poll(() => searches).toEqual(["羊毛"]);
+    await expect(page.getByText("正在搜索，暂显示上次结果…")).toBeVisible();
+    await expect(cards).toHaveCount(6);
+  } finally {
+    release();
+  }
+  await expect(cards).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "预览 羊毛廓形探索" })).toBeVisible();
+  await page.reload();
+  await expect(field).toHaveValue("羊毛");
+  await expect(page.getByRole("button", { name: "预览 羊毛廓形探索" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("kind")).toBe("image");
+});
+
+test("连续审款按筛选翻页，失败可重试，退出回到正在看的作品", async ({ page }) => {
+  await seed(page, { pageSize: 2 });
+  let failPage = true;
+  await page.route("**/api/assets?**", (route) => {
+    if (failPage && new URL(route.request().url()).searchParams.has("cursor")) {
+      failPage = false;
+      return route.fulfill({ status: 503, json: { message: "暂时无法读取" } });
+    }
+    return route.fallback();
+  });
+  await page.goto("/assets?kind=image");
+  await page.getByRole("button", { name: "预览 藏蓝通勤外套" }).click();
+  const dialog = page.getByRole("dialog", { name: /^资产预览/ });
+  await expect(dialog.getByRole("button", { name: "上一件资产" })).toBeDisabled();
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.getByRole("heading", { name: "羊毛廓形探索" })).toBeVisible();
+  const next = dialog.getByRole("button", { name: "下一件资产" });
+  await next.click();
+  await expect(dialog.getByRole("alert")).toContainText("下一页读取失败");
+  await expect(dialog.getByRole("heading", { name: "羊毛廓形探索" })).toBeVisible();
+  await next.click();
+  await expect(dialog.getByRole("heading", { name: "秋冬系列视觉提案" })).toBeVisible();
+  await expect(dialog.getByRole("group", { name: "浏览筛选结果" })).toContainText("3 / 6");
+  await expect(next).toBeFocused();
+  const rating = dialog.getByRole("button", { name: "评级 秋冬系列视觉提案" });
+  await rating.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(dialog.getByRole("heading", { name: "秋冬系列视觉提案" })).toBeVisible();
+  await next.focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "预览 羊毛廓形探索" })).toBeFocused();
+  await expect(page).toHaveURL(/kind=image/);
+});
+
+test("翻页回执晚于关闭和重新打开时不会替换新预览", async ({ page }) => {
+  await seed(page, { pageSize: 2 });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/assets?**", async (route) => {
+    if (new URL(route.request().url()).searchParams.has("cursor")) await hold;
+    return route.fallback();
+  });
+  await page.goto("/assets");
+  await page.getByRole("button", { name: "预览 羊毛廓形探索" }).click();
+  const dialog = page.getByRole("dialog", { name: /^资产预览/ });
+  try {
+    await dialog.getByRole("button", { name: "下一件资产" }).click();
+    await expect(dialog.getByRole("group", { name: "浏览筛选结果" })).toContainText("加载中");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole("button", { name: "预览 藏蓝通勤外套" }).click();
+  } finally {
+    release();
+  }
+  await expect(page.locator("[data-asset-id]")).toHaveCount(4);
+  await expect(dialog.getByRole("heading", { name: "藏蓝通勤外套" })).toBeVisible();
+});
+
+test("放大核对服装细节后继续评级，移出筛选时仍可查看相邻作品", async ({ page }) => {
+  await seed(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/assets?rating=unrated&kind=image");
+  await page.getByRole("button", { name: "预览 羊毛廓形探索" }).click();
+  const preview = page.getByRole("dialog", { name: /^资产预览/ });
+  const inspect = preview.getByRole("button", { name: "放大查看 羊毛廓形探索" });
+  await inspect.focus();
+  await inspect.press("Enter");
+  const detail = page.getByRole("dialog", { name: "查看大图：羊毛廓形探索" });
+  await detail.getByRole("button", { name: "放大图片" }).click();
+  await expect(detail.getByRole("button", { name: "150% 还原" })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Escape");
+  await expect(detail).toHaveCount(0);
+  await expect(inspect).toBeFocused();
+  await preview.getByRole("button", { name: "评级 羊毛廓形探索" }).click();
+  await page.getByRole("option", { name: "5 星", exact: true }).click();
+  await expect(preview.getByText("已移出列表")).toBeVisible();
+  await preview.getByRole("button", { name: "下一件资产" }).click();
+  await expect(preview.getByRole("heading", { name: "秋冬系列视觉提案" })).toBeVisible();
+  await expect(preview.getByRole("group", { name: "浏览筛选结果" })).toContainText("1 / 4");
+});
+
+test("连续评级的回执交错时，当前作品仍显示自己的失败原因", async ({ page }) => {
+  const fixture = await seed(page);
+  await page.goto("/assets");
+  await page.getByRole("button", { name: "预览 藏蓝通勤外套" }).click();
+  const preview = page.getByRole("dialog", { name: /^资产预览/ });
+  const release = fixture.delayNextRating();
+  try {
+    await preview.getByRole("button", { name: "评级 藏蓝通勤外套" }).click();
+    await page.getByRole("option", { name: "5 星", exact: true }).click();
+    await expect(preview.getByRole("button", { name: "评级 藏蓝通勤外套" })).toHaveAttribute("aria-busy", "true");
+    await preview.getByRole("button", { name: "下一件资产" }).click();
+    fixture.failNextRating();
+    await preview.getByRole("button", { name: "评级 羊毛廓形探索" }).click();
+    await page.getByRole("option", { name: "3 星", exact: true }).click();
+    await expect(preview.getByRole("alert")).toContainText("评级暂时无法保存");
+  } finally {
+    release();
+  }
+  await expect(page.locator('[data-asset-id="asset:look-0"] [aria-haspopup]')).not.toHaveAttribute("aria-busy", "true");
+  await expect(preview.getByRole("alert")).toContainText("评级暂时无法保存");
+});
+
+test("一件作品评级成功不会把另一件等待保存的星数改回旧值", async ({ page }) => {
+  const fixture = await seed(page);
+  await page.goto("/assets");
+  const first = page.getByRole("button", { name: "评级 藏蓝通勤外套" });
+  const second = page.getByRole("button", { name: "评级 羊毛廓形探索" });
+  const release = fixture.delayNextRating();
+  try {
+    await first.click();
+    await page.getByRole("option", { name: "5 星", exact: true }).click();
+    await expect(first).toHaveAttribute("aria-busy", "true");
+    await second.click();
+    await page.getByRole("option", { name: "3 星", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "已保存 3 星评级" })).toBeVisible();
+    await expect(second).not.toHaveAttribute("aria-busy", "true");
+    await expect(first).toContainText("5 星");
+  } finally {
+    release();
+  }
+  await expect(first).not.toHaveAttribute("aria-busy", "true");
+  await page.reload();
+  await expect(first).toContainText("5 星");
+  await expect(second).toContainText("3 星");
+});
+
+test("命名项目重试沿用创建编号，改名或重新打开时创建新意图", async ({ page }) => {
+  await seed(page);
+  const keys: string[] = [];
+  await page.route("**/api/projects", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    keys.push(route.request().headers()["idempotency-key"] ?? "");
+    return route.fulfill({ status: 503, json: { message: "创建回执暂不可用" } });
+  });
+  await page.goto("/projects?new=1");
+  const dialog = page.getByRole("dialog", { name: "给新系列一个名字" });
+  const name = dialog.getByRole("textbox", { name: "项目名称" });
+  const submit = dialog.getByRole("button", { name: "创建项目", exact: true });
+  const attempt = async () => {
+    await submit.click();
+    await expect(dialog.getByRole("alert")).toContainText("创建回执暂不可用");
+  };
+  await name.fill("秋冬样衣");
+  await attempt();
+  await dialog.getByRole("textbox", { name: /第一条消息/ }).fill("保留滚边细节");
+  await attempt();
+  await name.fill("春夏样衣");
+  await attempt();
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "新建项目", exact: true }).click();
+  await name.fill("春夏样衣");
+  await attempt();
+  expect(keys).toHaveLength(4);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  expect(new Set(keys).size).toBe(3);
+});
+
 test("第二页评级保留已加载分页、滚动和请求期间键盘焦点", async ({ page }) => {
   const fixture = await seed(page, { pageSize: 4 });
   await page.setViewportSize({ width: 1366, height: 768 });
@@ -37,6 +288,20 @@ test("第二页评级保留已加载分页、滚动和请求期间键盘焦点",
   expect(
     Math.abs((await page.evaluate(() => scrollY)) - scroll),
   ).toBeLessThanOrEqual(2);
+});
+
+test("身份暂时读不到时可以重新打开原先筛选的资产库", async ({ page }) => {
+  await seed(page);
+  let unavailable = true;
+  await page.route("**/api/me", (route) => unavailable
+    ? route.fulfill({ status: 503, json: { message: "身份读取超时" } })
+    : route.fallback());
+  await page.goto("/assets?rating=4");
+  await expect(page.getByRole("heading", { name: "暂时无法打开资产库" })).toBeVisible();
+  unavailable = false;
+  await page.getByRole("button", { name: "重新加载" }).click();
+  await expect(page.getByRole("button", { name: "预览 藏蓝通勤外套" })).toBeVisible();
+  await expect(page.locator("[data-asset-id]")).toHaveCount(1);
 });
 
 test("评级使最后一项离开筛选时焦点返回搜索框", async ({ page }) => {

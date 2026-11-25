@@ -571,6 +571,31 @@
 .room .actions .primary:disabled {
   opacity: 0.65;
 }
+.resultRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.compare {
+  padding: 4px 8px;
+  min-height: 28px;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  background: transparent;
+  border: 1px solid var(--room-border);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.compare:hover, .compare:focus-visible {
+  border-color: white;
+}
+.compare[aria-pressed="true"] {
+  color: var(--color-selection-ink);
+  background: var(--color-selection-bg);
+}
 .status {
   font-size: 12px;
   color: #f5f1ed;

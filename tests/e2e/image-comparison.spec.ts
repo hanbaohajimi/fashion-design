@@ -2,7 +2,7 @@ import { openImageComparison } from "./image-workspace-controls";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator } from "@playwright/test";
 import { prepareImageComparison } from "./image-comparison-fixture";
-import { chooseValue } from "./choice-control";
+import { chooseValue, expectValue } from "./choice-control";
 
 test.setTimeout(90_000);
 test.use({
@@ -135,7 +135,7 @@ for (const width of [1440, 390, 320]) {
   });
 }
 
-test("历史分页、版本对比、恢复后立即编辑正确结果", async ({ page }) => {
+test("历史分页后在对比中切换版本，保留放大细节并恢复明确选中的结果", async ({ page }) => {
   const state = await prepareImageComparison(page);
   await state.open();
   const workspace = page
@@ -147,16 +147,32 @@ test("历史分页、版本对比、恢复后立即编辑正确结果", async ({
   const target = workspace
     .getByRole("listitem")
     .filter({ hasText: "局部重绘" });
-  await target.getByRole("button", { name: "对比当前版本" }).click();
+  const older = workspace.getByRole("listitem").filter({ hasText: "初次生成" });
+  await older.getByRole("button", { name: "对比当前版本" }).click();
   const comparison = workspace.getByRole("region", {
     name: "对比历史版本",
     exact: true,
   });
+  const chooser = comparison.getByLabel("选择历史对比版本", { exact: true });
+  const zoom = comparison.getByLabel("比较图片缩放", { exact: true });
+  await expectValue(chooser, "older");
+  await chooseValue(zoom, "200");
+  const fixedImage = await comparison.getByRole("region", { name: "当前图片" }).getByRole("img", { name: "当前版本", exact: true }).elementHandle();
+  await chooseValue(chooser, "historic");
+  await expectValue(zoom, "200");
+  expect(await fixedImage?.evaluate(image => image.isConnected)).toBe(true);
   await expect(
     comparison
       .getByRole("region", { name: "对比图片" })
       .getByAltText(/^局部重绘 /u),
   ).toHaveAttribute("src", "/api/design-assets/historic/content");
+  expect(state.restores).toHaveLength(0);
+  await comparison.getByRole("button", { name: "返回版本历史" }).click();
+  const compareTarget = target.getByRole("button", { name: "对比当前版本" });
+  await expect(compareTarget).toBeFocused();
+  // Reopen a different row and restore from the selector, without returning to the timeline.
+  await older.getByRole("button", { name: "对比当前版本" }).click();
+  await chooseValue(chooser, "historic");
   await workspace.screenshot({
     path: "output/playwright/image-comparison/history-comparison.png",
   });
@@ -170,6 +186,7 @@ test("历史分页、版本对比、恢复后立即编辑正确结果", async ({
     workspace.getByText("恢复的版本", { exact: true }),
   ).toBeVisible();
   expect(state.created.size).toBe(1);
+  expect(state.restores).toEqual([{ target: "historic", currentAssetId: "look-a", clientRequestId: expect.any(String) }]);
   expect(state.imports[0]).toMatchObject({
     sourceNodeId: "look-a",
     assetId: "restored-1",

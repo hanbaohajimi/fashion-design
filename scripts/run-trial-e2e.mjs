@@ -6,19 +6,26 @@ import { parse } from "dotenv";
 import { retryImagePull } from "./retry-image-pull.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const runtime = resolve(root, "output/trial-runtime");
+const apiPort = Number(process.env.TRIAL_API_PORT ?? 4301);
+if (!Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535) throw new Error("隔离 API 端口无效");
+const apiOrigin = `http://127.0.0.1:${apiPort}`;
+const runId = process.env.TRIAL_RUN_ID ?? "";
+if (runId && !/^[a-z0-9][a-z0-9-]{0,30}$/.test(runId)) throw new Error("试运行编号需使用小写字母、数字和连字符");
+const trialProject = runId ? `fashion-trial-${runId}` : "fashion-trial";
+const runtime = resolve(root, "output", runId ? `trial-runtime-${runId}` : "trial-runtime");
 const pnpm = process.env.npm_execpath;
 if (!pnpm) throw new Error("请通过 pnpm test:e2e:real 启动隔离验收");
 const env = { ...process.env, ...parse(await readFile(resolve(root, ".env.example"))),
   POSTGRES_PORT: "25432", REDIS_PORT: "26379", MINIO_API_PORT: "29000", MINIO_CONSOLE_PORT: "29001",
   DATABASE_URL: "postgresql://fashion:fashion_dev@127.0.0.1:25432/fashion_trial?schema=public", POSTGRES_DB: "fashion_trial",
   REDIS_URL: "redis://127.0.0.1:26379", S3_ENDPOINT: "http://127.0.0.1:29000", ASSET_CDN_ORIGIN: "http://127.0.0.1:29000/fashion-assets",
-  APP_ORIGIN: "http://localhost:4300", API_INTERNAL_URL: "http://127.0.0.1:4301", API_PORT: "4301",
-  AI_PRIMARY_PROVIDER: "amux", AI_FALLBACK_PROVIDER: "", AMUX_BASE_URL: "http://127.0.0.1:4302/v1", AMUX_API_KEY: "trial-local-only",
+  APP_ORIGIN: "http://localhost:4300", API_INTERNAL_URL: apiOrigin, API_PORT: String(apiPort),
+  AI_PRIMARY_PROVIDER: "amux", AI_FALLBACK_PROVIDER: "", AMUX_BASE_URL: "http://127.0.0.1:4302/v1",
+  AMUX_API_KEY: "trial-local-only",
   SENTRY_DSN: "", NEXT_PUBLIC_SENTRY_DSN: "", NEXT_PUBLIC_POSTHOG_KEY: "",
   EXPORT_PDF_FONT_PATH: process.env.EXPORT_PDF_FONT_PATH ?? "", EXPORT_PDF_FONT_FAMILY: process.env.EXPORT_PDF_FONT_FAMILY ?? "",
-  PNPM_VERIFY_DEPS_BEFORE_RUN: "false", TRIAL_E2E: "1", NODE_ENV: "development" };
-const compose = ["compose", "--project-name", "fashion-trial", "--env-file", ".env.example", "-f", "docker-compose.yml", "-f", "docker-compose.trial.yml"];
+  PNPM_VERIFY_DEPS_BEFORE_RUN: "false", TRIAL_COMPOSE_PROJECT: trialProject, TRIAL_E2E: "1", NODE_ENV: "development" };
+const compose = ["compose", "--project-name", trialProject, "--env-file", ".env.example", "-f", "docker-compose.yml", "-f", "docker-compose.trial.yml"];
 const children = [];
 await mkdir(resolve(runtime, "supabase/templates"), { recursive: true });
 const run = (command, args, options = {}) => new Promise((done, fail) => {
@@ -39,9 +46,9 @@ const run = (command, args, options = {}) => new Promise((done, fail) => {
   child.on("error", fail); child.on("exit", (code) => code === 0 ? done(output) : fail(new Error(`${command} ${args.slice(0, 4).join(" ")} exited ${code}${options.capture ? ": " + output.slice(-2000) + "\n" + diagnostics : ""}`)));
 });
 const pm = (args, options) => run(process.execPath, [pnpm, ...args], options);
-const background = (name, command, args, cwd = root) => {
+const background = (name, command, args, cwd = root, childEnv = env) => {
   const stream = createWriteStream(resolve(runtime, `${name}.log`));
-  const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+  const child = spawn(command, args, { cwd, env: childEnv, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
   child.stdout.pipe(stream); child.stderr.pipe(stream); children.push(child);
   child.on("error", (error) => stream.write(error.message));
   return child;
@@ -82,7 +89,7 @@ try {
   await run("docker", [...compose, "up", "-d", "--wait", "--no-build", "postgres", "redis", "minio"]);
   await run("docker", [...compose, "run", "--rm", "minio-init"]);
   let config = await readFile(resolve(root, "supabase/config.toml"), "utf8");
-  config = config.replace('project_id = "new-fashion-design"', 'project_id = "fashion-trial"').replaceAll("543", "553")
+  config = config.replace('project_id = "new-fashion-design"', `project_id = "${trialProject}"`).replaceAll("543", "553")
     .replaceAll("http://localhost:3000", "http://localhost:4300").replace('sql_paths = ["./seed.sql"]', "sql_paths = []");
   await writeFile(resolve(runtime, "supabase/config.toml"), config, "utf8");
   for (const template of ["confirmation.html", "recovery.html"]) {
@@ -109,10 +116,13 @@ try {
   if (process.argv.includes("--contracts")) await pm(["test:e2e"]);
   background("provider", process.execPath, [resolve(root, "scripts/trial-ai-server.mjs")]);
   await ready("http://127.0.0.1:4302/health");
-  background("api", process.execPath, [resolve(root, "apps/api/node_modules/tsx/dist/cli.mjs"), "--tsconfig", resolve(root, "apps/api/tsconfig.json"), resolve(root, "apps/api/src/main.ts")]);
-  background("worker", process.execPath, [resolve(root, "apps/worker/node_modules/tsx/dist/cli.mjs"), resolve(root, "apps/worker/src/index.ts")]);
+  // tsx starts a child Node process, which inherits the same isolated transport.
+  const localTransport = new URL("./trial-local-fetch.mjs", import.meta.url).href;
+  const serviceEnv = { ...env, ARK_API_KEY: "trial-local-only", NODE_OPTIONS: `${env.NODE_OPTIONS ?? ""} --import=${localTransport}`.trim() };
+  background("api", process.execPath, [resolve(root, "apps/api/node_modules/tsx/dist/cli.mjs"), "--tsconfig", resolve(root, "apps/api/tsconfig.json"), resolve(root, "apps/api/src/main.ts")], root, serviceEnv);
+  background("worker", process.execPath, [resolve(root, "apps/worker/node_modules/tsx/dist/cli.mjs"), resolve(root, "apps/worker/src/index.ts")], root, serviceEnv);
   background("web", process.execPath, [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "dev", "--port", "4300"], resolve(root, "apps/web"));
-  await ready("http://127.0.0.1:4301/health/ready");
+  await ready(`${apiOrigin}/health/ready`);
   await ready("http://localhost:4300/login");
   await pm(["exec", "playwright", "test", "--config", "playwright.real.config.ts"]);
   if (process.argv.includes("--real-model-smoke") || process.argv.includes("--assistant-smoke")) {

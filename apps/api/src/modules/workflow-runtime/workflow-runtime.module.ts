@@ -21,6 +21,7 @@ import { WorkflowAssistantController } from "./workflow-assistant.controller";
 import { WorkflowCoordinator } from "./workflow-coordinator";
 import { WorkflowOutboxConsumer } from "./workflow-outbox.consumer";
 import { TaskDispatchService } from "./task-dispatch.service";
+import { BullCollectionSimilarityJobs } from "./collection-similarity-queue.service";
 import { PromptEnhancementService } from "./prompt-enhancement.service";
 import { PromptEnhancementController } from "./prompt-enhancement.controller";
 import { AssistantCanvasActionsService } from "./assistant-canvas-actions.service";
@@ -56,6 +57,7 @@ import {
     WorkflowCoordinator,
     WorkflowOutboxConsumer,
     TaskDispatchService,
+    BullCollectionSimilarityJobs,
     { provide: WORKFLOW_RUNTIME_DB, useValue: prisma },
   ],
   exports: [WorkflowAssistantService],

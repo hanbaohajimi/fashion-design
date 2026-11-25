@@ -18,6 +18,7 @@ import { z } from "zod";
 import type { AuthenticatedUser } from "../auth/auth.types";
 import { CurrentUser } from "../auth/current-user.decorator";
 import {
+  collectionRetrySchema,
   createCollectionLookSchema,
   createCollectionSchema,
   forceKeepCollectionLookSchema,
@@ -35,7 +36,7 @@ export class CollectionsController {
   ) {}
 
   @Post()
-  async create(@CurrentUser() user: AuthenticatedUser, @Body() body: unknown) {
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() body: unknown, @Headers("prefer") prefer?: string) {
     const input = this.parse(
       createCollectionSchema,
       body,
@@ -46,6 +47,9 @@ export class CollectionsController {
       user.userId,
       input.heroAssetId,
       input.sourceGarmentType,
+      input.name,
+      input.projectId,
+      input.deferExtraction === true || (prefer ?? "").split(",").some(value => value.trim().toLowerCase() === "respond-async"),
     );
   }
 
@@ -53,7 +57,13 @@ export class CollectionsController {
   async byHero(
     @CurrentUser() user: AuthenticatedUser,
     @Param("heroAssetId") heroAssetId: string,
+    @Query("view") view?: string,
+    @Query("projectId") projectId?: string,
   ) {
+    if (view === "identity") {
+      const id = this.parse(z.string().min(1).max(128), projectId, "INVALID_PROJECT_ID", "请选择当前项目");
+      return this.collections.heroIdentity(user.userId, id, heroAssetId);
+    }
     return this.collections.getByHero(user.userId, heroAssetId);
   }
 
@@ -61,6 +71,10 @@ export class CollectionsController {
   async list(
     @CurrentUser() user: AuthenticatedUser,
     @Query("projectId") projectId: string | undefined,
+    @Query("view") view?: string,
+    @Query("q") q?: string,
+    @Query("limit") limit?: string,
+    @Query("cursor") cursor?: string,
   ) {
     const parsed = z.string().min(1).max(128).safeParse(projectId);
     if (!parsed.success) {
@@ -69,7 +83,8 @@ export class CollectionsController {
         message: "缺少有效的 projectId",
       });
     }
-    return this.collections.list(user.userId, parsed.data);
+    return view === "directory" ? this.collections.directory(user.userId, parsed.data, { q, limit, cursor })
+      : this.collections.list(user.userId, parsed.data);
   }
 
   @Get(":id")
@@ -99,7 +114,9 @@ export class CollectionsController {
   async consistency(
     @CurrentUser() user: AuthenticatedUser,
     @Param("id") collectionId: string,
+    @Query("view") view?: string,
   ) {
+    if (view === "looks") return this.collections.getLookSummary(user.userId, collectionId);
     return this.collections.getConsistency(user.userId, collectionId);
   }
 
@@ -161,6 +178,18 @@ export class CollectionsController {
     return this.collections.forceKeep(user.userId, collectionId, assetId);
   }
 
+  @Post(":id/looks/:assetId/similarity/retry")
+  @HttpCode(202)
+  async retryLookSimilarity(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id") collectionId: string,
+    @Param("assetId") assetId: string,
+    @Body() body: unknown,
+  ) {
+    const input = this.parse(collectionRetrySchema, body, "INVALID_SIMILARITY_RETRY", "请核对款式相似度分析的当前版本");
+    return this.collections.retryLookSimilarity(user.userId, collectionId, assetId, input.expectedUpdatedAt);
+  }
+
   @Patch(":id/dna")
   async updateDna(
     @CurrentUser() user: AuthenticatedUser,
@@ -174,6 +203,13 @@ export class CollectionsController {
       "DNA 更新参数不合法",
     );
     return this.collections.updateDna(user.userId, collectionId, input);
+  }
+
+  @Post(":id/dna/extraction")
+  @HttpCode(202)
+  async retryExtraction(@CurrentUser() user: AuthenticatedUser, @Param("id") id: string, @Body() body: unknown) {
+    const input = this.parse(collectionRetrySchema, body, "INVALID_DNA_EXTRACTION_RETRY", "请核对系列 DNA 的当前版本");
+    return this.collections.retryExtraction(user.userId, id, input.expectedUpdatedAt);
   }
 
   private parse<T>(

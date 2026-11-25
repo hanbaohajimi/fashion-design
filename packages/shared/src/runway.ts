@@ -185,6 +185,11 @@ export interface RunwayShowView {
   updatedAt: string;
   runs: RunwayRunView[];
 }
+export type RunwayShowDirectoryItem = Pick<RunwayShowView, "id" | "title" | "archived" | "updatedAt">;
+export interface RunwayShowDirectoryPage {
+  items: RunwayShowDirectoryItem[];
+  nextCursor: string | null;
+}
 export interface RunwayCapabilities {
   enabled: boolean;
   workerOnline: boolean;

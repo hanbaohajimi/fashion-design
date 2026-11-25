@@ -39,7 +39,7 @@ export function useStudioForm<T>(initial: T, onDirty: (dirty: boolean) => void, 
   const dirty = !sameDraftBaseline(JSON.stringify(draft), baseline);
   const recovery = usePersistentDraft({ value: draft, restore: setDraft, baseline, objectKey: options.draftKey ?? "form", enabled: options.persist !== false });
   useEffect(() => {
-    if (!draftScope || options.persist === false) return;
+    if (!draftScope || options.persist === false || !recovery.ready) return;
     const key = JSON.stringify([draftScope.accountId, draftScope.projectId, draftScope.editor, options.draftKey ?? "form"]);
     const unregister = registerStudioSaveForm(key, async () => ({ value: draft, acknowledge: await recovery.captureAcknowledgement(draft) }));
     const confirmed = (event: Event) => {

@@ -4,13 +4,28 @@ import {
   type PrismaClient,
 } from "@fashion/db";
 import type { CollectionSimilarityJobData } from "@fashion/shared";
+import type { Job } from "bullmq";
 
 import type { ImageEmbedder } from "../clip-embedder";
+import { CollectionEmbeddingCache } from "./collection-embedding-cache";
 
 type SimilarityDatabase = Pick<
   PrismaClient,
   "$transaction" | "collectionLook" | "collectionLookSimilarity"
 >;
+export const COLLECTION_SIMILARITY_EMBED_CONCURRENCY = 4;
+const lookSources = {
+  analysisAttemptId: true,
+  analysisStatus: true,
+  collection: { select: { projectId: true } },
+  designAsset: { select: { projectId: true, url: true } },
+  designAssetId: true,
+  similarityScore: true,
+} satisfies Prisma.CollectionLookSelect;
+
+function isActiveAttempt(status: SimilarityAnalysisStatus) {
+  return status === SimilarityAnalysisStatus.PENDING || status === SimilarityAnalysisStatus.RUNNING;
+}
 
 export interface CollectionSimilarityProcessorDependencies {
   readonly database: SimilarityDatabase;
@@ -21,45 +36,61 @@ export function createCollectionSimilarityProcessor({
   database,
   embedder,
 }: CollectionSimilarityProcessorDependencies) {
+  const embeddingCache = new CollectionEmbeddingCache(embedder);
   return async (
     job: CollectionSimilarityJobData,
   ): Promise<{
     collectionId: string;
     lookCount: number;
     pairCount: number;
+    skipped?: true;
   }> => {
-    const requestedLook = await database.collectionLook.findUnique({
-      where: {
-        collectionId_designAssetId: {
-          collectionId: job.collectionId,
-          designAssetId: job.designAssetId,
-        },
-      },
-      select: { designAssetId: true },
-    });
-    if (!requestedLook) {
-      throw new Error("系列 Look 不存在，无法计算参考相似度");
-    }
-
-    await database.collectionLook.updateMany({
-      where: { collectionId: job.collectionId },
-      data: { analysisStatus: SimilarityAnalysisStatus.RUNNING },
-    });
-
     const looks = await database.collectionLook.findMany({
       where: { collectionId: job.collectionId },
       orderBy: { ordinal: "asc" },
-      select: {
-        designAsset: { select: { url: true } },
-        designAssetId: true,
-      },
+      select: lookSources,
     });
+    const target = looks.find((look) => look.designAssetId === job.designAssetId);
+    if (!target) {
+      throw new Error("系列 Look 不存在，无法计算参考相似度");
+    }
+    const attempt = job.analysisAttemptId ?? null;
+    const skipped = { collectionId: job.collectionId, lookCount: looks.length, pairCount: 0, skipped: true } as const;
+    if (target.analysisAttemptId !== attempt || !isActiveAttempt(target.analysisStatus)) return skipped;
+    if (looks.some((look) => look.designAsset.projectId !== look.collection.projectId)) {
+      throw new Error("系列款图不属于当前项目，无法计算相似度");
+    }
+    // RUNNING also permits a BullMQ retry following a transient inference failure.
+    const claimed = await database.collectionLook.updateMany({
+      where: {
+        collectionId: job.collectionId,
+        designAssetId: job.designAssetId,
+        analysisAttemptId: attempt,
+        analysisStatus: { in: [SimilarityAnalysisStatus.PENDING, SimilarityAnalysisStatus.RUNNING] },
+      },
+      data: { analysisStatus: SimilarityAnalysisStatus.RUNNING },
+    });
+    if (!claimed.count) return skipped;
     const embeddings = new Map<string, readonly number[]>();
-    for (const look of looks) {
-      embeddings.set(
-        look.designAssetId,
-        await embedder.embed(look.designAsset.url),
+    for (
+      let start = 0;
+      start < looks.length;
+      start += COLLECTION_SIMILARITY_EMBED_CONCURRENCY
+    ) {
+      const batch = looks.slice(start, start + COLLECTION_SIMILARITY_EMBED_CONCURRENCY);
+      // 单张图失败后，同批推理仍占用模型资源，须等这一批结束才释放队列任务槽位。
+      const results = await Promise.allSettled(
+        batch.map(async (look) => {
+          const embedding = await embeddingCache.embed(
+            look.designAsset.projectId,
+            look.designAssetId,
+            look.designAsset.url,
+          );
+          embeddings.set(look.designAssetId, embedding);
+        }),
       );
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
     }
 
     const pairs: Array<{
@@ -101,14 +132,29 @@ export function createCollectionSimilarityProcessor({
       }
     }
 
-    await database.$transaction(async (transaction) => {
+    const published = await database.$transaction(async (transaction) => {
       await transaction.$queryRaw(
         Prisma.sql`SELECT "id" FROM "collections" WHERE "id" = ${job.collectionId} FOR UPDATE`,
       );
-      const currentLookCount = await transaction.collectionLook.count({
+      const currentLooks = await transaction.collectionLook.findMany({
         where: { collectionId: job.collectionId },
+        select: lookSources,
       });
-      if (currentLookCount !== looks.length) {
+      const currentSources = new Map(
+        currentLooks.map((look) => [look.designAssetId, look]),
+      );
+      const currentTarget = currentSources.get(job.designAssetId);
+      if (!currentTarget || currentTarget.analysisAttemptId !== attempt || !isActiveAttempt(currentTarget.analysisStatus)) return false;
+      if (
+        currentSources.size !== looks.length ||
+        looks.some((look) => {
+          const current = currentSources.get(look.designAssetId);
+          return !current || current.analysisAttemptId !== look.analysisAttemptId ||
+            current.collection.projectId !== look.collection.projectId ||
+            current.designAsset.projectId !== look.designAsset.projectId ||
+            current.designAsset.url !== look.designAsset.url;
+        })
+      ) {
         throw new Error("系列 Look 集合已变化，重新计算参考相似度");
       }
       await transaction.collectionLookSimilarity.deleteMany({
@@ -119,24 +165,21 @@ export function createCollectionSimilarityProcessor({
           data: pairs,
         });
       }
-      await Promise.all(
-        looks.map((look) =>
-          transaction.collectionLook.update({
-            where: {
-              collectionId_designAssetId: {
-                collectionId: job.collectionId,
-                designAssetId: look.designAssetId,
-              },
-            },
-            data: {
-              analysisStatus: SimilarityAnalysisStatus.READY,
-              similarityScore: minimumByAsset.get(look.designAssetId) ?? null,
-            },
-          }),
-        ),
-      );
+      for (const look of currentLooks) {
+        const similarityScore = minimumByAsset.get(look.designAssetId) ?? null;
+        // Other manual attempts own their status. Their score follows the latest matrix.
+        const preserveStatus = look.analysisAttemptId !== null && look.designAssetId !== job.designAssetId;
+        if (look.similarityScore === similarityScore &&
+          (preserveStatus || look.analysisStatus === SimilarityAnalysisStatus.READY)) continue;
+        await transaction.collectionLook.update({
+          where: { collectionId_designAssetId: { collectionId: job.collectionId, designAssetId: look.designAssetId } },
+          data: { ...(preserveStatus ? {} : { analysisStatus: SimilarityAnalysisStatus.READY }), similarityScore },
+        });
+      }
+      return true;
     });
 
+    if (!published) return skipped;
     return {
       collectionId: job.collectionId,
       lookCount: looks.length,
@@ -147,12 +190,16 @@ export function createCollectionSimilarityProcessor({
 
 export async function markCollectionSimilarityFailed(
   database: Pick<PrismaClient, "collectionLook">,
-  job: CollectionSimilarityJobData,
+  job: Pick<Job<CollectionSimilarityJobData>, "data" | "finishedOn">,
 ): Promise<void> {
+  // BullMQ 对可重试和终止的尝试都会发出 failed，只有终止时才有 finishedOn。
+  if (typeof job.finishedOn !== "number") return;
   await database.collectionLook.updateMany({
     where: {
-      collectionId: job.collectionId,
-      analysisStatus: SimilarityAnalysisStatus.RUNNING,
+      collectionId: job.data.collectionId,
+      designAssetId: job.data.designAssetId,
+      analysisAttemptId: job.data.analysisAttemptId ?? null,
+      analysisStatus: { in: [SimilarityAnalysisStatus.PENDING, SimilarityAnalysisStatus.RUNNING] },
     },
     data: { analysisStatus: SimilarityAnalysisStatus.FAILED },
   });

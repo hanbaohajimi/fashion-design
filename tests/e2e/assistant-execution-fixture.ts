@@ -151,8 +151,11 @@ export async function assistantExecutionFixture(
     },
   );
   await page.route("**/api/generations/task-*", async (route) => {
-    if (route.request().method() !== "DELETE") return route.fallback();
     const id = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: { id, status: progress.cancelTaskIds.includes(id) ? "running" : "canceled" } });
+    }
+    if (route.request().method() !== "DELETE") return route.fallback();
     state.cancelRequests.push(id);
     if (state.holdCancel) await state.holdCancel;
     if (state.failCancel && id === "task-2")

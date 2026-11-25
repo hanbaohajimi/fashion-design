@@ -6,7 +6,7 @@ import type { StudioSummary } from "@fashion/shared";
 const AssetNames = createContext<ReadonlyMap<string, string>>(new Map());
 
 export function studioAssetNames(data: Pick<StudioSummary, "assets">) {
-  return new Map(data.assets.map((asset, index) => [asset.id, `设计图片 ${index + 1}`]));
+  return new Map(data.assets.map((asset, index) => [asset.id, asset.name || `设计图片 ${index + 1}`]));
 }
 
 export function StudioAssetNames({

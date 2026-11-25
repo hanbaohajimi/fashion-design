@@ -1,4 +1,5 @@
 import type { AiGenerationRequest } from "@fashion/ai";
+import { openUprightImage } from "@fashion/image";
 import { imageAnnotationsSvg, imageOutpaintSchema } from "@fashion/shared";
 import sharp from "sharp";
 import type { ThumbnailStorage } from "../storage";
@@ -21,7 +22,8 @@ export class ImageEditValidationError extends Error {
 /** Source and selection are aligned in upright source coordinates, before submission. */
 export async function prepareInpaintInputs(source: Buffer, mask: Buffer) {
   try {
-    const original = await sharp(source, IMAGE_DECODE_OPTIONS).rotate().toColourspace("srgb").ensureAlpha().png().toBuffer();
+    const { image } = await openUprightImage(source, IMAGE_DECODE_OPTIONS);
+    const original = await image.toColourspace("srgb").ensureAlpha().png().toBuffer();
     const selection = await sharp(mask, IMAGE_DECODE_OPTIONS).metadata();
     if (!selection.hasAlpha) throw new Error("蒙版需要透明通道，透明区域才会重绘");
     const normalizedMask = await sharp(mask, IMAGE_DECODE_OPTIONS).rotate().toColourspace("srgb").ensureAlpha().png().toBuffer();
@@ -167,14 +169,8 @@ export async function prepareImageEdit(
   if (!request.imageEdit || !storage.downloadUrl)
     throw new Error("图片编辑存储未配置");
   let image: Buffer;
-  const sourcePng = await sharp(source, IMAGE_DECODE_OPTIONS)
-    .rotate()
-    .png()
-    .toBuffer();
-  const size = await sharp(sourcePng).metadata();
-  const width = size.width;
-  const height = size.height;
-  if (!width || !height) throw new Error("无法读取图片尺寸");
+  const { image: original, width, height } = await openUprightImage(source, IMAGE_DECODE_OPTIONS);
+  const sourcePng = await original.png().toBuffer();
   const prefix = `image-edit/${taskId}`;
   if (request.imageEdit.intent === "outpaint") {
     const outpaint = outpaintFrame(request, width, height);
@@ -296,8 +292,8 @@ export async function finishImageEdit(
         "IMAGE_EDIT_INVALID_INPUT",
         "扩图结果缺少原图，无法保护原始画面",
       );
-    const original = await sharp(source, IMAGE_DECODE_OPTIONS)
-      .rotate()
+    const { image } = await openUprightImage(source, IMAGE_DECODE_OPTIONS);
+    const original = await image
       .toColourspace("srgb")
       .ensureAlpha()
       .raw()

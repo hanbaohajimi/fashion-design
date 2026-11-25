@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { runwayRequiredAbilities } from "@fashion/shared";
 import type {
   RunwayCapabilities,
   RunwayRunView,
   RunwayShowView,
+  RunwayShowDirectoryItem,
   StudioSummary,
 } from "@fashion/shared";
 import {
@@ -17,24 +18,35 @@ import {
   Skeleton,
 } from "../../components/ui";
 import { StudioPageHeader } from "../studio/StudioPageHeader";
+import { useDraftScope } from "../../components/drafts/use-persistent-draft";
+import { userFacingError } from "../../components/user-facing-error";
+import { StudioApiError } from "../studio/studio-api";
 import type { StudioPanelProps } from "../studio/use-studio-form";
 import {
   archiveRunway,
   fetchRunwayCapabilities,
   fetchRunwayRun,
   fetchRunwayShow,
-  fetchRunwayShows,
+  fetchRunwayDirectory,
   startRunway,
   watchRunway,
 } from "./runway-api";
 import { RunwayDraftEditor } from "./RunwayDraftEditor";
 import { RunwayRunPanel } from "./RunwayRunPanel";
 import { RunwayInputSnapshot } from "./RunwayInputSnapshot";
+import { RunwayShowDirectory } from "./RunwayShowDirectory";
+import { matchesRunwayStart, runwayStartReceipts, type RunwayStartIntent } from "./runway-start-receipts";
 import { RUNWAY_STATUS_LABELS, type RunwayReferenceKind, type RunwayReferencePicker } from "./runway-ui";
 import styles from "./runway.module.css";
 
-export function RunwayWorkspace(
-  props: StudioPanelProps & {
+function withRun(show: RunwayShowView | undefined, next: RunwayRunView) {
+  if (!show || show.id !== next.showId || show.projectId !== next.projectId) return show;
+  const known = show.runs.find(item => item.id === next.id);
+  if (known && known.version > next.version) return show;
+  return { ...show, runs: known ? show.runs.map(item => item.id === next.id ? next : item) : [next, ...show.runs] };
+}
+
+type RunwayWorkspaceProps = StudioPanelProps & {
     readonly data: StudioSummary;
     readonly initialShowId?: string | undefined;
     readonly initialRunId?: string | undefined;
@@ -45,30 +57,42 @@ export function RunwayWorkspace(
     readonly onReferenceRequested?: (() => void) | undefined;
     readonly embedded?: boolean;
     readonly active?: boolean;
-  },
-) {
+  };
+
+export function RunwayWorkspace(props: RunwayWorkspaceProps) {
+  const accountId = useDraftScope()?.accountId;
+  return <RunwayProject key={JSON.stringify([accountId, props.projectId])} {...props} accountId={accountId} />;
+}
+function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undefined }) {
   const [capabilities, setCapabilities] = useState<RunwayCapabilities | null>(
     null,
   );
   const active = props.active ?? true;
-  const [shows, setShows] = useState<RunwayShowView[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(
-    props.initialShowId ?? null,
-  );
+  const [shows, setShows] = useState<RunwayShowDirectoryItem[]>([]);
+  const [selected, setSelected] = useState<RunwayShowView | undefined>();
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const routeKey = JSON.stringify([props.initialShowId, props.initialRunId, props.initialNew]);
+  const suspended = useRef<{ routeKey: string; showId?: string; runId?: string; draftOpen: boolean } | null>(null);
   const [run, setRun] = useState<RunwayRunView | null>(null);
   const [openRequestedDraft] = useState(Boolean(props.requestedReference));
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [selectionChanged, setSelectionChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draftOpen, setDraftOpen] = useState(!props.initialRunId);
   const [draftDirty, setDraftDirty] = useState(false);
   const [imageDirty, setImageDirty] = useState(false);
   const [progressError, setProgressError] = useState<string | null>(null);
   const [connectionVersion, reconnect] = useState(0);
-  const packet = useRef<{ signature: string; key: string } | null>(null);
-  const refreshFlights = useRef(new Map<string, boolean>());
+  const [receipts] = useState(() => runwayStartReceipts(props.accountId, props.projectId));
+  const [pendingStart, setPendingStart] = useState<RunwayStartIntent | null>(null);
+  const refreshFlights = useRef(new Map<string, { again: boolean; signal?: AbortSignal }>());
+  const subscription = useRef<{ runId: string; lastEventId: string } | null>(null);
   const selectionEpoch = useRef(0);
   const actionFlight = useRef(false);
+  const archiveRequest = useRef<{ signature: string; key: string } | null>(null);
   const mounted = useRef(true);
   const onDirty = props.onDirty;
   useEffect(() => {
@@ -81,7 +105,7 @@ export function RunwayWorkspace(
       mounted.current = false;
     };
   }, []);
-  const selected = shows.find((show) => show.id === selectedId);
+  const selectedId = selected?.id;
   const runId = run?.id;
   const runStatus = run?.status;
   const editable =
@@ -105,61 +129,79 @@ export function RunwayWorkspace(
   const receiveRun = useCallback(
     (next: RunwayRunView) => {
       if (!mounted.current) return;
+      if (next.projectId !== props.projectId || next.showId !== selectedId) {
+        setError("制作记录与当前作品不一致，请重新读取。");
+        setSelectionChanged(true);
+        return;
+      }
       setRun((current) =>
         current?.id === next.id && current.version > next.version
           ? current
           : next,
       );
-      setSelectedId(next.showId);
-      setShows((current) =>
-        current.map((show) =>
-          show.id === next.showId
-            ? {
-                ...show,
-                runs: show.runs.some((item) => item.id === next.id)
-                  ? show.runs.map((item) =>
-                      item.id === next.id && item.version <= next.version
-                        ? next
-                        : item,
-                    )
-                  : [next, ...show.runs],
-              }
-            : show,
-        ),
-      );
+      setSelected(show => withRun(show, next));
       updateUrl(next.showId, next.id);
     },
-    [updateUrl],
+    [props.projectId, selectedId, updateUrl],
   );
+  const openShow = useCallback((show?: RunwayShowView, requested?: RunwayRunView, openDraft = false) => {
+    const intent = show && receipts.read(show.id);
+    const recovered = intent && show?.runs.find(item => matchesRunwayStart(item, intent));
+    if (show && recovered && intent) receipts.clear(show.id, intent);
+    setPendingStart(recovered ? null : intent ?? null);
+    const latest = requested ?? recovered ?? show?.runs.find(item => item.modelSnapshot.mode === "live") ?? show?.runs[0];
+    setSelected(show);
+    setRun(latest ?? null);
+    setError(null);
+    setProgressError(null);
+    setSelectionChanged(false);
+    setDraftOpen(openDraft || !latest);
+    return latest;
+  }, [receipts]);
   const load = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal: AbortSignal) => {
       try {
         const nextCapabilities = await fetchRunwayCapabilities(
           props.projectId,
           signal,
         );
-        if (signal?.aborted) return;
+        signal.throwIfAborted();
         setCapabilities(nextCapabilities);
         if (nextCapabilities.enabled) {
-          const nextShows = await fetchRunwayShows(props.projectId, signal);
-          if (signal?.aborted) return;
-          setShows(nextShows);
+          const resume = suspended.current?.routeKey === routeKey ? suspended.current : null;
+          const showId = resume ? resume.showId : props.initialShowId;
+          const requestedId = resume ? resume.runId : props.initialRunId;
+          const openingNew = resume ? !resume.showId : props.initialNew;
+          const recent = fetchRunwayDirectory(props.projectId, { limit: 6 }, signal);
+          let defaultShowId: string | undefined;
+          if (showId || requestedId || openingNew) {
+            // A bookmarked work can open independently of the menu's shortcuts.
+            void recent.then(page => { if (!signal.aborted) setShows(page.items); }, () => undefined);
+          } else {
+            const page = await recent;
+            signal.throwIfAborted();
+            setShows(page.items);
+            defaultShowId = page.items.find(item => !item.archived)?.id;
+            if (!defaultShowId && page.nextCursor) {
+              const activeShows = await fetchRunwayDirectory(props.projectId, { archived: "active", limit: 1 }, signal);
+              signal.throwIfAborted();
+              defaultShowId = activeShows.items[0]?.id;
+            }
+          }
           let requestedRun =
-            props.initialRunId && !props.initialShowId
+            requestedId && !showId
               ? await fetchRunwayRun(
                   props.projectId,
-                  props.initialRunId,
+                  requestedId,
                   signal,
                 )
               : undefined;
-          if (requestedRun && requestedRun.projectId !== props.projectId)
+          if (requestedRun && (requestedRun.projectId !== props.projectId || requestedRun.id !== requestedId))
             throw new Error("该制作记录不属于当前项目");
           const wantedShowId =
-            props.initialShowId ??
+            showId ??
             requestedRun?.showId ??
-            (props.initialNew
-              ? undefined
-              : nextShows.find((item) => !item.archived)?.id);
+            defaultShowId;
           if (wantedShowId) {
             const current = await fetchRunwayShow(
               props.projectId,
@@ -172,46 +214,37 @@ export function RunwayWorkspace(
               current.projectId !== props.projectId
             )
               throw new Error("服装秀记录不属于当前项目");
-            setSelectedId(current.id);
-            if (props.initialRunId)
+            if (requestedId)
               requestedRun ??=
-                current.runs.find((item) => item.id === props.initialRunId) ??
+                current.runs.find((item) => item.id === requestedId) ??
                 (await fetchRunwayRun(
                   props.projectId,
-                  props.initialRunId,
+                  requestedId,
                   signal,
                 ));
             if (
               requestedRun &&
-              (requestedRun.showId !== current.id ||
+              (requestedRun.id !== requestedId || requestedRun.showId !== current.id ||
                 requestedRun.projectId !== props.projectId)
             )
               throw new Error(
                 "请选择当前服装秀的制作记录。",
               );
-            const chosenRun = requestedRun ?? current.runs.find((item) => item.modelSnapshot.mode === "live") ?? current.runs[0];
+            signal.throwIfAborted();
+            const includedId = requestedRun?.id;
             const detail =
-              chosenRun &&
-              !current.runs.some((item) => item.id === chosenRun.id)
-                ? { ...current, runs: [...current.runs, chosenRun] }
+              requestedRun && !current.runs.some((item) => item.id === includedId)
+                ? { ...current, runs: [...current.runs, requestedRun] }
                 : current;
-            setShows([
-              detail,
-              ...nextShows.filter((item) => item.id !== detail.id),
-            ]);
-            if (chosenRun) {
-              setRun(chosenRun);
-              setDraftOpen(openRequestedDraft);
-            }
+            openShow(detail, requestedRun, resume?.draftOpen ?? openRequestedDraft);
+          } else {
+            openShow();
           }
+          suspended.current = null;
         }
+        setLoadError(null);
       } catch (cause) {
-        if (!signal?.aborted)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "服装秀暂时无法读取，请重试",
-          );
+        if (!signal.aborted) setLoadError(userFacingError(cause, "服装秀资料暂时无法读取，请重试。"));
       } finally {
         if (!signal?.aborted) setLoading(false);
       }
@@ -222,194 +255,218 @@ export function RunwayWorkspace(
       props.initialRunId,
       props.initialNew,
       openRequestedDraft,
+      openShow,
+      routeKey,
     ],
   );
   useEffect(() => {
     const controller = new AbortController();
-    const timer = setTimeout(() => void load(controller.signal), 0);
+    const timer = setTimeout(() => { setLoading(true); void load(controller.signal); }, 0);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [load]);
+  }, [load, loadAttempt]);
+  const applyCapabilities = useEffectEvent((next: RunwayCapabilities) => {
+    if (next.enabled && !capabilities?.enabled) {
+      setLoadAttempt(attempt => attempt + 1);
+    } else {
+      if (!next.enabled && capabilities?.enabled) {
+        suspended.current = { routeKey, ...(selected ? { showId: selected.id } : {}), ...(runId ? { runId } : {}), draftOpen };
+      }
+      setCapabilities(next);
+    }
+  });
   useEffect(() => {
-    if (!active) return;
-    const controller = new AbortController();
-    const timer = setInterval(() => {
+    if (!active || loading || loadError) return;
+    let controller: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
       if (document.hidden) return;
-      void fetchRunwayCapabilities(props.projectId, controller.signal).then(
-        setCapabilities,
-        () => undefined,
-      );
-    }, 15000);
-    return () => {
-      clearInterval(timer);
-      controller.abort();
+      const current = new AbortController();
+      controller = current;
+      try {
+        const next = await fetchRunwayCapabilities(props.projectId, current.signal);
+        if (!current.signal.aborted) applyCapabilities(next);
+      } catch { /* The last verified capabilities remain on screen. */ }
+      finally { if (!current.signal.aborted) timer = setTimeout(check, 15000); }
     };
-  }, [props.projectId, active]);
-  const refreshRun = useCallback(async () => {
-    if (!runId) return;
-    if (refreshFlights.current.has(runId)) {
-      refreshFlights.current.set(runId, true);
+    const visibility = () => {
+      clearTimeout(timer); controller?.abort();
+      if (!document.hidden) void check();
+    };
+    if (!document.hidden) timer = setTimeout(check, 15000);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      clearTimeout(timer); controller?.abort();
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [props.projectId, active, loading, loadError]);
+  const refreshRun = useCallback(async (signal?: AbortSignal) => {
+    if (!runId || signal?.aborted) return;
+    const previous = refreshFlights.current.get(runId);
+    if (previous && !previous.signal?.aborted) {
+      previous.again = true;
       return;
     }
-    refreshFlights.current.set(runId, false);
+    const flight = { again: false, ...(signal ? { signal } : {}) };
+    refreshFlights.current.set(runId, flight);
     const epoch = selectionEpoch.current;
     try {
       do {
-        refreshFlights.current.set(runId, false);
-        const next = await fetchRunwayRun(props.projectId, runId);
-        if (!mounted.current) return;
-        if (next.id !== runId || next.projectId !== props.projectId)
-          throw new Error("该制作记录不属于当前项目");
-        if (selectionEpoch.current === epoch) setProgressError(null);
-        setRun((current) =>
-          current?.id === next.id &&
-          current.showId === next.showId &&
-          current.version <= next.version
-            ? next
-            : current,
-        );
-        setShows((current) =>
-          current.map((show) =>
-            show.id === next.showId
-              ? {
-                  ...show,
-                  runs: show.runs.map((item) =>
-                    item.id === next.id && item.version <= next.version
-                      ? next
-                      : item,
-                  ),
-                }
-              : show,
-          ),
-        );
+        flight.again = false;
+        try {
+          const next = await fetchRunwayRun(props.projectId, runId, signal);
+          if (!mounted.current || signal?.aborted) return;
+          if (next.id !== runId || next.projectId !== props.projectId)
+            throw new Error("该制作记录不属于当前项目");
+          if (selectionEpoch.current === epoch) setProgressError(null);
+          setRun((current) =>
+            current?.id === next.id &&
+            current.showId === next.showId &&
+            current.version <= next.version
+              ? next
+              : current,
+          );
+          setSelected(show => withRun(show, next));
+        } catch (cause) {
+          if (!mounted.current || signal?.aborted || selectionEpoch.current !== epoch) return;
+          // An event received during the failed request still needs its own refresh.
+          if (!flight.again)
+            setProgressError(cause instanceof Error ? cause.message : "进度暂时无法读取。");
+        }
       } while (
-        refreshFlights.current.get(runId) &&
+        flight.again &&
         mounted.current &&
+        !signal?.aborted &&
         selectionEpoch.current === epoch
       );
-    } catch (cause) {
-      if (mounted.current && selectionEpoch.current === epoch)
-        setProgressError(cause instanceof Error ? cause.message : "进度暂时无法读取。");
     } finally {
-      refreshFlights.current.delete(runId);
+      if (refreshFlights.current.get(runId) === flight) refreshFlights.current.delete(runId);
     }
   }, [props.projectId, runId]);
+  const watching = Boolean(capabilities?.enabled && runStatus && ["QUEUED", "RUNNING", "WAITING_INPUT"].includes(runStatus));
   useEffect(() => {
-    if (
-      !active || !runId ||
-      !runStatus ||
-      !["QUEUED", "RUNNING", "WAITING_INPUT"].includes(runStatus)
-    )
-      return;
-    const controller = new AbortController();
-    void watchRunway(
-      props.projectId,
-      runId,
-      controller.signal,
-      () => void refreshRun(),
-      () => { if (!controller.signal.aborted) setProgressError("进度连接中断，正在重新连接。"); },
-    );
-    return () => controller.abort();
-  }, [props.projectId, runId, runStatus, refreshRun, active, connectionVersion]);
-  const selectShow = async (show?: RunwayShowView) => {
-    if (!(await props.beforeChange())) return;
+    if (!active || !runId || !watching) return;
+    let controller: AbortController | undefined;
+    const connect = () => {
+      controller?.abort();
+      if (document.hidden) return;
+      const resuming = subscription.current?.runId === runId;
+      if (!resuming || !subscription.current) subscription.current = { runId, lastEventId: "" };
+      controller = new AbortController();
+      const { signal } = controller;
+      if (resuming) void refreshRun(signal);
+      void watchRunway(props.projectId, runId, signal, () => void refreshRun(signal), () => {
+        if (!signal.aborted) setProgressError("进度连接中断，正在重新连接。");
+      }, subscription.current);
+    };
+    connect();
+    document.addEventListener("visibilitychange", connect);
+    return () => { controller?.abort(); document.removeEventListener("visibilitychange", connect); };
+  }, [props.projectId, runId, watching, refreshRun, active, connectionVersion]);
+  const selectShow = async (id?: string, signal?: AbortSignal): Promise<boolean> => {
+    if (signal?.aborted || !(await props.beforeChange()) || signal?.aborted || !mounted.current) return false;
     const epoch = ++selectionEpoch.current;
-    setBusy(Boolean(show));
+    setBusy(Boolean(id));
     try {
-      const detail = show
-        ? await fetchRunwayShow(props.projectId, show.id)
+      const detail = id
+        ? await fetchRunwayShow(props.projectId, id, signal)
         : undefined;
-      if (!mounted.current || epoch !== selectionEpoch.current) return;
+      if (!mounted.current || signal?.aborted || epoch !== selectionEpoch.current) return false;
       if (
         detail &&
-        (detail.id !== show?.id || detail.projectId !== props.projectId)
+        (detail.id !== id || detail.projectId !== props.projectId)
       )
         throw new Error("服装秀记录不属于当前项目");
       props.onDirty(false);
       setDraftDirty(false);
       setImageDirty(false);
       setProgressError(null);
-      if (detail)
-        setShows((current) => [
-          detail,
-          ...current.filter((item) => item.id !== detail.id),
-        ]);
-      setSelectedId(detail?.id ?? null);
-      const latest = detail?.runs.find((item) => item.modelSnapshot.mode === "live") ?? detail?.runs[0];
-      setRun(latest ?? null);
-      setDraftOpen(!latest);
+      if (detail) rememberShow(detail);
+      const latest = openShow(detail);
+      if (loadError) setDirectoryOpen(false);
+      setLoadError(null);
       setError(null);
+      setSelectionChanged(false);
       updateUrl(detail?.id ?? null, latest?.id ?? null);
+      return true;
     } catch (cause) {
-      if (epoch === selectionEpoch.current)
-        setError(
-          cause instanceof Error ? cause.message : "无法切换服装秀，请重试",
-        );
+      if (!mounted.current || signal?.aborted || epoch !== selectionEpoch.current) return false;
+      if (signal) throw cause;
+      setError(userFacingError(cause, "无法切换服装秀，请重试。"));
+      return false;
     } finally {
-      if (epoch === selectionEpoch.current) setBusy(false);
+      if (mounted.current && epoch === selectionEpoch.current) setBusy(false);
     }
   };
+  function rememberShow({ id, title, archived, updatedAt }: RunwayShowDirectoryItem) {
+    setShows(current => [{ id, title, archived, updatedAt }, ...current.filter(item => item.id !== id)].slice(0, 6));
+  }
   const onSavedShow = (show: RunwayShowView) => {
-    setShows((current) => [
-      show,
-      ...current.filter((item) => item.id !== show.id),
-    ]);
-    setSelectedId(show.id);
+    rememberShow(show);
+    setSelected(show);
+    setPendingStart(receipts.read(show.id));
     setError(null);
     updateUrl(show.id, run?.id ?? null);
   };
   const start = async () => {
-    if (!selected || !(await props.beforeChange()) || actionFlight.current)
-      return;
-    actionFlight.current = true;
+    if (!selected || actionFlight.current) return;
     const epoch = selectionEpoch.current;
+    if (!(await props.beforeChange()) || actionFlight.current || !mounted.current || epoch !== selectionEpoch.current) return;
+    actionFlight.current = true;
     setDraftDirty(false);
     setImageDirty(false);
     setBusy(true);
     setError(null);
-    const signature = `${selected.id}:${selected.version}`;
-    if (packet.current?.signature !== signature)
-      packet.current = { signature, key: crypto.randomUUID() };
+    const intent = receipts.begin(selected.id, selected.version);
+    setPendingStart(intent);
     try {
       const next = await startRunway(
         props.projectId,
-        selected,
-        packet.current.key,
+        { id: selected.id, version: intent.expectedVersion },
+        intent.requestKey,
       );
+      if (next.showId !== selected.id || next.projectId !== props.projectId ||
+          (next.modelSnapshot.startRequest !== undefined && !matchesRunwayStart(next, intent))) {
+        throw new Error("制作回执与当前请求不一致，请重新核对。");
+      }
+      receipts.clear(selected.id, intent);
       if (!mounted.current || epoch !== selectionEpoch.current) return;
+      setPendingStart(null);
       receiveRun(next);
       setDraftOpen(false);
-      packet.current = null;
     } catch (cause) {
-      if (epoch === selectionEpoch.current)
-        setError(
-          cause instanceof Error ? cause.message : "开始制作失败，请重试",
-        );
+      if (!mounted.current || epoch !== selectionEpoch.current) return;
+      if (cause instanceof StudioApiError && [400, 403, 404, 409, 422].includes(cause.status)) {
+        receipts.clear(selected.id, intent);
+        setPendingStart(null);
+        setSelectionChanged(cause.status === 409);
+      }
+      setError(userFacingError(cause, "开始制作的回执尚未收到，请确认原请求。"));
     } finally {
       actionFlight.current = false;
-      setBusy(false);
+      if (mounted.current && epoch === selectionEpoch.current) setBusy(false);
     }
   };
+  const directory = directoryOpen && capabilities?.enabled && <RunwayShowDirectory projectId={props.projectId}
+    selectedId={loadError ? null : selectedId ?? null} onSelect={selectShow} onClose={() => setDirectoryOpen(false)} />;
   if (loading)
     return (
       <div className={styles.shell}>
         <Skeleton className={styles.loading} />
       </div>
     );
-  if (!capabilities)
+  if (loadError || !capabilities)
     return (
       <div className={styles.shell}>
-        <Notice tone="error" action={<Button
-          onClick={() => {
-            setLoading(true);
-            setError(null);
-            void load();
-          }}
-        >
-          重新加载
-        </Button>}>{error ?? "服装秀暂时无法打开"}</Notice>
+        <Notice tone="error" action={
+          <div className={styles.toolbar}>
+            <Button onClick={() => { setLoading(true); setLoadAttempt(value => value + 1); }}>重新加载</Button>
+            {capabilities?.enabled && <Button data-guide="runway-show-menu" onClick={() => setDirectoryOpen(true)}>打开作品目录</Button>}
+          </div>
+        }>{loadError ?? "服装秀暂时无法打开"}</Notice>
+        {directory}
       </div>
     );
   if (!capabilities.enabled)
@@ -422,6 +479,7 @@ export function RunwayWorkspace(
     );
   const title = selected?.title ?? (editable ? "新建服装秀" : "服装秀");
   const showDraft = !run || draftOpen;
+  const unfinished = selected?.runs.find(item => ["QUEUED", "RUNNING", "WAITING_INPUT"].includes(item.status));
   const canProduce = capabilities.mode === "live" && capabilities.workerOnline;
   const startReady = canProduce && runwayRequiredAbilities("start", selected?.draft.withMusic ?? false)
     .every((ability) => capabilities.capabilities[ability] === true);
@@ -436,39 +494,64 @@ export function RunwayWorkspace(
     receiveRun(next);
   };
   const archive = async () => {
-    if (!selected || !(await props.beforeChange())) return;
+    const epoch = selectionEpoch.current;
+    if (!selected || !(await props.beforeChange()) || !mounted.current || epoch !== selectionEpoch.current || actionFlight.current) return;
+    actionFlight.current = true;
     setBusy(true);
+    const signature = JSON.stringify([selected.id, selected.version, !selected.archived]);
+    if (archiveRequest.current?.signature !== signature) archiveRequest.current = { signature, key: crypto.randomUUID() };
     try {
-      onSavedShow(await archiveRunway(props.projectId, selected, crypto.randomUUID()));
+      const saved = await archiveRunway(props.projectId, selected, archiveRequest.current.key);
+      if (!mounted.current || epoch !== selectionEpoch.current) return;
+      archiveRequest.current = null;
+      setSelectionChanged(false);
+      onSavedShow(saved);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "归档失败，请重试");
-    } finally { setBusy(false); }
+      if (mounted.current && epoch === selectionEpoch.current) {
+        setSelectionChanged(cause instanceof StudioApiError && cause.status === 409);
+        setError(userFacingError(cause, "归档状态暂未确认，请重试。"));
+      }
+    } finally {
+      actionFlight.current = false;
+      if (mounted.current && epoch === selectionEpoch.current) setBusy(false);
+    }
   };
   return (
     <div className={styles.shell}>
-      <StudioPageHeader title={title} titleControl={shows.length > 0 && (editable || shows.length > 1) ? (
+      <StudioPageHeader title={title} titleControl={shows.length > 0 || selected || props.initialNew ? (
         <Menu label="服装秀菜单" align="start" disabled={busy} className={styles.showMenu}
+          guideAnchor="runway-show-menu"
           trigger={<h2>{title}<span aria-hidden="true" className={styles.caret} /></h2>}>
           {editable && selected && <Button onClick={() => void selectShow()}>新建服装秀</Button>}
-          {shows.filter((item) => item.id !== selectedId).map((item) => <Button key={item.id} onClick={() => void selectShow(item)}>
+          <Button onClick={() => setDirectoryOpen(true)}>全部服装秀</Button>
+          {shows.filter((item) => item.id !== selectedId).slice(0, 4).map((item) => <Button key={item.id} onClick={() => void selectShow(item.id)}>
             {item.title}{item.archived ? "（已归档）" : ""}
           </Button>)}
           {editable && selected && run && !showDraft && !selected.archived &&
             (run.modelSnapshot.mode !== "live" || ["SUCCEEDED", "CANCELED", "FAILED", "NEEDS_ATTENTION"].includes(run.status)) &&
             <Button onClick={async () => { if (await props.beforeChange()) setDraftOpen(true); }}>编辑制作需求</Button>}
-          {editable && selected && (selected.archived || !run || !["QUEUED", "RUNNING", "WAITING_INPUT"].includes(run.status)) && <Button onClick={() => void archive()}>{selected.archived ? "恢复服装秀" : "归档服装秀"}</Button>}
+          {unfinished && unfinished.id !== runId && <Button onClick={() => void switchRun(unfinished.id)}>查看未结束的制作</Button>}
+          {editable && selected && (selected.archived || !unfinished) && <Button onClick={() => void archive()}>{selected.archived ? "恢复服装秀" : "归档服装秀"}</Button>}
         </Menu>) : undefined}
         actions={run && showDraft ? <Button onClick={async () => { if (await props.beforeChange()) setDraftOpen(false); }}>返回本次制作</Button> : undefined}
       />
+      {directory}
       {editable && (showDraft || (run && ["RUNNING", "QUEUED", "WAITING_INPUT", "FAILED", "NEEDS_ATTENTION"].includes(run.status))) &&
         (!canProduce || (showDraft && !startReady)) && <Notice tone="warning">
           {capabilities.mode !== "live" ? "真实生成尚未启用，可以先保存需求。"
             : !capabilities.workerOnline ? "制作服务暂时离线，请稍后再试。"
               : "当前需求所需的生成服务暂不可用，可以先保存需求。"}
         </Notice>}
-      {error && <Notice tone="error" onClose={() => setError(null)}>{error}</Notice>}
+      {error && <Notice tone="error" onClose={() => setError(null)} action={selectionChanged && selected &&
+        <Button onClick={() => void selectShow(selected.id)}>读取最新作品</Button>}>{error}</Notice>}
+      {pendingStart && busy && <Notice tone="info">正在确认制作请求…</Notice>}
+      {pendingStart && !busy && <Notice tone="warning" action={editable && selected && !selected.archived &&
+        <Button onClick={() => void start()}>确认原制作请求</Button>}>
+        第 {pendingStart.expectedVersion} 版需求的制作回执待确认。若上次未受理，确认后将按该版需求开始制作。
+      </Notice>}
       {progressError && run && !showDraft && <Notice tone="warning" action={<Button onClick={() => {
-        void refreshRun(); reconnect((value) => value + 1);
+        if (watching) reconnect(value => value + 1);
+        else void refreshRun();
       }}>重试连接</Button>}>{progressError}</Notice>}
       {selected?.archived && <Notice tone="info">该服装秀已归档。</Notice>}
       {!editable && !selected ? <EmptyState title="还没有服装秀作品" /> : showDraft ? <>
@@ -477,7 +560,7 @@ export function RunwayWorkspace(
           existing={selected} onPickReference={props.onPickReference ?? (props.onPickFromCanvas
             ? (kind) => props.onPickFromCanvas?.(kind, selected?.id ?? null, run?.id ?? null) : undefined)}
           requestedReference={props.requestedReference} onReferenceRequested={props.onReferenceRequested} onSavedShow={onSavedShow} />
-        {editable && selected && !selected.archived && !draftDirty && <div className={styles.productionActions}>
+        {editable && selected && !selected.archived && !draftDirty && !pendingStart && <div className={styles.productionActions}>
           <Button variant="primary" loading={busy} disabled={!startReady || (run?.modelSnapshot.mode === "live" && (run.status === "RUNNING" || run.status === "QUEUED"))}
             onClick={() => void start()}>开始制作服装秀</Button>
         </div>}

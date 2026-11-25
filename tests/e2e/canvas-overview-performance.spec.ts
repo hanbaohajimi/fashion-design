@@ -8,7 +8,13 @@ test.setTimeout(150_000);
 test.use({ trace: "off", video: "off" });
 
 async function sample(page: Page, target: "canvas" | "overview") {
-  if (target === "canvas") await page.getByRole("button", { name: "抓手工具", exact: true }).click();
+  const anchor = page.locator('.tl-shape[data-shape-id="shape:canvas-material-55"]');
+  const initial = await anchor.boundingBox();
+  if (!initial) throw new Error("取样用的画布素材没有布局");
+  if (target === "canvas") {
+    await page.getByLabel("无限白板", { exact: true }).click({ position: { x: 30, y: 120 } });
+    await page.keyboard.down("Space");
+  }
   const box = await (target === "canvas" ? page.getByLabel("无限白板", { exact: true }) : page.getByRole("application", { name: "画布总览导航", exact: true })).boundingBox();
   if (!box) throw new Error("导航区域尚未显示");
   const x = box.x + box.width * (target === "canvas" ? .6 : .5), y = box.y + box.height * .5;
@@ -35,7 +41,10 @@ async function sample(page: Page, target: "canvas" | "overview") {
     await page.waitForTimeout(60); step++;
   }
   await page.mouse.up();
+  if (target === "canvas") await page.keyboard.up("Space");
   const result = await measurement;
+  const moved = await anchor.boundingBox();
+  expect(moved && Math.hypot(moved.x - initial.x, moved.y - initial.y)).toBeGreaterThan(1);
   const responses = [...result.responses].sort((a, b) => a - b);
   return { fps: 1000 * result.intervals.length / result.intervals.reduce((sum, n) => sum + n, 0),
     over33_3Percent: result.intervals.filter(n => n > 33.3).length / result.intervals.length * 100,
@@ -55,7 +64,7 @@ test("100对象总览关闭、打开平移及拖动视野框的独立测量", as
   const navigate = await sample(page, "overview");
   const report = { measuredAt: new Date().toISOString(), browser: browser.version(), headless: info.project.use.headless !== false,
     environment: await page.evaluate(() => ({ userAgent: navigator.userAgent, dpr: devicePixelRatio, cpuThreads: navigator.hardwareConcurrency })),
-    count: 100, objects: "30图片、60便签、10色卡，织芽持续陪伴", durationSeconds: 30,
+    count: 100, objects: "30 张图片、60 份文字素材、10 张色卡", durationSeconds: 30,
     setup: "原生时钟/rAF，关闭总览后平移、打开总览后平移、拖动总览视野框；各30秒，无trace/录屏/并行检查；受控API，无模型调用",
     closed, open, navigate, passed: [closed, open, navigate].every(result => result.fps >= 58 && result.over33_3Percent < 1) };
   await mkdir("output/playwright/canvas-overview", { recursive: true });

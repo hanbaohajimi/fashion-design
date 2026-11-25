@@ -47,3 +47,20 @@ it("backs off a broken connection but keeps retrying within thirty seconds", asy
   expect(task).toHaveBeenCalledTimes(6);
   hook.unmount();
 });
+
+it("only reports errors for the active request key", async () => {
+  vi.useFakeTimers();
+  const task = vi.fn().mockRejectedValueOnce(new Error("first request failed")).mockResolvedValue(undefined);
+  const hook = renderHook(({ key, enabled }) => useSerialPolling(key, enabled, 3000, task), {
+    initialProps: { key: "first", enabled: true },
+  });
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(hook.result.current.error).toBe("first request failed");
+  hook.rerender({ key: "first", enabled: false });
+  expect(hook.result.current.error).toBeNull();
+  hook.rerender({ key: "second", enabled: true });
+  expect(hook.result.current.error).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(task).toHaveBeenCalledTimes(2);
+  hook.unmount();
+});

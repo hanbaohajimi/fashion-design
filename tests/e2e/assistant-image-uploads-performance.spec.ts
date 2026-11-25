@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { canvasAction } from "./canvas-workspace-controls";
+import { panAssistantCanvasUntil, withCanvasPan } from "./canvas-performance-pan";
 import {
   assistantImageUploadFixture,
   chatImageBytes,
@@ -72,30 +73,9 @@ test("100对象白板在准备图片期间输入，完成引用后继续平移",
   const state = await assistantImageUploadFixture(page, { count: 100 });
   await state.open();
   await canvasAction(page, "查看全图");
-  const pan = async (until: number) => {
-    await page.getByRole("button", { name: "抓手工具", exact: true }).click();
-    const box = await page
-      .getByLabel("无限白板", { exact: true })
-      .boundingBox();
-    if (!box) throw new Error("白板尚未显示");
-    const x = box.x + box.width * 0.5,
-      y = box.y + box.height * 0.5;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    let step = 0;
-    while (Date.now() < until) {
-      await page.mouse.move(
-        x + Math.sin(step / 12) * 130,
-        y + Math.cos(step / 12) * 70,
-        { steps: 3 },
-      );
-      await page.waitForTimeout(60);
-      step++;
-    }
-    await page.mouse.up();
-  };
+  const pan = (until: number) => panAssistantCanvasUntil(page, until);
   await page.waitForTimeout(1200);
-  const baseline = await sample(page, pan, "pointermove");
+  const baseline = await withCanvasPan(page, () => sample(page, pan, "pointermove"));
   let release!: () => void;
   state.holdSign = new Promise((resolve) => {
     release = resolve;
@@ -135,7 +115,7 @@ test("100对象白板在准备图片期间输入，完成引用后继续平移",
   await expect(page.getByLabel("待加入的参考图片")).toHaveCount(0);
   await canvasAction(page, "查看全图");
   await page.waitForTimeout(1200);
-  const ready = await sample(page, pan, "pointermove");
+  const ready = await withCanvasPan(page, () => sample(page, pan, "pointermove"));
   const report = {
     measuredAt: new Date().toISOString(),
     browser: browser.version(),

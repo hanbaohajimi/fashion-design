@@ -1,22 +1,15 @@
 import type { GeneratedFileFilter, ProjectGeneratedFile, ProjectGeneratedFilePage } from "@fashion/shared";
-import { privateFetch, privateRequestSignal } from "../../auth/private-fetch";
+import { privateFetch } from "../../auth/private-fetch";
+import { downloadFile, isFileUrl } from "../../file-download";
 import { readErrorMessage } from "../../auth/auth-api";
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const date = (value: unknown): value is string => text(value) && Number.isFinite(Date.parse(value));
 const nullableNumber = (value: unknown) => value === null || typeof value === "number" && Number.isFinite(value) && value >= 0;
-function fileUrl(value: unknown): value is string {
-  if (!text(value) || value.trim() !== value || value.includes("\\")) return false;
-  if (value.startsWith("/") && !value.startsWith("//")) return true;
-  try {
-    const url = new URL(value);
-    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
-  } catch { return false; }
-}
 function sourceUrl(value: unknown, project: string) {
   if (value === null) return true;
-  if (!fileUrl(value) || !value.startsWith("/")) return false;
+  if (!isFileUrl(value) || !value.startsWith("/")) return false;
   const path = new URL(value, "https://workspace.invalid").pathname;
   const base = `/${encodeURIComponent(project)}`;
   return path === base || path.startsWith(`${base}/`);
@@ -31,7 +24,7 @@ function validFile(value: unknown, project: string): value is ProjectGeneratedFi
     && (value.expiresAt === null || date(value.expiresAt))
     && (value.mimeType === null || text(value.mimeType)) && (value.nodeId === null || text(value.nodeId))
     && [value.width, value.height, value.sizeBytes, value.durationMs].every(nullableNumber)
-    && [value.previewUrl, value.contentUrl].every(url => url === null || fileUrl(url)) && sourceUrl(value.sourceHref, project);
+    && [value.previewUrl, value.contentUrl].every(url => url === null || isFileUrl(url)) && sourceUrl(value.sourceHref, project);
 }
 
 export async function fetchGeneratedFiles(project: string, kind: GeneratedFileFilter, q: string, cursor: string | undefined, signal: AbortSignal): Promise<ProjectGeneratedFilePage> {
@@ -45,17 +38,8 @@ export async function fetchGeneratedFiles(project: string, kind: GeneratedFileFi
 }
 
 /** The API checks access and storage afresh; attachment downloads use the browser's streaming path. */
-export async function downloadGeneratedFile(project: string, file: Pick<ProjectGeneratedFile, "domain" | "resourceId">, controller: AbortController): Promise<void> {
-  const signal = privateRequestSignal(controller.signal);
-  const response = await privateFetch(`/api/projects/${encodeURIComponent(project)}/generated-files/${file.domain}/${encodeURIComponent(file.resourceId)}/download`, { credentials: "include", cache: "no-store", signal });
-  if (!response.ok) throw new Error(await readErrorMessage(response, "下载暂未开始，请重试。"));
-  const result: unknown = await response.json();
-  signal.throwIfAborted();
-  if (!record(result) || !fileUrl(result.url) || !text(result.fileName)) throw new Error("下载地址无效，请重试。");
-  const url = new URL(result.url, location.origin);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("下载地址无效，请重试。");
-  const anchor = document.createElement("a"); anchor.href = url.href; anchor.download = result.fileName; anchor.rel = "noreferrer";
-  anchor.click();
+export function downloadGeneratedFile(project: string, file: Pick<ProjectGeneratedFile, "domain" | "resourceId">, controller: AbortController): Promise<void> {
+  return downloadFile(`/api/projects/${encodeURIComponent(project)}/generated-files/${file.domain}/${encodeURIComponent(file.resourceId)}/download`, controller.signal);
 }
 
 export function generatedFileSize(size: number | null) {

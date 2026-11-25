@@ -7,6 +7,7 @@ import type {
 } from "@fashion/shared";
 import { privateFetch } from "../auth/private-fetch";
 import { readErrorMessage } from "../auth/auth-api";
+import { downloadFile } from "../file-download";
 
 export interface AssetFilters {
   kind: GeneratedFileFilter;
@@ -97,8 +98,8 @@ export function rateLibraryAsset(
   );
 }
 export function downloadLibraryAsset(asset: LibraryAsset, signal: AbortSignal) {
-  return request<{ url: string; fileName: string }>(
+  return downloadFile(
     `/api/assets/${asset.domain}/${encodeURIComponent(asset.resourceId)}/download`,
-    { signal },
+    signal,
   );
 }

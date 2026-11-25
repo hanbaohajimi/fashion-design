@@ -1,7 +1,3 @@
-import type {
-  GenerationTaskEvent,
-  GenerationTaskEventStatus,
-} from "@fashion/shared";
 import {
   BadRequestException,
   Body,
@@ -189,12 +185,7 @@ export class GenerationController {
     @CurrentUser() user: AuthenticatedUser,
     @Param("id") taskId: string,
   ): Promise<Observable<MessageEvent>> {
-    const task = await this.generationService.get(user.userId, taskId);
-    const initial: GenerationTaskEvent = {
-      taskId: task.id,
-      status: task.status as GenerationTaskEventStatus,
-      timestamp: task.updatedAt.toISOString(),
-    };
-    return this.events.stream(initial);
+    const readCurrent = () => this.generationService.getEvent(user.userId, taskId);
+    return this.events.stream(await readCurrent(), readCurrent);
   }
 }

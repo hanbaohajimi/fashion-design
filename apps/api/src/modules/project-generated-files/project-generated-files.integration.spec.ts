@@ -10,6 +10,9 @@ import request from "supertest";
 import type { INestApplication } from "@nestjs/common";
 import type { Request, Response, NextFunction } from "express";
 import { ProjectGeneratedFilesController } from "./project-generated-files.controller";
+import { RunwayController } from "../runway/runway.controller";
+import { RunwayService } from "../runway/runway.service";
+import { RunwayStorage } from "../runway/runway-storage.service";
 
 const storage = new S3FileStorage(), access = new ProjectAccessPolicy(prisma);
 const service = new ProjectGeneratedFilesService(prisma, access, storage);
@@ -49,7 +52,15 @@ beforeAll(async () => {
     const id = randomUUID(); await prisma.exportJob.create({ data: { id, userId: owner, projectId: project, format, status, quality: "STANDARD", watermark: false, fileName: `秋冬-${id}.${format.toLowerCase()}`, createdAt: at, objectKey: `integration/export-record/${id}`, expiresAt: status === "EXPIRED" ? at : new Date(Date.now() + 60000) } });
     if (status !== "QUEUED") expected.push(`export:${id}`);
   }
-  const module = await Test.createTestingModule({ controllers: [ProjectGeneratedFilesController], providers: [{ provide: ProjectGeneratedFilesService, useValue: service }] }).compile();
+  const runwayStorage = new RunwayStorage();
+  const module = await Test.createTestingModule({
+    controllers: [ProjectGeneratedFilesController, RunwayController],
+    providers: [
+      { provide: ProjectGeneratedFilesService, useValue: service },
+      { provide: RunwayService, useValue: new RunwayService(prisma, access, runwayStorage) },
+      { provide: RunwayStorage, useValue: runwayStorage },
+    ],
+  }).compile();
   app = module.createNestApplication();
   app.use((req: Request & { auth?: unknown }, _res: Response, next: NextFunction) => { req.auth = { userId: req.headers["x-test-user"] ?? owner }; next(); });
   await app.init();
@@ -177,12 +188,28 @@ describe("真实项目生成文件接口", () => {
     try {
       const trackDownload = await service.download(owner, project, "runway", track.id);
       expect(Buffer.from(await (await fetch(trackDownload.url)).arrayBuffer())).toEqual(body);
+      const content = `/projects/${project}/runway/media/${track.id}/content`;
+      const ticket = `/projects/${project}/generated-files/runway/${track.id}/download`;
+      const http = request(app.getHttpServer());
+      await http.get(content).expect(200).expect("content-length", String(body.length));
+      await http.get(content).set("Range", "bytes=0-1").expect(206).expect("content-range", `bytes 0-1/${body.length}`).expect("content-length", "2");
+      await http.get(content).set("Range", `bytes=${body.length}-`).expect(416).expect("content-range", `bytes */${body.length}`);
+      await http.get(content).set("x-test-user", outsider).set("Range", "bytes=0-1").expect(403);
+      await http.get(ticket).set("x-test-user", outsider).expect(403);
       const exportDownload = await service.download(owner, project, "export", exported.id);
       expect(Number(new URL(exportDownload.url).searchParams.get("X-Amz-Expires"))).toBeLessThanOrEqual(30);
       expect(Buffer.from(await (await fetch(exportDownload.url)).arrayBuffer())).toEqual(pdf);
       const list = await service.list(owner, project, { kind: "all", q: "", limit: 60 });
       expect(list.items.find(item => item.resourceId === track.id)?.sourceHref).toContain(`showId=${show.id}&runId=${run.id}`);
       expect(list.items.find(item => item.resourceId === exported.id)?.sourceHref).toBeNull();
+      const truncated = body.subarray(0, 3);
+      await storage.uploadBuffer(key, truncated, "audio/wav", createHash("sha256").update(truncated).digest("base64"));
+      await http.get(ticket).expect(503);
+      await http.get(content).expect(503).expect("content-type", /json/u);
+      // These bytes still exist, but the range response now reports a different total size.
+      await http.get(content).set("Range", "bytes=0-1").expect(503).expect("content-type", /json/u);
+      await http.get(content).set("Range", `bytes=${body.length - 1}-`).expect(503);
+      expect((await prisma.runwayMedia.findUniqueOrThrow({ where: { id: track.id } })).sizeBytes).toBe(body.length);
       await storage.delete(key);
       await expect(service.download(owner, project, "runway", track.id)).rejects.toThrow("文件暂时无法读取");
       expect((await service.list(owner, project, { kind: "audio", q: "", limit: 60 })).items.some(item => item.resourceId === track.id)).toBe(true);

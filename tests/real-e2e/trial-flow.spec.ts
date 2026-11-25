@@ -2,9 +2,17 @@ import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import sharp from "../../apps/worker/node_modules/sharp";
 import { chooseValue, valueControl } from "../e2e/choice-control";
 import { canvasAction } from "../e2e/canvas-workspace-controls";
 import { openCanvasFunction } from "../e2e/canvas-function-navigation";
+import { verifyLookSimilarityRetry } from "./look-similarity-retry";
+import { verifyExportDelivery } from "./export-delivery";
+import { verifyLookbookSnapshot } from "./lookbook-snapshot";
+import { verifyUploadRecovery } from "./upload-recovery";
+import { verifyHeifWorkflow } from "./heif-workflow";
+import { verifyGenerationProjectDeletion } from "./generation-project-deletion";
+import { verifyProjectCopyRecovery } from "./project-copy-recovery";
 import type { CanvasCreation, CanvasCreationDraft } from "../../packages/shared/src/canvas-creations";
 
 type Node = { id: string; kind: string; type: string; title: string; status: string; payload: Record<string, unknown>; x: number; y: number };
@@ -12,6 +20,10 @@ type Graph = { revision: number; layoutRevision: number; nodes: Node[]; edges: {
 
 test("真实登录、上传、执行、刷新、副本继续设计、系列扩展和后台导出", async ({ page }, testInfo) => {
   test.skip(process.env.TRIAL_E2E !== "1", "只能通过隔离验收启动器运行");
+  if (process.env.TRIAL_VERIFY_SIMILARITY_RETRY === "1" || process.env.TRIAL_VERIFY_EXPORT_DELIVERY === "1" ||
+    process.env.TRIAL_VERIFY_LOOKBOOK_SNAPSHOT === "1" || process.env.TRIAL_VERIFY_UPLOAD_RECOVERY === "1" ||
+    process.env.TRIAL_VERIFY_HEIF_WORKFLOW === "1" || process.env.TRIAL_VERIFY_GENERATION_LIFECYCLE === "1" ||
+    process.env.TRIAL_VERIFY_PROJECT_COPY_RECOVERY === "1") test.setTimeout(300_000);
   // Exercise the new canvas against real auth, DB, queue and private storage.
   const email = `trial-${randomUUID()}@example.com`;
   const password = `Trial-${randomUUID()}`;
@@ -116,6 +128,7 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
   await expect(page.locator(`[data-creation-id="${first.creation.id}"]`)).toBeVisible();
   const before = await graph(project.id);
   const copy = await json(`/projects/${project.id}/duplicate`, {}) as { id: string };
+  await json(`/projects/${copy.id}`, { name: "松影秋冬企划" }, "PATCH");
   const copied = await graph(copy.id);
   expect(copied.nodes).toHaveLength(before.nodes.length);
   expect(copied.edges).toHaveLength(before.edges.length);
@@ -139,7 +152,8 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
   const recoveryHeaders = { Origin: origin, "Idempotency-Key": recoveryKey };
   let pendingExport;
   // Pause only the explicitly named isolated Redis container. No shared queue is flushed.
-  execFileSync("docker", ["pause", "fashion-trial-redis-1"]);
+  const trialRedis = `${process.env.TRIAL_COMPOSE_PROJECT ?? "fashion-trial"}-redis-1`;
+  execFileSync("docker", ["pause", trialRedis]);
   try {
     pendingExport = page.request.post("/api/exports", { data: exportBody, headers: recoveryHeaders });
     await expect.poll(async () => {
@@ -147,7 +161,7 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
       const response = await page.request.get(`/api/exports?${query}`);
       return (await response.json() as { total: number }).total;
     }).toBe(1);
-  } finally { execFileSync("docker", ["unpause", "fashion-trial-redis-1"]); }
+  } finally { execFileSync("docker", ["unpause", trialRedis]); }
   const admitted = await pendingExport;
   expect(admitted?.ok()).toBe(true);
   const queuedExport = await admitted?.json() as { id: string };
@@ -165,7 +179,7 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
     const objects = page.getByRole("region", { name: "画布对象", exact: true });
     await objects.locator(`[data-canvas-object-id="${shapeId}"]`).getByRole("button", { name: /^选择 /u }).click();
     await objects.getByRole("button", { name: "关闭画布对象", exact: true }).click();
-    await page.getByRole("toolbar", { name: "常用图片工具", exact: true }).getByRole("button", { name: "移除背景", exact: true }).click();
+    await openCanvasFunction(page, "移除背景");
   };
   await openCandidate();
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true }).filter({ visible: true });
@@ -184,12 +198,42 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
   expect((await readFile(path)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
   await testInfo.attach("export", { path, contentType: "image/png" });
   await workspace.getByRole("button", { name: "关闭图片工作区", exact: true }).click();
-  // Create through the real domain API; the retired image metadata menu is no longer an entry.
-  const collection = await json("/collections", { heroAssetId: primaryCreation.currentResult.assetId }) as { id: string; name: string };
-  await page.goto(`/${copy.id}?collectionId=${collection.id}`);
+  await openCanvasFunction(page, "系列工作台");
   const series = page.getByRole("dialog", { name: "系列工作台", exact: true });
   await expect(series).toBeVisible();
-  await chooseValue(valueControl(series, "服装类型"), "jacket");
+  const studioAssets = (await json(`/projects/${copy.id}/studio`, undefined, "GET") as { assets: { id: string }[] }).assets;
+  const heroNumber = studioAssets.findIndex(asset => asset.id === primaryCreation.currentResult?.assetId) + 1;
+  expect(heroNumber).toBeGreaterThan(0);
+  await series.getByRole("button", { name: "选择项目设计图" }).click();
+  const heroPicker = page.getByRole("dialog", { name: "选择系列核心款" });
+  const choice = heroPicker.getByRole("button", { name: `选择图片 ${heroNumber}`, exact: true });
+  if (await choice.getAttribute("aria-pressed") !== "true") await choice.click();
+  await heroPicker.getByRole("button", { name: "确认选择 1 张" }).click();
+  await series.getByRole("textbox", { name: "系列名称（选填）" }).fill("松影初稿");
+  await series.getByRole("button", { name: "建立系列", exact: true }).click();
+  await expect(series.getByRole("heading", { name: "松影初稿", exact: true })).toBeVisible();
+  const finalName = "松影 · 秋冬通勤";
+  await series.getByRole("button", { name: "重命名系列" }).click();
+  const rename = series.getByRole("textbox", { name: "系列名称", exact: true });
+  await rename.fill(finalName); await rename.press("Enter");
+  await expect(series.getByRole("heading", { name: finalName, exact: true })).toBeVisible();
+  const collection = await json(`/collections/by-hero/${primaryCreation.currentResult.assetId}`, undefined, "GET") as { id: string; name: string };
+  expect(collection.name).toBe(finalName);
+  const sourceBytes = await page.request.get(`/api/design-assets/${primaryCreation.currentResult.assetId}/content?inline=1`);
+  expect(sourceBytes.ok()).toBe(true);
+  const { data: rgba, info } = await sharp(await sourceBytes.body()).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const offset = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
+  const sampledHex = "#" + rgba.subarray(offset, offset + 3).toString("hex").toUpperCase();
+  const sampledColor = { name: "核心款实取蓝", hex: sampledHex };
+  await series.getByRole("button", { name: "从图取色", exact: true }).click();
+  const sampler = page.getByRole("dialog", { name: "从图取色" });
+  const imageArea = sampler.getByRole("button", { name: "取色图像" });
+  await expect(imageArea).toBeEnabled();
+  await imageArea.press("Enter");
+  await expect(sampler.getByLabel("待加入色样").getByText(sampledHex)).toBeVisible();
+  await sampler.getByRole("textbox", { name: "色样 1 名称" }).fill(sampledColor.name);
+  await sampler.getByRole("button", { name: "加入色板（1）" }).click();
+  await chooseValue(valueControl(series, "服装类型"), "coat");
   await series.getByLabel("廓形关键词，以逗号或换行分隔").fill("宽松直线廓形");
   await series.getByLabel("面料关键词，以逗号或换行分隔").fill("哑光棉布");
   await series.getByLabel("情绪关键词，以逗号或换行分隔").fill("克制通勤");
@@ -197,28 +241,105 @@ test("真实登录、上传、执行、刷新、副本继续设计、系列扩�
   const looksTab = series.getByRole("tab", { name: "系列扩展", exact: true });
   await looksTab.click();
   await expect(series.getByText("还没有扩展款", { exact: true })).toBeVisible();
-  await chooseValue(valueControl(series, "服装类型"), "dress");
+  await chooseValue(valueControl(series, "服装类型"), "jacket");
   await series.getByRole("button", { name: "生成", exact: true }).click();
   // A running Look continues when the designer edits another series panel.
   await series.getByRole("tab", { name: "设计方向", exact: true }).click();
   await looksTab.click();
-  await expect(series.getByRole("img", { name: "连衣裙", exact: true })).toBeVisible({ timeout: 90_000 });
+  await expect(series.getByRole("img", { name: "夹克", exact: true })).toBeVisible({ timeout: 90_000 });
+  // Optional offline CLIP check on hosts provisioned with the local weights.
+  if (process.env.TRIAL_VERIFY_SIMILARITY === "1") {
+    const scoreLabel = series.getByText(/^最低参考相似度 /u);
+    await expect(scoreLabel).toBeVisible({ timeout: 60_000 });
+    const full = await json(`/collections/${collection.id}/consistency`, undefined, "GET") as {
+      similarities: { leftAssetId: string; rightAssetId: string; score: number }[];
+    };
+    const summary = await json(`/collections/${collection.id}/consistency?view=looks`, undefined, "GET") as {
+      looks: { assetId: string; analysisStatus: string; similarityScore: number | null }[];
+    };
+    expect(summary).not.toHaveProperty("similarities");
+    expect(full.similarities).toHaveLength(1);
+    const pair = full.similarities[0];
+    if (!pair) throw new Error("两款服装的相似度缺失");
+    expect([pair.leftAssetId, pair.rightAssetId].sort()).toEqual(summary.looks.map(look => look.assetId).sort());
+    expect(summary.looks.every(look => look.analysisStatus === "ready" && look.similarityScore === pair.score)).toBe(true);
+    await expect(scoreLabel).toHaveText(`最低参考相似度 ${pair.score.toFixed(2).replace("-", "−")}`);
+    await testInfo.attach("collection-similarity", { body: JSON.stringify({ summary, pairs: full.similarities }), contentType: "application/json" });
+  }
   await series.getByRole("button", { name: "导出 PDF", exact: true }).click();
   await page.getByRole("button", { name: "开始导出", exact: true }).click();
-  const pdfLink = page.getByRole("link", { name: "下载 PDF", exact: true });
-  await expect(pdfLink).toBeVisible();
+  const pdfButton = page.getByRole("button", { name: "下载 PDF", exact: true });
+  await expect(pdfButton).toBeVisible();
   const pdfDownload = page.waitForEvent("download");
-  await pdfLink.click();
-  const pdfPath = testInfo.outputPath("collection-lookbook.pdf");
-  await (await pdfDownload).saveAs(pdfPath);
+  await pdfButton.click();
+  const pdf = await pdfDownload;
+  expect(pdf.suggestedFilename()).toContain(finalName);
+  const pdfPath = testInfo.outputPath(pdf.suggestedFilename());
+  await pdf.saveAs(pdfPath);
   const pdfBytes = await readFile(pdfPath);
   expect(pdfBytes.subarray(0, 5).toString()).toBe("%PDF-");
   // PDFKit emits plain page dictionaries. This is a format-specific smoke check;
   // the saved sample is also extracted and rendered during delivery review.
   expect([...pdfBytes.toString("latin1").matchAll(/\/Type\s+\/Page\b/gu)]).toHaveLength(2);
-  const savedSeries = await json(`/collections/${collection.id}`, undefined, "GET") as { name: string; dna: { silhouettes: string[] } };
+  const savedSeries = await json(`/collections/${collection.id}`, undefined, "GET") as { name: string; dna: { silhouettes: string[]; palette: { name: string; hex: string }[] } };
   expect(savedSeries.name).toBe(collection.name);
   expect(savedSeries.dna.silhouettes).toEqual(["宽松直线廓形"]);
+  expect(savedSeries.dna.palette).toContainEqual(sampledColor);
   await testInfo.attach("series-pdf", { path: pdfPath, contentType: "application/pdf" });
   await page.screenshot({ path: testInfo.outputPath("completed.png") });
+
+  const libraryQuery = new URLSearchParams({ kind: "document", q: finalName });
+  const files = await json(`/assets?${libraryQuery}`, undefined, "GET") as { items: { id: string; title: string; sourceHref: string }[] };
+  const delivery = files.items.find(item => item.title === pdf.suggestedFilename());
+  if (!delivery) throw new Error("资产库未按系列原文检索到下载的样册");
+  expect(delivery.sourceHref).toBe(`/${copy.id}?collectionId=${collection.id}`);
+  await page.goto(`/assets?${libraryQuery}`);
+  await page.locator(`[data-asset-preview="${delivery.id}"]`).click();
+  const libraryDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "下载原文件", exact: true }).click();
+  const originalPdf = await libraryDownload;
+  expect(originalPdf.suggestedFilename()).toBe(pdf.suggestedFilename());
+  const originalPath = await originalPdf.path();
+  if (!originalPath) throw new Error("未收到资产库下载的样册");
+  expect(await readFile(originalPath)).toEqual(pdfBytes);
+
+  await page.goto("/assets?kind=image");
+  await page.locator(`[data-asset-preview="asset:${primaryCreation.currentResult.assetId}"]`).click();
+  await page.getByRole("button", { name: "按规格导出", exact: true }).click();
+  const assetDelivery = page.getByRole("dialog", { name: "导出成果", exact: true });
+  await assetDelivery.getByRole("button", { name: "WEBP", exact: true }).click();
+  await assetDelivery.getByRole("button", { name: "批量导出四种比例" }).click();
+  const batch = assetDelivery.getByRole("status", { name: "批量导出进度" });
+  await expect(batch.getByRole("button", { name: "下载 WEBP" })).toHaveCount(4, { timeout: 60_000 });
+  const imageDownload = page.waitForEvent("download");
+  await batch.getByRole("listitem").filter({ hasText: "16:9" }).getByRole("button", { name: "下载 WEBP" }).click();
+  const imagePath = testInfo.outputPath("landscape-delivery.webp");
+  await (await imageDownload).saveAs(imagePath);
+  const metadata = await sharp(imagePath).metadata();
+  expect(metadata.format).toBe("webp");
+  expect(metadata.width).toBeGreaterThan(0);
+  expect(metadata.height).toBe(Math.round((metadata.width ?? 0) * 9 / 16));
+  await testInfo.attach("landscape-delivery", { path: imagePath, contentType: "image/webp" });
+  if (process.env.TRIAL_VERIFY_SIMILARITY_RETRY === "1") {
+    await verifyLookSimilarityRetry(page, testInfo, copy.id, collection.id);
+  }
+  if (process.env.TRIAL_VERIFY_EXPORT_DELIVERY === "1") {
+    await verifyExportDelivery(page, testInfo, { projectId: copy.id, collectionId: collection.id, seriesName: finalName,
+      oldFileName: pdf.suggestedFilename(), oldBytes: pdfBytes, webpPath: imagePath });
+  }
+  if (process.env.TRIAL_VERIFY_LOOKBOOK_SNAPSHOT === "1") {
+    await verifyLookbookSnapshot(page, testInfo, copy.id, collection.id);
+  }
+  if (process.env.TRIAL_VERIFY_UPLOAD_RECOVERY === "1") {
+    await verifyUploadRecovery(page, testInfo, project.id, copy.id);
+  }
+  if (process.env.TRIAL_VERIFY_HEIF_WORKFLOW === "1") {
+    await verifyHeifWorkflow(page, testInfo, copy.id);
+  }
+  if (process.env.TRIAL_VERIFY_GENERATION_LIFECYCLE === "1") {
+    await verifyGenerationProjectDeletion(page, testInfo);
+  }
+  if (process.env.TRIAL_VERIFY_PROJECT_COPY_RECOVERY === "1") {
+    await verifyProjectCopyRecovery(page, testInfo, copy.id);
+  }
 });

@@ -18,7 +18,7 @@ import { useProjectNameValidation } from "./project-name";
 
 interface CreateProjectDialogProps {
   readonly onClose: () => void;
-  readonly onCreate: (name: string, prompt?: string) => Promise<void>;
+  readonly onCreate: (name: string, idempotencyKey: string, prompt?: string) => Promise<void>;
   readonly open: boolean;
 }
 export function CreateProjectDialog({
@@ -31,6 +31,7 @@ export function CreateProjectDialog({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const pending = useRef(false);
+  const creation = useRef<{ name: string; key: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const validation = useProjectNameValidation(name, open);
   const close = () => {
@@ -46,7 +47,10 @@ export function CreateProjectDialog({
     setSubmitting(true);
     setError(null);
     try {
-      await onCreate(value, prompt.trim() ? prompt : undefined);
+      if (creation.current?.name !== value) {
+        creation.current = { name: value, key: crypto.randomUUID() };
+      }
+      await onCreate(value, creation.current.key, prompt.trim() ? prompt : undefined);
       pending.current = false;
       close();
     } catch (cause) {
@@ -62,6 +66,7 @@ export function CreateProjectDialog({
     <Dialog
       open={open}
       onAfterClose={() => {
+        creation.current = null;
         setName("");
         setPrompt("");
         setError(null);
@@ -117,6 +122,7 @@ export function CreateProjectDialog({
             >
               <Textarea
                 maxLength={MAX_AGENT_MESSAGE_LENGTH}
+                readOnly={submitting}
                 onChange={(event) => setPrompt(event.target.value)}
                 placeholder="帮我想几个适合春季通勤的轻量外套方向。"
                 rows={4}

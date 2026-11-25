@@ -20,3 +20,12 @@ it("损坏媒体记录不伪造播放器，私有文件地址不用存储签名"
   expect(canvasMediaUrl("project space", "media/one")).toBe("/api/projects/project%20space/runway/media/media%2Fone/content");
   for (const tool of ["analyze_brief", "generate_design", "edit_design", "evaluate_design"]) expect(workflowInputPorts("media", tool)).toEqual([]);
 });
+
+it("副本播放使用目标项目的私有地址，旧制作链接不会随复制出现", () => {
+  const copied = { ...payload, copied: true, runId: "", showId: "", mediaUrl: canvasMediaUrl("copy", "media") };
+  expect(projectCanvasMedia(node(copied), "copy")?.props).toMatchObject({
+    mediaUrl: "/api/projects/copy/runway/media/media/content", sourceHref: "", durationMs: 83_000,
+  });
+  expect(projectCanvasMedia(node(copied), "project")).toBeNull();
+  expect(canvasMediaPayloadSchema.safeParse({ ...copied, runId: "source-run", showId: "source-show" }).success).toBe(false);
+});

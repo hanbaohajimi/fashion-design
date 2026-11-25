@@ -21,6 +21,7 @@ const OPERATION_LABEL: Record<DesignAssetVersion["operation"], string> = {
   upscale: "高清放大",
   restore: "版本恢复",
 };
+const versionDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 
 export function VersionTimeline({
   assetId,
@@ -59,7 +60,9 @@ export function VersionTimeline({
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const versions = timeline.data?.pages.flatMap((page) => page.items) ?? [];
+  const loaded = timeline.data?.pages.flatMap(page => page.items) ?? [];
+  const versionsById = new Map(loaded.map(version => [version.id, version]));
+  const versions = [...versionsById.values()];
   const queryError =
     timeline.error instanceof Error
       ? timeline.error.message
@@ -99,22 +102,36 @@ export function VersionTimeline({
     }
   };
 
-  if (comparison) return <div className={styles.versionComparison}>
-    {restoreError ? <p role="alert" className={styles.versionInlineError}>{restoreError}</p> : null}
-    <ImageComparison
-      history
-      compactHeader={readOnly}
-      current={{ id: assetId, title: "当前版本" }}
-      choices={[{ id: comparison.id, title: `${OPERATION_LABEL[comparison.operation]} ${new Date(comparison.createdAt).toLocaleDateString("zh-CN")}` }]}
-      busy={restoringId !== null || disabled}
-      onClose={() => {
-        const targetId = comparison.id;
-        setComparison(null);
-        requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>(`[data-version-compare="${CSS.escape(targetId)}"]`)?.focus());
-      }}
-      {...(!readOnly ? { onRestore: () => void restore(comparison) } : {})}
-    />
-  </div>;
+  if (comparison) {
+    // Keep the opened record identifiable if a refreshed page no longer contains it.
+    const candidates = versionsById.has(comparison.id) ? versions : [...versions, comparison];
+    const choices = candidates.flatMap((version, index) => {
+      if (version.id === assetId) return [];
+      const title = `${OPERATION_LABEL[version.operation]} ${versionDate.format(new Date(version.createdAt))}`;
+      return [{ id: version.id, title, optionLabel: `${String(index + 1).padStart(2, "0")}　${title}` }];
+    });
+    return <div className={styles.versionComparison}>
+      {restoreError ? <p role="alert" className={styles.versionInlineError}>{restoreError}</p> : null}
+      <ImageComparison
+        history
+        compactHeader={readOnly}
+        current={{ id: assetId, title: "当前版本" }}
+        choices={choices}
+        selectedId={comparison.id}
+        onSelect={id => {
+          const target = versionsById.get(id);
+          if (target) { setRestoreError(null); setComparison(target); }
+        }}
+        busy={restoringId !== null || disabled}
+        onClose={() => {
+          const targetId = comparison.id;
+          setComparison(null);
+          requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>(`[data-version-compare="${CSS.escape(targetId)}"]`)?.focus());
+        }}
+        {...(!readOnly ? { onRestore: (id: string) => { if (id === comparison.id) void restore(comparison); } } : {})}
+      />
+    </div>;
+  }
 
   return (
     <section ref={root} className={styles.versionTimeline} aria-label="版本时间线">
@@ -164,10 +181,7 @@ export function VersionTimeline({
                   <div className={styles.versionMeta}>
                     <strong>{OPERATION_LABEL[version.operation]}</strong>
                     <time dateTime={version.createdAt}>
-                      {new Intl.DateTimeFormat("zh-CN", {
-                        dateStyle: "short",
-                        timeStyle: "short",
-                      }).format(new Date(version.createdAt))}
+                      {versionDate.format(new Date(version.createdAt))}
                     </time>
                     {version.archivedAt ? <small>已归档</small> : null}
                   </div>

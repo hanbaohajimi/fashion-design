@@ -84,6 +84,12 @@ class LocalStorage:
     def exists(self, key):
         return (self.root / key).exists()
 
+    def head(self, key):
+        path = self.root / key
+        if not path.exists():
+            return None
+        return {"ContentLength": path.stat().st_size, "ContentType": "video/mp4"}
+
     def download(self, key, path):
         shutil.copyfile(self.root / key, path)
 
@@ -92,6 +98,121 @@ def action(pipeline, repository, kind, **values):
     repository.command = {"id": str(uuid.uuid4()), "kind": kind, "execution_epoch": 1}
     payload = {"kind": kind, "interruptId": (repository.record["pending_input"] or {}).get("interruptId"), **values}
     pipeline.apply_action(payload)
+
+
+def stored_cut(tmp_path, repo, media_id, kind):
+    path = tmp_path / f"{media_id}.mp4"
+    path.write_bytes(b"existing-video")
+    key, digest, size = LocalStorage(tmp_path).upload(path, "project", "run", media_id, "video/mp4")
+    record = {"id": media_id, "run_id": "run", "project_id": "project", "kind": kind, "mime_type": "video/mp4",
+              "object_key": key, "size_bytes": size, "sha256": digest}
+    repo.save_media(record)
+    return record
+
+
+@pytest.mark.parametrize("stage", ["compose", "music", "finished"])
+def test_disabled_music_preserves_requested_soundtrack_until_user_accepts_silent_cut(tmp_path, stage):
+    repo = MemoryRepository()
+    repo.record.update(stage=stage, state={"mediaByStage": {"video": ["shot"], "silent_video": ["silent"], "poster": ["cover"]}})
+    stored_cut(tmp_path, repo, "silent", "silent_video")
+    pipeline = Pipeline(replace(Settings.from_env(), music_enabled=False), repo, LocalStorage(tmp_path))
+    with pytest.raises(ProviderError, match="RUNWAY_MUSIC_DISABLED"):
+        pipeline.advance()
+    assert repo.record["stage"] == "music"
+    assert repo.record["state"]["mediaByStage"]["silent_video"] == ["silent"]
+    assert not repo.attempts
+    action(pipeline, repo, "keep_silent")
+    pipeline.advance()
+    assert repo.record["status"] == "SUCCEEDED"
+    assert repo.record["state"]["keepSilent"]
+    assert not repo.record["state"]["mediaByStage"]["final_video"]
+
+
+def test_music_retry_finishes_local_work_after_provider_is_disabled(tmp_path, monkeypatch):
+    repo = MemoryRepository()
+    repo.record.update(stage="music", state={"mediaByStage": {"silent_video": ["cut"], "music": ["approved-audio"], "poster": ["cover"]}})
+    stored_cut(tmp_path, repo, "mixed", "final_video")
+    pipeline = Pipeline(replace(Settings.from_env(), music_enabled=False), repo, LocalStorage(tmp_path))
+    def local_mix(_run, state):
+        state["mediaByStage"]["final_video"] = ["mixed"]
+    monkeypatch.setattr(pipeline, "music", local_mix)
+    pipeline.advance()
+    assert repo.record["status"] == "SUCCEEDED"
+    assert repo.record["state"]["mediaByStage"]["final_video"] == ["mixed"]
+
+
+@pytest.mark.parametrize("kind", ["silent_video", "final_video"])
+@pytest.mark.parametrize("fault", ["missing", "empty", "truncated", "timeout", "metadata"])
+def test_delivery_checks_object_before_success_and_retries_same_file(tmp_path, monkeypatch, kind, fault):
+    repo = MemoryRepository()
+    storage = LocalStorage(tmp_path)
+    pipeline = Pipeline(Settings.from_env(), repo, storage)
+    record = stored_cut(tmp_path, repo, "selected", kind)
+    path = tmp_path / record["object_key"]
+    original = path.read_bytes()
+    repo.record.update(stage="finished", state={"mediaByStage": {kind: ["selected"]}, "keepSilent": kind == "silent_video"})
+    head = storage.head
+    if fault == "missing":
+        path.unlink()
+    elif fault in {"empty", "truncated"}:
+        path.write_bytes(original[:0 if fault == "empty" else 2])
+    elif fault == "timeout":
+        def offline(_key):
+            raise TimeoutError("offline")
+        monkeypatch.setattr(storage, "head", offline)
+    else:
+        monkeypatch.setattr(storage, "head", lambda _key: {})
+    expected = "RUNWAY_DELIVERY_STORAGE_UNAVAILABLE" if fault in {"timeout", "metadata"} else "RUNWAY_DELIVERY_FILE_UNAVAILABLE"
+    with pytest.raises(ValueError, match=expected):
+        pipeline.advance()
+    assert repo.record["status"] != "SUCCEEDED"
+    assert repo.record["state"]["mediaByStage"][kind] == ["selected"]
+    path.write_bytes(original)
+    monkeypatch.setattr(storage, "head", head)
+    action(pipeline, repo, "retry")
+    pipeline.advance()
+    assert repo.record["status"] == "SUCCEEDED"
+    assert repo.record["state"]["mediaByStage"][kind] == ["selected"]
+    assert not repo.attempts
+
+
+@pytest.mark.parametrize("change", [{"project_id": "other"}, {"run_id": "other"}, {"mime_type": "audio/mpeg"},
+                                     {"kind": "video"}, {"size_bytes": 0}, {"object_key": "runway/project/other/mixed.mp4"}])
+def test_delivery_rejects_foreign_or_invalid_rows_before_storage(tmp_path, monkeypatch, change):
+    repo = MemoryRepository()
+    record = stored_cut(tmp_path, repo, "mixed", "final_video")
+    repo.save_media({**record, **change})
+    repo.record.update(stage="finished", state={"mediaByStage": {"final_video": ["mixed"]}})
+    storage = LocalStorage(tmp_path)
+    monkeypatch.setattr(storage, "head", lambda _key: pytest.fail("out-of-scope storage read"))
+    with pytest.raises(ValueError, match="RUNWAY_DELIVERY_FILE_UNAVAILABLE"):
+        Pipeline(Settings.from_env(), repo, storage).advance()
+    assert repo.record["status"] != "SUCCEEDED"
+
+
+def test_delivery_uses_frozen_silent_request_and_ignores_leftover_mix(tmp_path):
+    repo = MemoryRepository()
+    repo.record["input_snapshot"]["withMusic"] = False
+    repo.record.update(stage="finished", state={"mediaByStage": {"silent_video": ["correct"], "final_video": ["stale"]}})
+    stored_cut(tmp_path, repo, "correct", "silent_video")
+    pipeline = Pipeline(Settings.from_env(), repo, LocalStorage(tmp_path))
+    pipeline.advance()
+    assert repo.record["status"] == "SUCCEEDED"
+    assert repo.record["state"]["mediaByStage"]["silent_video"] == ["correct"]
+    assert repo.record["state"]["mediaByStage"]["final_video"] == []
+
+
+def test_delivery_retry_does_not_generate_music_when_final_id_is_lost(tmp_path, monkeypatch):
+    repo = MemoryRepository()
+    repo.record.update(stage="finished", status="FAILED", state={
+        "errorCode": "RUNWAY_DELIVERY_FILE_UNAVAILABLE", "mediaByStage": {"silent_video": ["cut"], "final_video": []}})
+    pipeline = Pipeline(replace(Settings.from_env(), music_enabled=True), repo, LocalStorage(tmp_path))
+    monkeypatch.setattr(pipeline, "music", lambda *_: pytest.fail("delivery retry cannot submit a soundtrack"))
+    action(pipeline, repo, "retry")
+    with pytest.raises(ValueError, match="RUNWAY_DELIVERY_FILE_UNAVAILABLE"):
+        pipeline.advance()
+    assert repo.record["stage"] == "finished"
+    assert not repo.attempts
 
 
 def test_review_edit_and_pairing_preserve_history(tmp_path):

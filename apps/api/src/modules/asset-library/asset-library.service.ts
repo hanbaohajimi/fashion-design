@@ -12,6 +12,8 @@ import type {
   LibraryAssetPage,
 } from "@fashion/shared";
 import { S3FileStorage, storedAssetObjectKey } from "../files/storage.service";
+import { ExportDelivery } from "../exports/export-delivery";
+import { isHeifContentType } from "../files/heif-display";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import {
   assetBoundary,
@@ -49,11 +51,15 @@ interface AssetRow {
 type CountedRow = (AssetRow | { domain: null }) & { counts: LibraryAssetPage["counts"] };
 @Injectable()
 export class AssetLibraryService {
+  private readonly exportDelivery: ExportDelivery;
+
   constructor(
     @Inject(ASSET_LIBRARY_DB) private readonly db: PrismaClient,
     @Inject(ProjectAccessPolicy) private readonly access: ProjectAccessPolicy,
     @Inject(S3FileStorage) private readonly storage: S3FileStorage,
-  ) {}
+  ) {
+    this.exportDelivery = new ExportDelivery(db, access, storage);
+  }
 
   async list(userId: string, query: AssetQuery): Promise<LibraryAssetPage> {
     const cursor = decodeAssetCursor(userId, query);
@@ -187,8 +193,12 @@ export class AssetLibraryService {
     domain: LibraryAssetDomain,
     id: string,
     attachment: boolean,
+    display = false,
   ) {
     const row = await this.readable(userId, domain, id);
+    if (domain === "export") {
+      return this.exportDelivery.download(userId, id, { attachment });
+    }
     if (
       row.status === "expired" ||
       (row.expires_at && row.expires_at.getTime() <= Date.now())
@@ -220,12 +230,18 @@ export class AssetLibraryService {
         "image/jpeg": "jpg",
         "image/webp": "webp",
         "image/avif": "avif",
+        "image/heic": "heic",
+        "image/heif": "heif",
       } as Record<string, string>
     )[mimeType ?? ""];
     const fileName =
       domain === "asset"
         ? `${row.title.replace(/[\\/\r\n]/gu, "-")}-${id}.${extension ?? "bin"}`
         : row.title;
+    if (display && !attachment && isHeifContentType(mimeType) && (domain === "asset" || domain === "file")) {
+      const endpoint = domain === "asset" ? "design-assets" : "files";
+      return { url: `../../../${endpoint}/${encodeURIComponent(id)}/content?inline=1`, fileName };
+    }
     const expiry = row.expires_at
       ? Math.min(60, Math.floor((row.expires_at.getTime() - Date.now()) / 1000))
       : 60;

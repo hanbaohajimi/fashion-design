@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { canvasAction } from "./canvas-workspace-controls";
+import { withCanvasPan } from "./canvas-performance-pan";
 import { loadZhiya, openZhiya, prepareZhiya } from "./zhiya-fixture";
 
 test.skip(process.env.REFERENCE_PERF !== "1", "单独测量多素材引用时的白板响应");
@@ -8,7 +9,6 @@ test.setTimeout(120_000);
 test.use({ trace: "off", video: "off" });
 
 async function sample(page: Page) {
-  await page.getByRole("button", { name: "抓手工具", exact: true }).click();
   const box = await page.getByLabel("无限白板", { exact: true }).boundingBox();
   if (!box) throw new Error("白板尚未显示");
   const x = box.x + box.width * .5, y = box.y + box.height * .5;
@@ -56,7 +56,8 @@ test("100 对象白板在无引用和 16 项引用时的实际平移响应", asy
   await canvasAction(page, "查看全图");
   expect(await page.evaluate(() => Boolean((Date as DateConstructor & { isFake?: boolean }).isFake))).toBe(false);
   await page.waitForTimeout(1200);
-  const baseline = await sample(page);
+  const baseline = await withCanvasPan(page, () => sample(page));
+  await page.getByRole("button", { name: "添加素材", exact: true }).click();
   await page.getByRole("button", { name: "添加引用", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "添加引用", exact: true });
   for (let i = 0; i < 16; i++) await picker.getByRole("checkbox").nth(i).check();
@@ -64,11 +65,11 @@ test("100 对象白板在无引用和 16 项引用时的实际平移响应", asy
   await expect(page.getByLabel("正在讨论", { exact: true }).locator("[data-assistant-reference-id]")).toHaveCount(16);
   await canvasAction(page, "查看全图");
   await page.waitForTimeout(1200);
-  const references = await sample(page);
+  const references = await withCanvasPan(page, () => sample(page));
   const report = {
     measuredAt: new Date().toISOString(), browser: browser.version(), headless: info.project.use.headless !== false,
     environment: await page.evaluate(() => ({ userAgent: navigator.userAgent, dpr: devicePixelRatio, cpuThreads: navigator.hardwareConcurrency })),
-    objectCount: 100, objects: "30 图片、60 便签、10 色卡", durationPerSampleSeconds: 30,
+    objectCount: 100, objects: "30 张图片、60 份文字素材、10 张色卡", durationPerSampleSeconds: 30,
     setup: "原生时钟和 rAF；同一停靠聊天，无引用/16 项引用两组，各连续鼠标平移 30 秒；本地受控接口，无模型调用",
     baseline, references, passed: references.fps >= 58 && references.over33_3Percent < 1,
   };

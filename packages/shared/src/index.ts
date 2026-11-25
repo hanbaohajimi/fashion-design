@@ -1,6 +1,7 @@
 export { workflowReferenceSummarySchema, type WorkflowReferenceSummary } from "./workflow-reference-summary";
 export const PLATFORM_NAME = "AI 服装设计平台";
 export * from "./visual-context";
+export * from "./lookbook-snapshot";
 export * from "./workflow-tools";
 export * from "./prompt-enhancement";
 export * from "./assistant-canvas-actions";
@@ -64,9 +65,40 @@ export const EXPORT_RETENTION_MS = 24 * 60 * 60 * 1_000;
 export const FREE_EXPORT_MAX_EDGE = 1_600;
 export const STANDARD_EXPORT_MAX_EDGE = 2_048;
 
+export const THUMBNAIL_FAILURE = {
+  read: "无法读取上传的原图，请稍后重新上传。",
+  write: "缩略图保存失败，请稍后重新上传。",
+  decode: "图片无法解码，请重新导出图片后上传。",
+  pixels: "图片超过 1 亿像素，请缩小图片尺寸后重新上传。",
+  incomplete: "缩略图任务已结束但文件尚未就绪，请重新上传",
+  unknown: "缩略图处理失败，请稍后重新上传。",
+} as const;
+
+/** Only fixed messages may be published, including when replaying receipts from older workers. */
+export function thumbnailFailureMessage(reason: string | undefined): string {
+  const known = Object.values(THUMBNAIL_FAILURE).find(message => message === reason);
+  if (known) return known;
+  if (!reason) return THUMBNAIL_FAILURE.unknown;
+  if (/exceeds pixel limit|像素数量超过处理上限/i.test(reason)) return THUMBNAIL_FAILURE.pixels;
+  if (/corrupt header|unsupported image format|input buffer is empty|bad seek|premature end of JPEG|libpng read error|unable to parse image|not a HEIC image|HEIF (?:image not found|processing error)|无法解码|无法读取图片尺寸|HEIC 文件没有主图像/i.test(reason)) {
+    return THUMBNAIL_FAILURE.decode;
+  }
+  if (/NoSuchKey|specified key does not exist|没有可读取的内容/i.test(reason)) return THUMBNAIL_FAILURE.read;
+  return THUMBNAIL_FAILURE.unknown;
+}
 
 export interface ThumbnailJobData {
   readonly fileId: string;
+  readonly completedAt?: string;
+}
+
+export function thumbnailJobOptions(fileId: string, completedAt: Date) {
+  return {
+    jobId: `thumbnail-${fileId}-${completedAt.getTime()}`, attempts: 5,
+    backoff: { delay: 1_000, type: "exponential" },
+    removeOnComplete: { age: 7 * 24 * 60 * 60 },
+    removeOnFail: { age: 30 * 24 * 60 * 60 },
+  };
 }
 
 export interface GenerationJobData {
@@ -77,6 +109,17 @@ export interface GenerationJobData {
 export interface CollectionSimilarityJobData {
   readonly collectionId: string;
   readonly designAssetId: string;
+  readonly analysisAttemptId?: string;
+}
+
+export function collectionSimilarityJobOptions(job: CollectionSimilarityJobData) {
+  return {
+    attempts: 2,
+    backoff: { delay: 2_000, type: "exponential" },
+    jobId: job.analysisAttemptId ? `similarity-${job.analysisAttemptId}` : job.designAssetId,
+    removeOnComplete: { age: 7 * 24 * 60 * 60 },
+    removeOnFail: { age: 30 * 24 * 60 * 60 },
+  };
 }
 
 export type ExportJobData =
@@ -148,6 +191,7 @@ export interface AgentMessageView {
 }
 
 export * from "./studio";
+export * from "./collection-directory";
 export * from "./image-workspace";
 export * from "./image-adjustments";
 export * from "./image-text";

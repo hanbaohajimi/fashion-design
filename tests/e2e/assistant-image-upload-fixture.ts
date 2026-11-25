@@ -141,6 +141,7 @@ export async function assistantImageUploadFixture(
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><rect width="600" height="800" fill="#eeeae1"/><path d="m160 200 140-60 140 60 70 150-100 35-20 340H210l-20-340-100-35Z" fill="#203449"/></svg>',
       });
     if (!file) return route.fallback();
+    if (path.endsWith("/content")) return route.fulfill({ contentType: "image/png", body: chatImageBytes });
     if (path.endsWith("/complete")) {
       file.status = state.failedThumbnail ? "FAILED" : "READY";
       state.failedThumbnail = false;

@@ -1,6 +1,9 @@
 import { privateFetch as fetch, privateRequestSignal } from "../auth/private-fetch";
 import { readErrorMessage } from "../auth/auth-api";
 import { abortableDelay } from "../abortable-delay";
+import { isTransientGatewayResponse } from "../transient-response";
+import { userFacingError } from "../../components/user-facing-error";
+import { isFileUrl } from "../file-download";
 
 export const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 export const ACCEPTED_IMAGE_TYPES = new Set([
@@ -39,17 +42,38 @@ interface SignUploadResponse {
 
 const UPLOAD_SIGN_RETRY_DELAYS_MS = [750, 1_500, 3_000];
 const UPLOAD_SERVICE_UNAVAILABLE = "上传服务暂时不可用，请稍后重新上传";
+const CONTROL_TIMEOUT_MS = 30_000;
+const UPLOAD_IDLE_MS = 90_000;
 
-function canRetryUploadSignature(response: Response): boolean {
-  return [502, 503, 504].includes(response.status) || (
-    response.status === 500 &&
-    !response.headers.get("Content-Type")?.toLowerCase().includes("json")
-  );
+async function uploadControl<T>(caller: AbortSignal | undefined, timeoutMessage: string, read: (signal: AbortSignal) => Promise<T>) {
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([privateRequestSignal(caller), deadline.signal]);
+  signal.throwIfAborted();
+  const timer = setTimeout(() => deadline.abort(new Error(timeoutMessage)), CONTROL_TIMEOUT_MS);
+  try {
+    const result = await read(signal);
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
+
+function checkedFile(file: UploadedFile | null | undefined, expectedId?: string): UploadedFile {
+  if (!file || typeof file.id !== "string" || !file.id.trim() || (expectedId !== undefined && file.id !== expectedId) ||
+    !["PENDING", "PROCESSING", "READY", "FAILED"].includes(file.status)) {
+    throw new Error("文件状态回执无效，请重新确认上传。");
+  }
+  return file;
+}
+
 
 export function imageMimeType(file: File): string {
   const declared = file.type.toLowerCase();
-  if (declared) {
+  if (declared && declared !== "application/octet-stream") {
     return declared;
   }
   const extension = file.name.split(".").at(-1)?.toLowerCase();
@@ -71,6 +95,7 @@ export function validateImage(file: File): string | null {
   if (!ACCEPTED_IMAGE_TYPES.has(imageMimeType(file))) {
     return "仅支持 JPG、PNG、WebP 或 HEIC 图片";
   }
+  if (file.size === 0) return "图片是空文件，请重新选择。";
   if (file.size > MAX_IMAGE_BYTES) {
     return "图片不能超过 50MB";
   }
@@ -101,7 +126,10 @@ export async function signImageUpload(
     sha256: await sha256Hex(file),
     size: file.size,
   });
+  return uploadControl(requestSignal, "获取上传地址超时，请重试。", signal => requestSignature(body, signal));
+}
 
+async function requestSignature(body: string, requestSignal: AbortSignal): Promise<SignUploadResponse> {
   // Signing is deduplicated by account and SHA256; transient proxy failures can
   // safely retry the same request without uploading the original file again.
   for (let attempt = 0; ; attempt += 1) {
@@ -124,9 +152,16 @@ export async function signImageUpload(
       await abortableDelay(delayMs, requestSignal);
       continue;
     }
-    if (response.ok) return (await response.json()) as SignUploadResponse;
+    if (response.ok) {
+      const result = await response.json() as SignUploadResponse;
+      checkedFile(result?.file);
+      if (result.upload && (result.upload.method !== "PUT" || !isFileUrl(result.upload.url) || !result.upload.headers)) {
+        throw new Error("上传地址回执无效，请重试。");
+      }
+      return result;
+    }
 
-    const retryable = canRetryUploadSignature(response);
+    const retryable = isTransientGatewayResponse(response);
     const delayMs = UPLOAD_SIGN_RETRY_DELAYS_MS[attempt];
     if (!retryable || delayMs === undefined) {
       throw new Error(await readErrorMessage(
@@ -147,70 +182,66 @@ export async function putOriginal(
     onProgress?: (progress: { loaded: number; total: number; lengthComputable: boolean }) => void;
   },
 ): Promise<void> {
-  if (options?.onProgress) {
-    const signal = privateRequestSignal(options.signal);
-    signal.throwIfAborted();
-    await new Promise<void>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      const cleanup = () => {
-        signal.removeEventListener("abort", abort);
-        xhr.upload.onprogress = null;
-        xhr.onload = xhr.onerror = xhr.onabort = null;
-      };
-      const fail = (error: unknown) => { cleanup(); reject(error); };
-      const abort = () => { xhr.abort(); fail(signal.reason ?? new DOMException("已取消上传", "AbortError")); };
-      xhr.open(upload.method, upload.url);
-      // 只发送签名返回的头；浏览器自行设置 Content-Length，不附加账号凭据。
-      for (const [name, value] of Object.entries(upload.headers)) xhr.setRequestHeader(name, value);
-      xhr.upload.onprogress = (event) => options.onProgress?.({ loaded: event.loaded, total: event.total, lengthComputable: event.lengthComputable });
-      xhr.onload = () => {
-        if (signal.aborted) { fail(signal.reason); return; }
-        if (xhr.status >= 200 && xhr.status < 300) { cleanup(); resolve(); }
-        else fail(new Error("原图直传失败，请检查网络后重试"));
-      };
-      xhr.onerror = () => fail(new Error("原图直传失败，请检查网络后重试"));
-      xhr.onabort = () => fail(signal.reason ?? new DOMException("已取消上传", "AbortError"));
-      signal.addEventListener("abort", abort, { once: true });
-      try { xhr.send(file); } catch (error) { fail(error); }
-    });
-    return;
-  }
-  const response = await fetch(upload.url, {
-    method: upload.method,
-    body: file,
-    headers: upload.headers,
-    ...(options?.signal ? { signal: options.signal } : {}),
+  const signal = privateRequestSignal(options?.signal);
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let lastBytes = 0;
+    let idle: ReturnType<typeof setTimeout>;
+    const cleanup = () => {
+      clearTimeout(idle);
+      signal.removeEventListener("abort", abort);
+      xhr.upload.onprogress = null;
+      xhr.onload = xhr.onerror = xhr.onabort = null;
+    };
+    const fail = (error: unknown) => { cleanup(); reject(error); };
+    const stop = (reason: unknown) => { fail(reason); xhr.abort(); };
+    const abort = () => stop(signal.reason);
+    const watchProgress = () => {
+      clearTimeout(idle);
+      idle = setTimeout(() => stop(new Error("原图上传长时间没有进度，请检查网络后重试。")), UPLOAD_IDLE_MS);
+    };
+    xhr.open(upload.method, upload.url);
+    // 只发送签名返回的头；浏览器自行设置 Content-Length，不附加账号凭据。
+    for (const [name, value] of Object.entries(upload.headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (event) => {
+      if (event.loaded > lastBytes) {
+        lastBytes = event.loaded;
+        watchProgress();
+      }
+      options?.onProgress?.({ loaded: event.loaded, total: event.total, lengthComputable: event.lengthComputable });
+    };
+    xhr.onload = () => {
+      if (signal.aborted) { fail(signal.reason); return; }
+      if (xhr.status >= 200 && xhr.status < 300) { cleanup(); resolve(); }
+      else fail(new Error("原图直传失败，请检查网络后重试"));
+    };
+    xhr.onerror = () => fail(new Error("原图直传失败，请检查网络后重试"));
+    xhr.onabort = () => fail(signal.reason ?? new DOMException("已取消上传", "AbortError"));
+    signal.addEventListener("abort", abort, { once: true });
+    watchProgress();
+    try { xhr.send(file); } catch (error) { fail(error); }
   });
-  if (!response.ok) {
-    throw new Error("原图直传失败，请检查网络后重试");
-  }
 }
 
 export async function completeUpload(fileId: string, signal?: AbortSignal): Promise<UploadedFile> {
-  const response = await fetch(
-    `/api/files/${encodeURIComponent(fileId)}/complete`,
-    {
-      method: "POST",
-      ...(signal ? { signal } : {}),
-      credentials: "include",
-    },
-  );
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response, "确认上传失败"));
-  }
-  return (await response.json()) as UploadedFile;
+  return uploadControl(signal, "确认上传超时，重新选择同一文件可继续。", async requestSignal => {
+    const response = await fetch(`/api/files/${encodeURIComponent(fileId)}/complete`, {
+      method: "POST", signal: requestSignal, credentials: "include",
+    });
+    if (!response.ok) throw new Error(await readErrorMessage(response, "确认上传失败"));
+    return checkedFile(await response.json(), fileId);
+  });
 }
 
 export async function fetchUploadedFile(fileId: string, signal?: AbortSignal): Promise<UploadedFile> {
-  const response = await fetch(`/api/files/${encodeURIComponent(fileId)}`, {
-    cache: "no-store",
-    ...(signal ? { signal } : {}),
-    credentials: "include",
+  return uploadControl(signal, "读取文件状态超时，请重试。", async requestSignal => {
+    const response = await fetch(`/api/files/${encodeURIComponent(fileId)}`, {
+      cache: "no-store", signal: requestSignal, credentials: "include",
+    });
+    if (!response.ok) throw new Error(await readErrorMessage(response, "读取图片状态失败"));
+    return checkedFile(await response.json(), fileId);
   });
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response, "读取图片状态失败"));
-  }
-  return (await response.json()) as UploadedFile;
 }
 
 export async function waitForThumbnail(
@@ -222,16 +253,16 @@ export async function waitForThumbnail(
   const deadline = new AbortController();
   const requestSignal = AbortSignal.any([privateRequestSignal(signal), deadline.signal]);
   requestSignal.throwIfAborted();
-  const timeoutError = new Error("缩略图生成超时，请稍后重试");
+  const timeoutError = new Error("等待缩略图超时，请稍后继续确认文件状态。");
   if (!(timeoutMs > 0)) throw timeoutError;
   const timer = Number.isFinite(timeoutMs)
     ? setTimeout(() => deadline.abort(timeoutError), timeoutMs)
     : undefined;
   try {
-    let current = initial ?? await fetchUploadedFile(fileId, requestSignal);
+    let current = initial ? checkedFile(initial, fileId) : await fetchUploadedFile(fileId, requestSignal);
     while (current.status !== "READY") {
       if (current.status === "FAILED") {
-        throw new Error(current.error || "缩略图生成失败，请重试");
+        throw new Error(userFacingError(current.error, "缩略图处理失败，请重新上传图片。"));
       }
       await abortableDelay(350, requestSignal);
       current = await fetchUploadedFile(fileId, requestSignal);

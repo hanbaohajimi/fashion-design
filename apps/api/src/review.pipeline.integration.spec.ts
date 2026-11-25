@@ -51,7 +51,7 @@ it(`上传→真实 Redis 节点任务→Worker 产物→归属→导出，${cra
   try {
     await Promise.all([generationWorker.waitUntilReady(), exportWorker.waitUntilReady()]);
     const processThumbnail = createThumbnailProcessor({ database: prisma, storage });
-    const files = new FilesService(prisma, apiStorage, { enqueue: processThumbnail });
+    const files = new FilesService(prisma, apiStorage, { enqueue: (id, completedAt) => processThumbnail(id, completedAt.toISOString()) });
     const signed = await files.signUpload(user.id, { projectId, name: "reference.png", mimeType: "image/png", size: source.length, sha256: createHash("sha256").update(source).digest("hex") });
     if (!signed.upload) throw new Error("缺少上传签名");
     expect((await fetch(signed.upload.url, { method: "PUT", body: source, headers: signed.upload.headers })).ok).toBe(true);
@@ -135,6 +135,13 @@ it(`上传→真实 Redis 节点任务→Worker 产物→归属→导出，${cra
     expect(response.ok).toBe(true);
     expect((await sharp(Buffer.from(await response.arrayBuffer())).metadata()).format).toBe("png");
     await expect(exports.get("different-user", created.id)).rejects.toMatchObject({ status: 403 });
+    const delivered = await prisma.exportJob.findUniqueOrThrow({ where: { id: created.id } });
+    if (!delivered.objectKey) throw new Error("导出任务缺少文件引用");
+    await storage.delete(delivered.objectKey);
+    await expect(exports.downloadUrl(user.id, created.id)).rejects.toMatchObject({
+      status: 410, response: { code: "EXPORT_FILE_UNAVAILABLE" },
+    });
+    await expect(exports.get(user.id, created.id)).resolves.toMatchObject({ status: "expired", retryAllowed: true, downloadUrl: null });
   } finally {
     if (crashedProcess && crashedProcess.exitCode === null) crashedProcess.kill("SIGKILL");
     await Promise.all([generationWorker.close(), exportWorker.close()]);

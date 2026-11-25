@@ -221,6 +221,7 @@ describe("单人项目的跨账号权限", () => {
 
   it("所有者的上传去重按自己的文件库判断", async () => {
     const h = setup();
+    h.storage.head.mockResolvedValue({ contentLength: 1024, contentType: "image/png" });
     h.database.fileAsset.findUnique.mockResolvedValue({
       ...h.file,
       ownerId: "owner",

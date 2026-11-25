@@ -1,4 +1,5 @@
 import { canvasMediaPayloadSchema, canvasMediaUrl, isRetiredTrendPayload, sketchDocumentSchema, swatchColorsSchema } from "@fashion/shared";
+import { findProjectCanvasMedia, projectCopiedMediaPayloads } from "../runway/project-canvas-media";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { requireProjectFile } from "../files/project-file-access";
 import {
@@ -625,12 +626,13 @@ export class WorkflowsService {
           const file = await requireProjectFile(transaction, this.access, ownerId, parsed.data.fileAssetId, projectId, transaction);
           if (file.status !== "READY" || !["video/mp4", "video/webm"].includes(file.mimeType) || parsed.data.mimeType !== file.mimeType || parsed.data.mediaUrl !== canvasMediaUrl(projectId, file.id, file.id) || parsed.data.width !== file.width || parsed.data.height !== file.height || parsed.data.durationMs !== null) throw invalidGraph("视频文件身份或状态已变化");
         } else {
-        const media = await transaction.runwayMedia.findFirst({ where: { id: parsed.data.mediaId, projectId }, select: { mimeType: true, source: true, width: true, height: true, durationMs: true, runId: true, run: { select: { showId: true } } } });
-        if (!media || (media.source as Record<string, unknown> | null)?.input === true || !/^(video|audio)\//u.test(media.mimeType)
-          || parsed.data.mimeType !== media.mimeType || parsed.data.mediaKind !== (media.mimeType.startsWith("video/") ? "video" : "audio")
-          || parsed.data.mediaUrl !== canvasMediaUrl(projectId, parsed.data.mediaId) || parsed.data.runId !== media.runId || parsed.data.showId !== media.run.showId
-          || parsed.data.width !== media.width || parsed.data.height !== media.height || parsed.data.durationMs !== media.durationMs)
-          throw invalidGraph("媒体身份、来源或文件信息与项目记录不一致，请刷新后重试");
+          const media = await findProjectCanvasMedia(transaction, projectId, parsed.data.mediaId);
+          if (!media || Boolean(parsed.data.copied) !== (media.origin === null)
+            || parsed.data.mimeType !== media.mimeType || parsed.data.mediaKind !== (media.mimeType.startsWith("video/") ? "video" : "audio")
+            || parsed.data.mediaUrl !== canvasMediaUrl(projectId, parsed.data.mediaId)
+            || parsed.data.runId !== (media.origin?.runId ?? "") || parsed.data.showId !== (media.origin?.showId ?? "")
+            || parsed.data.width !== media.width || parsed.data.height !== media.height || parsed.data.durationMs !== media.durationMs)
+            throw invalidGraph("媒体身份、来源或文件信息与项目记录不一致，请刷新后重试");
         }
       }
       if (node.type === "sketch" && node.payload.sketchDocument !== undefined) {
@@ -772,9 +774,10 @@ export class WorkflowsService {
             where: { projectId },
             orderBy: { createdAt: "asc" },
           });
-          return [graph, nodes, edges] as const;
+          const copiedMedia = await projectCopiedMediaPayloads(transaction, projectId, nodes);
+          return [graph, nodes, edges, copiedMedia] as const;
     };
-    const [graph, nodes, edges] = suppliedTransaction
+    const [graph, nodes, edges, copiedMedia] = suppliedTransaction
       ? await read(suppliedTransaction)
       : await this.database.$transaction(read, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const nonReadyNodeIds = new Set(nodes.filter((node) => node.status !== "ready").map((node) => node.id));
@@ -787,7 +790,7 @@ export class WorkflowsService {
         const frozen = node.kind === "asset" && frozenSourceIds.has(node.id);
         const deleteDisabledReason = node.status !== "ready" ? "已执行或正在处理的节点需要保留历史路径"
           : frozen ? "该素材已被执行工具引用，需要保留历史路径" : null;
-        return { ...node, canDelete: deleteDisabledReason === null, canEditPayload: deleteDisabledReason === null, canForkPayload: node.kind === "asset" && ["sketch", "swatch"].includes(node.type), deleteDisabledReason };
+        return { ...node, payload: copiedMedia.get(node.id) ?? node.payload, canDelete: deleteDisabledReason === null, canEditPayload: deleteDisabledReason === null, canForkPayload: node.kind === "asset" && ["sketch", "swatch"].includes(node.type), deleteDisabledReason };
       }),
       edges,
     };

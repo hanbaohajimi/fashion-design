@@ -22,6 +22,8 @@ import { useAuth } from "../../auth/AuthProvider";
 import { nodeImageUrl } from "./workflow-graph";
 import type { WorkflowGraph, WorkflowNode } from "./workflow-api";
 import { WorkspaceIcon } from "./WorkspaceIcon";
+import { CanvasUploadProgress } from "./CanvasUploadProgress";
+import { useCanvasUploadBatch, type CanvasUploadAttempt, type CanvasUploadCache } from "./use-canvas-upload-batch";
 import styles from "./node-entry.module.css";
 import panel from "./canvas-panel.module.css";
 
@@ -35,8 +37,11 @@ export function CanvasResourcePicker({
   onClose,
   onChoose,
   onUpload,
+  uploadTarget = "canvas",
+  uploadCache,
   creations,
   pending,
+  importing = false,
   onRetry,
 }: {
   projectId: string;
@@ -45,13 +50,12 @@ export function CanvasResourcePicker({
   initialTab: "upload" | "existing";
   onClose: () => void;
   onChoose: (choice: CanvasResourceChoice) => Promise<void>;
-  onUpload: (
-    file: File,
-    signal: AbortSignal,
-    progress: (percent: number) => void,
-  ) => Promise<void>;
+  onUpload: (attempt: CanvasUploadAttempt) => Promise<unknown>;
+  uploadTarget?: string;
+  uploadCache?: CanvasUploadCache;
   creations: readonly CanvasCreation[];
   pending: boolean;
+  importing?: boolean;
   onRetry: () => Promise<unknown>;
 }) {
   const [tab, setTab] = useState(initialTab);
@@ -67,22 +71,21 @@ export function CanvasResourcePicker({
   const loading = Boolean(fileKind && (searchState.pending || list.isPending || list.isFetching));
   const [actionError, setError] = useState("");
   const error = actionError || list.error?.message;
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [uploadName, setUploadName] = useState("");
+  const [choosing, setBusy] = useState(false);
+  const batch = useCanvasUploadBatch(session ? JSON.stringify(["canvas-upload", session.user.id, projectId, "picker", uploadTarget]) : null,
+    uploadCache, async attempt => { await onUpload(attempt); }, onClose);
+  const busy = choosing || Boolean(batch.active);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
   const active = useRef(true),
-    flight = useRef<AbortController | null>(null),
     lock = useRef(false);
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
-      flight.current?.abort();
     };
   }, []);
   const creationById = new Map(creations.map(creation => [creation.id, creation]));
@@ -153,7 +156,7 @@ export function CanvasResourcePicker({
     setBusy(true);
     try {
       await onRetry();
-      if (active.current) onClose();
+      if (active.current && !batch.rows.length) onClose();
     } catch (cause) {
       if (active.current)
         setError(cause instanceof Error ? cause.message : "仍未确认");
@@ -162,34 +165,8 @@ export function CanvasResourcePicker({
       if (active.current) setBusy(false);
     }
   };
-  const upload = async (selected: readonly File[]) => {
-    if (!selected.length || lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
-    const controller = new AbortController();
-    flight.current = controller;
-    try {
-      for (const file of selected) {
-        if (!active.current) return;
-        setUploadName(file.name);
-        setProgress(0);
-        await onUpload(file, controller.signal, (value) => {
-          if (active.current) setProgress(value);
-        });
-      }
-      if (active.current) onClose();
-    } catch (cause) {
-      if (active.current)
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "导入失败，可重新选择文件继续",
-        );
-    } finally {
-      lock.current = false;
-      if (active.current) setBusy(false);
-    }
+  const upload = (files: readonly File[]) => {
+    if (!lock.current && !pending) { setError(""); batch.select(files); }
   };
   return (
     <WorkflowDialog label={title} onClose={onClose} className={panel.picker}>
@@ -233,7 +210,7 @@ export function CanvasResourcePicker({
               {error}
             </Notice>
           ) : null}
-          {pending && !busy ? (
+          {pending && !busy && !importing ? (
             <Notice
               tone="warning"
               action={
@@ -244,33 +221,35 @@ export function CanvasResourcePicker({
             </Notice>
           ) : null}
           {tab === "upload" ? (
-            <div className={styles.upload}>
+            <div className={styles.upload} onDragOver={event => {
+              if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+            }} onDrop={event => {
+              if (!event.dataTransfer.files.length) return;
+              event.preventDefault(); event.stopPropagation();
+              if (busy || pending || lock.current) return;
+              const files = [...event.dataTransfer.files];
+              if (kind === "video" && files.length > 1) { setError("此节点每次只能添加一个视频"); return; }
+              upload(files);
+            }}>
               <WorkspaceIcon name={kind === "video" ? "video" : "image"} />
               <UploadInput
-                label={busy ? "正在导入…" : "选择文件"}
+                label={busy ? "正在导入…" : batch.rows.length ? "重选待上传文件" : "选择文件"}
                 aria-label="选择上传资源"
                 showFileName={false}
                 multiple={kind === "all"}
-                disabled={busy}
+                disabled={busy || pending || Boolean(batch.rows.length && !batch.missingFiles)}
                 accept={
                   kind === "video"
                     ? "video/mp4,video/webm"
-                    : "image/jpeg,image/png,image/webp,image/heic,image/heif,video/mp4,video/webm"
+                    : "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/webm"
                 }
                 onChange={(event) => {
                   const selected = [...(event.currentTarget.files ?? [])];
                   event.currentTarget.value = "";
-                  void upload(selected);
+                  upload(selected);
                 }}
               />
-              {busy ? (
-                <p role="status">
-                  <span>{uploadName}</span>
-                  <span>
-                    {progress < 100 ? `已上传 ${progress}%` : "正在确认文件…"}
-                  </span>
-                </p>
-              ) : (
+              {batch.rows.length ? <CanvasUploadProgress batch={batch} disabled={pending || choosing} /> : (
                 <p>
                   {kind === "video"
                     ? "MP4、WebM，最大 100 MB"
@@ -316,7 +295,7 @@ export function CanvasResourcePicker({
                   <button
                     type="button"
                     key={node.id}
-                    disabled={busy}
+                    disabled={busy || pending}
                     onClick={() => void choose({ node })}
                   >
                     {nodeImageUrl(node) ? (
@@ -334,7 +313,7 @@ export function CanvasResourcePicker({
                     type="button"
                     key={file.id}
                     disabled={
-                      busy ||
+                      busy || pending ||
                       file.status !== "ready" ||
                       Boolean(
                         file.expiresAt && Date.parse(file.expiresAt) <= now,

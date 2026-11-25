@@ -1,10 +1,8 @@
 /**
  * Multi-colour swatch model.
  *
- * A swatch card holds 1..SWATCH_MAX_COLORS colour entries laid out in a single
- * horizontal row (see the physical reference: three tone blocks with small-caps
- * labels underneath). The card's natural width grows with the colour count so
- * every block keeps a comfortable size.
+ * Small swatches use one row. Larger palettes share the material contract's
+ * twelve-colour limit and wrap within the card's existing bounds.
  *
  * Legacy shapes only carry the scalar `color` / `label` props. `getSwatchColors`
  * transparently upgrades those to a single-entry list, and every write mirrors
@@ -21,7 +19,8 @@ export interface SwatchColor {
 // ---------------------------------------------------------------------------
 // Layout geometry — shared by the shape util, the tool rail and the toolbar
 // ---------------------------------------------------------------------------
-export const SWATCH_MAX_COLORS = 4;
+export const SWATCH_MAX_COLORS = 12;
+const SWATCH_COLUMNS = 4;
 
 /** Mirrors `.swatchBody` horizontal padding in shapes.module.css. */
 export const SWATCH_PADDING_X = 20;
@@ -34,14 +33,30 @@ export const SWATCH_ADD_WIDTH = 40;
 /** Balanced card height: longer chips with enough room for readable labels. */
 export const SWATCH_HEIGHT = 200;
 
-/** Natural card width for a given colour count, including the add button. */
-export function computeSwatchWidth(colorCount: number): number {
-  const count = Math.max(1, Math.min(SWATCH_MAX_COLORS, colorCount));
-  const blocks =
-    count * SWATCH_BLOCK_WIDTH + (count - 1) * SWATCH_BLOCK_GAP;
-  const addButton =
-    count < SWATCH_MAX_COLORS ? SWATCH_BLOCK_GAP + SWATCH_ADD_WIDTH : 0;
+function rowWidth(columns: number, count: number): number {
+  const blocks = columns * SWATCH_BLOCK_WIDTH + (columns - 1) * SWATCH_BLOCK_GAP;
+  const addButton = count < SWATCH_MAX_COLORS ? SWATCH_BLOCK_GAP + SWATCH_ADD_WIDTH : 0;
   return SWATCH_PADDING_X * 2 + blocks + addButton;
+}
+
+const cardHeight = (rows: number) => SWATCH_HEIGHT + (rows - 1) * 150;
+export function computeSwatchWidth(count: number): number {
+  return rowWidth(Math.max(1, Math.min(SWATCH_COLUMNS, count)), count);
+}
+export function computeSwatchHeight(count: number): number {
+  return cardHeight(Math.max(1, Math.ceil(count / SWATCH_COLUMNS)));
+}
+
+/** Optimize readability inside saved geometry, including older wide, single-row cards. */
+export function swatchGrid(count: number, width: number, height: number) {
+  count = Math.max(1, count);
+  let columns = Math.min(SWATCH_COLUMNS, count);
+  let scale = Math.min(width / rowWidth(columns, count), height / cardHeight(Math.ceil(count / columns)));
+  for (let next = columns + 1; next <= count; next++) {
+    const candidate = Math.min(width / rowWidth(next, count), height / cardHeight(Math.ceil(count / next)));
+    if (candidate > scale) { columns = next; scale = candidate; }
+  }
+  return { columns, rows: Math.ceil(count / columns), scale: Math.max(.01, scale) };
 }
 
 // ---------------------------------------------------------------------------
@@ -183,6 +198,19 @@ export function createSwatchColor(color: string, label: string): SwatchColor {
     color: normalizeSwatchHex(color) ?? "#c3b49c",
     label,
   };
+}
+
+/** Server materials store hex/name pairs. Reuse only identical local entries,
+ * once per occurrence, so a refresh cannot redirect an open editor to another colour. */
+export function projectSwatchColors(colors: readonly { hex: string; name: string }[], previous: readonly SwatchColor[]) {
+  const unmatched = [...previous];
+  return colors.map(({ hex, name }) => {
+    const color = normalizeSwatchHex(hex);
+    const index = unmatched.findIndex(item => item.color === color && item.label === name);
+    if (index < 0) return createSwatchColor(hex, name);
+    const [existing] = unmatched.splice(index, 1);
+    return existing ?? createSwatchColor(hex, name);
+  });
 }
 
 interface SwatchColorSource {

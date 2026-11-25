@@ -17,6 +17,7 @@ export interface StudioSaveContext {
   projectId: string;
   editor: string;
   objectKey: string;
+  sourceCollectionId?: string;
   draft: unknown;
   isActive: () => boolean;
 }
@@ -26,6 +27,7 @@ export interface PendingStudioSave {
   projectId: string;
   editor: string;
   objectKey: string;
+  sourceCollectionId?: string;
   operation: StudioSaveOperation;
   draft?: { key: string; revision: number; value: unknown };
 }
@@ -122,6 +124,16 @@ export async function pendingStudioSaves(accountId: string, projectId: string) {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+export async function pendingPlanningSaves(accountId: string, projectId: string, collectionId: string) {
+  const records = await draftRepository.list(prefix(accountId, projectId) + '"studio:planning",');
+  return records.map(record => checkedRecord(record, accountId, projectId)).filter(record => {
+    const { operation, objectKey, sourceCollectionId } = record.value;
+    if (operation.input.type !== "COLLECTION_SLOT") return false;
+    const source = sourceCollectionId ?? (objectKey.startsWith("new:") ? objectKey.slice(4) : operation.input.payload.collectionId);
+    return source === collectionId;
+  });
+}
+
 export const studioSaveInFlight = (key: string) => flights.has(key);
 
 /** Replay only an admitted, validated operation, including its original target and expected version. */
@@ -142,8 +154,8 @@ export function confirmStudioSave<T>(
       // confirmed object. Otherwise the new-record form could create a duplicate.
       const newer = await draftRepository.read(formKey(record));
       const active = await forms.get(formKey(record))?.();
-      const changed =
-        active && serializeDraft(active.value) !== serializeDraft(draft?.value);
+      const original = draft?.value ?? record.value.operation.input.payload;
+      const changed = active && serializeDraft(active.value) !== serializeDraft(original);
       if (!newer && !changed)
         await draftRepository.remove(record.key, record.revision, record.value);
       return result;
@@ -199,6 +211,7 @@ export async function saveStudioOperation<T>(
         projectId,
         editor: context.editor,
         objectKey: context.objectKey,
+        ...(context.sourceCollectionId ? { sourceCollectionId: context.sourceCollectionId } : {}),
         operation,
         ...(matches
           ? {
@@ -254,8 +267,13 @@ export async function carryStudioSaveDraft(
   const key = formKey(record);
   const active = await forms.get(key)?.();
   const stored = await draftRepository.read(key);
-  const value = active?.value ?? stored?.value;
-  const original = record.value.draft?.value;
+  const original = record.value.draft?.value ?? record.value.operation.input.payload;
+  const currentChanged = active && serializeDraft(active.value) !== serializeDraft(original);
+  const storedChanged = stored && serializeDraft(stored.value) !== serializeDraft(original);
+  if (currentChanged && storedChanged && serializeDraft(active.value) !== serializeDraft(stored.value)) {
+    throw new Error("本机有两份不同的后续修改，请先在款式的草稿状态中核对。");
+  }
+  const value = currentChanged ? active.value : stored?.value ?? active?.value;
   if (
     value !== undefined &&
     serializeDraft(value) !== serializeDraft(original)
@@ -292,7 +310,7 @@ export async function carryStudioSaveDraft(
       { preserveConflict: false },
     );
     if (active) await active.acknowledge();
-    else if (stored && key !== targetKey)
+    if (stored && key !== targetKey)
       await draftRepository.remove(key, stored.revision, stored.value);
   } else if (active) await active.acknowledge();
   await draftRepository.remove(record.key, record.revision, record.value);

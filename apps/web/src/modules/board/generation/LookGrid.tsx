@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   EmptyState,
@@ -12,79 +12,224 @@ import {
 } from "../../../components/ui";
 
 import { createCollectionLook } from "./collection-api";
+import { LookSimilarityRetry } from "./LookSimilarityRetry";
 import type {
-  CollectionConsistency,
+  CollectionLook,
+  CollectionLookSummary,
   GarmentType,
   StandardGarmentType,
 } from "./collection-types";
 import { GARMENT_TYPE_OPTIONS } from "./collection-types";
 import { fetchGenerationTask } from "./generation-api";
-import { useGenerationWorkspace } from "./GenerationWorkspace";
+import { useSerialPolling } from "../../use-serial-polling";
 import styles from "./collection-workbench.module.css";
 import { captureAnalytics } from "../../../observability/analytics";
+import { useAuth } from "../../auth/AuthProvider";
+import { privateRequestSignal } from "../../auth/private-fetch";
 
-const TASK_POLL_MS = 1_200;
-const ANALYSIS_POLL_MS = 1_500;
-const MAX_TASK_POLLS = 300;
-const MAX_ANALYSIS_POLLS = 80;
+const READ_TIMEOUT_MS = 20_000;
+const READ_INTERVAL_MS = 2_000;
+const TASK_UNAVAILABLE = "扩展款任务已受理，暂时无法同步结果。可以刷新原任务。";
+const LOOK_NOT_SYNCED = "扩展款已生成，系列列表尚未同步。请刷新生成结果。";
 const DEFAULT_GARMENT_TYPE: GarmentType = { code: "top", label: "上装" };
 
+interface LookRequest { requestId: string; taskId?: string }
+interface SavedLookRequest { key: string; request: LookRequest }
+
+function restoreRequest(key: string): LookRequest | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) ?? "null") as Partial<LookRequest> | null;
+    if (typeof value?.requestId === "string" && value.requestId.trim() &&
+      (value.taskId === undefined || (typeof value.taskId === "string" && value.taskId.trim()))) {
+      return { requestId: value.requestId, ...(value.taskId ? { taskId: value.taskId } : {}) };
+    }
+  } catch { /* The current mount retains its retry key when storage is unavailable. */ }
+  return null;
+}
+
+function restoreSelection(prefix: string, recentKey: string) {
+  try {
+    const last = sessionStorage.getItem(recentKey);
+    const keys = [last, ...Object.keys(sessionStorage).reverse()];
+    for (const key of keys) {
+      if (!key?.startsWith(prefix)) continue;
+      let selection: unknown;
+      try { selection = JSON.parse(key); } catch { continue; }
+      if (!Array.isArray(selection) || selection.length !== 5) continue;
+      const [, , , code, label] = selection as unknown[];
+      if (typeof label !== "string" || !GARMENT_TYPE_OPTIONS.some(option => option.code === code)) continue;
+      const garment = resolveGarmentType(code as StandardGarmentType, label);
+      const request = restoreRequest(key);
+      if (garment && request && garment.label === label) return { garment, key, request };
+    }
+  } catch { /* Invalid or unavailable storage leaves the normal default selection. */ }
+  return null;
+}
+
 export function LookGrid({
+  active = true,
   beforeGenerate,
   collectionId,
   consistency,
   sourceGarmentType,
   onRefresh,
+  onAnalysisReceived,
   canEdit = true,
   onSubmitted,
+  projectId,
 }: {
+  readonly active?: boolean;
   readonly beforeGenerate: () => Promise<void>;
   readonly collectionId: string;
-  readonly consistency: CollectionConsistency;
+  readonly consistency: CollectionLookSummary;
   readonly sourceGarmentType: GarmentType | null;
-  readonly onRefresh: () => Promise<CollectionConsistency>;
+  readonly onRefresh: (signal?: AbortSignal, reportError?: boolean) => Promise<CollectionLookSummary>;
+  readonly onAnalysisReceived?: ((look: CollectionLook) => void) | undefined;
   readonly canEdit?: boolean;
   readonly onSubmitted?: (() => void | Promise<void>) | undefined;
+  readonly projectId?: string;
 }) {
-  const { track } = useGenerationWorkspace();
-  const initialType = sourceGarmentType ?? DEFAULT_GARMENT_TYPE;
+  const { session } = useAuth();
+  const owner = session?.user.id;
+  const scope = JSON.stringify(["collection-look", owner, collectionId]);
+  const recentKey = `${scope}:recent`;
+  const [restored] = useState(() => restoreSelection(scope.slice(0, -1) + ",", recentKey));
+  const initialType = restored?.garment ?? sourceGarmentType ?? DEFAULT_GARMENT_TYPE;
   const [garmentCode, setGarmentCode] = useState<StandardGarmentType>(
     initialType.code,
   );
   const [customLabel, setCustomLabel] = useState(
     initialType.code === "custom" ? initialType.label : "",
   );
-  const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const flight = useRef<AbortController | null>(null);
+  const succeededWatch = useRef<string | null>(null);
+  const requests = useRef(new Map<string, LookRequest>());
+  const [saved, setSaved] = useState<SavedLookRequest | null>(restored);
   const [error, setError] = useState<string | null>(null);
 
   const garmentType = resolveGarmentType(garmentCode, customLabel);
+  const extensionLooks = consistency.looks.filter(look => !look.isHero);
+  const storageKey = JSON.stringify(["collection-look", owner, collectionId, garmentType?.code, garmentType?.label]);
+  const pending = saved?.key === storageKey ? saved.request : null;
+  const watchKey = JSON.stringify([storageKey, pending?.taskId]);
+
+  useEffect(() => {
+    const request = requests.current.get(storageKey) ?? restoreRequest(storageKey);
+    setSaved(request ? { key: storageKey, request } : null);
+    setError(null);
+  }, [storageKey]);
+  useEffect(() => () => {
+    flight.current?.abort();
+    flight.current = null;
+  }, [scope]);
+  const remember = (request: LookRequest | null) => {
+    if (request) requests.current.set(storageKey, request);
+    else requests.current.delete(storageKey);
+    try {
+      if (request) {
+        sessionStorage.setItem(storageKey, JSON.stringify(request));
+        sessionStorage.setItem(recentKey, storageKey);
+      } else {
+        sessionStorage.removeItem(storageKey);
+        if (sessionStorage.getItem(recentKey) === storageKey) sessionStorage.removeItem(recentKey);
+      }
+    } catch { /* In-memory recovery still works. */ }
+    setSaved(request ? { key: storageKey, request } : null);
+  };
+
+  const observation = useSerialPolling(watchKey, active && Boolean(pending?.taskId), READ_INTERVAL_MS, async (ownerSignal) => {
+    if (!pending?.taskId) return;
+    const lifetime = privateRequestSignal(ownerSignal);
+    const signal = AbortSignal.any([lifetime, AbortSignal.timeout(READ_TIMEOUT_MS)]);
+    if (succeededWatch.current !== watchKey) {
+      let result;
+      try {
+        result = await fetchGenerationTask(pending.taskId, signal);
+        signal.throwIfAborted();
+        if (result.id !== pending.taskId || (projectId && result.request?.projectId && result.request.projectId !== projectId)) {
+          throw new Error("生成任务回执不一致");
+        }
+      } catch {
+        lifetime.throwIfAborted();
+        throw new Error(TASK_UNAVAILABLE);
+      }
+      switch (result.status) {
+        case "queued":
+        case "running":
+          return;
+        case "canceled":
+        case "failed":
+        case "moderation_failed":
+          remember(null);
+          setError(result.error?.message ?? (result.status === "canceled" ? "扩展款生成已取消" : "扩展款生成失败"));
+          return;
+        case "succeeded":
+          succeededWatch.current = watchKey;
+          break;
+        default:
+          throw new Error(TASK_UNAVAILABLE);
+      }
+    }
+    let looks;
+    try {
+      looks = (await onRefresh(signal, false)).looks;
+      signal.throwIfAborted();
+    } catch {
+      lifetime.throwIfAborted();
+      throw new Error(LOOK_NOT_SYNCED);
+    }
+    if (!looks.some((look) => look.slotKey === `manual-${pending.requestId}`)) throw new Error(LOOK_NOT_SYNCED);
+    remember(null);
+    captureAnalytics("collection_look_generated", {
+      ...(garmentType ? { garment_type: garmentType.code } : {}),
+      variation_axis: "garmentType",
+    });
+  });
+
+  const tracking = active && Boolean(pending?.taskId) && !observation.error;
+  const busy = submitting || tracking;
 
   const generate = async (): Promise<void> => {
-    if (busy || !garmentType || !canEdit) return;
-    setBusy(true);
+    if (!active || flight.current || !garmentType) return;
+    if (pending?.taskId) {
+      observation.retry();
+      return;
+    }
+    if (!canEdit) return;
+    const controller = new AbortController();
+    flight.current = controller;
+    const signal = privateRequestSignal(controller.signal);
+    const request: LookRequest = requests.current.get(storageKey) ?? restoreRequest(storageKey) ?? { requestId: crypto.randomUUID() };
+    const slotKey = `manual-${request.requestId}`;
+    if (request.taskId) {
+      flight.current = null;
+      setSaved({ key: storageKey, request });
+      return;
+    }
+    setSubmitting(true);
     setError(null);
     try {
       await beforeGenerate();
-      const previousLookCount = consistency.looks.length;
-      const taskId = await createCollectionLook(
-        collectionId,
-        "garmentType",
-        undefined,
-        garmentType,
-        `manual-${crypto.randomUUID()}`,
-      );
-      await onSubmitted?.();
-      await waitForGeneration(taskId);
-      await track(taskId);
-      captureAnalytics("collection_look_generated", {
-        garment_type: garmentType.code,
-        variation_axis: "garmentType",
-      });
-      await waitForNewLook(onRefresh, previousLookCount);
+      signal.throwIfAborted();
+      remember(request);
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]);
+      const taskId = await createCollectionLook(collectionId, "garmentType", undefined, garmentType, slotKey, request.requestId, deadline);
+      deadline.throwIfAborted();
+      remember({ ...request, taskId });
+      if (onSubmitted) void Promise.resolve().then(onSubmitted).catch(() => undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "服装生成失败");
+      if (!signal.aborted) {
+        const submissionError = reason instanceof TypeError ? "网络连接中断，请恢复连接后重试提交。"
+          : reason instanceof Error ? reason.message : "扩展款提交失败，请重试";
+        setError(reason instanceof DOMException && reason.name === "TimeoutError" ? "扩展款提交结果待确认，请重试原请求。" : submissionError);
+      }
     } finally {
-      setBusy(false);
+      controller.abort();
+      if (flight.current === controller) {
+        flight.current = null;
+        setSubmitting(false);
+      }
     }
   };
 
@@ -122,25 +267,28 @@ export function LookGrid({
         <Button
           variant="primary"
           loading={busy}
-          disabled={busy || !garmentType || !canEdit}
+          disabled={busy || !active || (!pending?.taskId && (!garmentType || !canEdit))}
           onClick={() => void generate()}
           type="button"
         >
-          {busy ? "生成中" : "生成"}
+          {submitting ? "提交中" : tracking ? "生成中"
+            : pending?.taskId ? "刷新生成结果" : pending ? "重试提交" : "生成"}
         </Button>
       </div>
 
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {error || observation.error ? <Notice tone="error">{error ?? observation.error}</Notice> : null}
 
+      {extensionLooks.some(look => look.similarityScore !== null) && (
+        <p className={styles.lookScoreHint}>每款显示最近一次分析中与其他已比对款式的最低参考相似度，范围为 −1 至 1。</p>
+      )}
       <div className={styles.lookGrid}>
-        {consistency.looks.every((look) => look.isHero) ? (
-          <EmptyState title="还没有扩展款">
-            选择服装类型后点击“生成”，沿当前系列继续设计。
+        {extensionLooks.length === 0 ? (
+          <EmptyState title={pending?.taskId ? "扩展款任务已提交" : "还没有扩展款"}>
+            {pending?.taskId ? "完成后，款式会显示在这里。"
+              : "选择服装类型后点击“生成”，沿当前系列继续设计。"}
           </EmptyState>
         ) : null}
-        {consistency.looks
-          .filter((look) => !look.isHero)
-          .map((look) => (
+        {extensionLooks.map((look) => (
             <article key={look.assetId}>
               <figure>
                 <ImagePreview
@@ -148,13 +296,40 @@ export function LookGrid({
                   src={look.thumbnailUrl ?? look.url}
                   onRetry={onRefresh}
                 />
-                <figcaption>{look.garmentType?.label ?? "服装"}</figcaption>
+                <figcaption>
+                  {look.garmentType?.label ?? "服装"}
+                  <span className={styles.lookAnalysis} role="status">{lookAnalysisLabel(look)}</span>
+                  {look.analysisStatus !== "ready" && look.similarityScore !== null && (
+                    <span className={styles.lookAnalysis}>上次最低参考相似度 {formatSimilarity(look.similarityScore)}</span>
+                  )}
+                  {canEdit && onAnalysisReceived && look.analysisStatus === "failed" &&
+                    look.analysisUpdatedAt && Number.isFinite(Date.parse(look.analysisUpdatedAt)) && (
+                      <LookSimilarityRetry collectionId={collectionId}
+                        assetId={look.assetId} expectedUpdatedAt={look.analysisUpdatedAt}
+                        onRefresh={onRefresh} onReceived={onAnalysisReceived} />
+                    )}
+                </figcaption>
               </figure>
             </article>
           ))}
       </div>
     </section>
   );
+}
+
+function lookAnalysisLabel(look: CollectionLook): string {
+  switch (look.analysisStatus) {
+    case "pending": return "参考相似度待分析";
+    case "running": return "正在计算参考相似度";
+    case "failed": return "参考相似度分析失败，款图已保留";
+    case "ready": return look.similarityScore === null
+      ? "暂无可比较的参考相似度"
+      : `最低参考相似度 ${formatSimilarity(look.similarityScore)}`;
+  }
+}
+
+function formatSimilarity(score: number): string {
+  return score.toFixed(2).replace("-", "−");
 }
 
 export function resolveGarmentType(
@@ -166,42 +341,4 @@ export function resolveGarmentType(
     return label ? { code, label } : null;
   }
   return GARMENT_TYPE_OPTIONS.find((option) => option.code === code) ?? null;
-}
-
-async function waitForGeneration(taskId: string): Promise<void> {
-  for (let attempt = 0; attempt < MAX_TASK_POLLS; attempt += 1) {
-    const task = await fetchGenerationTask(taskId);
-    if (task.status === "succeeded") return;
-    if (
-      task.status === "failed" ||
-      task.status === "moderation_failed" ||
-      task.status === "canceled"
-    ) {
-      throw new Error(task.error?.message ?? "服装生成未完成");
-    }
-    await delay(TASK_POLL_MS);
-  }
-  throw new Error("服装生成等待超时，请稍后查看");
-}
-
-async function waitForNewLook(
-  refresh: () => Promise<CollectionConsistency>,
-  previousLookCount: number,
-): Promise<CollectionConsistency> {
-  let latest = await refresh();
-  for (let attempt = 0; attempt < MAX_ANALYSIS_POLLS; attempt += 1) {
-    const hasNewLook = latest.looks.length > previousLookCount;
-    const analyzing = latest.looks.some(
-      (look) =>
-        look.analysisStatus === "pending" || look.analysisStatus === "running",
-    );
-    if (hasNewLook && !analyzing) return latest;
-    await delay(ANALYSIS_POLL_MS);
-    latest = await refresh();
-  }
-  return latest;
-}
-
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 }

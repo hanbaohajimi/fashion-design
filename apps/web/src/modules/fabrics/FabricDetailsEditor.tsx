@@ -5,7 +5,7 @@ import { Select } from "../../components/ui";
 import { fabricDetailsSchema, type FabricDetails, type FabricProvenance, type FabricSpecField } from "@fashion/shared";
 import styles from "./fabrics.module.css";
 
-const FIELDS = [
+export const FABRIC_DETAIL_FIELDS = [
   { key: "name", label: "面料名称", max: 120 },
   { key: "code", label: "内部编号", max: 80 },
   { key: "category", label: "面料分类", max: 80 },
@@ -24,7 +24,7 @@ const FIELDS = [
   { key: "appearanceNotes", label: "外观说明", max: 1000, spec: true },
 ] as const;
 
-type FieldKey = (typeof FIELDS)[number]["key"];
+type FieldKey = (typeof FABRIC_DETAIL_FIELDS)[number]["key"];
 export interface FabricDetailsDraft {
   readonly values: Record<FieldKey, string>;
   readonly sources: NonNullable<FabricDetails["provenance"]>;
@@ -32,7 +32,7 @@ export interface FabricDetailsDraft {
 
 export function createFabricDetailsDraft(details?: FabricDetails | null): FabricDetailsDraft {
   return {
-    values: Object.fromEntries(FIELDS.map(({ key }) => [key, key === "composition"
+    values: Object.fromEntries(FABRIC_DETAIL_FIELDS.map(({ key }) => [key, key === "composition"
       ? (details?.composition ?? []).map((item) => item.fiber + ":" + item.percent).join(", ")
       : String(details?.[key] ?? "")])) as Record<FieldKey, string>,
     sources: { ...details?.provenance },
@@ -44,7 +44,7 @@ export function parseFabricDetailsDraft(draft: FabricDetailsDraft):
   { readonly success: false; readonly error: string } {
   const values: Record<string, unknown> = {};
   const provenance: Record<string, FabricProvenance> = {};
-  for (const field of FIELDS) {
+  for (const field of FABRIC_DETAIL_FIELDS) {
     const value = draft.values[field.key].trim();
     if (!value) continue;
     if (field.key === "composition") {
@@ -67,7 +67,7 @@ export function parseFabricDetailsDraft(draft: FabricDetailsDraft):
     const issue = result.error.issues[0];
     const path = issue?.path;
     const key = (path?.[0] === "provenance" ? path[1] : path?.[0]) as FieldKey | undefined;
-    const label = FIELDS.find((field) => field.key === key)?.label;
+    const label = FABRIC_DETAIL_FIELDS.find((field) => field.key === key)?.label;
     return { success: false, error: (label ? label + "：" : "") + (issue?.message ?? "档案内容无效") };
   }
   return { success: true, details: result.data };
@@ -82,7 +82,7 @@ export function FabricDetailsEditor({ value, onChange, disabled = false }: {
     <legend>面料档案（选填）</legend>
     <p className={styles.provenanceHelp}>填写规格或报价时，请注明资料来源。</p>
     <div className={styles.specFields}>
-      {FIELDS.map((field) => {
+      {FABRIC_DETAIL_FIELDS.map((field) => {
         const source = value.sources[field.key as FabricSpecField];
         const hasValue = Boolean(value.values[field.key].trim());
         return <div className={styles.specField} key={field.key}>
@@ -131,16 +131,25 @@ const SOURCE_LABELS: Record<FabricProvenance["source"], string> = {
   manual: "人工填写", supplier: "供应商资料", measured: "实测", ai_visual: "AI 外观建议",
 };
 
+export function readFabricDetail(details: FabricDetails | null | undefined, key: FieldKey) {
+  const value = details?.[key];
+  if (value == null || (Array.isArray(value) && !value.length)) return null;
+  const source = details?.provenance?.[key as FabricSpecField];
+  return {
+    text: Array.isArray(value) ? value.map(item => `${item.fiber} ${item.percent}%`).join(" / ") : String(value),
+    source: source ? [SOURCE_LABELS[source.source], source.note].filter(Boolean).join(" ") : null,
+  };
+}
+
 export function FabricDetailsSummary({ details }: { readonly details?: FabricDetails | null | undefined }) {
   if (!details) return <p className={styles.provenanceHelp}>暂无规格</p>;
   return <dl className={styles.fabricDetailList}>
-    {FIELDS.map((field) => {
-      const value = details[field.key];
-      if (value === undefined || value === null || (Array.isArray(value) && !value.length)) return null;
-      const source = details.provenance?.[field.key as FabricSpecField];
+    {FABRIC_DETAIL_FIELDS.map((field) => {
+      const value = readFabricDetail(details, field.key);
+      if (!value) return null;
       return <div key={field.key}><dt>{field.label}</dt><dd>
-        {Array.isArray(value) ? value.map((item) => item.fiber + " " + item.percent + "%").join(" / ") : String(value)}
-        {source ? <small className={styles.sourceNote}>{SOURCE_LABELS[source.source]}{source.note ? " " + source.note : ""}</small> : null}
+        {value.text}
+        {value.source ? <small className={styles.sourceNote}>{value.source}</small> : null}
       </dd></div>;
     })}
   </dl>;

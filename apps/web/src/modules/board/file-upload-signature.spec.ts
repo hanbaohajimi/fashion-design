@@ -114,16 +114,31 @@ it.each([400, 401, 403, 409, 429, 500])("preserves HTTP %s application errors wi
 
 it.each(["cancel", "account"])("cancels the retry delay on %s without sending another request", async (reason) => {
   fetch.mockResolvedValue(new Response("Internal Server Error", { status: 500 }));
+  const scheduled = vi.spyOn(globalThis, "setTimeout");
   const controller = new AbortController();
   const result = signImageUpload("project-a", file, controller.signal);
   const check = expect(result).rejects.toMatchObject({ name: "AbortError" });
 
-  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+  await vi.waitFor(() => expect(scheduled).toHaveBeenCalledWith(expect.any(Function), 750));
   if (reason === "cancel") controller.abort();
   else setPrivateRequestUser("another-account");
   await check;
   await vi.advanceTimersByTimeAsync(10_000);
   expect(fetch).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  scheduled.mockRestore();
+});
+
+it("releases a stalled signature without sending a PUT or an extra signature request", async () => {
+  fetch.mockImplementation((_input, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+  }));
+  const result = signImageUpload("project-a", file);
+  const rejected = expect(result).rejects.toThrow("获取上传地址超时");
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await vi.advanceTimersByTimeAsync(30_000);
+  await rejected;
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
 });
 

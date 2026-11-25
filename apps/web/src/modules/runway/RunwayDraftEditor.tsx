@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useEffectEvent, useRef } from "react";
 import {
-  runwayEditableDraftSchema,
   type RunwayDraft,
   type RunwayShowView,
   type StudioSummary,
@@ -20,7 +19,8 @@ import {
   type StudioPanelProps,
 } from "../studio/use-studio-form";
 import { useStudioAssetName } from "../studio/studio-object-context";
-import { saveRunwayShow } from "./runway-api";
+import { draftLabels, type ShowDraft } from "./runway-draft-recovery";
+import { useRunwayDraftSave } from "./use-runway-draft-save";
 import {
   RUNWAY_REFERENCE_LABELS,
   type RunwayReferenceKind,
@@ -61,7 +61,7 @@ export function RunwayDraftEditor({
     },
     [onDirty],
   );
-  const form = useStudioForm(
+  const form = useStudioForm<ShowDraft>(
     {
       title: existing?.title ?? "新服装秀",
       draft: existing?.draft ?? {
@@ -74,7 +74,9 @@ export function RunwayDraftEditor({
     reportDirty,
     { draftKey: existing?.id ?? "new" },
   );
-  const { draft, setDraft } = form;
+  const { setDraft } = form;
+  const saving = useRunwayDraftSave(projectId, existing, form, onSavedShow);
+  const draft = saving.value;
   const assetName = useStudioAssetName();
   const pickReference = async (kind: RunwayReferenceKind) => {
     form.setError(null);
@@ -113,25 +115,11 @@ export function RunwayDraftEditor({
       pickRequestedReference(requestedReference);
   }, [requestedReference, canEdit, onPickReference, form.recovery.ready]);
 
-  const save = async () => {
-    const parsed = runwayEditableDraftSchema.safeParse(draft.draft);
-    if (!draft.title.trim() || !parsed.success) {
-      form.setError(
-        !draft.title.trim()
-          ? "请填写服装秀名称"
-          : (parsed.error?.issues[0]?.message ?? "请检查需求资料"),
-      );
-      return;
-    }
-    await form.submit(async (requestKey) => {
-      const saved = await saveRunwayShow(
-        projectId,
-        { title: draft.title.trim(), draft: parsed.data },
-        requestKey,
-        existing,
-      );
-      if (mounted.current) onSavedShow(saved);
-    });
+  const fieldText = (value: string | number | boolean | RunwayDraft["inputs"]) => {
+    if (Array.isArray(value)) return value.map(input => input.sourceType === "asset"
+      ? data.assets.some(asset => asset.id === input.sourceId) ? assetName(input.sourceId) : `画布素材 ${input.sourceId}`
+      : `${input.sourceType === "file" ? "上传文件" : "历史参考"} ${input.sourceId}`).join("、") || "无";
+    return typeof value === "boolean" ? value ? "开启" : "关闭" : String(value) || "空";
   };
   return (
     <form
@@ -139,7 +127,7 @@ export function RunwayDraftEditor({
       aria-label="服装秀需求与素材"
       onSubmit={(event) => {
         event.preventDefault();
-        void save();
+        if (canEdit) void saving.save();
       }}
     >
       <div className={styles.specification}>
@@ -285,6 +273,43 @@ export function RunwayDraftEditor({
           <Notice tone="error">{form.error}</Notice>
         </div>
       ) : null}
+      {canEdit && saving.pending && !form.busy ? <div className={styles.formError}>
+        <Notice tone="warning">《{saving.pending.input.title}》的创建结果尚未确认。{saving.pending.record
+          ? "确认会沿用原请求，本页后续修改将保留为草稿。"
+          : "原请求仅保留在本页，请在刷新或离开前确认结果。"}</Notice>
+      </div> : null}
+      {canEdit && saving.retainedHere ? <div className={styles.formError}>
+        <Notice tone="warning">《{saving.retainedHere.title}》已创建。{saving.retainedHere.conflict
+          ? "这件作品另有一份本机草稿。" : "本机暂时无法完整转存后续修改。"}
+          当前修改仍在本页，可保存到同一作品，也可先复制留存。</Notice>
+        <details>
+          <summary>查看可复制草稿</summary>
+          <Textarea aria-label="可复制的服装秀草稿" readOnly rows={6} onFocus={event => event.currentTarget.select()}
+            value={JSON.stringify({ projectId, showId: saving.retainedHere.id, ...draft }, null, 2)} />
+        </details>
+      </div> : null}
+      {canEdit && saving.stale ? <section className={styles.formError} aria-label="核对服装秀版本">
+        {!saving.merge || !saving.latest ? <Button type="button" loading={saving.reading} onClick={() => void saving.reload()}>
+          核对最新版本
+        </Button> : <>
+          <p>已读取第 {saving.latest.version} 版。{saving.merge.updated.length
+            ? `服务端更新了${saving.merge.updated.map(key => draftLabels[key]).join("、")}。` : "服务端与本页没有冲突。"}
+            合并后可继续编辑。</p>
+          {saving.merge.updated.filter(key => !saving.merge?.conflicts.includes(key)).map(key => (
+            <p className={styles.muted} key={key}>{draftLabels[key]} · {fieldText(saving.merge?.theirs[key] ?? "")}</p>
+          ))}
+          {saving.merge.conflicts.map(key => <fieldset key={key} className={styles.sourcePicker}>
+            <legend>{draftLabels[key]}</legend>
+            {(["local", "server"] as const).map(side => <label className={styles.checkbox} key={side}>
+              <input type="radio" name={`runway-merge-${key}`} checked={saving.choices[key] === side}
+                onChange={() => saving.setChoices(current => ({ ...current, [key]: side }))} />
+              {side === "local" ? "保留本页" : "采用已保存版本"} · {fieldText((side === "local" ? saving.merge?.ours : saving.merge?.theirs)?.[key] ?? "")}
+            </label>)}
+          </fieldset>)}
+          <Button type="button" disabled={saving.merge.conflicts.some(key => !saving.choices[key])}
+            onClick={() => void saving.apply()}>合并到草稿</Button>
+        </>}
+      </section> : null}
       {canEdit ? (
         <footer className={styles.draftActions} data-guide="studio-actions">
           <span role="status">
@@ -294,9 +319,9 @@ export function RunwayDraftEditor({
             type="submit"
             variant={form.dirty || !existing ? "primary" : "secondary"}
             loading={form.busy}
-            disabled={!form.recovery.ready || existing?.archived}
+            disabled={!form.recovery.ready || !saving.ready || saving.stale || saving.archived}
           >
-            保存需求
+            {saving.pending ? "确认原创建请求" : saving.retainedHere ? "保存到已创建作品" : "保存需求"}
           </Button>
         </footer>
       ) : null}

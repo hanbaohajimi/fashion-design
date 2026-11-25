@@ -1,4 +1,5 @@
 import { Prisma } from "@fashion/db";
+import { exportNameSearchAlternatives } from "@fashion/shared";
 import type { AssetCursor, AssetQuery } from "./asset-library.schemas";
 
 /** One authorized projection shared by listing, rating and file signing. No per-project fan-out. */
@@ -56,10 +57,18 @@ export function assetLibraryCte(userId: string): Prisma.Sql {
 }
 
 export function assetFilter(query: AssetQuery): Prisma.Sql {
-  const search = `%${query.q.replace(/[\\%_]/gu, (value) => `\\${value}`)}%`;
+  const literal = (text: string) => `%${text.replace(/[\\%_]/gu, value => `\\${value}`)}%`;
+  const search = literal(query.q);
+  const alternatives = exportNameSearchAlternatives(query.q);
+  const savedFile = alternatives.length ? Prisma.sql`OR (domain = 'export' AND (${Prisma.join(
+    alternatives.map(value => Prisma.sql`title ILIKE ${literal(value)}`), " OR ",
+  )}))` : Prisma.empty;
   return Prisma.sql`${query.source === "all" ? Prisma.sql`TRUE` : Prisma.sql`source = ${query.source}`}
     AND ${query.rating === "all" ? Prisma.sql`TRUE` : query.rating === "unrated" ? Prisma.sql`rating IS NULL` : Prisma.sql`rating = ${Number(query.rating)}`}
-    AND ${!query.q ? Prisma.sql`TRUE` : Prisma.sql`(title ILIKE ${search} OR resource_id ILIKE ${search} OR EXISTS (SELECT 1 FROM readable_projects p WHERE p.id = ANY(project_ids) AND p.name ILIKE ${search}))`}`;
+    AND ${!query.q ? Prisma.sql`TRUE` : Prisma.sql`(title ILIKE ${search} OR resource_id ILIKE ${search} ${savedFile}
+      OR (domain = 'export' AND EXISTS (SELECT 1 FROM export_jobs ej JOIN collections c ON c.id = ej.collection_id
+        WHERE ej.id = resource_id AND c.project_id = ANY(project_ids) AND c.name ILIKE ${search}))
+      OR EXISTS (SELECT 1 FROM readable_projects p WHERE p.id = ANY(project_ids) AND p.name ILIKE ${search}))`}`;
 }
 
 export function assetOrder(query: AssetQuery): Prisma.Sql {

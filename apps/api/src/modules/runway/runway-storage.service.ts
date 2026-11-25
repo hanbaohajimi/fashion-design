@@ -65,7 +65,7 @@ export class RunwayStorage {
       sha256,
     };
   }
-  async get(key: string, range?: string) {
+  async get(key: string, range?: string, signal?: AbortSignal) {
     const { client, bucket } = this.configuration();
     return client.send(
       new GetObjectCommand({
@@ -73,6 +73,7 @@ export class RunwayStorage {
         Key: key,
         ...(range ? { Range: range } : {}),
       }),
+      signal ? { abortSignal: signal } : undefined,
     );
   }
   async delete(key: string) {

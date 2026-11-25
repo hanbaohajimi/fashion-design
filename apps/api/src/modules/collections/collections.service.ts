@@ -1,15 +1,22 @@
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
+import { amuxClaudeClientConfigFromEnv } from "@fashion/ai";
+import { randomUUID } from "node:crypto";
 import { requireProjectFile } from "../files/project-file-access";
 import {
+  appendWorkflowOutbox,
   CollectionVariationAxis,
   DnaExtractionStatus,
   SimilarityAnalysisStatus,
+  type Prisma,
   type PrismaClient,
 } from "@fashion/db";
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 
@@ -17,12 +24,14 @@ import {
   type CreateCollectionLookInput,
   dnaDraftSchema,
   garmentTypeSchema,
+  MAX_COLLECTION_NAME_LENGTH,
   type DnaDraft,
   type GarmentType,
   type UpdateCollectionInput,
   type UpdateDnaInput,
 } from "./collections.schemas";
 import type { DnaExtractor } from "./dna-extractor";
+import { readCollectionDirectory } from "./collection-directory";
 import { GenerationService } from "../generation/generation.service";
 import { S3FileStorage } from "../files/storage.service";
 
@@ -35,7 +44,9 @@ interface PaletteColor {
 }
 
 export interface DnaView {
-  readonly extractionStatus: "failed" | "ready";
+  readonly extractionStatus: "failed" | "ready" | "running" | "unconfirmed" | "manual";
+  readonly extractionRetryable: boolean;
+  readonly extractionDeadlineAt: Date | null;
   readonly fabrics: readonly string[];
   readonly locks: {
     readonly fabrics: boolean;
@@ -78,6 +89,7 @@ export interface CollectionConsistencyView {
 
 export interface CollectionLookView {
   readonly analysisStatus: "failed" | "pending" | "ready" | "running";
+  readonly analysisUpdatedAt: Date;
   readonly assetId: string;
   readonly isHero: boolean;
   readonly garmentType: GarmentType | null;
@@ -95,6 +107,21 @@ export interface CollectionLookView {
     | "styling"
     | null;
   readonly warningIgnored: boolean;
+}
+
+const lookInclude = { designAsset: { select: { thumbnailUrl: true, url: true } } } as const;
+
+function toLookView(look: Prisma.CollectionLookGetPayload<{ include: typeof lookInclude }>): CollectionLookView {
+  return {
+    analysisStatus: look.analysisStatus.toLowerCase() as CollectionLookView["analysisStatus"],
+    analysisUpdatedAt: look.updatedAt,
+    assetId: look.designAssetId,
+    garmentType: parseGarmentType(look.garmentTypeCode, look.garmentTypeLabel),
+    isHero: look.isHero, ordinal: look.ordinal, similarityScore: look.similarityScore, slotKey: look.slotKey,
+    thumbnailUrl: look.designAsset.thumbnailUrl ? displayAssetUrl(look.designAssetId, "thumbnail", look.designAsset.thumbnailUrl) : null,
+    url: displayAssetUrl(look.designAssetId, "content", look.designAsset.url),
+    variationAxis: fromDatabaseVariationAxis(look.variationAxis), warningIgnored: look.warningIgnored,
+  };
 }
 
 interface CollectionRecord {
@@ -118,6 +145,9 @@ interface CollectionRecord {
 
 interface DnaRecord {
   readonly extractionStatus: DnaExtractionStatus;
+  readonly extractionPhase: string | null;
+  readonly extractionAttemptId: string | null;
+  readonly extractionDeadlineAt: Date | null;
   readonly fabrics: readonly string[];
   readonly fabricsLocked: boolean;
   readonly moodWords: readonly string[];
@@ -157,6 +187,8 @@ const CLAUDE_IMAGE_TYPES = new Set([
 
 @Injectable()
 export class CollectionsService {
+  private readonly logger = new Logger(CollectionsService.name);
+
   constructor(
     @Inject(COLLECTIONS_DB)
     private readonly database: PrismaClient,
@@ -170,125 +202,109 @@ export class CollectionsService {
   ) {}
 
   async createFromHero(
-    userId: string,
-    heroAssetId: string,
-    sourceGarmentType?: GarmentType,
+    userId: string, heroAssetId: string, sourceGarmentType?: GarmentType, name?: string, projectId?: string,
+    deferExtraction = false,
   ): Promise<CollectionView> {
-    const hero = await this.ownedHero(userId, heroAssetId);
-    const existing = await this.database.collection.findUnique({
-      where: { heroAssetId },
-      include: collectionInclude,
-    });
-    if (existing) {
-      const current = sourceGarmentType
-        ? {
-            ...existing,
-            ...(await this.database.collection.update({
-              where: { id: existing.id },
-              data: {
-                sourceGarmentTypeCode: sourceGarmentType.code,
-                sourceGarmentTypeLabel: sourceGarmentType.label,
-              },
-              select: {
-                sourceGarmentTypeCode: true,
-                sourceGarmentTypeLabel: true,
-              },
-            })),
-          }
-        : existing;
-      if (
-        current.dna &&
-        (current.dna.extractionStatus === DnaExtractionStatus.FAILED ||
-          !hasUsefulDnaRecord(current.dna))
-      ) {
-        try {
-          const recovered = await this.extractor.extract(
-            await this.claudeImageUrl(hero.thumbnailUrl ?? hero.url),
-          );
-          if (!hasUsefulDna(recovered)) {
-            throw new Error("Hero Look 未提取到可用的系列 DNA");
-          }
-          const dna = await this.database.collectionDna.update({
-            where: { collectionId: current.id },
-            data: {
-              extractionStatus: DnaExtractionStatus.READY,
-              fabrics: recovered.fabrics,
-              moodWords: recovered.moodWords,
-              palette: [...recovered.palette],
-              silhouettes: recovered.silhouettes,
-            },
-          });
-          return this.toView({ ...current, dna });
-        } catch {
-          return this.toView(current);
+    const hero = await this.ownedHero(userId, heroAssetId, projectId);
+    const where = { heroAssetId, projectId: hero.projectId };
+    let current = await this.database.collection.findUnique({ where, include: collectionInclude });
+    let started = false;
+    if (!current) {
+      if (hero.projectArchived) throw archivedCollectionProject();
+      current = await this.withEditableProject(userId, hero.projectId, async tx => {
+        await this.lockCollectionNames(tx, hero.projectId);
+        const opened = await tx.collection.findUnique({ where, include: collectionInclude });
+        if (opened) return opened;
+        let title = name;
+        if (title) await this.requireAvailableName(tx, hero.projectId, title, heroAssetId);
+        else {
+          const names = await tx.collection.findMany({ where: { projectId: hero.projectId }, select: { name: true } });
+          title = nextDefaultName(hero.project.name, names);
         }
-      }
-      return this.toView(current);
+        const created = await tx.collection.create({
+          data: {
+            heroAssetId, projectId: hero.projectId, name: title,
+            sourceGarmentTypeCode: sourceGarmentType?.code ?? null, sourceGarmentTypeLabel: sourceGarmentType?.label ?? null,
+            dna: { create: { ...emptyDraft, ...newExtraction(), referenceFileIds: [] } },
+            looks: { create: { designAssetId: heroAssetId, isHero: true, ordinal: 1, analysisStatus: SimilarityAnalysisStatus.PENDING } },
+          },
+          include: collectionInclude,
+        });
+        started = true;
+        return created;
+      });
+    } else if (sourceGarmentType && (sourceGarmentType.code !== current.sourceGarmentTypeCode ||
+      sourceGarmentType.label !== current.sourceGarmentTypeLabel)) {
+      current = await this.withEditableProject(userId, hero.projectId, tx => tx.collection.update({
+        where, data: { sourceGarmentTypeCode: sourceGarmentType.code, sourceGarmentTypeLabel: sourceGarmentType.label }, include: collectionInclude,
+      }));
     }
-
-    let extractionStatus: DnaExtractionStatus = DnaExtractionStatus.READY;
-    let draft: DnaDraft;
-    try {
-      draft = await this.extractor.extract(
-        await this.claudeImageUrl(hero.thumbnailUrl ?? hero.url),
-      );
-      if (!hasUsefulDna(draft)) {
-        throw new Error("Hero Look 未提取到可用的系列 DNA");
+    const dna = this.requireDna(current.dna);
+    if (started) {
+      const work = this.finishExtraction(userId, current, dna);
+      if (!deferExtraction) { await work; return this.get(userId, current.id); }
+    } else if (!deferExtraction && !hero.projectArchived && extractionState(dna) === "running") {
+      // Older synchronous callers can join an existing process without pinning a DB connection.
+      const originalAttempt = dna.extractionAttemptId;
+      let latest: CollectionRecord = current;
+      let interval = 250;
+      while (latest.dna && latest.dna.extractionAttemptId === originalAttempt && extractionState(latest.dna) === "running") {
+        await new Promise(resolve => setTimeout(resolve, interval));
+        latest = await this.ownedCollection(userId, current.id);
+        interval = Math.min(interval * 2, 2000);
       }
-    } catch {
-      extractionStatus = DnaExtractionStatus.FAILED;
-      draft = emptyDraft;
+      return this.toView(latest);
     }
+    return this.toView(current);
+  }
 
-    const collectionId = await this.database.$transaction(
-      async (transaction) => {
-        const base = await transaction.collection.upsert({
-          where: { heroAssetId },
-          update: {},
-          create: {
-            heroAssetId,
-            name: `系列 · ${hero.id.slice(0, 8).toUpperCase()}`,
-            projectId: hero.projectId,
-            ...(sourceGarmentType
-              ? {
-                  sourceGarmentTypeCode: sourceGarmentType.code,
-                  sourceGarmentTypeLabel: sourceGarmentType.label,
-                }
-              : {}),
-          },
-        });
-        await transaction.collectionDna.upsert({
-          where: { collectionId: base.id },
-          update: {},
-          create: {
-            collectionId: base.id,
-            extractionStatus,
-            fabrics: draft.fabrics,
-            moodWords: draft.moodWords,
-            palette: [...draft.palette],
-            referenceFileIds: [],
-            silhouettes: draft.silhouettes,
-          },
-        });
-        await transaction.collectionLook.upsert({
-          where: { designAssetId: hero.id },
-          update: {},
-          create: {
-            analysisStatus: SimilarityAnalysisStatus.PENDING,
-            collectionId: base.id,
-            designAssetId: hero.id,
-            isHero: true,
-            ordinal: 1,
-          },
-        });
-        return base.id;
-      },
-    );
-    const collection = await this.database.collection.findUniqueOrThrow({
-      where: { id: collectionId },
-      include: collectionInclude,
+  async retryExtraction(userId: string, id: string, expectedUpdatedAt: string): Promise<DnaView> {
+    const collection = await this.ownedCollection(userId, id);
+    const claim = await this.withEditableProject(userId, collection.projectId, async tx => {
+      const current = await this.lockedDna(tx, collection.projectId, id);
+      if (current.updatedAt.getTime() !== Date.parse(expectedUpdatedAt) || !canRetryExtraction(current)) {
+        return { dna: current, started: false };
+      }
+      const dna = await tx.collectionDna.update({
+        where: { collectionId: id }, data: { ...newExtraction(), updatedAt: nextDnaVersion(current.updatedAt) },
+      });
+      return { dna, started: true };
     });
-    return this.toView(collection);
+    if (claim.started) void this.finishExtraction(userId, collection, claim.dna);
+    return this.toDnaView(claim.dna);
+  }
+
+  private async finishExtraction(userId: string, collection: CollectionRecord, attempt: DnaRecord): Promise<void> {
+    // The request that committed the reservation is the only dispatcher. Reads and replays cannot dispatch.
+    const { projectId, id, heroAsset } = collection;
+    let update: Prisma.CollectionDnaUpdateInput = { extractionStatus: DnaExtractionStatus.FAILED, extractionPhase: null };
+    try {
+      const image = await this.claudeImageUrl(heroAsset.thumbnailUrl ?? heroAsset.url);
+      const active = await this.database.collectionDna.findFirst({
+        where: { collectionId: id, extractionPhase: "running", extractionAttemptId: attempt.extractionAttemptId,
+          updatedAt: attempt.updatedAt, extractionDeadlineAt: { gt: new Date() },
+          collection: { projectId, project: { ...this.access.readableWhere(userId), archived: false } } },
+        select: { collectionId: true },
+      });
+      if (!active) return;
+      // Once submitted, a transport failure cannot tell whether the provider accepted the work.
+      update.extractionPhase = "unconfirmed";
+      const result = await this.extractor.extract(image);
+      update = hasUsefulDna(result) ? { ...result, extractionStatus: DnaExtractionStatus.READY, extractionPhase: null }
+        : { extractionStatus: DnaExtractionStatus.FAILED, extractionPhase: null };
+    } catch { /* Preserve the failure boundary above. Explicit retry is the only way to start another attempt. */ }
+    try {
+      await this.withEditableProject(userId, projectId, async tx => {
+        const latest = await this.lockedDna(tx, projectId, id);
+        if (!attempt.extractionAttemptId || latest.extractionAttemptId !== attempt.extractionAttemptId ||
+          latest.updatedAt.getTime() !== attempt.updatedAt.getTime() || extractionState(latest) !== "running") return;
+        await tx.collectionDna.update({ where: { collectionId: id }, data: {
+          ...update, extractionAttemptId: null, extractionDeadlineAt: null, updatedAt: nextDnaVersion(latest.updatedAt),
+        } });
+      });
+    } catch {
+      this.logger.warn(`系列 ${id} 的提取回执未落库，保留原尝试供核对。`);
+    }
   }
 
   async get(userId: string, collectionId: string): Promise<CollectionView> {
@@ -300,17 +316,37 @@ export class CollectionsService {
     collectionId: string,
     input: UpdateCollectionInput,
   ): Promise<CollectionView> {
-    await this.ownedCollection(userId, collectionId);
+    const current = await this.ownedCollection(userId, collectionId);
     const source = input.sourceGarmentType;
-    const updated = await this.database.collection.update({
-      where: { id: collectionId },
-      data: {
-        sourceGarmentTypeCode: source?.code ?? null,
-        sourceGarmentTypeLabel: source?.label ?? null,
-      },
-      include: collectionInclude,
+    const updated = await this.withEditableProject(userId, current.projectId, async tx => {
+      if (input.name !== undefined) {
+        await this.lockCollectionNames(tx, current.projectId);
+        const latest = await tx.collection.findUniqueOrThrow({ where: { id: collectionId, projectId: current.projectId }, include: collectionInclude });
+        const sameType = source === undefined ||
+          ((source?.code ?? null) === latest.sourceGarmentTypeCode && (source?.label ?? null) === latest.sourceGarmentTypeLabel);
+        if (latest.name === input.name && sameType) return latest;
+        if (latest.name !== input.expectedName) {
+          throw new ConflictException({
+            code: "COLLECTION_NAME_CONFLICT", message: "系列名称已更新，请核对后再保存。", currentName: latest.name,
+          });
+        }
+        if (latest.name !== input.name) await this.requireAvailableName(tx, latest.projectId, input.name, latest.heroAssetId);
+      }
+      return tx.collection.update({
+        where: { id: collectionId },
+        data: {
+          ...(input.name === undefined ? {} : { name: input.name }),
+          ...(source === undefined ? {} : { sourceGarmentTypeCode: source?.code ?? null, sourceGarmentTypeLabel: source?.label ?? null }),
+        },
+        include: collectionInclude,
+      });
     });
     return this.toView(updated);
+  }
+
+  async directory(userId: string, projectId: string, filters: unknown) {
+    await this.access.require(userId, projectId);
+    return readCollectionDirectory(this.database, userId, projectId, filters);
   }
 
   async list(userId: string, projectId: string): Promise<CollectionView[]> {
@@ -323,6 +359,12 @@ export class CollectionsService {
       orderBy: { updatedAt: "desc" },
     });
     return collections.map((collection) => this.toView(collection));
+  }
+
+  async heroIdentity(userId: string, projectId: string, heroAssetId: string) {
+    await this.ownedHero(userId, heroAssetId, projectId);
+    return this.database.collection.findUnique({ where: { heroAssetId },
+      select: { id: true, name: true, projectId: true, heroAssetId: true } });
   }
 
   async getByHero(
@@ -343,14 +385,9 @@ export class CollectionsService {
     input: UpdateDnaInput,
   ): Promise<DnaView> {
     const collection = await this.ownedCollection(userId, collectionId);
-    const dna = this.requireDna(collection.dna);
-    this.assertUnlocked(dna, input);
-    this.assertLockableDimensions(dna, input);
-    await this.assertOwnedFileReferences(userId, input.referenceFileIds, collection.projectId);
-
-    const updated = await this.database.collectionDna.update({
-      where: { collectionId },
-      data: {
+    const updated = await this.withEditableProject(userId, collection.projectId, async tx => {
+      const dna = await this.lockedDna(tx, collection.projectId, collectionId);
+      const changes = {
         ...(input.fabrics === undefined ? {} : { fabrics: input.fabrics }),
         ...(input.moodWords === undefined
           ? {}
@@ -377,7 +414,19 @@ export class CollectionsService {
         ...(input.locks?.silhouettes === undefined
           ? {}
           : { silhouettesLocked: input.locks.silhouettes }),
-      },
+      };
+      const normalized = { ...dna, palette: this.toDnaView(dna).palette };
+      if (Object.entries(changes).every(([key, value]) => sameValue(value, normalized[key as keyof DnaRecord]))) return dna;
+      if (input.expectedUpdatedAt && new Date(input.expectedUpdatedAt).getTime() !== dna.updatedAt.getTime())
+        throw new ConflictException({ code: "COLLECTION_DNA_VERSION_CONFLICT", message: "系列设计方向已有新版本，请核对后再保存" });
+      this.assertUnlocked(dna, input);
+      this.assertLockableDimensions(dna, input);
+      await this.assertOwnedFileReferences(tx, userId, input.referenceFileIds, collection.projectId);
+      const manual = extractionState(dna) !== "ready";
+      return tx.collectionDna.update({ where: { collectionId }, data: {
+        ...changes, ...(manual ? { extractionStatus: DnaExtractionStatus.READY, extractionPhase: "manual",
+          extractionAttemptId: null, extractionDeadlineAt: null } : {}), updatedAt: nextDnaVersion(dna.updatedAt),
+      } });
     });
     return this.toDnaView(updated);
   }
@@ -426,57 +475,35 @@ export class CollectionsService {
     userId: string,
     collectionId: string,
   ): Promise<CollectionConsistencyView> {
-    await this.ownedCollection(userId, collectionId);
-    const [looks, similarities] = await Promise.all([
-      this.database.collectionLook.findMany({
-        where: { collectionId },
-        orderBy: { ordinal: "asc" },
-        include: {
-          designAsset: {
-            select: { thumbnailUrl: true, url: true },
-          },
-        },
-      }),
-      this.database.collectionLookSimilarity.findMany({
-        where: { collectionId },
+    return this.database.$transaction(async tx => {
+      const { summary, projectId } = await this.readLookSummary(tx, userId, collectionId);
+      const similarities = await tx.collectionLookSimilarity.findMany({
+        where: { collectionId, leftAsset: { projectId }, rightAsset: { projectId } },
         orderBy: [{ leftAssetId: "asc" }, { rightAssetId: "asc" }],
-      }),
-    ]);
-    return {
-      looks: looks.map((look) => ({
-        analysisStatus:
-          look.analysisStatus.toLowerCase() as CollectionLookView["analysisStatus"],
-        assetId: look.designAssetId,
-        garmentType: parseGarmentType(
-          look.garmentTypeCode,
-          look.garmentTypeLabel,
-        ),
-        isHero: look.isHero,
-        ordinal: look.ordinal,
-        similarityScore: look.similarityScore,
-        slotKey: look.slotKey,
-        thumbnailUrl: look.designAsset.thumbnailUrl
-          ? displayAssetUrl(
-              look.designAssetId,
-              "thumbnail",
-              look.designAsset.thumbnailUrl,
-            )
-          : null,
-        url: displayAssetUrl(
-          look.designAssetId,
-          "content",
-          look.designAsset.url,
-        ),
-        variationAxis: fromDatabaseVariationAxis(look.variationAxis),
-        warningIgnored: look.warningIgnored,
-      })),
-      referenceLabel: "参考相似度",
-      similarities: similarities.map((pair) => ({
-        leftAssetId: pair.leftAssetId,
-        rightAssetId: pair.rightAssetId,
-        score: pair.score,
-      })),
-    };
+        select: { leftAssetId: true, rightAssetId: true, score: true },
+      });
+      return { ...summary, similarities };
+    }, { isolationLevel: "RepeatableRead" });
+  }
+
+  getLookSummary(userId: string, collectionId: string) {
+    return this.database.$transaction(async tx => (await this.readLookSummary(tx, userId, collectionId)).summary,
+      { isolationLevel: "RepeatableRead" });
+  }
+
+  private async collectionProjectId(db: Pick<PrismaClient, "collection">, collectionId: string) {
+    const row = await db.collection.findUnique({ where: { id: collectionId }, select: { projectId: true } });
+    if (!row) throw new NotFoundException({ code: "COLLECTION_NOT_FOUND", message: "系列不存在" });
+    return row.projectId;
+  }
+
+  private async readLookSummary(tx: Prisma.TransactionClient, userId: string, collectionId: string) {
+    const projectId = await this.collectionProjectId(tx, collectionId);
+    await this.access.require(userId, projectId, tx);
+    const looks = await tx.collectionLook.findMany({
+      where: { collectionId, designAsset: { projectId } }, orderBy: { ordinal: "asc" }, include: lookInclude,
+    });
+    return { projectId, summary: { looks: looks.map(toLookView), referenceLabel: "参考相似度" as const } };
   }
 
   async forceKeep(
@@ -484,43 +511,60 @@ export class CollectionsService {
     collectionId: string,
     designAssetId: string,
   ): Promise<CollectionLookView> {
-    await this.ownedCollection(userId, collectionId);
-    const existing = await this.database.collectionLook.findUnique({
-      where: {
+    const projectId = await this.collectionProjectId(this.database, collectionId);
+    return this.withEditableProject(userId, projectId, async tx => {
+      const where = {
         collectionId_designAssetId: { collectionId, designAssetId },
-      },
+        collection: { projectId }, designAsset: { projectId },
+      };
+      const look = await tx.collectionLook.findUnique({ where, include: lookInclude });
+      if (!look) throw new NotFoundException({ code: "COLLECTION_LOOK_NOT_FOUND", message: "系列 Look 不存在" });
+      if (look.warningIgnored) return toLookView(look);
+      return toLookView(await tx.collectionLook.update({ where, data: { warningIgnored: true }, include: lookInclude }));
     });
-    if (!existing) {
-      throw new NotFoundException({
-        code: "COLLECTION_LOOK_NOT_FOUND",
-        message: "系列 Look 不存在",
-      });
-    }
-    await this.database.collectionLook.update({
-      where: {
-        collectionId_designAssetId: { collectionId, designAssetId },
-      },
-      data: { warningIgnored: true },
-    });
-    const consistency = await this.getConsistency(userId, collectionId);
-    const updated = consistency.looks.find(
-      (look) => look.assetId === designAssetId,
-    );
-    if (!updated) {
-      throw new NotFoundException({
-        code: "COLLECTION_LOOK_NOT_FOUND",
-        message: "系列 Look 不存在",
-      });
-    }
-    return updated;
   }
 
-  private async ownedHero(userId: string, heroAssetId: string) {
+  async retryLookSimilarity(
+    userId: string, collectionId: string, designAssetId: string, expectedUpdatedAt: string,
+  ): Promise<CollectionLookView> {
+    const projectId = await this.collectionProjectId(this.database, collectionId);
+    return this.withEditableProject(userId, projectId, async tx => {
+      const [collection] = await tx.$queryRaw<{ heroAssetId: string }[]>`
+        SELECT hero_asset_id AS "heroAssetId" FROM collections
+        WHERE id = ${collectionId} AND project_id = ${projectId} FOR UPDATE
+      `;
+      if (!collection) throw new NotFoundException({ code: "COLLECTION_NOT_FOUND", message: "系列不存在" });
+
+      const scope = { collectionId, designAssetId, designAsset: { projectId } };
+      if (designAssetId !== collection.heroAssetId) {
+        const version = new Date(expectedUpdatedAt);
+        const analysisAttemptId = randomUUID();
+        const claim = await tx.collectionLook.updateMany({
+          where: { ...scope, isHero: false, analysisStatus: "FAILED", updatedAt: version },
+          data: { analysisStatus: "PENDING", analysisAttemptId },
+        });
+        if (claim.count === 1) {
+          await appendWorkflowOutbox(tx, {
+            projectId,
+            eventType: "collection.similarity.dispatch",
+            eventKey: `collection:similarity:${analysisAttemptId}:dispatch`,
+            payload: { collectionId, designAssetId, analysisAttemptId },
+          });
+        }
+      }
+      const look = await tx.collectionLook.findFirst({ where: scope, include: lookInclude });
+      if (!look) throw new NotFoundException({ code: "COLLECTION_LOOK_NOT_FOUND", message: "系列 Look 不存在" });
+      return toLookView(look);
+    });
+  }
+
+  private async ownedHero(userId: string, heroAssetId: string, projectId?: string) {
     const hero = await this.database.designAsset.findUnique({
-      where: { id: heroAssetId },
+      where: { id: heroAssetId, ...(projectId === undefined ? {} : { projectId }) },
       include: {
         project: {
           select: {
+            name: true,
             workspace: { select: { ownerId: true } },
           },
         },
@@ -532,8 +576,8 @@ export class CollectionsService {
         message: "Hero Look 不存在",
       });
     }
-    await this.access.require(userId, hero.projectId);
-    return hero;
+    const permission = await this.access.require(userId, hero.projectId);
+    return { ...hero, projectArchived: permission.archived };
   }
 
   private async ownedCollection(
@@ -625,18 +669,47 @@ export class CollectionsService {
   }
 
   private async assertOwnedFileReferences(
+    tx: Prisma.TransactionClient,
     userId: string,
     referenceFileIds: readonly string[] | undefined,
     projectId: string,
   ): Promise<void> {
     if (!referenceFileIds) return;
     const uniqueIds = [...new Set(referenceFileIds)];
-    const ownedCount = await this.database.fileAsset.count({
+    const ownedCount = await tx.fileAsset.count({
       where: { id: { in: uniqueIds }, ownerId: userId },
     });
     if (ownedCount !== uniqueIds.length) {
-      for (const id of uniqueIds) await requireProjectFile(this.database, this.access, userId, id, projectId);
+      for (const id of uniqueIds) await requireProjectFile(tx, this.access, userId, id, projectId, tx);
     }
+  }
+
+  private withEditableProject<T>(userId: string, projectId: string, write: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this.database.$transaction(async tx => {
+      if ((await this.access.require(userId, projectId, tx)).archived) throw archivedCollectionProject();
+      const result = await write(tx);
+      // Generation takes the collection lock before its design-asset trigger updates the project.
+      // Match that order, then hold the project row through commit against an in-flight archive.
+      await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId} FOR SHARE`;
+      const permission = await this.access.require(userId, projectId, tx);
+      if (permission.archived) throw archivedCollectionProject();
+      return result;
+    });
+  }
+
+  private async lockCollectionNames(tx: Prisma.TransactionClient, projectId: string) {
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${projectId}), hashtext('collection-names'))`;
+  }
+
+  private async requireAvailableName(db: Prisma.TransactionClient, projectId: string, name: string, heroAssetId: string) {
+    const used = await db.collection.findFirst({ where: { projectId, name, heroAssetId: { not: heroAssetId } }, select: { id: true } });
+    if (used) throw new ConflictException({ code: "COLLECTION_NAME_TAKEN", message: "此项目已有同名系列，请换一个名称。" });
+  }
+
+  private async lockedDna(tx: Prisma.TransactionClient, projectId: string, collectionId: string) {
+    await tx.$queryRaw`SELECT collection_id FROM collection_dna WHERE collection_id = ${collectionId} FOR UPDATE`;
+    const row = await tx.collection.findUnique({ where: { id: collectionId, projectId }, select: { dna: true } });
+    return this.requireDna(row?.dna ?? null);
   }
 
   private toView(collection: CollectionRecord): CollectionView {
@@ -703,10 +776,9 @@ export class CollectionsService {
   private toDnaView(dna: DnaRecord): DnaView {
     const palette = dnaDraftSchema.shape.palette.safeParse(dna.palette);
     return {
-      extractionStatus:
-        dna.extractionStatus === DnaExtractionStatus.FAILED
-          ? "failed"
-          : "ready",
+      extractionStatus: extractionState(dna),
+      extractionRetryable: canRetryExtraction(dna),
+      extractionDeadlineAt: dna.extractionDeadlineAt ?? null,
       fabrics: dna.fabrics,
       locks: {
         fabrics: dna.fabricsLocked,
@@ -736,6 +808,18 @@ export class CollectionsService {
 
 function objectKeyFrom(value: string): string | null {
   return value.startsWith("s3://") ? value.slice("s3://".length) : null;
+}
+
+function nextDefaultName(projectName: string, names: { name: string }[]) {
+  const used = new Set(names.map(collection => collection.name));
+  const project = projectName.trim();
+  for (let number = 1; ; number += 1) {
+    const label = number === 1 ? "系列" : `系列 ${number}`;
+    const ending = " · " + label;
+    const prefix = project.slice(0, MAX_COLLECTION_NAME_LENGTH - ending.length).replace(/[\uD800-\uDBFF]$/u, "").trimEnd();
+    const name = prefix ? prefix + ending : label;
+    if (!used.has(name)) return name;
+  }
 }
 
 function displayAssetUrl(
@@ -888,12 +972,30 @@ function hasUsefulDna(draft: DnaDraft): boolean {
   );
 }
 
-function hasUsefulDnaRecord(dna: DnaRecord): boolean {
-  const palette = dnaDraftSchema.shape.palette.safeParse(dna.palette);
-  return (
-    (palette.success && palette.data.length > 0) ||
-    dna.silhouettes.length > 0 ||
-    dna.fabrics.length > 0 ||
-    dna.moodWords.length > 0
-  );
+function newExtraction() {
+  return {
+    extractionStatus: DnaExtractionStatus.FAILED, extractionPhase: "running", extractionAttemptId: randomUUID(),
+    extractionDeadlineAt: new Date(Date.now() + amuxClaudeClientConfigFromEnv().timeoutMs + 60_000),
+  };
+}
+
+function extractionState(dna: DnaRecord): DnaView["extractionStatus"] {
+  if (dna.extractionPhase === "running") return dna.extractionDeadlineAt && dna.extractionDeadlineAt.getTime() > Date.now() ? "running" : "unconfirmed";
+  if (dna.extractionPhase === "unconfirmed" || dna.extractionPhase === "manual") return dna.extractionPhase;
+  return dna.extractionStatus === DnaExtractionStatus.FAILED ? "failed" : "ready";
+}
+
+function canRetryExtraction(dna: DnaRecord): boolean {
+  const state = extractionState(dna);
+  return (state === "unconfirmed" || state === "failed") && Array.isArray(dna.palette) && !dna.palette.length &&
+    !dna.silhouettes.length && !dna.fabrics.length && !dna.moodWords.length && !dna.signatureDetails.length && !dna.referenceFileIds.length &&
+    !dna.paletteLocked && !dna.fabricsLocked && !dna.silhouettesLocked && !dna.moodWordsLocked;
+}
+
+function nextDnaVersion(previous: Date) {
+  return new Date(Math.max(Date.now(), previous.getTime() + 1));
+}
+
+function archivedCollectionProject() {
+  return new ForbiddenException({ code: "PROJECT_ARCHIVED", message: "项目已归档，请先恢复项目后修改系列" });
 }

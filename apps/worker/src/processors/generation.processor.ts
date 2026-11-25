@@ -53,6 +53,10 @@ const ALLOWED_GENERATED_IMAGE_TYPES = new Set([
   "image/png",
   "image/webp",
 ]);
+const generationProjectAccess = {
+  deletedAt: true,
+  workspace: { select: { ownerId: true } },
+} satisfies Prisma.ProjectSelect;
 
 type GenerationDatabase = Pick<
   PrismaClient,
@@ -89,6 +93,7 @@ export interface GenerationProcessorDependencies {
 }
 
 class GenerationCanceledError extends Error {}
+class GenerationProjectUnavailableError extends Error {}
 class GenerationTimedOutError extends Error {}
 class GenerationLeaseLostError extends UnrecoverableError {}
 class GenerationStateConflictError extends UnrecoverableError {}
@@ -129,7 +134,7 @@ export function createGenerationProcessor({
         const generatedAssets = await database.designAsset.findMany({
           where: {
             generationTaskId: task.id,
-            collectionLook: { is: { collectionId, analysisStatus: SimilarityAnalysisStatus.PENDING } },
+            collectionLook: { is: { collectionId, analysisAttemptId: null, analysisStatus: SimilarityAnalysisStatus.PENDING } },
           },
           select: { id: true },
         });
@@ -151,6 +156,7 @@ export function createGenerationProcessor({
         await database.collectionLook.updateMany({
           where: {
             collectionId,
+            analysisAttemptId: null,
             analysisStatus: SimilarityAnalysisStatus.PENDING,
             ...(failedAssetIds === undefined
               ? { designAsset: { generationTaskId: task.id } }
@@ -180,6 +186,7 @@ export function createGenerationProcessor({
   }> => {
     const task = await database.generationTask.findUnique({
       where: { id: job.data.taskId },
+      include: { project: { select: generationProjectAccess } },
     }).catch((error: unknown) => {
       // A delayed or stalled delivery may already have published its result.
       // A failed read is insufficient evidence to consume its last attempt.
@@ -196,6 +203,10 @@ export function createGenerationProcessor({
     const cleanupInputs = (attempt?: number) => cleanupTerminalImageInputs(database, storage, task.id, temporaryKeys, attempt);
     if (task.status === GenerationTaskStatus.CANCELED) {
       await repairTerminalReceipt(database, task.id);
+      if (task.providerJob) {
+        await cancelProviderJobSafely(ai, database, task.id, providerCancelTimeoutMs);
+        await markCanceled(database, task.id, task.attemptCount);
+      }
       await cleanupInputs();
       return { skipped: true, status: "canceled", taskId: task.id };
     }
@@ -224,6 +235,18 @@ export function createGenerationProcessor({
       task.status !== GenerationTaskStatus.RUNNING
     ) {
       throw new UnrecoverableError("生成任务当前不可领取");
+    }
+    if (task.projectId && !canAccessGenerationProject(task.project, task.userId)) {
+      if (!await cancelUnavailableGeneration(database, task, task.attemptCount)) {
+        throw new GenerationLeaseLostError("生成任务状态已变化");
+      }
+      if (task.providerJob) {
+        await cancelProviderJobSafely(ai, database, task.id, providerCancelTimeoutMs);
+        await markCanceled(database, task.id, task.attemptCount);
+      }
+      await cleanupInputs(task.attemptCount);
+      await updateProgressSafely(job, event(task.id, "canceled"));
+      return { skipped: true, status: "canceled", taskId: task.id };
     }
     const claimedAt = new Date();
     if (
@@ -315,6 +338,8 @@ export function createGenerationProcessor({
       database,
       task.id,
       leaseAttempt,
+      task.projectId,
+      task.userId,
       leaseController,
       heartbeatIntervalMs,
     );
@@ -358,7 +383,9 @@ export function createGenerationProcessor({
         signal,
         taskId: task.id,
         pollIntervalMs,
+        providerCancelTimeoutMs,
       });
+      await assertActive(database, task.id, leaseAttempt);
       if (
         result.images.some((image) => isInlineImageUrl(image.url)) &&
         (!storage || !task.projectId && editRequest.taskType !== "inpaint")
@@ -420,6 +447,7 @@ export function createGenerationProcessor({
           collectionId: task.collectionId,
           parentAssetId: task.parentAssetId,
           projectId: task.projectId,
+          userId: task.userId,
           taskType: task.taskType,
           imageIntent: editRequest.imageEdit?.intent,
           variationAxis: task.variationAxis,
@@ -428,7 +456,10 @@ export function createGenerationProcessor({
           slotKey: task.slotKey,
         },
         materializedObjectKeys.length > 0,
-      ).catch((error: unknown) => reconcilePublication(database, task.id, leaseAttempt, error));
+      ).catch((error: unknown) => {
+        if (error instanceof GenerationProjectUnavailableError) throw error;
+        return reconcilePublication(database, task.id, leaseAttempt, error);
+      });
       const finalStatus = publication === "superseded" ? "succeeded" : publication;
       materializationCommitted = publication === "succeeded";
       if (!materializationCommitted && storage) {
@@ -436,6 +467,7 @@ export function createGenerationProcessor({
         materializedObjectKeys = [];
       }
       if (finalStatus === "succeeded") await enqueueResultAnalysis(task);
+      if (finalStatus === "canceled") await markCanceled(database, task.id, leaseAttempt);
       await updateProgressSafely(job, event(task.id, finalStatus));
       return {
         ...(finalStatus === "canceled" ? { skipped: true as const } : {}),
@@ -458,7 +490,11 @@ export function createGenerationProcessor({
         await updateProgressSafely(job, event(task.id, "failed"));
         throw error;
       }
-      if (error instanceof GenerationCanceledError) {
+      if (error instanceof GenerationProjectUnavailableError &&
+          !await cancelUnavailableGeneration(database, task, leaseAttempt)) {
+        throw new GenerationLeaseLostError("生成任务状态已变化");
+      }
+      if (error instanceof GenerationCanceledError || error instanceof GenerationProjectUnavailableError) {
         await cancelProviderJobSafely(
           ai,
           database,
@@ -667,6 +703,7 @@ async function executeGeneration({
   signal,
   taskId,
   pollIntervalMs,
+  providerCancelTimeoutMs,
 }: {
   ai: GenerationAi;
   attemptCount: number;
@@ -676,6 +713,7 @@ async function executeGeneration({
   signal: AbortSignal;
   taskId: string;
   pollIntervalMs: number;
+  providerCancelTimeoutMs: number;
 }): Promise<AiProviderResult> {
   const request = aiGenerationRequestSchema.parse(input);
   let remoteJob: AiProviderJob;
@@ -684,6 +722,7 @@ async function executeGeneration({
     remoteJob = aiProviderJobSchema.parse(providerJob);
   } else {
     await assertActive(database, taskId, attemptCount);
+    assertNotAborted(signal);
     remoteJob = await ai.submit(request, signal);
     if (hasInlineCompletedResult(remoteJob)) {
       await assertActive(database, taskId, attemptCount);
@@ -698,6 +737,11 @@ async function executeGeneration({
       data: { providerJob: toJson(remoteJob) },
     });
     if (saved.count !== 1) {
+      if (await isCanceled(database, taskId)) {
+        // The cancellation won before this handle could be persisted.
+        await cancelRemoteJobSafely(ai, remoteJob, providerCancelTimeoutMs);
+        throw new GenerationCanceledError("生成任务已取消");
+      }
       throw new GenerationLeaseLostError("生成任务执行租约已失效");
     }
   }
@@ -743,6 +787,7 @@ async function persistSuccessOnce(
     readonly collectionId: string | null;
     readonly parentAssetId: string | null;
     readonly projectId: string | null;
+    readonly userId: string;
     readonly taskType: string;
     readonly variationAxis:
       | "COLOR"
@@ -759,6 +804,15 @@ async function persistSuccessOnce(
   hasStagedOutputs: boolean,
 ): Promise<"canceled" | "succeeded" | "superseded"> {
   return database.$transaction(async (transaction) => {
+    if (lineage.projectId) {
+      // Serialize publication with project deletion and workspace ownership changes.
+      const [project] = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT p.id FROM projects p JOIN workspaces w ON w.id = p.ws_id
+        WHERE p.id = ${lineage.projectId} AND p.deleted_at IS NULL AND w.owner_id = ${lineage.userId}
+        FOR SHARE OF p, w
+      `;
+      if (!project) throw new GenerationProjectUnavailableError("项目已不可用于生成");
+    }
     const completedAt = new Date();
     const claimed = await transaction.generationTask.updateMany({
       where: {
@@ -1345,6 +1399,8 @@ function startLeaseHeartbeat(
   database: GenerationDatabase,
   taskId: string,
   attemptCount: number,
+  projectId: string | null,
+  userId: string,
   controller: AbortController,
   heartbeatIntervalMs: number,
 ): () => void {
@@ -1361,26 +1417,20 @@ function startLeaseHeartbeat(
             attemptCount,
             id: taskId,
             status: GenerationTaskStatus.RUNNING,
+            ...(projectId ? { project: { deletedAt: null, workspace: { ownerId: userId } } } : {}),
           },
           data: { updatedAt: new Date() },
         });
         if (updated.count === 1 || controller.signal.aborted) {
           return;
         }
-        const current = await database.generationTask.findUnique({
-          where: { id: taskId },
-          select: { status: true },
-        });
-        controller.abort(
-          current?.status === GenerationTaskStatus.CANCELED
-            ? new GenerationCanceledError("生成任务已取消")
-            : new GenerationLeaseLostError("生成任务执行租约已失效"),
-        );
-      } catch {
+        await assertActive(database, taskId, attemptCount);
+        controller.abort(new GenerationLeaseLostError("生成任务执行租约已失效"));
+      } catch (error) {
         if (!controller.signal.aborted) {
-          controller.abort(
-            new GenerationLeaseLostError("生成任务租约刷新失败"),
-          );
+          const scopeEnded = error instanceof GenerationCanceledError ||
+            error instanceof GenerationProjectUnavailableError || error instanceof GenerationLeaseLostError;
+          controller.abort(scopeEnded ? error : new GenerationLeaseLostError("生成任务租约刷新失败"));
         }
       } finally {
         refreshing = false;
@@ -1398,7 +1448,7 @@ async function assertActive(
 ): Promise<void> {
   const current = await database.generationTask.findUnique({
     where: { id: taskId },
-    select: { attemptCount: true, status: true },
+    select: { attemptCount: true, status: true, userId: true, projectId: true, project: { select: generationProjectAccess } },
   });
   if (current?.status === GenerationTaskStatus.CANCELED) {
     throw new GenerationCanceledError("生成任务已取消");
@@ -1412,6 +1462,46 @@ async function assertActive(
   ) {
     throw new GenerationLeaseLostError("生成任务执行租约已失效");
   }
+  if (current.projectId && !canAccessGenerationProject(current.project, current.userId)) {
+    throw new GenerationProjectUnavailableError("项目已不可用于生成");
+  }
+}
+
+function canAccessGenerationProject(
+  project: { deletedAt: Date | null; workspace: { ownerId: string } } | null,
+  userId: string,
+): boolean {
+  return project !== null && !project.deletedAt && project.workspace.ownerId === userId;
+}
+
+async function cancelUnavailableGeneration(
+  database: GenerationDatabase,
+  task: { id: string; projectId: string | null; userId: string },
+  attemptCount: number,
+): Promise<boolean> {
+  if (!task.projectId) return false;
+  return database.$transaction(async tx => {
+    const now = new Date();
+    const changed = await tx.generationTask.updateMany({
+      where: {
+        id: task.id,
+        userId: task.userId,
+        attemptCount,
+        status: { in: [GenerationTaskStatus.QUEUED, GenerationTaskStatus.RUNNING] },
+        OR: [
+          { projectId: null },
+          { projectId: task.projectId, project: { OR: [{ deletedAt: { not: null } }, { workspace: { ownerId: { not: task.userId } } }] } },
+        ],
+      },
+      data: { status: GenerationTaskStatus.CANCELED, completedAt: now, canceledAt: now, errorCode: null, errorMessage: null },
+    });
+    if (changed.count) {
+      await appendGenerationTerminalOutbox(tx, { taskId: task.id, status: "CANCELED" });
+      return true;
+    }
+    const current = await tx.generationTask.findUnique({ where: { id: task.id }, select: { status: true } });
+    return current?.status === GenerationTaskStatus.CANCELED;
+  });
 }
 
 async function cancelProviderJobSafely(
@@ -1430,10 +1520,19 @@ async function cancelProviderJobSafely(
     });
     const remoteJob = aiProviderJobSchema.safeParse(current?.providerJob);
     if (remoteJob.success) {
-      await settleBeforeTimeout(ai.cancel(remoteJob.data), timeoutMs);
+      await cancelRemoteJobSafely(ai, remoteJob.data, timeoutMs);
     }
   } catch {
     // 数据库中的取消状态优先；远端取消仅作为资源补偿。
+  }
+}
+
+async function cancelRemoteJobSafely(ai: GenerationAi, remoteJob: AiProviderJob, timeoutMs: number): Promise<void> {
+  if (!ai.cancel) return;
+  try {
+    await settleBeforeTimeout(ai.cancel(remoteJob), timeoutMs);
+  } catch {
+    // A remote cancellation cannot invalidate the durable terminal state.
   }
 }
 
@@ -1513,12 +1612,7 @@ async function markCanceled(
       status: GenerationTaskStatus.CANCELED,
     },
     data: {
-      canceledAt: new Date(),
-      completedAt: new Date(),
-      errorCode: null,
-      errorMessage: null,
       providerJob: Prisma.DbNull,
-      status: GenerationTaskStatus.CANCELED,
     },
   });
   if (changed.count === 1) await appendGenerationTerminalOutbox(transaction, { taskId, status: "CANCELED" });

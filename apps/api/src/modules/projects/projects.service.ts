@@ -1,19 +1,23 @@
-import { Prisma, ensureWorkflowNodeVersions, type PrismaClient } from "@fashion/db";
+import { Prisma, appendGenerationTerminalOutbox, ensureWorkflowNodeVersions, type PrismaClient } from "@fashion/db";
+import { canvasMediaUrl, studioSlotSchema } from "@fashion/shared";
 import {
   ConflictException,
   Inject,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
-import type {
-  CreateProjectInput,
-  ListProjectsInput,
-  UpdateProjectInput,
+import {
+  projectPageCursor,
+  readProjectPageCursor,
+  type CreateProjectInput,
+  type ListProjectsInput,
+  type UpdateProjectInput,
 } from "./projects.schemas";
 
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
+import { copyProjectCanvasMedia } from "../runway/project-canvas-media";
 
 export const PROJECTS_DB = Symbol("PROJECTS_DB");
 
@@ -47,6 +51,32 @@ const projectSummary = {
   designAssets: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true }, take: 1 },
 } satisfies Prisma.ProjectInclude;
 
+const projectReceipt = {
+  ...projectSummary,
+  canvasDocument: { select: { objectCount: true, initializedFrom: true } },
+} satisfies Prisma.ProjectInclude;
+
+type ProjectOperation = "create" | "duplicate";
+
+function fingerprintFor(operation: ProjectOperation, subject: string) {
+  return createHash("sha256").update(JSON.stringify([1, operation, subject])).digest("hex");
+}
+
+function confirmProjectReplay(project: Prisma.ProjectGetPayload<{ include: typeof projectReceipt }>, operation: ProjectOperation, fingerprint: string) {
+  if (project.deletedAt) {
+    throw new ConflictException({ code: "IDEMPOTENCY_KEY_REUSED", message: "该请求编号已用于一个删除的项目" });
+  }
+
+  const origin = project.canvasDocument?.initializedFrom;
+  const conflicts = project.requestFingerprint != null
+    ? project.requestFingerprint !== fingerprint
+    : operation === "create" ? origin === "project_copy" : origin === "empty";
+  if (conflicts) {
+    throw new ConflictException({ code: "IDEMPOTENCY_KEY_REUSED", message: "该请求编号已用于另一个项目操作" });
+  }
+  return project;
+}
+
 function toProjectResponse(project: ProjectRecord) {
   const coverAssetId =
     project.coverAssetId ?? project.designAssets?.[0]?.id ?? null;
@@ -75,6 +105,8 @@ export class ProjectsService {
   ) {}
 
   async list(userId: string, input: ListProjectsInput) {
+    const cursor = readProjectPageCursor(userId, input);
+    const page = cursor?.page ?? input.page;
     const archived =
       input.archived === "all" ? undefined : input.archived === "archived";
     const where: Prisma.ProjectWhereInput = {
@@ -83,13 +115,12 @@ export class ProjectsService {
       ...(input.search
         ? {
             name: {
-              contains: input.search,
+              contains: input.search.replace(/[\\%_]/gu, (value) => `\\${value}`),
               mode: "insensitive",
             },
           }
         : {}),
     };
-    const skip = (input.page - 1) * input.limit;
     const statsProjectWhere: Prisma.ProjectWhereInput = {
       archived: false,
       ...this.access.readableWhere(userId),
@@ -98,10 +129,13 @@ export class ProjectsService {
       await Promise.all([
         this.database.project.findMany({
           include: projectSummary,
-          where,
+          where: cursor ? { AND: [where, { OR: [
+            { lastEditedAt: { lt: cursor.lastEditedAt } },
+            { lastEditedAt: cursor.lastEditedAt, id: { lt: cursor.id } },
+          ] }] } : where,
           orderBy: [{ lastEditedAt: "desc" }, { id: "desc" }],
-          skip,
-          take: input.limit,
+          ...(cursor ? {} : { skip: (page - 1) * input.limit }),
+          take: input.limit + 1,
         }),
         this.database.project.count({ where }),
         this.database.project.count({ where: statsProjectWhere }),
@@ -116,10 +150,14 @@ export class ProjectsService {
         }),
       ]);
 
+    const items = projects.slice(0, input.limit);
+    const hasMore = projects.length > input.limit;
+    const last = items.at(-1);
     return {
-      hasMore: skip + projects.length < total,
-      items: projects.map(toProjectResponse),
-      page: input.page,
+      hasMore,
+      nextCursor: hasMore && last ? projectPageCursor(userId, input, page + 1, last) : null,
+      items: items.map(toProjectResponse),
+      page,
       pageSize: input.limit,
       stats: {
         activeProjects,
@@ -142,6 +180,7 @@ export class ProjectsService {
     input: CreateProjectInput,
     idempotencyKey: string,
   ) {
+    const fingerprint = fingerprintFor("create", input.name);
     const workspace = await this.database.workspace.findFirst({
       where: { ownerId: userId },
       orderBy: { createdAt: "asc" },
@@ -156,7 +195,7 @@ export class ProjectsService {
     }
 
     const existing = await this.database.project.findFirst({
-      include: projectSummary,
+      include: projectReceipt,
       where: {
         idempotencyKey,
         wsId: workspace.id,
@@ -164,14 +203,7 @@ export class ProjectsService {
     });
 
     if (existing) {
-      if (existing.deletedAt) {
-        throw new ConflictException({
-          code: "IDEMPOTENCY_KEY_REUSED",
-          message: "该幂等键已用于一个删除的项目，请重新创建",
-        });
-      }
-
-      return toProjectResponse(existing);
+      return toProjectResponse(confirmProjectReplay(existing, "create", fingerprint));
     }
 
     try {
@@ -179,6 +211,7 @@ export class ProjectsService {
         include: projectSummary,
         data: {
           idempotencyKey,
+          requestFingerprint: fingerprint,
           name: input.name,
           wsId: workspace.id,
           canvasDocument: { create: { snapshot: {}, initializedFrom: "empty" } },
@@ -192,15 +225,15 @@ export class ProjectsService {
         error.code === "P2002"
       ) {
         const duplicated = await this.database.project.findFirst({
-          include: projectSummary,
+          include: projectReceipt,
           where: {
             idempotencyKey,
             wsId: workspace.id,
           },
         });
 
-        if (duplicated && !duplicated.deletedAt) {
-          return toProjectResponse(duplicated);
+        if (duplicated) {
+          return toProjectResponse(confirmProjectReplay(duplicated, "create", fingerprint));
         }
       }
 
@@ -223,16 +256,18 @@ export class ProjectsService {
   }
 
   async duplicate(userId: string, projectId: string, idempotencyKey: string) {
-    const authorizedSource = await this.access.require(userId, projectId);
+    const fingerprint = fingerprintFor("duplicate", projectId);
     try {
       const duplicated = await this.database.$transaction(async (transaction) => {
-          const permission = await this.access.require(userId, projectId, transaction);
+          const scope = await this.copyScope(userId, projectId, transaction);
           const existing = await transaction.project.findFirst({
-            include: projectSummary,
-            where: { idempotencyKey, wsId: permission.workspaceId },
+            include: projectReceipt,
+            where: { idempotencyKey, wsId: scope.wsId },
           });
-          if (existing && !existing.deletedAt) return existing;
-          if (existing) throw new ConflictException("该幂等键已用于删除的项目");
+          if (existing && (!scope.deletedAt || existing.requestFingerprint != null)) {
+            return confirmProjectReplay(existing, "duplicate", fingerprint);
+          }
+          if (scope.deletedAt) throw new NotFoundException({ code: "PROJECT_NOT_FOUND", message: "项目不存在" });
           const source = await transaction.project.findUnique({
             where: { id: projectId },
             include: {
@@ -269,12 +304,14 @@ export class ProjectsService {
             data: {
               coverAssetId: remappedCoverAssetId,
               idempotencyKey,
+              requestFingerprint: fingerprint,
               name: `${source.name} 副本`.slice(0, 80),
               wsId: source.wsId,
               workflowAgentVersion: source.workflowAgentVersion,
             },
           });
           ids.set(source.id, project.id);
+          const copiedMedia = await copyProjectCanvasMedia(transaction, source.id, project.id, source.workflowGraph?.nodes ?? []);
           if (source.designAssets.length > 0) {
             await transaction.designAsset.createMany({
               data: source.designAssets.map((asset) => {
@@ -339,7 +376,9 @@ export class ProjectsService {
             if (sourceCollection.looks.length > 0) {
               await transaction.collectionLook.createMany({
                 data: sourceCollection.looks.map((look) => ({
-                  analysisStatus: look.analysisStatus,
+                  // A copy has its own assets and no job for the source analysis.
+                  analysisStatus: !look.isHero && look.designAssetId !== sourceCollection.heroAssetId &&
+                    (look.analysisStatus === "PENDING" || look.analysisStatus === "RUNNING") ? "FAILED" : look.analysisStatus,
                   collectionId,
                   designAssetId: requiredMappedId(
                     assetIdMap,
@@ -358,20 +397,20 @@ export class ProjectsService {
             }
             if (sourceCollection.similarities.length > 0) {
               await transaction.collectionLookSimilarity.createMany({
-                data: sourceCollection.similarities.map((similarity) => ({
-                  collectionId,
-                  leftAssetId: requiredMappedId(
-                    assetIdMap,
-                    similarity.leftAssetId,
-                  ),
-                  rightAssetId: requiredMappedId(
-                    assetIdMap,
-                    similarity.rightAssetId,
-                  ),
-                  score: similarity.score,
-                })),
+                data: sourceCollection.similarities.map((similarity) => {
+                  const pair: [string, string] = [
+                    requiredMappedId(assetIdMap, similarity.leftAssetId),
+                    requiredMappedId(assetIdMap, similarity.rightAssetId),
+                  ];
+                  const [leftAssetId, rightAssetId] = pair.sort();
+                  return { collectionId, leftAssetId, rightAssetId, score: similarity.score };
+                }),
               });
             }
+          }
+          if (source.collections.length) {
+            const collections = new Map(source.collections.map(collection => [collection.id, requiredMappedId(ids, collection.id)]));
+            await copyCurrentPlanningSlots(transaction, source.id, project.id, userId, collections, assetIdMap);
           }
           const completedRunIds = new Set<string>();
           if (source.workflowGraph) {
@@ -392,7 +431,7 @@ export class ProjectsService {
             const nodes = sourceGraph.nodes.map((node) => ({
               id: requiredMappedId(ids, node.id), projectId: project.id, kind: node.kind, title: node.title,
               type: node.type,
-              payload: remapStructuredValue(node.payload, ids, true) as Prisma.InputJsonValue,
+              payload: remapCopiedNodePayload(node, ids, project.id, copiedMedia),
               status: node.status === "completed" && (node.kind === "asset" || nodesWithCompletedOutputs.has(node.id)) ? "completed" : "ready",
               x: node.x, y: node.y,
             }));
@@ -457,18 +496,31 @@ export class ProjectsService {
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2002"
+        (error.code === "P2002" || error.code === "P2034")
       ) {
+        const scope = await this.copyScope(userId, projectId);
         const concurrent = await this.database.project.findFirst({
-          include: projectSummary,
-          where: { idempotencyKey, wsId: authorizedSource.workspaceId, deletedAt: null },
+          include: projectReceipt,
+          where: { idempotencyKey, wsId: scope.wsId },
         });
-        if (concurrent && !concurrent.deletedAt) {
-          return toProjectResponse(concurrent);
+        if (concurrent && (!scope.deletedAt || concurrent.requestFingerprint != null)) {
+          return toProjectResponse(confirmProjectReplay(concurrent, "duplicate", fingerprint));
         }
       }
       throw error;
     }
+  }
+
+  private async copyScope(userId: string, projectId: string, transaction?: Pick<ProjectsDatabase, "project">) {
+    const database = transaction ?? this.database;
+    const scope = await database.project.findUnique({
+      where: { id: projectId, workspace: { ownerId: userId } },
+      select: { wsId: true, deletedAt: true },
+    });
+    if (scope) return scope;
+    // Preserve the normal 403/404 distinction, including for a deleted project.
+    await this.access.require(userId, projectId, transaction);
+    throw new NotFoundException({ code: "PROJECT_NOT_FOUND", message: "项目不存在" });
   }
 
   async remove(userId: string, projectId: string): Promise<void> {
@@ -478,9 +530,61 @@ export class ProjectsService {
       return;
     }
 
-    await this.database.project.update({
-      where: { id: projectId },
-      data: { deletedAt: new Date() },
+    await this.database.$transaction(async (tx) => {
+      const deletedAt = new Date();
+      // Updating the project row serializes deletion with generation admission's
+      // project share lock. Once deleted, no new task can be admitted.
+      const deleted = await tx.project.updateMany({
+        where: { id: projectId, deletedAt: null, workspace: { ownerId: userId } },
+        data: { deletedAt },
+      });
+      if (!deleted.count) {
+        await this.assertOwnership(userId, projectId, true, tx);
+        return;
+      }
+      const canceled = await tx.generationTask.updateManyAndReturn({
+        where: { projectId, status: { in: ["QUEUED", "RUNNING"] } },
+        data: {
+          canceledAt: deletedAt,
+          completedAt: deletedAt,
+          errorCode: null,
+          errorMessage: null,
+          status: "CANCELED",
+        },
+        select: { id: true },
+      });
+      for (const task of canceled) {
+        await appendGenerationTerminalOutbox(tx, { taskId: task.id, status: "CANCELED" });
+      }
+
+      // Keep the same lock order as the Runway worker: project, command, run.
+      const activeRuns = { projectId, status: { in: ["QUEUED", "RUNNING", "WAITING_INPUT"] } };
+      await tx.runwayCommand.updateMany({
+        where: { run: activeRuns, status: { in: ["QUEUED", "RUNNING"] } },
+        data: { status: "CANCELED", completedAt: deletedAt, leaseOwner: null, leaseUntil: null, errorCode: "PROJECT_DELETED" },
+      });
+      const canceledRuns = await tx.runwayRun.updateManyAndReturn({
+        where: activeRuns,
+        data: {
+          cancelRequestedAt: deletedAt,
+          eventSequence: { increment: 1 },
+          finishedAt: deletedAt,
+          pendingInput: Prisma.DbNull,
+          status: "CANCELED",
+          version: { increment: 1 },
+        },
+        select: { id: true, stage: true, eventSequence: true },
+      });
+      if (canceledRuns.length > 0) {
+        await tx.runwayEvent.createMany({
+          data: canceledRuns.map((run) => ({
+            runId: run.id,
+            sequence: run.eventSequence,
+            type: "state",
+            data: { status: "CANCELED", stage: run.stage, pendingInput: null, reason: "PROJECT_DELETED" },
+          })),
+        });
+      }
     });
   }
 
@@ -488,8 +592,10 @@ export class ProjectsService {
     userId: string,
     projectId: string,
     allowDeleted = false,
+    transaction?: Pick<ProjectsDatabase, "project">,
   ) {
-    const project = await this.database.project.findUnique({
+    const database = transaction ?? this.database;
+    const project = await database.project.findUnique({
       where: { id: projectId },
       include: {
         ...projectSummary,
@@ -507,7 +613,8 @@ export class ProjectsService {
     }
 
     if (!(allowDeleted && project.deletedAt && project.workspace.ownerId === userId)) {
-      await this.access.require(userId, projectId);
+      if (transaction) await this.access.require(userId, projectId, transaction);
+      else await this.access.require(userId, projectId);
     }
 
     if (project.deletedAt && !allowDeleted) {
@@ -519,6 +626,38 @@ export class ProjectsService {
 
     return project;
   }
+}
+
+async function copyCurrentPlanningSlots(
+  transaction: Prisma.TransactionClient,
+  sourceId: string,
+  projectId: string,
+  userId: string,
+  collections: ReadonlyMap<string, string>,
+  assets: ReadonlyMap<string, string>,
+) {
+  const rows = await transaction.$queryRaw<{ revision: number; payload: Prisma.JsonValue; createdAt: Date }[]>`
+    SELECT DISTINCT ON (document_id) revision, payload, created_at AS "createdAt"
+    FROM studio_documents
+    WHERE project_id = ${sourceId} AND type = 'COLLECTION_SLOT'
+    ORDER BY document_id, revision DESC
+  `;
+  // The summary uses documentId to break ties between slots saved in the same millisecond.
+  const documentIds = rows.map(() => randomUUID()).sort();
+  const data = rows.flatMap(({ revision, payload, createdAt }, index): Prisma.StudioDocumentCreateManyInput[] => {
+    const parsed = studioSlotSchema.safeParse(payload);
+    if (!parsed.success) return [];
+    const { collectionId: originalCollectionId, assetId: originalAssetId, status, ...slot } = parsed.data;
+    const collectionId = collections.get(originalCollectionId);
+    if (!collectionId) return [];
+    const assetId = originalAssetId ? assets.get(originalAssetId) : undefined;
+    return [{
+      documentId: documentIds[index] ?? randomUUID(), projectId, ownerId: userId, createdById: userId, collectionId, type: "COLLECTION_SLOT",
+      revision, createdAt,
+      payload: { ...slot, collectionId, status: status === "DONE" && !assetId ? "REVIEW" : status, ...(assetId ? { assetId } : {}) },
+    }];
+  });
+  if (data.length) await transaction.studioDocument.createMany({ data });
 }
 
 function requiredMappedId(
@@ -540,7 +679,13 @@ function remapStructuredValue(
   if (typeof value === "string") {
     if (idMap.has(value)) return idMap.get(value);
     return value.replace(/(\/api\/(?:design-assets|projects|collections|board-elements)\/)([^/?#]+)/gu, (match, prefix: string, id: string) => {
-      const mapped = idMap.get(decodeURIComponent(id));
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(id);
+      } catch {
+        return match;
+      }
+      const mapped = idMap.get(decoded);
       return mapped ? `${prefix}${encodeURIComponent(mapped)}` : match;
     });
   }
@@ -556,4 +701,20 @@ function remapStructuredValue(
     );
   }
   return value;
+}
+
+function remapCopiedNodePayload(
+  node: { type: string; payload: Prisma.JsonValue },
+  ids: ReadonlyMap<string, string>,
+  projectId: string,
+  copiedMedia: ReadonlySet<string>,
+): Prisma.InputJsonValue {
+  const payload = remapStructuredValue(node.payload, ids, true) as Prisma.InputJsonValue;
+  if (node.type !== "media" || !payload || typeof payload !== "object" || Array.isArray(payload) || !("mediaId" in payload)) {
+    return payload;
+  }
+  const { mediaId } = payload;
+  if (typeof mediaId !== "string" || "fileAssetId" in payload || !copiedMedia.has(mediaId)) return payload;
+  const result = { ...payload, copied: true, mediaUrl: canvasMediaUrl(projectId, mediaId) };
+  return Object.fromEntries(Object.entries(result).filter(([key]) => key !== "runId" && key !== "showId"));
 }

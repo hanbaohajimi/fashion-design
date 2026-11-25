@@ -1,0 +1,16 @@
+.review { display: grid; min-width: 0; gap: 14px; padding: 16px; background: var(--color-paper); color: var(--color-ink); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); }
+.review header h4, .review header p, .review fieldset { margin: 0; }
+.review header p { margin-top: 4px; color: var(--color-ink-secondary); font-size: 13px; }
+.review fieldset { min-width: 0; padding: 0; border: 0; }
+.review fieldset > legend { margin-bottom: 6px; padding: 0; font-size: 14px; font-weight: 600; }
+.options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: stretch; }
+.choice { display: grid; min-width: 0; align-content: start; gap: 6px; padding: 10px; border: var(--border-hairline) solid var(--color-divider); border-radius: var(--radius-md); cursor: pointer; }
+.choice:has(:checked) { background: var(--color-selection-bg); border-color: var(--color-selection-border); }
+.choice:has(:focus-visible) { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
+.caption { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.caption input { margin: 0; accent-color: var(--color-action); }
+.values { display: grid; align-content: start; gap: 4px; color: var(--color-ink-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.values small { font-size: 12px; }
+.color { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.color i { display: block; flex: none; width: 14px; height: 14px; border: var(--border-hairline) solid var(--color-border); border-radius: 3px; }
+.color code { font-size: 12px; }

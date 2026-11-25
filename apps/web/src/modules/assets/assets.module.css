@@ -210,8 +210,23 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.previewHeader > button {
+.previewControls,
+.previewPager {
+  display: flex;
+  align-items: center;
   flex: none;
+}
+.previewControls { gap: 16px; }
+.previewPager { gap: 2px; }
+.previewPager span {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-secondary);
+}
+.previewPager button[aria-disabled="true"] { opacity: .42; cursor: default; }
+@media (max-width: 580px) {
+  .previewHeader { flex-wrap: wrap; }
+  .previewControls { flex: 1 0 100%; justify-content: space-between; }
 }
 .previewLayout {
   display: grid;
@@ -226,8 +241,16 @@
   padding: 24px;
   background: var(--surface-0);
 }
-.previewStage > img,
+.inspectImage {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.inspectImage,
+.inspectImage img,
 .previewStage > video {
+  display: block;
   width: 100%;
   height: 100%;
   min-height: 0;

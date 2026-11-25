@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { contrastFailures, controlFontFailures } from "./review-accessibility";
+import { prepareZhiya } from "./zhiya-fixture";
+import { seedCollectionWorkbench } from "./collection-workbench-fixture";
+import { studioFixture } from "../../apps/web/src/modules/studio/studio-test-fixtures";
+import { PROJECT } from "../visual/fixtures";
 
 const user = {
   id: "experience-user",
@@ -178,37 +182,44 @@ test("技术错误显示中文恢复指引，保留重试入口", async ({ page 
   await expect(page.getByText(/Cannot read|TypeError/)).toHaveCount(0);
 });
 
-test("工作室保留旧规划链接、返回画布的未保存保护与手机工作台", async ({ page }) => {
-  await mockWorkspace(page);
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto("/experience/studio?tab=tasks");
-  await expect(
-    page.getByRole("textbox", { name: "本次任务", exact: true }),
-  ).toBeInViewport();
-  await page
-    .getByRole("textbox", { name: "本次任务", exact: true })
-    .fill("尚未保存的风衣要求");
+test("工作室保留旧规划链接、返回画布的未保存保护与窄桌面工作台", async ({ page }) => {
+  const { graph } = await prepareZhiya(page, { count: 1, realClock: true, viewport: { width: 1366, height: 768 } });
+  const candidate = graph.nodes.find(node => node.type === "candidate");
+  if (!candidate || typeof candidate.payload.assetId !== "string") throw new Error("缺少可选的画布设计图");
+  const heroAssetId = candidate.payload.assetId;
+  const data = studioFixture({ assets: [{ id: heroAssetId, name: candidate.title, url: "/visual-garment.svg", thumbnailUrl: null }] });
+  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
+  const records = await seedCollectionWorkbench(page, PROJECT, data);
+  await page.goto(`/${PROJECT}/studio?tab=tasks`);
+  await expect(page).toHaveURL(`/${PROJECT}`);
+  await page.goto(`/${PROJECT}/studio?tab=planning`);
+  await expect(page).toHaveURL(/tab=planning/);
+  const create = page.getByRole("region", { name: "建立系列" });
+  await expect(create.getByRole("heading", { name: "建立系列", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(create.getByRole("heading", { name: "建立系列", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 832, height: 660 });
+  await expect(create.getByRole("button", { name: "选择本机图片" })).toBeVisible();
+  await expect(create.getByRole("img", { name: `核心款：${candidate.title}` })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const name = "窄窗通勤系列";
+  await create.getByRole("textbox", { name: /系列名称/ }).fill(name);
+  await create.getByRole("button", { name: "建立系列", exact: true }).click();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  expect(records.writes).toEqual([{ path: "/api/collections", body: { projectId: PROJECT, heroAssetId, name } }]);
+  await page.getByRole("tab", { name: "款式规划", exact: true }).click();
+  await page.getByRole("button", { name: "新增计划位置", exact: true }).click();
+  const title = page.getByRole("textbox", { name: "位置名称", exact: true });
+  await title.fill("尚未保存的风衣位置");
   await page.getByRole("button", { name: "返回画布", exact: true }).click();
   const guard = page.getByRole("dialog", { name: "保留未保存的修改" });
   await guard.getByRole("button", { name: "继续编辑", exact: true }).click();
-  await expect(
-    page.getByRole("textbox", { name: "本次任务", exact: true }),
-  ).toHaveValue("尚未保存的风衣要求");
+  await expect(title).toHaveValue("尚未保存的风衣位置");
   await page.getByRole("button", { name: "返回画布", exact: true }).click();
   await guard.getByRole("button", { name: "丢弃并离开", exact: true }).click();
-  await expect(page).toHaveURL(/\/experience$/);
-  await page.route("**/api/collections*", (route) => route.fulfill({ json: [] }));
-  await page.goto("/experience/studio?tab=planning");
-  await expect(page).toHaveURL(/tab=planning/);
-  await expect(page.getByRole("heading", { name: "选择系列", exact: true })).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "选择系列", exact: true })).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByLabel("上传主推款")).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.goto("/experience/studio?tab=tech");
-  await expect(page).toHaveURL(/tab=tech/);
-  await expect(page.getByRole("heading", { name: "编辑技术包资料", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(`/${PROJECT}`);
+  await page.goto(`/${PROJECT}/studio?tab=tech`);
+  await expect(page).toHaveURL(`/${PROJECT}`);
 });
 
 test("面料规格默认收起，应用后显示条件摘要，空结果可重置", async ({ page }) => {

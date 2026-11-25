@@ -3,23 +3,27 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AppHeader } from "../../components/AppHeader";
+import { PageStatus } from "../../components/PageStatus";
 import { SearchField } from "../../components/SearchField";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import pageStyles from "../../components/workspace-page.module.css";
 import controls from "../../components/ui.module.css";
 import { Button, EmptyState, Notice, Skeleton, SkeletonGroup } from "../../components/ui";
-import { useSearchQuery } from "../../modules/projects/use-search-query";
+import { useLibrarySearchInput } from "../../modules/projects/use-search-query";
+import { useAuth } from "../../modules/auth/AuthProvider";
+import { loginPathWithReturnTo } from "../../modules/auth/auth-return";
 import { addFabricToProject } from "../../modules/fabrics/add-fabric-to-project";
 import { userFacingError } from "../../components/user-facing-error";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useFabrics } from "../../modules/fabrics/fabric-api";
 import { FabricVirtualGrid } from "../../modules/fabrics/FabricVirtualGrid";
 import { FabricUploadPanel } from "../../modules/fabrics/FabricCard";
 import { FabricStructuredFilters } from "../../modules/fabrics/FabricStructuredFilters";
+import { FabricComparison, MAX_COMPARED_FABRICS } from "../../modules/fabrics/FabricComparison";
+import { fabricFilterHref, readFabricFilters } from "../../modules/fabrics/fabric-filters";
 import type {
   Fabric,
-  FabricListQuery,
   FabricScope,
 } from "../../modules/fabrics/fabric-types";
 import styles from "../../modules/fabrics/fabrics.module.css";
@@ -38,62 +42,88 @@ const FABRIC_SCOPE_OPTIONS: readonly {
 export default function FabricsPage() {
   return (
     <Suspense fallback={<main className={pageStyles.page}><WorkspacePageHeader title="面料库" /><Skeleton label="正在加载面料库" /></main>}>
-      <FabricLibrary />
+      <FabricLibraryRoute />
     </Suspense>
   );
 }
 
-function FabricLibrary() {
-  const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState<FabricListQuery>({});
-  const hasFilters = Object.keys(filters).length > 0;
+function FabricLibraryRoute() {
   const params = useSearchParams();
-  const projectId =
-    params.get("from") === "board"
-      ? params.get("boardId") || undefined
-      : undefined;
-  const [scope, setScope] = useState<FabricScopeFilter>("all");
+  const { session, loading, error, refresh } = useAuth();
+  if (loading) return <main className={pageStyles.page}><WorkspacePageHeader title="面料库" /><Skeleton label="正在加载面料库" /></main>;
+  if (!session && error) return <PageStatus title="暂时无法打开面料库" description={error} role="alert"
+    action={<Button onClick={() => void refresh()}>重新加载</Button>} />;
+  if (!session) return <PageStatus title="登录后查看面料库" returnLink={{
+    label: "登录或注册", href: loginPathWithReturnTo(params.size ? `/fabrics?${params}` : "/fabrics"),
+  }} />;
+  const projectId = params.get("from") === "board" ? params.get("boardId") : null;
+  return <FabricLibrary key={JSON.stringify([session.user.id, projectId])} projectId={projectId} />;
+}
+
+function FabricLibrary({ projectId }: { projectId: string | null }) {
+  const { search: urlSearch, scope, specs: filters } = readFabricFilters(useSearchParams());
+  const searchState = useLibrarySearchInput("search", urlSearch, 120);
+  const { value: search, setValue: setSearch } = searchState;
+  const hasFilters = Object.keys(filters).length > 0;
+  const updateFilters = (update: Parameters<typeof fabricFilterHref>[1]) =>
+    window.history.replaceState(null, "", fabricFilterHref(new URL(window.location.href), update));
   const [adding, setAdding] = useState<string | null>(null);
-  const [addError, setAddError] = useState<string | null>(null);
-  const [added, setAdded] = useState(false);
+  const [addFeedback, setAddFeedback] = useState<{ id: string; error: string | null } | null>(null);
+  const [compared, setCompared] = useState<Fabric[] | null>(null);
+  const toggleComparison = (fabric: Fabric) => setCompared(current => {
+    if (!current) return current;
+    if (current.some(item => item.id === fabric.id)) return current.filter(item => item.id !== fabric.id);
+    return current.length < MAX_COMPARED_FABRICS ? [...current, fabric] : current;
+  });
   const addFlight = useRef(false);
   const nodeIds = useRef(new Map<string, string>());
   const add = async (fabric: Fabric) => {
     if (!projectId || addFlight.current) return;
     addFlight.current = true;
     setAdding(fabric.id);
-    setAddError(null);
-    setAdded(false);
+    setAddFeedback(null);
     const nodeId = nodeIds.current.get(fabric.id) ?? crypto.randomUUID();
     nodeIds.current.set(fabric.id, nodeId);
     try {
       await addFabricToProject(projectId, fabric, nodeId);
-      setAdded(true);
+      setAddFeedback({ id: fabric.id, error: null });
     } catch (cause) {
-      setAddError(userFacingError(cause, "面料未能加入项目，请重试"));
+      setAddFeedback({ id: fabric.id, error: userFacingError(cause, "面料未能加入项目，请重试") });
     } finally {
       addFlight.current = false;
       setAdding(null);
     }
   };
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchState = useSearchQuery(search);
   const deferredSearch = searchState.query;
   const fabrics = useFabrics({
     ...filters,
     scope,
     search: deferredSearch,
   });
+  const pageEnd = useRef<HTMLDivElement>(null);
+  const loadNextPage = useEffectEvent(() => fabrics.loadMore());
+  const canAutoLoad = fabrics.canLoadMore && !fabrics.error && !searchState.pending;
+  useEffect(() => {
+    const target = pageEnd.current;
+    if (!target || !canAutoLoad || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) loadNextPage();
+    }, { rootMargin: "0px 0px 160px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [canAutoLoad, fabrics.items.length]);
 
   useEffect(() => {
     const handleSearchShortcut = (event: KeyboardEvent): void => {
       const searchInput = searchInputRef.current;
 
-      if (!searchInput) {
+      if (!searchInput || event.defaultPrevented || event.isComposing || event.keyCode === 229) {
         return;
       }
 
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        if (document.querySelector("dialog:modal")) return;
         event.preventDefault();
         searchInput.focus();
         searchInput.select();
@@ -111,7 +141,7 @@ function FabricLibrary() {
 
     window.addEventListener("keydown", handleSearchShortcut);
     return () => window.removeEventListener("keydown", handleSearchShortcut);
-  }, [search]);
+  }, [search, setSearch]);
 
   return (
     <>
@@ -131,6 +161,7 @@ function FabricLibrary() {
               className={styles.librarySearch}
               clearLabel="清空面料搜索"
               id="fabric-search"
+              maxLength={120}
               onChange={(event) => setSearch(event.currentTarget.value)}
               onCompositionStart={searchState.onCompositionStart}
               onCompositionEnd={searchState.onCompositionEnd}
@@ -151,10 +182,14 @@ function FabricLibrary() {
             <summary>上传面料</summary>
             <FabricUploadPanel onUploaded={() => fabrics.refresh()} />
           </details>
-          <FabricStructuredFilters onApply={setFilters} />
+          <FabricStructuredFilters activeQuery={filters} onApply={specs => updateFilters({ specs })} />
+          <Button data-fabric-compare-mode aria-pressed={compared !== null}
+            onClick={() => setCompared(current => current ? null : [])}>{compared ? "退出对比" : "对比面料"}</Button>
         </div>
-        {addError ? <Notice tone="error">{addError}</Notice> : null}
-        {fabrics.error && fabrics.items.length > 0 ? (
+        {compared && <FabricComparison fabrics={compared} onRemove={id => setCompared(current => current?.filter(item => item.id !== id) ?? null)}
+          onAdd={projectId ? add : undefined} addingId={adding} addFeedback={addFeedback} />}
+        {addFeedback?.error ? <Notice tone="error">{addFeedback.error}</Notice> : null}
+        {fabrics.error && fabrics.items.length > 0 && !fabrics.moreFailed ? (
           <Notice tone="error">
             面料刷新失败，已保留上次读取的资料。
             <button type="button" onClick={fabrics.refresh}>
@@ -162,7 +197,7 @@ function FabricLibrary() {
             </button>
           </Notice>
         ) : null}
-        {added && projectId ? (
+        {addFeedback && !addFeedback.error && projectId ? (
           <Notice tone="success">
             面料已在当前项目中。
           </Notice>
@@ -175,7 +210,7 @@ function FabricLibrary() {
                   <button
                     aria-pressed={scope === option.value}
                     key={option.value}
-                    onClick={() => setScope(option.value)}
+                    onClick={() => updateFilters({ scope: option.value })}
                     type="button"
                   >
                     {option.label}
@@ -213,17 +248,18 @@ function FabricLibrary() {
               </div>
             ) : fabrics.items.length === 0 ? (
               <div className={pageStyles.surfaceState}>
-                <EmptyState title={deferredSearch || hasFilters ? "没有匹配的面料" : "还没有面料"} action={deferredSearch ? (
+                <EmptyState title={deferredSearch || hasFilters || scope !== "all" ? "没有匹配的面料" : "还没有面料"} action={deferredSearch || hasFilters || scope !== "all" ? (
                   <Button onClick={() => {
                     setSearch("");
+                    updateFilters({ search: "", specs: {}, scope: "all" });
                     searchInputRef.current?.focus();
-                  }}>清空搜索</Button>
+                  }}>查看全部面料</Button>
                 ) : null}>
                   {deferredSearch
                     ? `可以更换“${deferredSearch}”或调整筛选条件。`
                     : hasFilters
                       ? "在规格筛选中调整或重置条件。"
-                      : "打开上传面料，添加第一份面料档案。"}
+                      : scope !== "all" ? "当前来源下暂无面料。" : "打开上传面料，添加第一份面料档案。"}
                 </EmptyState>
               </div>
             ) : (
@@ -232,13 +268,24 @@ function FabricLibrary() {
                 scrollMode="window"
                 onAdd={projectId ? (fabric) => void add(fabric) : undefined}
                 addingId={adding}
-                onChanged={fabrics.refresh}
-                onNearEnd={fabrics.loadMore}
+                onChanged={(id, next) => {
+                  setCompared(current => {
+                    if (!current?.some(item => item.id === id)) return current;
+                    return next ? current.map(item => item.id === id ? next : item) : current.filter(item => item.id !== id);
+                  });
+                  fabrics.refresh();
+                }}
+                compared={compared}
+                onCompare={toggleComparison}
               />
             )}
-            {fabrics.isLoadingMore ? (
-              <p className={styles.loadingMore}>正在加载更多…</p>
-            ) : null}
+            {fabrics.moreFailed ? <Notice tone="error" action={<Button onClick={fabrics.retryMore} loading={fabrics.isLoadingMore}>重试加载更多</Button>}>
+              下一页面料未能加载。已读取的 {fabrics.items.length} 项仍可查看。
+            </Notice> : fabrics.hasMore && !fabrics.isPreviousData ? <div className={styles.loadingMore} ref={pageEnd}>
+              <Button onClick={fabrics.loadMore} disabled={!fabrics.canLoadMore || searchState.pending} loading={fabrics.isLoadingMore}>
+                {fabrics.isLoadingMore ? "正在加载更多…" : "加载更多面料"}
+              </Button>
+            </div> : null}
           </section>
         </div>
       </main>

@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Header,
+  Headers,
   Inject,
   Param,
   Post,
@@ -16,6 +17,7 @@ import { z } from "zod";
 import type { AuthenticatedUser } from "../auth/auth.types";
 import { CurrentUser } from "../auth/current-user.decorator";
 import { DesignAssetsService } from "./design-assets.service";
+import { acceptsPngDisplay } from "../files/heif-display";
 
 const PRIVATE_NO_STORE = "private, no-store";
 const importFileSchema = z.object({
@@ -88,8 +90,10 @@ export class DesignAssetsController {
     @Param("id") assetId: string,
     @Query("inline") inline: string | undefined,
     @Res() response: Response,
+    @Headers("accept") accept?: string,
   ): Promise<void> {
-    await this.deliverImage(user.userId, assetId, "content", inline === "1", response);
+    response.vary("Accept");
+    await this.deliverImage(user.userId, assetId, "content", inline === "1", response, acceptsPngDisplay(accept));
   }
 
   @Get(":id/thumbnail")
@@ -103,11 +107,11 @@ export class DesignAssetsController {
     await this.deliverImage(user.userId, assetId, "thumbnail", inline === "1", response);
   }
 
-  private async deliverImage(userId: string, assetId: string, variant: "content" | "thumbnail", inline: boolean, response: Response) {
+  private async deliverImage(userId: string, assetId: string, variant: "content" | "thumbnail", inline: boolean, response: Response, display = false) {
     response.setHeader("Cache-Control", PRIVATE_NO_STORE);
     const image = inline
-      ? await this.assets.inlineImage(userId, assetId, variant)
-      : await this.assets.downloadUrl(userId, assetId, variant);
+      ? await this.assets.inlineImage(userId, assetId, variant, display)
+      : display ? await this.assets.displayImage(userId, assetId) : await this.assets.downloadUrl(userId, assetId, variant);
     if (typeof image === "string") response.redirect(307, image);
     else response.set("X-Content-Type-Options", "nosniff").type(image.contentType).send(image.body);
   }

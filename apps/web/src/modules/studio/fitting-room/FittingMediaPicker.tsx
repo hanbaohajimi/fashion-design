@@ -385,7 +385,7 @@ function ImageSelection({
       <div className={picker.selection}>
         <div className={picker.previewColumn}>
           {cropping ? (
-            <CropImage image={image.url} region={region} onChange={setRegion} />
+            <CropImage image={image.url} region={region} busy={busy} onChange={setRegion} />
           ) : (
             <div className={picker.preview}>
               <ImagePreview
@@ -466,13 +466,38 @@ function ImageSelection({
 function CropImage({
   image,
   region,
+  busy,
   onChange,
 }: {
   image: string;
   region: CropRegion;
+  busy: boolean;
   onChange: (region: CropRegion) => void;
 }) {
-  const start = useRef<{ x: number; y: number } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; clientX: number; clientY: number; node: HTMLDivElement } | null>(null);
+  const [preview, setPreview] = useState<CropRegion | null>(null);
+  const displayed = preview ?? region;
+  function finish() {
+    const active = drag.current;
+    if (!active) return;
+    drag.current = null;
+    setPreview(null);
+    if (active.node.hasPointerCapture(active.id)) active.node.releasePointerCapture(active.id);
+  }
+  useEffect(() => {
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || !drag.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish();
+    }
+    window.addEventListener("blur", finish);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      window.removeEventListener("blur", finish);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, []);
   const point = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const clamp = (value: number) => Math.max(0, Math.min(1, value));
@@ -481,15 +506,13 @@ function CropImage({
       y: clamp((event.clientY - rect.top) / rect.height),
     };
   };
-  const move = (event: PointerEvent<HTMLDivElement>) => {
-    if (!start.current) return;
+  const selection = (event: PointerEvent<HTMLDivElement>): CropRegion | null => {
+    const start = drag.current;
+    if (!start || Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 3) return null;
     const end = point(event);
-    onChange({
-      x: Math.min(start.current.x, end.x),
-      y: Math.min(start.current.y, end.y),
-      width: Math.abs(start.current.x - end.x),
-      height: Math.abs(start.current.y - end.y),
-    });
+    const width = Math.abs(start.x - end.x);
+    const height = Math.abs(start.y - end.y);
+    return width && height ? { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width, height } : null;
   };
   return (
     <>
@@ -497,17 +520,18 @@ function CropImage({
         <div
           className={picker.cropImage}
           onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            start.current = point(event);
+            if (event.button !== 0 || drag.current || busy) return;
+            drag.current = { id: event.pointerId, ...point(event), clientX: event.clientX, clientY: event.clientY, node: event.currentTarget };
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
-          onPointerMove={move}
-          onPointerCancel={() => {
-            start.current = null;
-          }}
+          onPointerMove={event => { if (drag.current?.id === event.pointerId) setPreview(selection(event)); }}
+          onPointerCancel={event => { if (drag.current?.id === event.pointerId) finish(); }}
+          onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) finish(); }}
           onPointerUp={(event) => {
-            move(event);
-            start.current = null;
+            if (drag.current?.id !== event.pointerId) return;
+            const next = selection(event);
+            if (next && !busy) onChange(next);
+            finish();
           }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -515,10 +539,10 @@ function CropImage({
           <span
             aria-hidden="true"
             style={{
-              left: region.x * 100 + "%",
-              top: region.y * 100 + "%",
-              width: region.width * 100 + "%",
-              height: region.height * 100 + "%",
+              left: displayed.x * 100 + "%",
+              top: displayed.y * 100 + "%",
+              width: displayed.width * 100 + "%",
+              height: displayed.height * 100 + "%",
             }}
           />
         </div>
@@ -537,7 +561,8 @@ function CropImage({
               type="number"
               min={0}
               max={100}
-              value={Math.round(region[key] * 100)}
+              disabled={busy}
+              value={Math.round(displayed[key] * 100)}
               onChange={(event) => {
                 const next = {
                   ...region,

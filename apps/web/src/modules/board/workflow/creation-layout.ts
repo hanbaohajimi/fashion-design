@@ -1,3 +1,6 @@
+import type { CanvasCreation, CanvasCreationDraft } from "@fashion/shared";
+import type { WorkflowEdge } from "./workflow-api";
+
 export interface ScreenRect { x: number; y: number; w: number; h: number }
 
 export function emptyCreationPosition(occupied: readonly ScreenRect[], preferred: { x: number; y: number }, size = { w: 340, h: 440 }) {
@@ -30,4 +33,60 @@ export function creationOverlayLayout(rect: ScreenRect, viewport: { w: number; h
 export function connectionCurve(from: { x: number; y: number }, to: { x: number; y: number }) {
   const bend = Math.max(60, Math.abs(to.x - from.x) * 0.45);
   return `M${from.x},${from.y} C${from.x + bend},${from.y} ${to.x - bend},${to.y} ${to.x},${to.y}`;
+}
+
+interface ConnectionPlacement {
+  id: string;
+  creationId: string;
+  nodeId: string;
+  rect: ScreenRect;
+}
+
+/** Source and target geometry stays in page coordinates as the camera moves. */
+export function creationConnectionLines(
+  placements: readonly ConnectionPlacement[],
+  creations: readonly Pick<CanvasCreation, "id" | "draft">[],
+  drafts: Readonly<Record<string, CanvasCreationDraft>>,
+  edges: readonly Pick<WorkflowEdge, "sourceNodeId" | "targetNodeId">[],
+) {
+  const byCreation = new Map<string, ConnectionPlacement>();
+  const byNode = new Map<string, ConnectionPlacement>();
+  for (const shape of placements) {
+    if (shape.creationId && !byCreation.has(shape.creationId)) byCreation.set(shape.creationId, shape);
+    if (shape.nodeId && !byNode.has(shape.nodeId)) byNode.set(shape.nodeId, shape);
+  }
+
+  const lines: { id: string; from: ScreenRect; to: ScreenRect; draft: boolean }[] = [];
+  for (const creation of creations) {
+    const target = byCreation.get(creation.id);
+    if (!target) continue;
+    for (const input of (drafts[creation.id] ?? creation.draft).inputs) {
+      const source = input.creationId ? byCreation.get(input.creationId) : input.nodeId && byNode.get(input.nodeId);
+      if (source) lines.push({ id: `${creation.id}:${input.id}`, from: source.rect, to: target.rect, draft: true });
+    }
+  }
+
+  // Legacy graphs connect source artwork to a tool and then its output.
+  const incoming = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    const inputs = incoming.get(edge.targetNodeId);
+    if (inputs) inputs.add(edge.sourceNodeId);
+    else incoming.set(edge.targetNodeId, new Set([edge.sourceNodeId]));
+  }
+  for (const target of placements) {
+    if (target.creationId || !target.nodeId) continue;
+    const tools = incoming.get(target.nodeId);
+    if (!tools) continue;
+    const seen = new Set<string>();
+    for (const tool of tools) {
+      for (const id of incoming.get(tool) ?? []) {
+        const source = byNode.get(id);
+        if (source && !seen.has(id)) {
+          seen.add(id);
+          lines.push({ id: `legacy:${id}:${target.id}`, from: source.rect, to: target.rect, draft: false });
+        }
+      }
+    }
+  }
+  return lines;
 }

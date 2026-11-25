@@ -579,21 +579,26 @@ function ImageWorkspace({
   });
   const download = async (annotated = false) => {
     const blob = await imageBlob(assetId);
-    if (!annotated || !size) {
+    if (!annotated) {
       saveBlob(
         blob,
         `${title}.${blob.type === "image/jpeg" ? "jpg" : blob.type === "image/webp" ? "webp" : "png"}`,
       );
       return;
     }
-    const bitmap = await createImageBitmap(blob);
+    const bitmap = await createImageBitmap(blob).catch(() => {
+      throw new Error("原图解码失败，请重试下载标注图片。");
+    });
     const canvas = document.createElement("canvas");
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("浏览器不支持图片合成");
-    context.drawImage(bitmap, 0, 0);
-    bitmap.close();
+    try {
+      if (!context) throw new Error("浏览器不支持图片合成");
+      context.drawImage(bitmap, 0, 0);
+    } finally {
+      bitmap.close();
+    }
     const svg = new Image();
     svg.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(imageAnnotationsSvg(feedback.annotations, canvas.width, canvas.height, feedback.comments.flatMap((c, i) => c.point ? [{ number: i + 1, point: c.point }] : [])))}`;
     await svg.decode();

@@ -50,24 +50,24 @@ export const RUNWAY_MEDIA_LABELS: Record<RunwayMediaView["kind"], string> = {
 export function runwayDownloadHref(media: RunwayMediaView) {
   return media.contentUrl + (media.contentUrl.includes("?") ? "&" : "?") + "download=1";
 }
-export function stageMedia(
+/** Keep the worker's line-up positions, including gaps left by a selective fork. */
+export function runwayMediaSlots(
   run: RunwayRunView,
   kind: RunwayMediaView["kind"],
-): RunwayMediaView[] {
+  fallback: "all" | "none" = "none",
+): (RunwayMediaView | null)[] {
   const byStage = run.state.mediaByStage;
   const ids =
     byStage && typeof byStage === "object"
       ? (byStage as Record<string, unknown>)[kind]
       : undefined;
-  return Array.isArray(ids)
-    ? ids.flatMap((id) => {
-        if (typeof id !== "string") return [];
-        const media = run.media.find(
-          (item) => item.id === id && item.kind === kind,
-        );
-        return media ? [media] : [];
-      })
-    : run.media.filter((media) => media.kind === kind);
+  if (!Array.isArray(ids)) return fallback === "all" ? run.media.filter(item => item.kind === kind) : [];
+  const media = new Map(run.media.filter(item => item.kind === kind).map(item => [item.id, item]));
+  return ids.map(id => typeof id === "string" ? media.get(id) ?? null : null);
+}
+
+export function stageMedia(run: RunwayRunView, kind: RunwayMediaView["kind"]): RunwayMediaView[] {
+  return runwayMediaSlots(run, kind, "all").filter(item => item !== null);
 }
 export function formatRunwayDuration(durationMs: number | null) {
   if (durationMs === null) return "";

@@ -3,6 +3,8 @@ import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } f
 import { randomUUID } from "node:crypto";
 import { BullGenerationJobs } from "../generation/generation-queue.service";
 import { BullExportJobs } from "../exports/export-queue.service";
+import { BullCollectionSimilarityJobs } from "./collection-similarity-queue.service";
+import { taskDispatchEventTypes } from "./outbox-lanes";
 import { WORKFLOW_RUNTIME_DB } from "./workflow-runtime.tokens";
 import { S3FileStorage } from "../files/storage.service";
 
@@ -19,12 +21,14 @@ export class TaskDispatchService implements OnModuleInit, OnModuleDestroy {
   private flight: Promise<void> | undefined;
   private generationCursor: string | undefined;
   private exportCursor: string | undefined;
+  private similarityCursor: string | undefined;
   private stopping = false;
 
   constructor(@Inject(WORKFLOW_RUNTIME_DB) private readonly database: PrismaClient,
     @Inject(BullGenerationJobs) private readonly generations: BullGenerationJobs,
     @Inject(BullExportJobs) private readonly exports: BullExportJobs,
-    @Inject(S3FileStorage) private readonly storage: Pick<S3FileStorage, "delete">) {}
+    @Inject(S3FileStorage) private readonly storage: Pick<S3FileStorage, "delete">,
+    @Inject(BullCollectionSimilarityJobs) private readonly similarities: Pick<BullCollectionSimilarityJobs, "enqueue" | "state">) {}
 
   onModuleInit() {
     if (process.env.NODE_ENV === "test") return;
@@ -45,7 +49,7 @@ export class TaskDispatchService implements OnModuleInit, OnModuleDestroy {
     for (let index = 0; index < BATCH && !this.stopping; index++) {
       const event = await this.database.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-          SELECT id FROM workflow_outbox WHERE event_type IN ('generation.dispatch', 'export.dispatch', 'export.cleanup')
+          SELECT id FROM workflow_outbox WHERE event_type IN (${taskDispatchEventTypes})
           AND available_at <= NOW() AND (status = 'pending' OR (status = 'processing' AND lease_expires_at < NOW()))
           ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1`);
         if (!rows[0]) return null;
@@ -59,9 +63,18 @@ export class TaskDispatchService implements OnModuleInit, OnModuleDestroy {
           if (!payload.taskId) throw new Error("生成派发缺少任务编号");
           const task = await this.database.generationTask.findUnique({ where: { id: payload.taskId } });
           if (task?.status === "QUEUED") await this.generations.enqueue(task.id, task.userId);
+        } else if (event.eventType === "collection.similarity.dispatch") {
+          const { collectionId, designAssetId, analysisAttemptId } = payload;
+          if (!collectionId || !designAssetId || !analysisAttemptId) throw new Error("系列相似度派发缺少分析标识");
+          const look = await this.database.collectionLook.findFirst({
+            where: { collectionId, designAssetId, analysisAttemptId, collection: { projectId: event.projectId },
+              analysisStatus: { in: ["PENDING", "RUNNING"] } },
+            select: { designAssetId: true },
+          });
+          if (look) await this.similarities.enqueue({ collectionId, designAssetId, analysisAttemptId });
         } else if (event.eventType === "export.cleanup") {
           if (!payload.exportId || !payload.objectKey) throw new Error("导出清理缺少对象编号");
-          const task = await this.database.exportJob.findUnique({ where: { id: payload.exportId } });
+          const task = await this.database.exportJob.findUnique({ where: { id: payload.exportId }, select: { objectKey: true, expiresAt: true } });
           if (task?.objectKey === payload.objectKey && task.expiresAt && task.expiresAt > new Date()) {
             await this.setEvent(event, { status: "pending", availableAt: task.expiresAt });
             continue;
@@ -71,7 +84,7 @@ export class TaskDispatchService implements OnModuleInit, OnModuleDestroy {
             data: { objectKey: null, status: "EXPIRED" } });
         } else {
           if (!payload.exportId) throw new Error("导出派发缺少任务编号");
-          const task = await this.database.exportJob.findUnique({ where: { id: payload.exportId } });
+          const task = await this.database.exportJob.findUnique({ where: { id: payload.exportId }, select: { id: true, status: true } });
           if (task?.status === "QUEUED") await this.exports.enqueue(task.id);
         }
         await this.setEvent(event, { status: "completed", processedAt: new Date(), lastError: null });
@@ -108,7 +121,8 @@ export class TaskDispatchService implements OnModuleInit, OnModuleDestroy {
       } catch { this.logger.warn(`生成任务 ${task.id} 对账等待重试`); }
     }
     const exports = await this.database.exportJob.findMany({ where: { status: { in: ["QUEUED", "RUNNING"] },
-      ...(this.exportCursor ? { id: { gt: this.exportCursor } } : {}) }, orderBy: { id: "asc" }, take: BATCH });
+      ...(this.exportCursor ? { id: { gt: this.exportCursor } } : {}) }, orderBy: { id: "asc" }, take: BATCH,
+      select: { id: true, status: true, updatedAt: true, leaseToken: true, leaseExpiresAt: true } });
     this.exportCursor = exports.length === BATCH ? exports.at(-1)?.id : undefined;
     for (const task of exports) {
       try {
@@ -123,6 +137,35 @@ export class TaskDispatchService implements OnModuleInit, OnModuleDestroy {
         if (!finishedQueueState(state)) continue;
         await this.exports.enqueue(task.id);
       } catch { this.logger.warn(`导出任务 ${task.id} 对账等待重试`); }
+    }
+    await this.reconcileSimilarity(now);
+  }
+
+  private async reconcileSimilarity(now: Date) {
+    const looks = await this.database.collectionLook.findMany({
+      where: {
+        analysisAttemptId: { not: null }, analysisStatus: { in: ["PENDING", "RUNNING"] },
+        updatedAt: { lt: new Date(now.getTime() - 60_000) },
+        ...(this.similarityCursor ? { designAssetId: { gt: this.similarityCursor } } : {}),
+      },
+      orderBy: { designAssetId: "asc" }, take: BATCH,
+      select: { collectionId: true, designAssetId: true, analysisAttemptId: true },
+    });
+    this.similarityCursor = looks.length === BATCH ? looks.at(-1)?.designAssetId : undefined;
+    for (const { collectionId, designAssetId, analysisAttemptId } of looks) {
+      if (!analysisAttemptId) continue;
+      const job = { collectionId, designAssetId, analysisAttemptId };
+      try {
+        const state = await this.similarities.state(job);
+        if (state === "missing") await this.similarities.enqueue(job);
+        // A terminal queue job with no matching DB receipt cannot produce another result.
+        if (state === "failed" || state === "completed") {
+          await this.database.collectionLook.updateMany({
+            where: { ...job, analysisStatus: { in: ["PENDING", "RUNNING"] } },
+            data: { analysisStatus: "FAILED" },
+          });
+        }
+      } catch { this.logger.warn(`款式 ${designAssetId} 分析对账等待重试`); }
     }
   }
 

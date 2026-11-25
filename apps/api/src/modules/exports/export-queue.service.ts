@@ -1,25 +1,25 @@
 import { EXPORT_QUEUE_NAME, type ExportJobData } from "@fashion/shared";
-import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
-import { Queue } from "bullmq";
+import { Injectable } from "@nestjs/common";
 
-import { queueProducerConnection } from "../../queue-producer-connection";
+import { RecoverableProducerQueue } from "../../queue-producer-connection";
 
 export interface ExportJobs {
   enqueue(exportId: string): Promise<void>;
 }
 
 @Injectable()
-export class BullExportJobs implements ExportJobs, OnModuleDestroy {
-  private queue: Queue<ExportJobData> | undefined;
+export class BullExportJobs extends RecoverableProducerQueue<ExportJobData> implements ExportJobs {
+  constructor() { super(EXPORT_QUEUE_NAME, "导出"); }
 
   async enqueue(exportId: string): Promise<void> {
-    const job = await this.getQueue().getJob(`render-${exportId}`);
+    const queue = await this.getQueue();
+    const job = await queue.getJob(`render-${exportId}`);
     if (job) {
       const state = await job.getState();
-      if (state === "failed" || state === "completed") await job.retry(state);
+      if (state === "failed" || state === "completed") await this.retryFinishedJob(job, state);
       return;
     }
-    await this.getQueue().add(
+    await queue.add(
       "render",
       { action: "render", exportId },
       {
@@ -33,18 +33,8 @@ export class BullExportJobs implements ExportJobs, OnModuleDestroy {
   }
 
   async state(exportId: string): Promise<string> {
-    const job = await this.getQueue().getJob(`render-${exportId}`);
+    const queue = await this.getQueue();
+    const job = await queue.getJob(`render-${exportId}`);
     return job ? job.getState() : "missing";
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.queue?.close();
-  }
-
-  private getQueue(): Queue<ExportJobData> {
-    this.queue ??= new Queue<ExportJobData>(EXPORT_QUEUE_NAME, {
-      connection: queueProducerConnection(),
-    }).on("error", () => Logger.warn("导出队列连接异常，持久化任务将重试派发", "ExportQueue"));
-    return this.queue;
   }
 }

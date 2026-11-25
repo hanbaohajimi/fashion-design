@@ -155,6 +155,67 @@ async function seedFabrics(page: Page) {
   return items;
 }
 
+test("面料查询刷新后保留规格与画布来源，空结果可直接恢复全部面料", async ({ page }) => {
+  const items = await seedFabrics(page);
+  await page.route("**/api/fabrics?*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    const found = items.filter(fabric => (query.get("scope") !== "user" || fabric.scope === "user") &&
+      (!query.get("fiber") || fabric.details?.composition?.some(entry => entry.fiber === query.get("fiber"))));
+    return route.fulfill({ json: { items: found, total: found.length, totalPages: 1, page: 1, limit: 48 } });
+  });
+  await page.goto(`/fabrics?from=board&boardId=${PROJECT}`);
+  const keyword = page.getByRole("searchbox", { name: "搜索面料" });
+  await keyword.pressSequentially("A17");
+  await expect(keyword).toHaveValue("A17");
+  await keyword.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+  await expect(keyword).toHaveValue("A17");
+  await page.getByRole("button", { name: "用户上传", exact: true }).click();
+  const filters = page.locator("summary[data-fabric-filter-trigger]");
+  await filters.click();
+  await page.getByLabel("成分", { exact: true }).fill("羊毛");
+  await page.getByLabel("最低克重（g/m²）").fill("180");
+  await page.getByRole("button", { name: "应用筛选" }).click();
+  await expect(filters).toBeFocused();
+  await expect(page.getByRole("heading", { name: "没有匹配的面料" })).toBeVisible();
+  await page.reload();
+  await expect(keyword).toHaveValue("A17");
+  await expect(page.getByRole("button", { name: "用户上传", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "移除成分筛选" })).toContainText("羊毛");
+  await expect(page.getByRole("button", { name: "移除最低克重（g/m²）筛选" })).toContainText("180");
+  await expect(page.getByRole("link", { name: "返回设计画布" })).toHaveAttribute("href", `/${PROJECT}`);
+  await page.getByRole("button", { name: "查看全部面料" }).click();
+  await expect(keyword).toHaveValue("");
+  await expect(page.getByRole("button", { name: "移除成分筛选" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "查看面料规格：棉麻斜纹" })).toBeVisible();
+  await expect(page).toHaveURL(`/fabrics?from=board&boardId=${PROJECT}`);
+});
+
+test("面料分页失败在列表末端继续读取，保留已翻开的规格卡", async ({ page }) => {
+  const samples = await seedFabrics(page);
+  const first = samples[0];
+  if (!first) throw new Error("缺少测试面料");
+  const items = Array.from({ length: 49 }, (_, i) => ({ ...first, id: `sample-${i}`, details: { name: `系列样布 ${i + 1}` } }));
+  const reads: number[] = [];
+  await page.route("**/api/fabrics?*", route => {
+    const n = Number(new URL(route.request().url()).searchParams.get("page"));
+    reads.push(n);
+    if (n === 2 && reads.filter(value => value === 2).length === 1)
+      return route.fulfill({ status: 503, json: { message: "面料分页暂时不可用" } });
+    return route.fulfill({ json: { items: items.slice((n - 1) * 48, n * 48), page: n, totalPages: 2, limit: 48, total: 49 } });
+  });
+  await page.goto("/fabrics");
+  await page.getByRole("button", { name: "查看面料规格：系列样布 1", exact: true }).click();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const retry = page.getByRole("button", { name: "重试加载更多" });
+  await expect(retry).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "已读取的 48 项" })).toBeVisible();
+  await retry.click();
+  await expect(page.getByRole("button", { name: "查看面料规格：系列样布 49", exact: true })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.getByRole("button", { name: "返回面料图片：系列样布 1", exact: true })).toBeVisible();
+  expect(reads).toEqual([1, 2, 2]);
+});
+
 for (const width of [1440, 1280, 390]) {
   test.describe(`面料双面卡片 ${width}`, () => {
     test.use({

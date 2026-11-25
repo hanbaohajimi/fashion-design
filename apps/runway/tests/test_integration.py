@@ -1,7 +1,10 @@
 """Real PostgreSQL + checkpoint saver + S3 + FFmpeg; remote AI alone is mocked."""
 
+import json
 import os
+import subprocess
 import uuid
+from dataclasses import replace
 
 import psycopg
 import pytest
@@ -9,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from fashion_runway.checkpoints import saver
 from fashion_runway.config import Settings
-from fashion_runway.media import ObjectStorage
+from fashion_runway.media import MediaTools, ObjectStorage, file_sha256
 from fashion_runway.pipeline import Pipeline
 from fashion_runway.providers import ProviderError, Providers
 from fashion_runway.repository import ExecutionStopped, LostLease, Repository
@@ -61,7 +64,8 @@ def submit(environment, kind="start", **payload):
     return repository.run(environment["run"])
 
 
-def test_postgres_restart_review_and_complete(environment):
+@pytest.mark.parametrize("music_outage", [False, True], ids=["with_music", "explicit_silent"])
+def test_postgres_restart_review_and_complete(environment, music_outage, tmp_path):
     run = submit(environment)
     assert run["status"] == "WAITING_INPUT", run["state"]
     assert run["pending_input"]["stage"] == "prepare"
@@ -76,11 +80,39 @@ def test_postgres_restart_review_and_complete(environment):
     assert run["pending_input"]["stage"] == "tryon"
     run = submit(environment, "confirm", interruptId=run["pending_input"]["interruptId"])
     assert run["pending_input"]["stage"] == "storyboard"
+    if music_outage:
+        environment["settings"] = replace(environment["settings"], music_enabled=False)
     run = submit(environment, "confirm", interruptId=run["pending_input"]["interruptId"])
+    if music_outage:
+        assert run["status"] == "FAILED"
+        assert run["stage"] == "music"
+        assert run["state"]["errorCode"] == "RUNWAY_MUSIC_DISABLED"
+        silent_cut = run["state"]["mediaByStage"]["silent_video"]
+        assert len(silent_cut) == 1
+        run = submit(environment, "keep_silent")
+        assert run["state"]["keepSilent"]
+        assert run["state"]["mediaByStage"]["silent_video"] == silent_cut
     assert run["status"] == "SUCCEEDED", run["state"]
     assert run["stage"] == "finished"
     assert len(run["state"]["mediaByStage"]["video"]) == 2
-    assert run["state"]["mediaByStage"]["final_video"]
+    assert bool(run["state"]["mediaByStage"]["final_video"]) == (not music_outage)
+    kind = "silent_video" if music_outage else "final_video"
+    media_id = run["state"]["mediaByStage"][kind][-1]
+    record = environment["repository"].connection.execute(
+        "SELECT object_key, size_bytes, sha256, duration_ms FROM runway_media WHERE id=%s AND run_id=%s AND kind=%s",
+        (media_id, run["id"], kind),
+    ).fetchone()
+    saved = tmp_path / "delivery.mp4"
+    ObjectStorage(environment["settings"]).download(record["object_key"], saved)
+    assert saved.stat().st_size == record["size_bytes"] > 0
+    assert file_sha256(saved) == record["sha256"]
+    probe = subprocess.run([environment["settings"].ffprobe, "-v", "error", "-show_streams", "-show_format",
+                            "-of", "json", str(saved)], capture_output=True, check=True, timeout=30)
+    info = json.loads(probe.stdout)
+    video = next(stream for stream in info["streams"] if stream["codec_type"] == "video")
+    assert (video["codec_name"], video["width"], video["height"]) == ("h264", 720, 1080)
+    assert [stream["codec_name"] for stream in info["streams"] if stream["codec_type"] == "audio"] == ([] if music_outage else ["aac"])
+    assert abs(float(info["format"]["duration"]) * 1000 - record["duration_ms"]) < 50
     events = environment["repository"].connection.execute("SELECT sequence FROM runway_events WHERE run_id=%s ORDER BY sequence", (run["id"],)).fetchall()
     assert [event["sequence"] for event in events] == list(range(1, len(events) + 1))
 
@@ -92,6 +124,87 @@ def test_revoked_project_stops_execution(environment):
     assert run["status"] == "CANCELED"
     assert run["state"]["errorCode"] == "PROJECT_ACCESS_REVOKED"
     assert not repository.connection.execute("SELECT id FROM runway_media WHERE run_id=%s", (run["id"],)).fetchall()
+
+
+def test_project_archive_fences_an_in_flight_result(environment):
+    repository = environment["repository"]
+    run_id = environment["run"]
+    command = str(uuid.uuid4())
+    repository.connection.execute(
+        "INSERT INTO runway_commands(id,run_id,kind,request_key) VALUES(%s,%s,'start',%s)",
+        (command, run_id, command),
+    )
+    assert repository.claim()["id"] == command
+    assert repository.check()["status"] == "QUEUED"
+    attempt = repository.begin_attempt(run_id, "test:in-flight", "prepare", "mock", {})
+
+    def publish():
+        repository.update_run(run_id, status="SUCCEEDED", stage="finished", state={})
+
+    try:
+        # This simulates publishing after a provider call that passed the earlier
+        # access check. It must wait for the concurrent API project update.
+        with psycopg.connect(environment["settings"].database_url) as api:
+            api.execute("UPDATE projects SET archived=true WHERE id=%s", (environment["project"],))
+            repository.connection.execute("SET lock_timeout = '250ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                publish()
+        repository.connection.execute("RESET lock_timeout")
+
+        with pytest.raises(ExecutionStopped, match="PROJECT_ACCESS_REVOKED"):
+            publish()
+        with pytest.raises(ExecutionStopped, match="PROJECT_ACCESS_REVOKED"):
+            repository.update_attempt(attempt["id"], status="SUCCEEDED")
+
+        assert repository.run(run_id)["event_sequence"] == 0
+        assert repository.attempt(run_id, "test:in-flight")["status"] == "RUNNING"
+        execute_command(repository, environment["settings"])
+        assert repository.run(run_id)["status"] == "CANCELED"
+        assert repository.run(run_id)["state"]["errorCode"] == "PROJECT_ACCESS_REVOKED"
+        assert repository.one("SELECT status FROM runway_commands WHERE id=%s", (command,))["status"] == "CANCELED"
+    finally:
+        repository.release()
+
+
+@pytest.mark.parametrize("kind,fault", [("silent_video", "missing"), ("final_video", "truncated"), ("final_video", "transient")])
+def test_delivery_receipt_recovers_the_verified_private_file(environment, tmp_path, monkeypatch, kind, fault):
+    from botocore.exceptions import EndpointConnectionError
+
+    settings = environment["settings"]
+    storage, tools = ObjectStorage(settings), MediaTools(settings)
+    db = environment["repository"].connection
+    run, project, media_id = environment["run"], environment["project"], str(uuid.uuid4())
+    image, movie = tmp_path / "model.png", tmp_path / "cut.mp4"
+    tools.mock_image(image, "model")
+    tools.mock_video(image, movie)
+    key, digest, length = storage.upload(movie, project, run, media_id, "video/mp4")
+    db.execute("""INSERT INTO runway_media(id,run_id,project_id,kind,mime_type,original_name,object_key,size_bytes,sha256)
+                  VALUES(%s,%s,%s,%s,'video/mp4','delivery.mp4',%s,%s,%s)""", (media_id, run, project, kind, key, length, digest))
+    db.execute("UPDATE runway_runs SET status='FAILED',stage=%s,state=%s WHERE id=%s",
+               ("music" if kind == "silent_video" else "finished", Jsonb({"mediaByStage": {kind: [media_id]}}), run))
+    if fault == "missing":
+        storage.client.delete_object(Bucket=settings.s3_bucket, Key=key)
+    elif fault == "truncated":
+        storage.client.put_object(Bucket=settings.s3_bucket, Key=key, Body=movie.read_bytes()[:32], ContentType="video/mp4")
+    with monkeypatch.context() as patch:
+        if fault == "transient":
+            def unavailable(_self, _key):
+                raise EndpointConnectionError(endpoint_url="http://storage.test")
+            patch.setattr(ObjectStorage, "head", unavailable)
+        rejected = submit(environment, "keep_silent" if kind == "silent_video" else "retry")
+    assert (rejected["status"], rejected["stage"], rejected["finished_at"]) == ("FAILED", "finished", None)
+    assert rejected["state"]["errorCode"] == ("RUNWAY_DELIVERY_STORAGE_UNAVAILABLE" if fault == "transient" else "RUNWAY_DELIVERY_FILE_UNAVAILABLE")
+    assert rejected["state"]["mediaByStage"][kind] == [media_id]
+    if fault != "transient":
+        storage.upload(movie, project, run, media_id, "video/mp4")
+    verified = submit(environment, "retry")
+    assert verified["status"] == "SUCCEEDED" and verified["finished_at"]
+    assert verified["state"]["mediaByStage"][kind] == [media_id]
+    assert len(db.execute("SELECT id FROM runway_media WHERE run_id=%s", (run,)).fetchall()) == 1
+    assert not db.execute("SELECT id FROM runway_step_attempts WHERE run_id=%s", (run,)).fetchall()
+    downloaded = tmp_path / "download.mp4"
+    storage.download(key, downloaded)
+    assert downloaded.stat().st_size == length and file_sha256(downloaded) == digest
 
 
 @pytest.mark.parametrize("cancel,uncertain,expected_status", [

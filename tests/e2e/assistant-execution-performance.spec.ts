@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { assistantExecutionFixture } from "./assistant-execution-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
+import { panAssistantCanvasUntil, withCanvasPan } from "./canvas-performance-pan";
 
 test.skip(
   process.env.EXECUTION_PERF !== "1",
@@ -71,35 +72,12 @@ test("100对象下执行状态变化期间输入与平移，结束后仍保持�
   const updates = () => {
     let counter = 0;
     return setInterval(() => {
-      state.progress.status = counter++ % 2 ? "queued" : "running";
-      state.progress.counts.queued = state.progress.status === "queued" ? 2 : 1;
-      state.progress.counts.running =
-        state.progress.status === "running" ? 1 : 0;
+      state.progress.cancelTaskIds = counter++ % 2 ? ["task-1"] : ["task-1", "task-2"];
       state.update();
     }, 2800);
   };
-  const pan = async (until: number) => {
-    await page.getByRole("button", { name: "抓手工具", exact: true }).click();
-    const box = await page
-      .getByLabel("无限白板", { exact: true })
-      .boundingBox();
-    if (!box) throw new Error("白板未显示");
-    const x = box.x + box.width * 0.5,
-      y = box.y + box.height * 0.5;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    let step = 0;
-    while (Date.now() < until) {
-      await page.mouse.move(
-        x + Math.sin(step / 12) * 130,
-        y + Math.cos(step / 12) * 70,
-        { steps: 3 },
-      );
-      await page.waitForTimeout(60);
-      step++;
-    }
-    await page.mouse.up();
-  };
+  const measurePan = () => withCanvasPan(page, start =>
+    sample(page, until => panAssistantCanvasUntil(page, until, start), "pointermove"));
   await page.waitForTimeout(1200);
   let updateTimer = updates();
   const input = page.getByRole("textbox", {
@@ -127,7 +105,7 @@ test("100对象下执行状态变化期间输入与平移，结束后仍保持�
   updateTimer = updates();
   let working;
   try {
-    working = await sample(page, pan, "pointermove");
+    working = await measurePan();
   } finally {
     clearInterval(updateTimer);
   }
@@ -137,7 +115,7 @@ test("100对象下执行状态变化期间输入与平移，结束后仍保持�
   ).toHaveCount(1);
   await canvasAction(page, "查看全图");
   await page.waitForTimeout(1200);
-  const finished = await sample(page, pan, "pointermove");
+  const finished = await measurePan();
   const report = {
     measuredAt: new Date().toISOString(),
     browser: browser.version(),
@@ -152,7 +130,7 @@ test("100对象下执行状态变化期间输入与平移，结束后仍保持�
     messageReads: state.messageReads,
     durationPerSampleSeconds: 30,
     setup:
-      "原生时钟/rAF、单worker、初始100素材对象，按2.8秒改变受控真实状态响应，沿用2.5秒消息刷新；输入/工作平移/完成后平移三组，无模型或付费服务",
+      "原生时钟/rAF、单worker、初始100素材对象，每2.8秒改变执行中可停止的任务列表，沿用消息刷新；输入/工作平移/完成后平移三组，无模型或付费服务",
     typing,
     working,
     finished,

@@ -27,6 +27,23 @@ it("allows correction after a definite validation rejection", async () => {
   expect(api.run).toHaveBeenLastCalledWith("project", corrected);
 });
 
+it("only coalesces identical in-flight canvas commands", async () => {
+  const view = renderHook(() => useCanvasCommand("project", "material"));
+  const command: CanvasCommand = { type: "create_material", mutationId: crypto.randomUUID(), materialType: "reference_text", title: "面料", payload: { text: "羊毛" } };
+  let finish!: () => void;
+  api.run.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ nodeId: "fabric" }); }));
+  let original!: Promise<unknown>;
+  await act(async () => { original = view.result.current.execute(command); });
+  await act(async () => {
+    await expect(view.result.current.execute({ ...command, mutationId: crypto.randomUUID() })).rejects.toThrow("上一项操作");
+    const duplicate = view.result.current.execute(command);
+    finish();
+    await expect(original).resolves.toEqual({ nodeId: "fabric" });
+    await expect(duplicate).resolves.toEqual({ nodeId: "fabric" });
+  });
+  expect(api.run).toHaveBeenCalledOnce();
+});
+
 it("restores a lost acknowledgement after remount without automatically executing or changing the request", async () => {
   const objectKey = crypto.randomUUID();
   const scope = {

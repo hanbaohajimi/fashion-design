@@ -1,11 +1,12 @@
 import { adjustImageRgba, hasImageAdjustments, imageTransformSchema, type ImageTransform } from "@fashion/shared";
+import { openUprightImage } from "@fashion/image";
 import sharp from "sharp";
 
 /** The preview and contract use: EXIF → crop → rotate → screen-axis mirror → resize. */
 export async function transformImage(bytes: Buffer, input: ImageTransform) {
   const params = imageTransformSchema.parse(input);
-  let source = sharp(bytes, { limitInputPixels: 32_000_000 }).autoOrient();
-  if (params.crop) source = source.extract(params.crop);
+  const { image: source } = await openUprightImage(bytes, { limitInputPixels: 32_000_000 });
+  if (params.crop) source.extract(params.crop);
 
   // Materialize rotation before mirroring: Sharp otherwise mirrors before rotation,
   // regardless of their call order. Raw pixels avoid an intermediate lossy encode.
