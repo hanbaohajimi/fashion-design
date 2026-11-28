@@ -2,6 +2,7 @@ import { arkConfigured, fittingFigure, matteFittingSheet, verifyFittingOrbitInpu
 import type { FittingOrbit, PrismaClient, WardrobeTryOn } from "@fashion/db";
 import {
   FITTING_ROOM_ORBIT_ACTIVE, fittingOrbitFrameKey,
+  FITTING_ROOM_ATLAS_VERSION,
   FITTING_ROOM_FIGURE_VERSION,
   FITTING_ROOM_ORBIT_VERSION,
   FITTING_ROOM_ORIGIN,
@@ -12,6 +13,7 @@ import {
   type FittingFrontView,
   type FittingItemAdd,
   type FittingOrbitCreate,
+  type FittingOrbitManifest,
   type FittingOrbitPlayerData,
   type FittingOrbitView,
   type FittingProjectImage,
@@ -28,6 +30,8 @@ const latest = [{ createdAt: "desc" }, { id: "desc" }] as const;
 const frontEnabled = arkConfigured;
 const orbitEnabled = arkConfigured;
 const isActive = (state: string) => FITTING_ROOM_ORBIT_ACTIVE.some(active => active === state);
+const atlasName = (manifest: Pick<FittingOrbitManifest, "atlasId" | "foreground">) =>
+  manifest.atlasId ?? (manifest.foreground ? "cutout" : "white");
 const orbitView = (orbit: FittingOrbit): FittingOrbitView => ({
   id: orbit.id, frontAssetId: orbit.frontAssetId,
   status: orbit.status as FittingOrbitView["status"], error: orbit.error,
@@ -92,12 +96,16 @@ export class FittingRoomService {
   async front(userId: string, projectId: string, input: FittingFrontLookup) {
     await this.access.require(userId, projectId);
     const run = await this.db.wardrobeTryOn.findFirst({
-      where: { projectId, modelAssetId: input.modelAssetId, snapshot: { outfit: {
-        origin: FITTING_ROOM_ORIGIN, fittingSignature: input.selectionHash,
+      where: { projectId, modelAssetId: input.modelAssetId, ...(input.tryOnId ? { id: input.tryOnId } : {}), snapshot: { outfit: {
+        projectId, origin: FITTING_ROOM_ORIGIN, fittingSignature: input.selectionHash,
       } } },
       orderBy: [...latest],
     });
-    return run ? this.frontView(run, input.selectionHash) : null;
+    if (!run) return null;
+    const view = await this.frontView(run, input.selectionHash);
+    if (input.tryOnId || view.orbit?.status === "ready") return view;
+    const completedTryOn = await this.outfits.completedTryOn(userId, projectId, input);
+    return completedTryOn ? { ...view, completedTryOn } : view;
   }
 
   private async frontView(run: WardrobeTryOn, selectionHash: string): Promise<FittingFrontView> {
@@ -195,9 +203,10 @@ export class FittingRoomService {
 
   async player(userId: string, projectId: string, id: string): Promise<FittingOrbitPlayerData> {
     const { row, manifest } = await this.readyOrbit(userId, projectId, id);
-    const upgrading = !manifest.atlasVersion && row.videoKey && await this.queue.upgradeOrbit(id).catch(() => false);
+    const upgrading = manifest.atlasVersion !== FITTING_ROOM_ATLAS_VERSION && row.videoKey &&
+      await this.queue.upgradeOrbit(id).catch(() => false);
     const base = `/api/projects/${projectId}/fitting-room/orbits/${id}/frames`;
-    const atlas = manifest.atlasId ?? (manifest.foreground ? "cutout" : "white");
+    const atlas = atlasName(manifest);
     const frameUrl = (name: string | number) => `${base}/${name}?scene=${FITTING_ROOM_FIGURE_VERSION}&atlas=${atlas}`;
     return { ...manifest, ...(upgrading ? { upgrading: true } : {}), poster: frameUrl("front"), back: frameUrl("back"),
       sheets: Array.from({ length: manifest.sheetCount }, (_, index) => frameUrl(index)) };
@@ -205,22 +214,25 @@ export class FittingRoomService {
 
   async playerImage(userId: string, projectId: string, id: string, frame: string, requestedAtlas?: string) {
     const { manifest } = await this.readyOrbit(userId, projectId, id);
+    const versions: FittingOrbitManifest[] = [];
+    for (let entry: FittingOrbitManifest | undefined = manifest; entry; entry = entry.previousManifest) versions.push(entry);
+    const legacy = versions.find(entry => !entry.atlasId || entry.previousAtlas);
+    const unversioned = legacy && (legacy.previousAtlas ?? atlasName(legacy));
+    const atlas = requestedAtlas === "original" ? unversioned ?? atlasName(manifest.previousManifest ?? manifest)
+      : requestedAtlas ?? atlasName(manifest);
+    const grid = versions.find(entry => atlasName(entry) === atlas) ?? (atlas === unversioned ? legacy : undefined);
+    if (!grid) throw new NotFoundException("找不到这一版转台帧");
     if (frame !== "front" && frame !== "back" &&
-        (!/^\d{1,2}$/u.test(frame) || String(Number(frame)) !== frame || Number(frame) >= manifest.sheetCount)) {
+        (!/^\d{1,2}$/u.test(frame) || String(Number(frame)) !== frame || Number(frame) >= grid.sheetCount)) {
       throw new NotFoundException("找不到这一组转台帧");
     }
-    const current = manifest.atlasId ?? (manifest.foreground ? "cutout" : "white");
-    const atlas = requestedAtlas === "original" ? manifest.previousAtlas ?? current : requestedAtlas ?? current;
-    if (atlas !== current && atlas !== manifest.previousAtlas) {
-      throw new NotFoundException("找不到这一版转台帧");
-    }
-    const key = fittingOrbitFrameKey(id, frame, atlas === manifest.atlasId ? manifest.atlasId : undefined);
+    const key = fittingOrbitFrameKey(id, frame, atlas === grid.atlasId ? grid.atlasId : undefined, grid.atlasVersion);
     if (atlas !== "white") return this.images.readObject(key);
     return this.images.cachedFigure(`orbits/${id}/${frame}`, async () => {
       const { bytes } = await this.images.readObject(key);
       if (frame === "front" || frame === "back") return fittingFigure(bytes);
-      const capacity = manifest.columns * manifest.rows;
-      return matteFittingSheet(bytes, manifest, Math.min(capacity, manifest.frameCount - Number(frame) * capacity));
+      const capacity = grid.columns * grid.rows;
+      return matteFittingSheet(bytes, grid, Math.min(capacity, grid.frameCount - Number(frame) * capacity));
     });
   }
 

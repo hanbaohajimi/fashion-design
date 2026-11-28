@@ -248,17 +248,7 @@ export function RefineFrame({
           {children}
         </div>
       ) : (
-        <div className={styles.placeholder} aria-hidden="true">
-          <span />
-          <span />
-          <span />
-          <span />
-          <span />
-          <span />
-          <span />
-          <span />
-          <span />
-        </div>
+        <div className={styles.placeholder} aria-hidden="true" />
       )}
       <canvas ref={canvas} className={styles.mosaic} aria-hidden="true" />
       {working ? <span className={styles.sweep} aria-hidden="true" /> : null}

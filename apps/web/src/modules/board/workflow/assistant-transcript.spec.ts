@@ -105,7 +105,7 @@ const task = (messages: WorkflowMessageView[]) => {
 };
 
 describe("assistant transcript projection", () => {
-  it("把同次执行的正文、提交和完成归到原位置，保存记录另存且原历史不变", () => {
+  it("把同次执行的正文、提交和完成归到原位置，隐藏旧画布保存消息", () => {
     const dispatch = message("reply", {
       kind: "executing",
       executionId: "exec-1",
@@ -137,7 +137,6 @@ describe("assistant transcript projection", () => {
       "submitted",
       "completed",
     ]);
-    expect(projected.records).toEqual([saved]);
     expect(raw).toEqual(snapshot);
     expect(assistantTaskState(task(raw))).toBe("completed");
   });
@@ -229,14 +228,12 @@ describe("assistant transcript projection", () => {
     expect(task([wrong]).result).toBeNull();
   });
 
-  it("未知回执保留待确认状态，不当作成功或静默保存记录", () => {
+  it("助手提交的未知回执保留待确认状态", () => {
     const unknown = message("unknown", {
       context: {
-        creationActivity: activity("module_saved", { status: "unconfirmed" }),
+        creationActivity: activity("submitted", { status: "unconfirmed" }),
       },
     });
-    const projected = assistantTranscript([unknown]);
-    expect(projected.records).toEqual([]);
     expect(assistantTaskState(task([unknown]))).toBe("unconfirmed");
   });
 
@@ -256,7 +253,7 @@ describe("assistant transcript projection", () => {
     expect(reversed.rows).toHaveLength(1);
   });
 
-  it("模块生成结果保留，普通资料保存进入可查看的操作记录", () => {
+  it("画布模块的保存和采用记录均不参与对话任务归并", () => {
     const generated = message("domain", {
       context: {
         creationActivity: activity("module_saved", {
@@ -268,16 +265,15 @@ describe("assistant transcript projection", () => {
     });
     const saved = message("record", {
       context: {
-        creationActivity: activity("module_saved", {
+        creationActivity: activity("adopted", {
           task: false,
-          status: "completed",
+          status: "unconfirmed",
           runId: "document",
           resultNodeIds: ["doc-node"],
         }),
       },
     });
-    expect(assistantTranscript([generated, saved]).rows).toHaveLength(1);
-    expect(assistantTranscript([generated, saved]).records).toEqual([saved]);
+    expect(assistantTranscript([generated, saved]).rows).toEqual([]);
   });
 
   it("旧自动图片名只在展示时转换，用户标题和历史文字保持原样", () => {

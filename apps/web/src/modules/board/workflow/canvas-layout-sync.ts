@@ -12,7 +12,7 @@ export function canvasLayout(snapshot: Snapshot): TLStoreSnapshot | undefined {
 }
 
 export function canvasLayoutConflict(): never {
-  throw new CanvasApiError("白板同时发生了无法自动合并的修改，本机草稿已保留，请核对后重新载入", 409);
+  throw new CanvasApiError("画布上有两处改动需要核对。", 409);
 }
 
 /** Apply remote edits to independent records. Concurrent hierarchy changes need explicit resolution. */

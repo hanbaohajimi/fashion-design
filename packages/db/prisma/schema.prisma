@@ -81,7 +81,7 @@ model User {
   styleRevisions StyleRevision[] @ignore
   studioDocuments StudioDocument[] @relation("StudioDocumentOwner")
   createdStudioDocuments StudioDocument[] @relation("StudioDocumentAuthor")
-  assistantSkills AssistantSkill[]
+  assistantSkills AssistantSkill[] @ignore
   studioMutations StudioMutation[]
 
   @@map("users")
@@ -1512,6 +1512,7 @@ model StudioDocument {
   @@map("studio_documents")
 }
 
+/// Historical table retained after retiring the assistant skills feature.
 model AssistantSkill {
   id          String             @id @default(cuid(2))
   ownerId     String             @map("owner_id")
@@ -1527,6 +1528,7 @@ model AssistantSkill {
   @@unique([ownerId, requestKey])
   @@index([ownerId, updatedAt])
   @@map("assistant_skills")
+  @@ignore
 }
 
 model AssistantDelegation {

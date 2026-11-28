@@ -42,6 +42,10 @@ export function directMutationId(key: string): string {
   const hash = createHash("sha256").update(key).digest("hex");
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
+
+export const assistantCreationRunMutationId = (messageId: string) => directMutationId(`creation-agent-run:${messageId}`);
+export const assistantWorkflowMutationId = (messageId: string) => directMutationId(`direct:${messageId}`);
+
 export const CANVAS_EXECUTION_INSTRUCTIONS = [
   "本项目使用统一创作画布。creations 是稳定目标，runs 是冻结执行，工具是后台步骤；用户直接连接素材。只理解真实引用与历史，不根据白板坐标、名字或空间距离推断用途。",
   "focusedCreation 是发送消息时同步并核对版本的当前创作目标；讨论‘当前要求／当前引用’时以它的 draft.prompt、draft.inputs 和 parameters 为准，空输入表示已清空，不沿用旧会话引用。同步草稿只提供上下文，本身不构成执行授权。",

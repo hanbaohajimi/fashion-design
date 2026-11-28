@@ -19,17 +19,13 @@ import {
   SWATCH_SHAPE_TYPE,
   type SwatchShape,
 } from "./shape-types";
-import { MaterialShell } from "./MaterialShell";
-import {
-  generateMaterialAppearance,
-} from "./material-appearance";
+import { SwatchMounts } from "./SwatchMounts";
 import {
   SWATCH_HEIGHT,
   SWATCH_MAX_COLORS,
   computeSwatchWidth,
   computeSwatchHeight,
   createSwatchColor,
-  deriveNextSwatchColor,
   getSwatchColors,
   nextSwatchColorLabel,
   swatchGrid,
@@ -37,10 +33,12 @@ import {
 } from "./swatch-colors";
 import styles from "./shapes.module.css";
 import { SwatchColorInspector } from "./SwatchColorInspector";
+import { TooltipButton, WarmTooltipGroup } from "../../../components/WarmTooltip";
 
 export class SwatchShapeUtil extends BaseBoxShapeUtil<SwatchShape> {
   static override type = SWATCH_SHAPE_TYPE;
   static override props: RecordProps<SwatchShape> = {
+    // Old snapshots still contain this field.
     appearance: T.any.optional(),
     color: T.string,
     colors: T.any.optional(),
@@ -100,18 +98,14 @@ function SwatchShapeContent({ shape }: { readonly shape: SwatchShape }) {
   const editor = useEditor();
   const exporting = Boolean(useSvgExportContext());
   const readOnly = useValue("swatch-readonly", () => editor.getIsReadonly() || editor.isShapeOrAncestorLocked(shape.id), [editor, shape.id]);
-  const seed = parseInt(shape.id.replace(/\D/g, "").slice(0, 8)) || 12345;
-  const appearance = shape.props.appearance ?? generateMaterialAppearance("color-card", seed);
-  const zoom = useValue("zoom", () => editor.getZoomLevel(), [editor]);
-  const lod = zoom < 0.3 ? "low" : zoom < 0.8 ? "medium" : "high";
   const colors = getSwatchColors(shape.props);
   const layout = swatchGrid(colors.length, shape.props.w, shape.props.h);
   const canAdd = !exporting && !readOnly && colors.length < SWATCH_MAX_COLORS;
-  const [inspected, setInspected] = useState<SwatchColor | null>(null);
+  const [inspected, setInspected] = useState<{ mode: "add"; label: string } | { mode: "edit"; entry: SwatchColor } | null>(null);
   const [editing, setEditing] = useState<SwatchColor | null>(null);
   const renameOwner = useRef<string | null>(null);
   const [draftLabel, setDraftLabel] = useState("");
-  const paper = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
 
   // Admit each user action against the live shape. Remote updates to other
   // colours, a new layout scale and an inherited lock can all arrive mid-edit.
@@ -136,6 +130,10 @@ function SwatchShapeContent({ shape }: { readonly shape: SwatchShape }) {
   const sameEntry = (a: SwatchColor, b: SwatchColor) => a.id === b.id && a.color === b.color && a.label === b.label;
   const editEntry = (target: SwatchColor, color: string, label: string) => commit("修改色卡颜色", current =>
     current.some(item => sameEntry(item, target)) ? current.map(item => item.id === target.id ? { ...item, color, label } : item) : null);
+  const focusHex = (id: string) => {
+    const button = `[data-swatch-hex="${CSS.escape(id)}"]`;
+    requestAnimationFrame(() => body.current?.querySelector<HTMLButtonElement>(button)?.focus({ preventScroll: true }));
+  };
   const removeEntry = (target: SwatchColor) => {
     let nextFocus: string | undefined;
     const saved = commit("删除色卡颜色", current => {
@@ -144,38 +142,36 @@ function SwatchShapeContent({ shape }: { readonly shape: SwatchShape }) {
       nextFocus = (current[index + 1] ?? current[index - 1])?.id;
       return current.filter(item => item.id !== target.id);
     });
-    if (saved && nextFocus) {
-      const button = `[data-swatch-hex="${CSS.escape(nextFocus)}"]`;
-      requestAnimationFrame(() => paper.current?.querySelector<HTMLButtonElement>(button)?.focus({ preventScroll: true }));
-    }
+    if (saved && nextFocus) focusHex(nextFocus);
     return saved;
   };
-  const add = () => commit("添加色卡颜色", current => {
-    const previous = current.at(-1);
-    return !previous || current.length >= SWATCH_MAX_COLORS ? null :
-      [...current, createSwatchColor(deriveNextSwatchColor(previous.color), nextSwatchColorLabel(current.length))];
-  });
+  const openAddColor = () => {
+    if (canAdd) setInspected({ mode: "add", label: nextSwatchColorLabel(colors.length) });
+  };
+  const appendEntry = (color: string, label: string) => {
+    const entry = createSwatchColor(color, label);
+    const saved = commit("添加色卡颜色", current =>
+      current.length >= SWATCH_MAX_COLORS ? null : [...current, entry]);
+    if (saved) focusHex(entry.id);
+    return saved;
+  };
   const finishRename = (target: SwatchColor, save: boolean, focus: boolean) => {
     if (renameOwner.current !== target.id) return;
     renameOwner.current = null;
     setEditing(null);
     const trimmed = draftLabel.trim();
     if (save && trimmed && trimmed !== target.label) editEntry(target, target.color, trimmed);
-    if (focus) requestAnimationFrame(() => paper.current?.querySelector<HTMLButtonElement>(`[data-swatch-name="${CSS.escape(target.id)}"]`)?.focus({ preventScroll: true }));
+    if (focus) requestAnimationFrame(() => body.current?.querySelector<HTMLButtonElement>(`[data-swatch-name="${CSS.escape(target.id)}"]`)?.focus({ preventScroll: true }));
   };
   const swallow = (event: PointerEvent | MouseEvent) => event.stopPropagation();
 
-  return <MaterialShell annotationScale={layout.scale} appearance={appearance} height={shape.props.h} lod={lod}
-    onRemoveMount={mountId => {
-      const current = editor.getShape<SwatchShape>(shape.id);
-      if (!current || exporting || editor.getIsReadonly() || editor.isShapeOrAncestorLocked(current)) return;
-      editor.updateShape<SwatchShape>({ id: shape.id, type: SWATCH_SHAPE_TYPE, props: {
-        mounts: (current.props.mounts ?? []).filter(mount => mount.id !== mountId),
-      } });
-    }}
-    userMounts={shape.props.mounts} width={shape.props.w}>
-    <HTMLContainer className={styles.swatchShape} style={{ "--swatch-scale": layout.scale } as CSSProperties}>
-      <div ref={paper} className={styles.swatchBody}
+  return <>
+    <HTMLContainer className={styles.swatchShape} style={{
+      width: shape.props.w,
+      height: shape.props.h,
+      "--swatch-scale": layout.scale,
+    } as CSSProperties}>
+      <WarmTooltipGroup><div ref={body} className={styles.swatchBody}
         onKeyDownCapture={event => editor.markEventAsHandled(event.nativeEvent)}
         onKeyUpCapture={event => editor.markEventAsHandled(event.nativeEvent)}>
         <div className={styles.swatchColorRow} style={{
@@ -186,12 +182,12 @@ function SwatchShapeContent({ shape }: { readonly shape: SwatchShape }) {
             {exporting ? <code className={styles.swatchHex}>{entry.color.toUpperCase()}</code> :
               <button type="button" className={styles.swatchHex} aria-label={`核对第 ${index + 1} 色 ${entry.color.toUpperCase()}`}
                 aria-haspopup="dialog" data-swatch-hex={entry.id} onPointerDown={swallow}
-                onClick={event => { event.stopPropagation(); setInspected(entry); }}>{entry.color.toUpperCase()}</button>}
+                onClick={event => { event.stopPropagation(); setInspected({ mode: "edit", entry }); }}>{entry.color.toUpperCase()}</button>}
             {exporting ? <span className={styles.swatchChip} style={{ backgroundColor: entry.color }} /> :
               <button type="button" className={styles.swatchChip} disabled={readOnly} aria-haspopup="dialog"
-                aria-label={`${entry.label} 颜色`} title={`${entry.label} ${entry.color.toUpperCase()}`}
+                aria-label={`${entry.label} 颜色`}
                 style={{ backgroundColor: entry.color }} onPointerDown={swallow}
-                onClick={event => { event.stopPropagation(); setInspected(entry); }} />}
+                onClick={event => { event.stopPropagation(); setInspected({ mode: "edit", entry }); }} />}
             {exporting ? <span className={styles.swatchLabel}>{entry.label}</span> : editing?.id === entry.id && !readOnly ? (
               <input aria-label="颜色名称" autoFocus className={styles.swatchLabelInput} maxLength={48}
                 onBlur={() => finishRename(editing, true, false)} onChange={event => setDraftLabel(event.target.value)}
@@ -204,7 +200,7 @@ function SwatchShapeContent({ shape }: { readonly shape: SwatchShape }) {
                   }
                 }} onPointerDown={swallow} value={draftLabel} />
             ) : <button type="button" className={styles.swatchLabel} data-swatch-name={entry.id}
-              aria-label={`重命名颜色 ${entry.label}`} disabled={readOnly} title={entry.label}
+              aria-label={`重命名颜色 ${entry.label}`} disabled={readOnly}
               onClick={event => {
                 event.stopPropagation();
                 renameOwner.current = entry.id;
@@ -214,18 +210,41 @@ function SwatchShapeContent({ shape }: { readonly shape: SwatchShape }) {
           </div>)}
         </div>
         {canAdd && <div className={styles.swatchAddCell}>
-          <button aria-label="添加颜色" className={styles.swatchAdd} onClick={event => { event.stopPropagation(); add(); }}
+          <TooltipButton aria-label="添加颜色" aria-haspopup="dialog" className={styles.swatchAdd} onClick={event => { event.stopPropagation(); openAddColor(); }}
             onPointerDown={swallow} title={`添加颜色（最多 ${SWATCH_MAX_COLORS} 个）`} type="button">
             <svg fill="none" height="16" viewBox="0 0 16 16" width="16">
               <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5" />
             </svg>
-          </button>
+          </TooltipButton>
         </div>}
-      </div>
+      </div></WarmTooltipGroup>
     </HTMLContainer>
-    {!exporting && inspected && <SwatchColorInspector entry={inspected} readOnly={readOnly}
-      stale={!colors.some(item => sameEntry(item, inspected))} removable={colors.length > 1}
-      onApply={(color, label) => editEntry(inspected, color, label)} onRemove={() => removeEntry(inspected)}
-      onClose={() => setInspected(null)} />}
-  </MaterialShell>;
+    {shape.props.mounts && shape.props.mounts.length > 0 && (
+      <SwatchMounts
+        width={shape.props.w}
+        height={shape.props.h}
+        scale={layout.scale}
+        mounts={shape.props.mounts}
+        exporting={exporting}
+        onRemove={exporting || readOnly ? undefined : mountId => {
+          const current = editor.getShape<SwatchShape>(shape.id);
+          if (!current || editor.getIsReadonly() || editor.isShapeOrAncestorLocked(current)) return;
+          editor.updateShape<SwatchShape>({ id: shape.id, type: SWATCH_SHAPE_TYPE, props: {
+            mounts: (current.props.mounts ?? []).filter(mount => mount.id !== mountId),
+          } });
+        }}
+      />
+    )}
+    {!exporting && inspected && <SwatchColorInspector
+      initialColor={inspected.mode === "edit" ? inspected.entry.color : undefined}
+      initialLabel={inspected.mode === "edit" ? inspected.entry.label : inspected.label}
+      readOnly={readOnly}
+      stale={inspected.mode === "add" ? colors.length >= SWATCH_MAX_COLORS : !colors.some(item => sameEntry(item, inspected.entry))}
+      onApply={(color, label) => inspected.mode === "add"
+        ? appendEntry(color, label)
+        : editEntry(inspected.entry, color, label)}
+      onRemove={inspected.mode === "edit" && colors.length > 1 ? () => removeEntry(inspected.entry) : undefined}
+      onClose={() => setInspected(null)}
+    />}
+  </>;
 }

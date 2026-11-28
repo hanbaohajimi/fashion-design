@@ -182,7 +182,7 @@ test("技术错误显示中文恢复指引，保留重试入口", async ({ page 
   await expect(page.getByText(/Cannot read|TypeError/)).toHaveCount(0);
 });
 
-test("工作室保留旧规划链接、返回画布的未保存保护与窄桌面工作台", async ({ page }) => {
+test("旧工作室链接支持窄桌面创建系列，保存设计方向后返回画布", async ({ page }) => {
   const { graph } = await prepareZhiya(page, { count: 1, realClock: true, viewport: { width: 1366, height: 768 } });
   const candidate = graph.nodes.find(node => node.type === "candidate");
   if (!candidate || typeof candidate.payload.assetId !== "string") throw new Error("缺少可选的画布设计图");
@@ -207,17 +207,10 @@ test("工作室保留旧规划链接、返回画布的未保存保护与窄桌�
   await create.getByRole("button", { name: "建立系列", exact: true }).click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   expect(records.writes).toEqual([{ path: "/api/collections", body: { projectId: PROJECT, heroAssetId, name } }]);
-  await page.getByRole("tab", { name: "款式规划", exact: true }).click();
-  await page.getByRole("button", { name: "新增计划位置", exact: true }).click();
-  const title = page.getByRole("textbox", { name: "位置名称", exact: true });
-  await title.fill("尚未保存的风衣位置");
+  await page.getByRole("textbox", { name: /面料关键词/ }).fill("轻薄斜纹");
   await page.getByRole("button", { name: "返回画布", exact: true }).click();
-  const guard = page.getByRole("dialog", { name: "保留未保存的修改" });
-  await guard.getByRole("button", { name: "继续编辑", exact: true }).click();
-  await expect(title).toHaveValue("尚未保存的风衣位置");
-  await page.getByRole("button", { name: "返回画布", exact: true }).click();
-  await guard.getByRole("button", { name: "丢弃并离开", exact: true }).click();
   await expect(page).toHaveURL(`/${PROJECT}`);
+  expect(records.writes).toContainEqual({ path: "/api/collections/collection-created/dna", body: expect.objectContaining({ fabrics: ["轻薄斜纹"] }) });
   await page.goto(`/${PROJECT}/studio?tab=tech`);
   await expect(page).toHaveURL(`/${PROJECT}`);
 });

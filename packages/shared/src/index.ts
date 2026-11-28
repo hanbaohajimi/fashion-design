@@ -57,6 +57,14 @@ export interface DesignPathView {
   readonly steps: readonly DesignPathStep[];
   readonly incomplete: boolean;
 }
+
+export interface DesignProcessView extends DesignPathView {
+  readonly steps: readonly (DesignPathStep & {
+    readonly creationId?: string;
+    readonly textOrigins?: readonly { readonly elementId: string; readonly stepId: string }[];
+  })[];
+  readonly versions: readonly DesignPathAsset[];
+}
 export const GENERATION_QUEUE_NAME = "generation";
 export const COLLECTION_SIMILARITY_QUEUE_NAME = "collection-similarity";
 export const THUMBNAIL_QUEUE_NAME = "thumbnail";
@@ -202,7 +210,6 @@ export * from "./fabric-details";
 export * from "./sketch-document";
 export * from "./runway";
 export * from "./assistant-stream";
-export * from "./assistant-skills";
 export * from "./assistant-delegations";
 export * from "./project-generated-files";
 export * from "./asset-library";

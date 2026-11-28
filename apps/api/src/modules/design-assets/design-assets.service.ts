@@ -20,6 +20,7 @@ import {
   DESIGN_PATH_MAX_ASSETS,
   type DesignPathStep,
   type DesignPathView,
+  type DesignProcessView,
   type DesignStepSnapshot,
   type DesignSourceSnapshot,
 } from "@fashion/shared";
@@ -36,7 +37,7 @@ export const DESIGN_ASSETS_DB = Symbol("DESIGN_ASSETS_DB");
 type DesignAssetDatabase = Pick<
   PrismaClient,
   "$transaction" | "designAsset" | "fileAsset" | "project"
-> & Partial<Pick<PrismaClient, "workflowNode" | "workflowEdge" | "workflowAttempt" | "workflowNodeVersion" | "workflowExecution">>;
+> & Partial<Pick<PrismaClient, "workflowNode" | "workflowEdge" | "workflowAttempt" | "workflowNodeVersion" | "workflowExecution" | "canvasCreationRun">>;
 
 interface OwnedDesignAsset extends DesignAsset {
   readonly project: {
@@ -51,6 +52,11 @@ interface PathBudget {
   assetReads: number;
   versions: number;
   steps: number;
+}
+interface DesignProcessContext {
+  readonly toolsByOutput: Map<string, string>;
+  readonly knownOutputs: ReadonlyMap<string, DesignPathStep>;
+  readonly textOrigins: Map<string, { elementId: string; stepId: string }[]>;
 }
 const createPathBudget = (): PathBudget => ({ assetReads: DESIGN_PATH_MAX_ASSETS, versions: DESIGN_PATH_MAX_ASSETS, steps: DESIGN_PATH_MAX_ASSETS });
 const archivedProject = () => new ForbiddenException({ code: "PROJECT_ARCHIVED", message: "项目已归档，请先恢复项目" });
@@ -242,13 +248,162 @@ export class DesignAssetsService {
 
   async path(userId: string, assetId: string): Promise<DesignPathView> {
     const target = await this.ownedAsset(userId, assetId);
-    const budget = createPathBudget();
-    const workflowPath = await this.workflowPath(target, budget);
-    if (workflowPath) return workflowPath;
-    return this.legacyPath(target, budget);
+    return this.readPath(target);
   }
 
-  private async legacyPath(target: DesignAsset, budget: PathBudget): Promise<DesignPathView> {
+  private async readPath(target: DesignAsset, process?: DesignProcessContext): Promise<DesignPathView> {
+    const budget = createPathBudget();
+    const workflowPath = await this.workflowPath(target, budget, process);
+    if (workflowPath) return workflowPath;
+    return this.legacyPath(target, budget, process);
+  }
+
+  async designProcess(userId: string, assetId: string): Promise<DesignProcessView> {
+    const target = await this.ownedAsset(userId, assetId);
+    const { projectId } = target;
+    const family = new Map<string, DesignAsset>([[target.id, target]]);
+    const steps = new Map<string, DesignPathStep>();
+    const producers = new Map<string, DesignPathStep>();
+    const toolsByOutput = new Map<string, string>();
+    const textOrigins: DesignProcessContext["textOrigins"] = new Map();
+    const processContext = { toolsByOutput, knownOutputs: producers, textOrigins };
+    const creationByTool = new Map<string, string | null>();
+    const queriedRoots = new Set<string>();
+    const queriedTasks = new Set<string>();
+    const queriedCreations = new Set<string>();
+    const pending: DesignAsset[] = [target];
+    let incomplete = false;
+
+    for (let offset = 0; offset < pending.length;) {
+      const frontier = pending.slice(offset, offset + DESIGN_PATH_MAX_ASSETS);
+      offset += frontier.length;
+      const roots: string[] = [];
+      const taskIds: string[] = [];
+      const relatedIds = new Set<string>();
+      const producingTools = new Set<string>();
+      for (const asset of frontier) {
+        if (!producers.has(asset.id)) {
+          const path = await this.readPath(asset, processContext);
+          incomplete ||= path.incomplete;
+          for (const step of path.steps) {
+            const previous = steps.get(step.id);
+            const outputs = new Map([...(previous?.outputs ?? []), ...step.outputs].map((output) => [output.id, output]));
+            const merged = { ...(previous?.snapshotAvailable ? previous : step), outputs: [...outputs.values()] };
+            steps.set(step.id, merged);
+            for (const output of merged.outputs) producers.set(output.id, merged);
+          }
+        }
+
+        if (!queriedRoots.has(asset.rootAssetId)) {
+          queriedRoots.add(asset.rootAssetId);
+          roots.push(asset.rootAssetId);
+        }
+        if (asset.generationTaskId && !queriedTasks.has(asset.generationTaskId)) {
+          queriedTasks.add(asset.generationTaskId);
+          taskIds.push(asset.generationTaskId);
+        }
+        for (const id of [asset.parentAssetId, asset.restoredFromAssetId, ...(producers.get(asset.id)?.outputs.map((output) => output.id) ?? [])]) {
+          if (id && !family.has(id)) relatedIds.add(id);
+        }
+        // Only expand a creation for an actual version, never for a reference used as an input.
+        const toolId = toolsByOutput.get(asset.id);
+        if (toolId && !creationByTool.has(toolId)) producingTools.add(toolId);
+      }
+
+      if (producingTools.size && this.database.canvasCreationRun && this.database.workflowAttempt) {
+        const bindings = await this.database.canvasCreationRun.findMany({
+          where: { projectId, toolNodeId: { in: [...producingTools] } },
+          select: { toolNodeId: true, creationId: true },
+        });
+        for (const run of bindings) {
+          if (!run.toolNodeId) continue;
+          const previous = creationByTool.get(run.toolNodeId);
+          creationByTool.set(run.toolNodeId, previous !== undefined && previous !== run.creationId ? null : run.creationId);
+        }
+        const creationIds: string[] = [];
+        for (const toolId of producingTools) {
+          const creationId = creationByTool.get(toolId);
+          if (!creationId) creationByTool.set(toolId, null);
+          if (creationId && !queriedCreations.has(creationId)) {
+            queriedCreations.add(creationId);
+            creationIds.push(creationId);
+          }
+        }
+        if (creationIds.length) {
+          const runs = await this.database.canvasCreationRun.findMany({
+            where: { projectId, creationId: { in: creationIds }, toolNodeId: { not: null } },
+            select: { toolNodeId: true },
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          });
+          const toolIds = [...new Set(runs.flatMap((run) => run.toolNodeId ? [run.toolNodeId] : []))];
+          for (let start = 0; start < toolIds.length; start += DESIGN_PATH_MAX_ASSETS) {
+            const attempts = await this.database.workflowAttempt.findMany({
+              where: { projectId, toolNodeId: { in: toolIds.slice(start, start + DESIGN_PATH_MAX_ASSETS) }, status: "completed" },
+              select: { generationTaskId: true, requestSnapshot: true },
+              orderBy: [{ createdAt: "asc" }, { ordinal: "asc" }, { id: "asc" }],
+            });
+            for (const attempt of attempts) {
+              if (attempt.generationTaskId && !queriedTasks.has(attempt.generationTaskId)) {
+                queriedTasks.add(attempt.generationTaskId);
+                taskIds.push(attempt.generationTaskId);
+              }
+              const id = pathString(pathObject(attempt.requestSnapshot).outputAssetId);
+              if (id && !family.has(id)) relatedIds.add(id);
+            }
+          }
+        }
+      }
+
+      const ids = frontier.map((asset) => asset.id);
+      const where = { projectId, OR: [
+        ...(roots.length ? [{ rootAssetId: { in: roots } }] : []),
+        ...(taskIds.length ? [{ generationTaskId: { in: taskIds } }] : []),
+        ...(relatedIds.size ? [{ id: { in: [...relatedIds] } }] : []),
+        { parentAssetId: { in: ids } },
+        { restoredFromAssetId: { in: ids } },
+      ] };
+      let cursor: string | undefined;
+      do {
+        const related: DesignAsset[] = await this.database.designAsset.findMany({
+          where,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          take: DESIGN_PATH_MAX_ASSETS,
+        });
+        for (const asset of related) {
+          if (family.has(asset.id)) continue;
+          family.set(asset.id, asset);
+          pending.push(asset);
+        }
+        cursor = related.length === DESIGN_PATH_MAX_ASSETS ? related.at(-1)?.id : undefined;
+      } while (cursor);
+    }
+
+    // The path of a reference can include siblings never used as inputs to this family.
+    const usedSources = new Set([...steps.values()].flatMap((step) =>
+      step.sources.flatMap((source) => source.assetId ? [source.assetId] : []),
+    ));
+    const ordered = orderDesignSteps([...steps.values()].map((step) => ({
+      ...step,
+      outputs: step.outputs.filter((output) => family.has(output.id) || usedSources.has(output.id)),
+    })));
+    return {
+      assetId,
+      versions: [...family.values()].map((asset) => this.toView(asset)),
+      steps: ordered.steps.map((step) => {
+        const creationId = step.outputs.flatMap((output) => {
+          const toolId = family.has(output.id) && toolsByOutput.get(output.id);
+          const id = toolId && creationByTool.get(toolId);
+          return id ? [id] : [];
+        })[0];
+        const origins = textOrigins.get(step.id);
+        return { ...step, ...(creationId ? { creationId } : {}), ...(origins?.length ? { textOrigins: origins } : {}) };
+      }),
+      incomplete: incomplete || ordered.cyclic,
+    };
+  }
+
+  private async legacyPath(target: DesignAsset, budget: PathBudget, process?: DesignProcessContext): Promise<DesignPathView> {
     const assetId = target.id;
     const pending = [assetId];
     const visited = new Set<string>();
@@ -260,6 +415,7 @@ export class DesignAssetsService {
       if (!id) continue;
       if (visited.has(id)) continue;
       visited.add(id);
+      if (id !== target.id && process?.knownOutputs.has(id)) continue;
       budget.assetReads -= 1;
       const asset = await this.database.designAsset.findFirst({
         where: { id, projectId: target.projectId },
@@ -370,7 +526,7 @@ export class DesignAssetsService {
     };
   }
 
-  private async workflowPath(target: DesignAsset, budget: PathBudget): Promise<DesignPathView | null> {
+  private async workflowPath(target: DesignAsset, budget: PathBudget, process?: DesignProcessContext): Promise<DesignPathView | null> {
     const versionStore = this.database.workflowNodeVersion;
     const attemptStore = this.database.workflowAttempt;
     if (!versionStore || !attemptStore) return null;
@@ -391,6 +547,7 @@ export class DesignAssetsService {
       const version = pending.pop();
       if (!version) break;
       if (visited.has(version.id)) continue;
+      if (version !== targetVersion && version.kind === "asset" && process?.knownOutputs.has(pathString(pathObject(version.payload).assetId))) continue;
       if (visited.size >= DESIGN_PATH_MAX_ASSETS) { incomplete = true; break; }
       visited.add(version.id);
       const versionBindings = pathBindings(version.inputBindings);
@@ -419,7 +576,7 @@ export class DesignAssetsService {
     const tools = [...versions.values()].filter((version) => visited.has(version.id) && version.kind === "tool");
     if (!tools.length) {
       if (!incomplete) return null;
-      const fallback = await this.legacyPath(target, budget);
+      const fallback = await this.legacyPath(target, budget, process);
       return { ...fallback, incomplete: true };
     }
     const steps = new Map<string, DesignPathStep>();
@@ -490,7 +647,10 @@ export class DesignAssetsService {
         const includedOutputs = outputs.slice(0, budget.assetReads);
         budget.assetReads -= includedOutputs.length;
         if (outputs.length > includedOutputs.length) incomplete = true;
-        for (const output of includedOutputs) outputIds.add(output.id);
+        for (const output of includedOutputs) {
+          outputIds.add(output.id);
+          if (attempt) process?.toolsByOutput.set(output.id, tool.nodeId);
+        }
         const execution = attempt?.executionId && this.database.workflowExecution ? await this.database.workflowExecution.findFirst({
           where: { id: attempt.executionId, projectId: target.projectId, toolNodeId: tool.nodeId, nodeVersionId: tool.id }, select: { conversationId: true },
         }) : null;
@@ -507,11 +667,12 @@ export class DesignAssetsService {
       .flatMap((version) => { const id = pathObject(version.payload).assetId; return typeof id === "string" ? [id] : []; }).concat(
         [...steps.values()].flatMap((step) => step.sources.flatMap((source) => source.assetId && !outputIds.has(source.assetId) ? [source.assetId] : []))))];
     for (const id of legacyRootIds) {
+      if (process?.knownOutputs.has(id)) continue;
       if (budget.assetReads <= 0 || budget.steps <= 0) { incomplete = true; break; }
       budget.assetReads -= 1;
       const root = await this.database.designAsset.findFirst({ where: { id, projectId: target.projectId } });
       if (!root) { incomplete = true; continue; }
-      const legacy = await this.legacyPath(root, budget);
+      const legacy = await this.legacyPath(root, budget, process);
       for (const step of legacy.steps) { steps.set(step.id, step); for (const output of step.outputs) outputIds.add(output.id); }
       incomplete ||= legacy.incomplete;
     }
@@ -530,7 +691,19 @@ export class DesignAssetsService {
       return result;
     };
     for (const tool of tools) for (const stepId of versionSteps.get(tool.id) ?? []) {
-      dependencies.set(stepId, pathBindings(tool.inputBindings).flatMap((binding) => sourceSteps(binding.versionId, new Set([tool.id]))));
+      const sources = pathBindings(tool.inputBindings).map((binding) => ({
+        binding,
+        origins: sourceSteps(binding.versionId, new Set([tool.id])),
+      }));
+      dependencies.set(stepId, sources.flatMap(({ origins }) => origins));
+      if (process) {
+        const origins = sources.flatMap(({ binding, origins }) => {
+          const [producer] = origins;
+          const source = steps.get(stepId)?.sources.find((item) => item.elementId === binding.nodeId);
+          return producer && origins.length === 1 && source?.text && !source.assetId ? [{ elementId: source.elementId, stepId: producer }] : [];
+        });
+        if (origins.length) process.textOrigins.set(stepId, origins);
+      }
     }
     const ordered = orderDesignSteps([...steps.values()], dependencies);
     return { assetId: target.id, steps: ordered.steps, incomplete: incomplete || ordered.cyclic };

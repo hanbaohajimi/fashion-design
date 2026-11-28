@@ -8,6 +8,7 @@ import { FABRIC_DETAIL_FIELDS, readFabricDetail } from "./FabricDetailsEditor";
 import { fetchFabric } from "./fabric-api";
 import type { Fabric } from "./fabric-types";
 import styles from "./fabric-comparison.module.css";
+import { TooltipButton } from "../../components/WarmTooltip";
 
 export const MAX_COMPARED_FABRICS = 3;
 export const fabricComparisonName = (fabric: Fabric) => fabric.details?.name || fabric.tags.join("、") || "未命名面料";
@@ -84,7 +85,7 @@ export function FabricComparison({ fabrics, onRemove, onAdd, addingId, addFeedba
       <span className={styles.count} role="status">{fabrics.length ? `已选 ${fabrics.length} / ${MAX_COMPARED_FABRICS} 款` : "选择 2–3 款面料"}</span>
       <div className={styles.picks}>
         {fabrics.map((fabric, index) => <button type="button" key={fabric.id} data-remove-fabric
-          aria-label={`移出对比：${fabricComparisonName(fabric)}`} title={fabricComparisonName(fabric)}
+          aria-label={`移出对比：${fabricComparisonName(fabric)}`}
           onClick={() => remove(fabric.id, index)}>
           <span>{fabricComparisonName(fabric)}</span><span aria-hidden="true">×</span>
         </button>)}
@@ -105,7 +106,7 @@ export function FabricComparison({ fabrics, onRemove, onAdd, addingId, addFeedba
           </tr></thead>
           <tbody>
             <tr><th scope="row">面料图片</th>{columns.map(({ id, name, record, error }) => <td key={id}>
-              {record ? <button type="button" className={styles.sample} data-fabric-image={id}
+              {record ? <TooltipButton type="button" className={styles.sample} data-fabric-image={id}
                 aria-label={`放大查看：${name}`} title="放大查看面料纹理"
                 onClick={event => {
                   const pictures = columns.flatMap(column => column.record
@@ -119,7 +120,7 @@ export function FabricComparison({ fabrics, onRemove, onAdd, addingId, addFeedba
                   fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
                   <circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4M6 8.5h5M8.5 6v5"/>
                 </svg></span>
-              </button> : <div className={styles.readState}>
+              </TooltipButton> : <div className={styles.readState}>
                 {error ? <><span role="alert">{error}</span><Button size="small"
                   aria-label={`重新读取：${name}`} onClick={() => void load(id)}>重新读取</Button></>
                   : <span role="status">正在读取档案…</span>}

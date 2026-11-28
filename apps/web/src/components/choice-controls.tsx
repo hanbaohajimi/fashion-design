@@ -359,7 +359,6 @@ export function ChoiceSelect({
           id={id}
           ref={trigger}
           className={styles.trigger}
-          title={props.title}
           disabled={props.disabled || !realOptions.length}
           aria-disabled={pending || undefined}
           aria-busy={pending || undefined}

@@ -26,14 +26,13 @@ const names: Record<string, string> = {
   "fashion-note": "便签",
   "fashion-text": "文本",
   "fashion-swatch": "色卡",
-  "fashion-frame": "画框",
   "fashion-fabric": "面料",
   "fashion-creation": "创作节点",
   image: "图片",
   text: "文字",
   note: "便签",
   draw: "手绘",
-  frame: "画框",
+  frame: "草图",
   group: "分组",
   arrow: "箭头",
   line: "线条",
@@ -71,7 +70,7 @@ export function readCanvasObjects(editor: Editor): CanvasObjectRow[] {
     const props = shape.props as Record<string, unknown>;
     const value = ["text", "note"].includes(shape.type)
       ? editor.getShapeUtil(shape).getText(shape)
-      : [props.title, props.text, props.label, props.name].find(item => typeof item === "string" && item.trim());
+      : [props.title, props.text, props.label, props.name, shape.meta.canvasGroupName].find(item => typeof item === "string" && item.trim());
     const thumbnailUrl = thumbnailFor(shape.type, props);
     return {
       id: shape.id,

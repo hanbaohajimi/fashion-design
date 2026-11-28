@@ -21,13 +21,11 @@ interface ProjectCardProps {
   readonly project: Project;
 }
 
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat("zh-CN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(value));
-}
+const projectDateFormat = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 function getStyleLabel(style?: string): string {
   const labels: Record<string, string> = {
@@ -74,6 +72,7 @@ export function ProjectCard({
   const menuTrigger = useRef<HTMLElement>(null);
   const restoreFocus = useRef(false);
   const validation = useProjectNameValidation(name, renaming);
+  const editedAt = project.lastEditedAt ?? project.updatedAt;
   const contentSummary = [
     project.canvasObjectCount ? `${project.canvasObjectCount} 个画布对象` :
       project.creationCount ? `${project.creationCount} 项创作记录` : "",
@@ -213,7 +212,7 @@ export function ProjectCard({
           )}
 
           {!project.optimistic && !renaming ? (
-            <Menu triggerRef={menuTrigger} className={styles.cardMenu} label={`${project.name} 项目操作`} trigger={<span aria-hidden="true">•••</span>}>
+            <Menu triggerRef={menuTrigger} className={styles.cardMenu} label={`${project.name} 项目操作`} tooltip trigger={<span aria-hidden="true">•••</span>}>
                 <button
                   onClick={() => {
                     setName(project.name);
@@ -294,9 +293,9 @@ export function ProjectCard({
         ) : null}
 
         <div className={styles.cardMeta}>
-          <span>{formatDate(project.lastEditedAt ?? project.updatedAt)}</span>
+          <time dateTime={editedAt}>{projectDateFormat.format(new Date(editedAt))}</time>
           {project.optimistic || contentSummary ? (
-            <span>{project.optimistic ? "正在保存" : contentSummary}</span>
+            <span className={styles.cardSummary}>{project.optimistic ? "正在保存" : contentSummary}</span>
           ) : null}
         </div>
 

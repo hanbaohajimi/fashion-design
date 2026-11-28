@@ -32,7 +32,7 @@ export function RunwayShotReview({ shot, stale, onUpdate, onClose }: {
         <div className={styles.compare}>
           {shot.pictures.map(({ label, media }, index) => <figure key={label} className={index === 0 ? styles.result : styles.source}>
             <figcaption>{label}</figcaption>
-            {media ? <button type="button" className={styles.zoom} title="放大查看纹理" aria-label={`放大：${label}`}
+            {media ? <button type="button" className={styles.zoom} aria-label={`放大：${label}`}
               data-shot-image={media.id} onClick={event => setPreview({ index: pictures.findIndex(item => item.id === media.id),
                 origin: event.currentTarget, keyboard: event.detail === 0 })}>
               <ImagePreview src={media.contentUrl} alt={label} fit="contain" retryable={false} revealOnLoad={false} />

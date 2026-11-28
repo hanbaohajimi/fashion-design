@@ -158,8 +158,9 @@ describe("面料库双面卡片", () => {
     fireEvent.click(
       screen.getByRole("button", { name: `查看面料规格：${name}` }),
     );
-    expect(screen.getByText(name).getAttribute("title")).toBe(name);
     const back = screen.getByRole("button", { name: `返回面料图片：${name}` });
+    const caption = within(back).getByText(name);
+    expect(caption.closest("[data-warm-tooltip-trigger], [title]")).toBeNull();
     expect(back.textContent).toContain("纤维12 12%");
   });
 

@@ -116,9 +116,8 @@ test("默认浮窗、图标工具和停靠切换保留同一输入、引用与�
   const bounds = await elementBox(floating(page));
   expect(Math.round(bounds.width)).toBe(400);
   expect(Math.round(bounds.height)).toBe(640);
-  await expect(
-    page.getByRole("button", { name: "发送需求", exact: true }),
-  ).toHaveText("");
+  const send = page.getByRole("button", { name: "发送需求", exact: true });
+  await expect(send).toHaveText("");
   await expect(
     page.getByRole("button", { name: "添加素材", exact: true }),
   ).toHaveText("");
@@ -130,9 +129,14 @@ test("默认浮窗、图标工具和停靠切换保留同一输入、引用与�
   );
   const handle = await input(page).elementHandle();
   await page.getByRole("button", { name: "停靠到右侧", exact: true }).click();
-  await expect(
-    page.getByRole("separator", { name: "调整侧栏宽度" }),
-  ).toBeVisible();
+  const separator = page.getByRole("separator", { name: "调整侧栏宽度" });
+  await expect(separator).toBeVisible();
+  await expect(separator).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const dockedBounds = await elementBox(page.locator("#assistant[data-panel]"));
+  expect(await elementBox(panel(page))).toEqual(dockedBounds);
+  const sendBounds = await elementBox(send);
+  expect(sendBounds.width).toBe(sendBounds.height);
+  await expect(send).toHaveCSS("border-radius", "50%");
   await mkdir("output/assistant-redesign/screenshots", { recursive: true });
   await page.screenshot({
     path: "output/assistant-redesign/screenshots/docked-1440.png",
@@ -200,21 +204,19 @@ test("浮窗键盘移动缩放、取消及刷新恢复", async ({ page }) => {
   });
 });
 
-test("技能预览追加与替换保留引用，管理能力退出主菜单", async ({ page }) => {
+test("常用技能已移除，输入正文、引用与助手设置可用", async ({ page }) => {
+  const skillRequests: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.includes("/assistant-skills")) skillRequests.push(request.url());
+  });
   const state = await start(page);
   await reference(page);
-  await input(page).fill("这是不能丢失的原始草稿。");
-  await page.getByRole("button", { name: "常用技能", exact: true }).click();
-  await page.getByRole("button", { name: /^整理设计方向/ }).click();
-  const dialog = page.getByRole("dialog", { name: "载入技能", exact: true });
-  await expect(dialog).toBeVisible();
+  await input(page).fill("保留原来的设计草稿。\n/");
+  await expect(input(page)).toHaveValue("保留原来的设计草稿。\n/");
+  await expect(page.getByRole("listbox", { name: "常用技能", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "常用技能", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "添加素材", exact: true })).toBeEnabled();
   await mkdir("output/assistant-redesign/screenshots", { recursive: true });
-  await page.screenshot({
-    path: "output/assistant-redesign/screenshots/skill-preview-1440.png",
-    animations: "disabled",
-  });
-  await dialog.getByRole("button", { name: "追加到草稿" }).click();
-  await expect(input(page)).toHaveValue(/这是不能丢失的原始草稿。\n\n请先整理/);
   await expect(
     page.getByRole("button", { name: "移除引用 通勤外套 1", exact: true }),
   ).toBeVisible();
@@ -233,14 +235,8 @@ test("技能预览追加与替换保留引用，管理能力退出主菜单", as
     animations: "disabled",
   });
   await page.keyboard.press("Escape");
-  const longDraft = "保留".repeat(1998);
-  await input(page).fill(longDraft);
-  await page.getByRole("button", { name: "常用技能", exact: true }).click();
-  await page.getByRole("button", { name: /^整理设计方向/ }).click();
-  await dialog.getByRole("button", { name: "追加到草稿" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("超出输入上限");
-  await expect(input(page)).toHaveValue(longDraft);
-  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(input(page)).toHaveValue("保留原来的设计草稿。\n/");
+  expect(skillRequests).toEqual([]);
   expect(state.mutations).toEqual([]);
 });
 

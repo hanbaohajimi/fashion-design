@@ -204,20 +204,23 @@ test("预览图片读取失败可重试，参考仍能移除而不影响正文",
   await state.open();
   await input(page).fill("还在讨论中");
   await upload(page);
-  await page.route("**/api/files/*/thumbnail/1024", (route) =>
+  const original = "**/api/files/*/content";
+  await page.route(original, (route) =>
     route.fulfill({ status: 404, body: "missing" }),
   );
   await preview(page);
-  await expect(dialog(page).getByRole("alert")).toBeVisible();
-  await page.unroute("**/api/files/*/thumbnail/1024");
-  await dialog(page).getByRole("button", { name: "重试", exact: true }).click();
-  await expect(dialog(page).getByRole("alert")).toHaveCount(0);
-  await expect(
-    dialog(page).getByRole("img", { name: "外套参考.png", exact: true }),
-  ).toBeVisible();
+  const fallback = dialog(page).getByText("原图暂未载入，当前使用预览图", { exact: true });
+  await expect(fallback).toBeVisible();
+  await page.unroute(original);
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith("/content") && response.ok()),
+    dialog(page).getByRole("button", { name: "重试原图", exact: true }).click(),
+  ]);
+  await expect(fallback).toBeHidden();
   await dialog(page)
     .getByRole("button", { name: "关闭预览", exact: true })
     .click();
+  await chips(page).locator("[data-reference-preview]").hover();
   await chips(page)
     .getByRole("button", { name: /^移除引用/ })
     .click();

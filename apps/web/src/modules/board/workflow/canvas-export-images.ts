@@ -12,7 +12,7 @@ function imageSource(shape: TLShape, editor: Editor): { source: string; title: s
   const props = shape.props as unknown as Record<string, unknown>;
   const title = typeof props.title === "string" && props.title ? props.title.slice(0, 60) : "画布图片";
   let source: unknown;
-  if (shape.type === "fashion-media") throw new Error(`媒体“${title}”不能导出为静态图片。请下载媒体原文件，或选择其他对象或画框导出。`);
+  if (shape.type === "fashion-media") throw new Error(`媒体“${title}”不能导出为静态图片。请下载媒体原文件，或选择其他对象导出。`);
   if (shape.type === "fashion-image") {
     source = props.url;
     if (!source) throw new Error(`图片“${title}”尚未就绪，请等待完成或选择其他对象导出。`);
@@ -20,7 +20,7 @@ function imageSource(shape: TLShape, editor: Editor): { source: string; title: s
   else if (shape.type === "fashion-creation") {
     if (props.module === "video") throw new Error(`视频“${title}”不能作为静态图片导出，请选择其他对象或下载视频原文件。`);
     source = props.imageUrl;
-    if (!source && !props.text) throw new Error(props.module === "text" ? `文本“${title}”尚未保存，请先保存文本或缩小导出范围。` : `创作“${title}”尚未产生结果，请选择已完成的对象或画框导出。`);
+    if (!source && !props.text) throw new Error(props.module === "text" ? `文本“${title}”尚未保存，请先保存文本或缩小导出范围。` : `创作“${title}”尚未产生结果，请选择已完成的对象导出。`);
   } else if (shape.type === "image") {
     source = shape.props.assetId ? editor.getAsset(shape.props.assetId)?.props.src : undefined;
   }

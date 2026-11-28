@@ -16,8 +16,7 @@ $envFile = Join-Path $projectRoot ".env"
 $envExampleFile = Join-Path $projectRoot ".env.example"
 $utf8NoBom = [Text.UTF8Encoding]::new($false)
 $installArguments = @("install", "--frozen-lockfile", "--prefer-offline", "--network-concurrency=4")
-$previousPnpmVerify = [Environment]::GetEnvironmentVariable("npm_config_verify_deps_before_run", "Process")
-$pnpmVerifyChanged = $false
+$previousEnvironment = @{}
 
 function Write-Step {
   param([Parameter(Mandatory)][string]$Message)
@@ -131,19 +130,20 @@ function Test-HttpEndpoint {
 
 function Test-TcpPort {
   param(
-    [Parameter(Mandatory)][string]$HostName,
+    [Parameter(Mandatory)][Net.IPAddress]$Address,
     [Parameter(Mandatory)][int]$Port,
     [int]$TimeoutMilliseconds = 500
   )
 
-  $client = [Net.Sockets.TcpClient]::new()
+  $client = $null
   try {
-    $connection = $client.BeginConnect($HostName, $Port, $null, $null)
+    $client = [Net.Sockets.TcpClient]::new($Address.AddressFamily)
+    $connection = $client.BeginConnect($Address, $Port, $null, $null)
     return $connection.AsyncWaitHandle.WaitOne($TimeoutMilliseconds) -and $client.Connected
   } catch {
     return $false
   } finally {
-    $client.Dispose()
+    if ($null -ne $client) { $client.Dispose() }
   }
 }
 
@@ -195,6 +195,22 @@ try {
   Set-Location -LiteralPath $projectRoot
   Write-Host "AI 服装设计平台 · 本地一键启动" -ForegroundColor Green
 
+  $node = Get-NativeCommand -Name "node.exe"
+  $nodeVersionText = (& $node --version).TrimStart("v")
+  $nodeVersion = [Version]$nodeVersionText
+  if ($nodeVersion -lt [Version]"22.12.0") {
+    throw "Node.js 版本过低：v$nodeVersionText；项目要求 v22.12.0 或更高版本。"
+  }
+
+  $configFile = if (Test-Path -LiteralPath $envFile) { $envFile } else { $envExampleFile }
+  $configJson = & $node "--env-file=$configFile" (Join-Path $PSScriptRoot "local-start-config.mjs")
+  if ($LASTEXITCODE -ne 0) {
+    throw "无法读取本地启动配置，请检查 APP_ORIGIN、API_PORT 和 API_INTERNAL_URL。"
+  }
+  $localConfig = $configJson | ConvertFrom-Json
+  $webUrl = $localConfig.webUrl
+  $apiHealthUrl = "http://127.0.0.1:$($localConfig.apiPort)/health/ready"
+
   if ($DryRun) {
     Write-Step "预览启动顺序（不会安装依赖、修改配置、迁移数据库或启动服务）"
     if (-not $SkipInstall) {
@@ -207,20 +223,18 @@ try {
     Write-Host "pnpm db:deploy"
     Write-Host "检查实际数据库结构与 Prisma schema 是否一致"
     Write-Host "若 RUNWAY_ENABLED=true，初始化检查点并启动服装秀 Python 执行器"
-    Write-Host "pnpm dev"
+    Write-Host "pnpm dev（Web 端口 $($localConfig.webPort)，API 端口 $($localConfig.apiPort)）"
+    Write-Host "Web: $webUrl"
+    Write-Host "API: $apiHealthUrl"
+    if (-not $NoBrowser) {
+      Write-Host "Web 与 API 就绪后打开 $webUrl"
+    }
     return
   }
 
   Write-Step "检查运行环境"
-  $node = Get-NativeCommand -Name "node.exe"
   $pnpm = Get-NativeCommand -Name "pnpm.cmd"
   $docker = Get-NativeCommand -Name "docker.exe"
-
-  $nodeVersionText = (& $node --version).TrimStart("v")
-  $nodeVersion = [Version]$nodeVersionText
-  if ($nodeVersion -lt [Version]"22.12.0") {
-    throw "Node.js 版本过低：v$nodeVersionText；项目要求 v22.12.0 或更高版本。"
-  }
   Write-Host "Node.js v$nodeVersionText、pnpm 与 Docker 已找到。"
 
   if (-not (Test-DockerDaemon -DockerCommand $docker)) {
@@ -242,8 +256,8 @@ try {
 
   # Installation is handled once above (or deliberately skipped by the user).
   # Avoid pnpm 11 starting another install before every subsequent run/exec.
+  $previousEnvironment["npm_config_verify_deps_before_run"] = [Environment]::GetEnvironmentVariable("npm_config_verify_deps_before_run", "Process")
   $env:npm_config_verify_deps_before_run = "false"
-  $pnpmVerifyChanged = $true
 
   Write-Step "检查本地端口并避让系统保留或占用端口"
   Invoke-Native $node (Join-Path $PSScriptRoot "check-ports.mjs") "--repair-local"
@@ -293,14 +307,14 @@ try {
     Invoke-Native $pnpm "runway:up"
   }
 
-  $webUrl = "http://localhost:3000"
-  $apiHealthUrl = "http://localhost:3001/health/ready"
-  $webReady = Test-HttpEndpoint -Uri $webUrl
   $apiReady = Test-HttpEndpoint -Uri $apiHealthUrl
 
-  if ($webReady -and $apiReady) {
+  if ($apiReady -and (Test-HttpEndpoint -Uri $webUrl)) {
     Write-Step "平台已经在运行"
+    Invoke-Native $node "--env-file=$envFile" (Join-Path $PSScriptRoot "local-fitting-media.mjs")
     Write-Host "Web 与 API 均已就绪，无需重复启动。"
+    Write-Host "Web: $webUrl"
+    Write-Host "API: $apiHealthUrl"
     if (-not $NoBrowser) {
       Start-Process $webUrl
     }
@@ -308,11 +322,12 @@ try {
   }
 
   $occupiedPorts = @()
-  if (Test-TcpPort -HostName "127.0.0.1" -Port 3000) {
-    $occupiedPorts += 3000
+  if ((Test-TcpPort -Address "127.0.0.1" -Port $localConfig.webPort) -or
+      (Test-TcpPort -Address "::1" -Port $localConfig.webPort)) {
+    $occupiedPorts += $localConfig.webPort
   }
-  if (Test-TcpPort -HostName "127.0.0.1" -Port 3001) {
-    $occupiedPorts += 3001
+  if (Test-TcpPort -Address "127.0.0.1" -Port $localConfig.apiPort) {
+    $occupiedPorts += $localConfig.apiPort
   }
   if ($occupiedPorts.Count -gt 0) {
     throw "端口 $($occupiedPorts -join '、') 已被其他或未完全启动的进程占用。请先关闭占用进程后重试。"
@@ -320,26 +335,38 @@ try {
 
   if (-not $NoBrowser) {
     $browserJob = Start-Job -ScriptBlock {
-      param($Url)
+      param($WebUrl, $ApiHealthUrl)
 
       $deadline = [DateTime]::UtcNow.AddMinutes(3)
       do {
         try {
-          $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3
-          if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 300) {
-            Start-Process $Url
+          $apiResponse = Invoke-WebRequest -Uri $ApiHealthUrl -UseBasicParsing -TimeoutSec 3
+          $webResponse = Invoke-WebRequest -Uri $WebUrl -UseBasicParsing -TimeoutSec 3
+          if ($apiResponse.StatusCode -ge 200 -and $apiResponse.StatusCode -lt 300 -and
+              $webResponse.StatusCode -ge 200 -and $webResponse.StatusCode -lt 300) {
+            Start-Process $WebUrl
             return
           }
-        } catch {
-          Start-Sleep -Seconds 2
-        }
+        } catch {}
+        Start-Sleep -Seconds 2
       } while ([DateTime]::UtcNow -lt $deadline)
-    } -ArgumentList $webUrl
+    } -ArgumentList $webUrl, $apiHealthUrl
+  }
+
+  $devEnvironment = @{
+    APP_ORIGIN = $webUrl
+    API_PORT = [string]$localConfig.apiPort
+    API_INTERNAL_URL = $localConfig.apiInternalUrl
+    PORT = [string]$localConfig.webPort
+  }
+  foreach ($name in $devEnvironment.Keys) {
+    $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+    [Environment]::SetEnvironmentVariable($name, $devEnvironment[$name], "Process")
   }
 
   Write-Step "启动 Web、API 与 Worker"
-  Write-Host "Web: http://localhost:3000"
-  Write-Host "API: http://localhost:3001/health/ready"
+  Write-Host "Web: $webUrl"
+  Write-Host "API: $apiHealthUrl"
   Write-Host "按 Ctrl+C 可停止开发服务；Docker 与 Supabase 数据服务会继续保留。" -ForegroundColor Yellow
   Invoke-Native $pnpm "dev"
 } catch {
@@ -347,8 +374,12 @@ try {
   Write-Host "启动失败：$($_.Exception.Message)" -ForegroundColor Red
   exit 1
 } finally {
-  if ($pnpmVerifyChanged) {
-    [Environment]::SetEnvironmentVariable("npm_config_verify_deps_before_run", $previousPnpmVerify, "Process")
+  foreach ($name in $previousEnvironment.Keys) {
+    if ($null -eq $previousEnvironment[$name]) {
+      Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    } else {
+      [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name], "Process")
+    }
   }
   if (Get-Variable -Name browserJob -ErrorAction SilentlyContinue) {
     Remove-Job -Job $browserJob -Force -ErrorAction SilentlyContinue

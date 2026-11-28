@@ -48,9 +48,9 @@ export const GUIDE_DEFINITIONS: Record<GuideSurface, GuideDefinition> = {
       { id: "connections", anchors: ["workspace-connections"], title: "在同一画布连接创作", description: "连接素材与创作目标，准备本次输入。这个开关只隐藏连线和端口，素材位置、草稿和输入都会保留；点击生成才会执行。" },
       { id: "functions", anchors: ["workspace-functions"], title: "从全部功能开始", description: "从这里打开面料库、试衣间、图片工具和其他项目功能。试衣间会跳转到当前项目的独立页面。有选中的图片时，图片工具使用该图片作为输入。" },
       { id: "creation", anchors: ["workspace-creation"], title: "选择参考，写下要求", description: "单击图片即可打开创作框。上传或引用素材，输入本次要求，再点击生成或按 Ctrl+Enter。系统不自动添加用途权重或额外提示词。" },
-      { id: "materials", anchors: ["workspace-materials"], title: "把创作参考放在这里", description: "从这里添加图片、面料等参考资料。素材保留在项目中，可以用于后续讨论和设计。" },
+      { id: "materials", anchors: ["workspace-materials"], title: "添加节点和资源", description: "点击加号新建文本、图片或视频节点，也可以上传文件或选择本项目已有资源。" },
       { id: "assistant", anchors: ["workspace-assistant"], title: "和设计助手一起创作", description: "描述想法，或点击麦克风说出需求，再次点击结束，核对草稿后发送。浮窗与右侧停靠切换时保留草稿和引用。" },
-      { id: "reference", anchors: ["workspace-reference"], title: "添加本次创作的参考", description: "点击加号或输入 @ 添加素材。悬停缩略图查看大图，双击定位，点击角上的 @ 插入图号；手机点击查看。普通选择不会自动加入引用。" },
+      { id: "reference", anchors: ["workspace-reference"], title: "添加本次创作的参考", description: "在画布上单击或框选素材，引用会自动显示在助手草稿中。也可以点加号或输入 @ 添加引用。悬停缩略图查看大图，双击定位，点击角上的 @ 插入图号。" },
     ],
   },
   studio: {

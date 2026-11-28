@@ -1,13 +1,11 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import type { StudioDocumentView } from "@fashion/shared";
 import type { SubmitFeedbackController } from "../../components/interactions/use-submit-feedback";
 import { StudioApiError } from "./studio-api";
 import { errorMessage } from "./studio-ui";
 import { useDraftScope, usePersistentDraft } from "../../components/drafts/use-persistent-draft";
-import { sameDraftBaseline, serializeDraft } from "../../components/drafts/draft-repository";
-import { registerStudioSaveForm, STUDIO_SAVE_CONFIRMED, type StudioSaveContext } from "./studio-save-recovery";
+import { sameDraftBaseline } from "../../components/drafts/draft-repository";
 
 export interface StudioPanelProps {
   readonly projectId: string;
@@ -15,7 +13,6 @@ export interface StudioPanelProps {
   readonly onDirty: (dirty: boolean) => void;
   /** Refresh the list separately from the confirmed save; false means refresh failed. */
   readonly onSaved: () => Promise<unknown>;
-  readonly onDocumentSaved?: (document: StudioDocumentView) => void;
   readonly beforeChange: () => Promise<boolean>;
   readonly feedback?: SubmitFeedbackController | undefined;
 }
@@ -38,21 +35,8 @@ export function useStudioForm<T>(initial: T, onDirty: (dirty: boolean) => void, 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const dirty = !sameDraftBaseline(JSON.stringify(draft), baseline);
   const recovery = usePersistentDraft({ value: draft, restore: setDraft, baseline, objectKey: options.draftKey ?? "form", enabled: options.persist !== false });
-  useEffect(() => {
-    if (!draftScope || options.persist === false || !recovery.ready) return;
-    const key = JSON.stringify([draftScope.accountId, draftScope.projectId, draftScope.editor, options.draftKey ?? "form"]);
-    const unregister = registerStudioSaveForm(key, async () => ({ value: draft, acknowledge: await recovery.captureAcknowledgement(draft) }));
-    const confirmed = (event: Event) => {
-      const detail = (event as CustomEvent<{ key: string; value: T }>).detail;
-      if (detail?.key !== key || serializeDraft(detail.value) !== serializeDraft(draft)) return;
-      void recovery.acknowledge(detail.value);
-      setBaseline(JSON.stringify(draft)); packet.current = null; setError(null); setConflict(false); setSaved(true);
-    };
-    window.addEventListener(STUDIO_SAVE_CONFIRMED, confirmed);
-    return () => { unregister(); window.removeEventListener(STUDIO_SAVE_CONFIRMED, confirmed); };
-  }, [draftScope, draft, options.draftKey, options.persist, recovery]);
   useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
-  const submit = async (action: (requestKey: string, recovery?: StudioSaveContext) => Promise<unknown>, actionKey = "save") => {
+  const submit = async (action: (requestKey: string, isActive: () => boolean) => Promise<unknown>, actionKey = "save") => {
     if (flight.current) return false;
     flight.current = true;
     const receipt = options.feedback?.begin(actionKey);
@@ -63,10 +47,7 @@ export function useStudioForm<T>(initial: T, onDirty: (dirty: boolean) => void, 
     const scope = typeof document === "undefined" ? null : document.querySelector<HTMLElement>("[data-studio-motion]");
     try {
       const acknowledge = await recovery.captureAcknowledgement(draft);
-      await action(packet.current.requestKey, draftScope && options.persist !== false ? {
-        ...draftScope, objectKey: options.draftKey ?? "form", draft,
-        isActive: () => mounted.current && activeScope.current === scopeKey,
-      } : undefined);
+      await action(packet.current.requestKey, () => mounted.current && activeScope.current === scopeKey);
       await acknowledge();
       if (!mounted.current) return true;
       if (options.notifySaved !== false) scope?.dispatchEvent(new CustomEvent("atelier:revision-saved", { detail: packet.current.requestKey }));

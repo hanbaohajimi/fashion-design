@@ -47,9 +47,7 @@ import { ExportModal } from "./ExportModal";
 import styles from "./collection-workbench.module.css";
 import { LookGrid } from "./LookGrid";
 import { CollectionTitle } from "./CollectionTitle";
-import { CollectionPlanning } from "../../studio/CollectionPlanning";
-
-export type CollectionTab = "dna" | "planning" | "looks";
+type CollectionTab = "dna" | "looks";
 
 type ExtractionAction =
   | { version: string; phase: "submitting" | "reading" }
@@ -68,8 +66,6 @@ interface CollectionDrawerProps {
   readonly canEdit?: boolean;
   readonly onRecord?: (() => void | Promise<void>) | undefined;
   readonly initialTab?: CollectionTab;
-  readonly onDirty?: ((dirty: boolean) => void) | undefined;
-  readonly onPlanningSaved?: (() => Promise<unknown>) | undefined;
   readonly onCollectionRenamed?: ((id: string, name: string) => void) | undefined;
   readonly initialDetail?: CollectionDetail | undefined;
 }
@@ -89,8 +85,6 @@ function CollectionDrawerContent({
   canEdit = true,
   onRecord,
   initialTab = "dna",
-  onDirty,
-  onPlanningSaved,
   onCollectionRenamed,
   initialDetail,
   expectedProjectId,
@@ -109,9 +103,6 @@ function CollectionDrawerContent({
   const [loadingConsistency, setLoadingConsistency] = useState(false);
   const [looksConfirmed, setLooksConfirmed] = useState(false);
   const [tab, setTab] = useState<CollectionTab>(initialTab);
-  const [planningVisited, setPlanningVisited] = useState(
-    initialTab === "planning",
-  );
   const [extractionAction, setExtractionAction] = useState<ExtractionAction | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [sampling, setSampling] = useState(false);
@@ -361,13 +352,9 @@ function CollectionDrawerContent({
               label="系列工作区"
               className={styles.collectionTabs}
               value={tab}
-              onChange={(next) => {
-                if (next === "planning") setPlanningVisited(true);
-                setTab(next);
-              }}
+              onChange={setTab}
               options={[
                 { value: "dna", label: "设计方向" },
-                { value: "planning", label: "款式规划" },
                 { value: "looks", label: "系列扩展" },
               ]}
             />
@@ -478,25 +465,6 @@ function CollectionDrawerContent({
                   onChange={changeDna}
                 />
               </fieldset>
-            </TabPanel>
-            <TabPanel
-              tabsId={tabsId}
-              value="planning"
-              activeValue={tab}
-              keepMounted
-              className={styles.collectionPlanning}
-            >
-              {planningVisited ? (
-                <CollectionPlanning
-                  key={`${collection.projectId}:${collectionId}`}
-                  projectId={collection.projectId}
-                  collectionId={collectionId}
-                  collectionName={collection.name}
-                  canEdit={canEdit}
-                  onDirty={onDirty}
-                  onSaved={onPlanningSaved}
-                />
-              ) : null}
             </TabPanel>
             <TabPanel
               tabsId={tabsId}

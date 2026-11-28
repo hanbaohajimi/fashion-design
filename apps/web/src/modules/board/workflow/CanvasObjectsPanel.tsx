@@ -6,6 +6,7 @@ import { canvasObjectType, filterCanvasObjects, orderCanvasObjects, readCanvasOb
 import { toggleCanvasObjectVisibility, visibleCanvasBounds } from "./canvas-visibility";
 import styles from "./canvas-objects.module.css";
 import type { CanvasHistoryTarget } from "./CanvasObjectHistory";
+import { TooltipButton, WarmTooltipGroup } from "../../../components/WarmTooltip";
 
 const paths: Record<string, ReactNode> = {
   close: <path d="m6 6 12 12M18 6 6 18" />,
@@ -118,7 +119,7 @@ export const CanvasObjectsPanel = memo(function CanvasObjectsPanel({ editable, o
     } else editor.select(id);
   };
 
-  return <section ref={panel} tabIndex={-1} id={id} className={styles.panel} aria-label="画布对象" data-canvas-objects
+  return <WarmTooltipGroup><section ref={panel} tabIndex={-1} id={id} className={styles.panel} aria-label="画布对象" data-canvas-objects
     onWheel={event => event.stopPropagation()}
     onKeyDown={event => {
       event.stopPropagation();
@@ -126,34 +127,37 @@ export const CanvasObjectsPanel = memo(function CanvasObjectsPanel({ editable, o
     }}>
     <div className={styles.header}>
       <h2>画布对象 <span>{rows.length}</span></h2>
-      <button type="button" aria-label="关闭画布对象" onClick={onClose}><Icon name="close" /></button>
+      <TooltipButton type="button" aria-label="关闭画布对象" onClick={onClose}><Icon name="close" /></TooltipButton>
     </div>
     <label className={styles.search}>
       <Icon name="search" />
       <input type="search" aria-label="查找画布对象" placeholder="查找对象" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} />
     </label>
     <div ref={list} className={styles.list} role="list" aria-label="画布对象列表">
-      {visible.map(row => {
+      {visible.map((row, index) => {
         const locked = row.isLocked || row.ancestorLocked;
         const hidden = row.isHidden || row.ancestorHidden;
         const open = Boolean(query.trim()) || !collapsed.has(row.id);
+        const descriptionId = `${id}-description-${index}`;
         return <div key={row.id} role="listitem" className={styles.row} data-canvas-object-id={row.id} data-selected={selectedSet.has(row.id)} data-locked={locked} data-hidden={hidden} style={{ "--object-depth": Math.min(5, row.depth) } as CSSProperties}>
-          {row.hasChildren ? <button type="button" className={styles.disclosure} aria-label={`${open ? "收起" : "展开"} ${row.label}`} aria-expanded={open} disabled={Boolean(query.trim())} onClick={() => setCollapsed(previous => {
+          {row.hasChildren ? <TooltipButton type="button" className={styles.disclosure} aria-label={`${open ? "收起" : "展开"} ${row.label}`} aria-expanded={open} disabled={Boolean(query.trim())} onClick={() => setCollapsed(previous => {
             const next = new Set(previous);
             if (next.has(row.id)) next.delete(row.id); else next.add(row.id);
             return next;
-          })}><Icon name="chevron" /></button> : <span className={styles.disclosureSpace} />}
-          <button type="button" className={styles.select} aria-label={`选择 ${row.label}`} aria-pressed={selectedSet.has(row.id)} disabled={hidden} title={`${row.label}\n${hidden ? "已隐藏，请先显示对象" : canvasObjectType(row.type)}`} onClick={event => selectRow(row.id, event.shiftKey || event.metaKey || event.ctrlKey)} onDoubleClick={locate}>
+          })}><Icon name="chevron" /></TooltipButton> : <span className={styles.disclosureSpace} />}
+          <button type="button" className={styles.select} aria-label={`选择 ${row.label}`} aria-pressed={selectedSet.has(row.id)}
+            disabled={hidden} aria-describedby={descriptionId} onClick={event => selectRow(row.id, event.shiftKey || event.metaKey || event.ctrlKey)} onDoubleClick={locate}>
             {row.thumbnailUrl ? <ObjectThumbnail key={row.thumbnailUrl} url={row.thumbnailUrl} /> : <Icon name={row.type.replace("fashion-", "")} />}
             <span>{row.label}</span>
           </button>
-          {row.assetId ? <button type="button" className={styles.history} aria-label={`查看 ${row.label} 的历史`} title="查看图片版本与设计路径" onClick={() => {
+          <span id={descriptionId} hidden>{hidden ? "已隐藏，请先显示对象" : canvasObjectType(row.type)}</span>
+          {row.assetId ? <TooltipButton type="button" className={styles.history} aria-label={`查看 ${row.label} 的历史`} title="查看图片版本与设计路径" visibleLabelSelector={`.${styles.historyLabel}`} onClick={() => {
             const shape = editor.getShape(row.id);
             const props = shape?.props as Record<string, unknown> | undefined;
             if (shape && typeof props?.assetId === "string" && props.assetId) onHistory({ assetId: props.assetId, title: row.label, nodeId: typeof shape.meta.canvasNodeId === "string" ? shape.meta.canvasNodeId : null });
-          }}><Icon name="history" /><span className={styles.historyLabel}>查看历史</span></button> : null}
-          <button type="button" className={styles.visibility} aria-label={row.ancestorHidden ? `${row.label} 随父级隐藏` : `${row.isHidden ? "显示" : "隐藏"} ${row.label}`} title={row.ancestorHidden ? "随父级隐藏，请先显示父级" : row.isHidden ? "显示对象" : "隐藏对象"} disabled={!canEdit || row.ancestorHidden} onClick={() => { if (editable) toggleCanvasObjectVisibility(editor, row.id); }}><Icon name={hidden ? "hidden" : "visible"} /></button>
-          <button type="button" className={styles.lock} aria-label={row.ancestorLocked ? `${row.label} 随父级锁定` : `${row.isLocked ? "解锁" : "锁定"} ${row.label}`} title={row.ancestorLocked ? "随父级锁定，请先解锁父级" : row.isLocked ? "解锁对象" : "锁定对象"} disabled={!canEdit || row.ancestorLocked} onClick={() => toggleLock([row.id])}><Icon name={locked ? "locked" : "unlocked"} /></button>
+          }}><Icon name="history" /><span className={styles.historyLabel}>查看历史</span></TooltipButton> : null}
+          <TooltipButton type="button" className={styles.visibility} aria-label={row.ancestorHidden ? `${row.label} 随父级隐藏` : `${row.isHidden ? "显示" : "隐藏"} ${row.label}`} title={row.ancestorHidden ? "随父级隐藏，请先显示父级" : row.isHidden ? "显示对象" : "隐藏对象"} disabled={!canEdit || row.ancestorHidden} onClick={() => { if (editable) toggleCanvasObjectVisibility(editor, row.id); }}><Icon name={hidden ? "hidden" : "visible"} /></TooltipButton>
+          <TooltipButton type="button" className={styles.lock} aria-label={row.ancestorLocked ? `${row.label} 随父级锁定` : `${row.isLocked ? "解锁" : "锁定"} ${row.label}`} title={row.ancestorLocked ? "随父级锁定，请先解锁父级" : row.isLocked ? "解锁对象" : "锁定对象"} disabled={!canEdit || row.ancestorLocked} onClick={() => toggleLock([row.id])}><Icon name={locked ? "locked" : "unlocked"} /></TooltipButton>
         </div>;
       })}
       {!visible.length ? <p className={styles.empty}>{query.trim() ? "没有匹配的对象" : "画布上还没有对象"}</p> : null}
@@ -161,10 +165,10 @@ export const CanvasObjectsPanel = memo(function CanvasObjectsPanel({ editable, o
     <div className={styles.footer}>
       <span>{selected.length ? `已选 ${selected.length} 项` : "选择对象以调整"}</span>
       <div role="toolbar" aria-label="对象层级操作">
-        <button type="button" aria-label="定位所选对象" title="定位所选对象" disabled={!selected.length} onClick={locate}><Icon name="locate" /></button>
-        {orders.map(([order, label]) => <button type="button" key={order} aria-label={label} title={label} disabled={!canOrder} onClick={() => orderCanvasObjects(editor, order)}><Icon name={order} /></button>)}
-        <button type="button" aria-label={allLocked ? "解锁所选对象" : "锁定所选对象"} title={allLocked ? "解锁所选对象" : "锁定所选对象"} disabled={!canEdit || !selected.length || selectedRows.some(row => row.ancestorLocked)} onClick={() => toggleLock(selected)}><Icon name={allLocked ? "unlocked" : "locked"} /></button>
+        <TooltipButton type="button" aria-label="定位所选对象" title="定位所选对象" disabled={!selected.length} onClick={locate}><Icon name="locate" /></TooltipButton>
+        {orders.map(([order, label]) => <TooltipButton type="button" key={order} aria-label={label} title={label} disabled={!canOrder} onClick={() => orderCanvasObjects(editor, order)}><Icon name={order} /></TooltipButton>)}
+        <TooltipButton type="button" aria-label={allLocked ? "解锁所选对象" : "锁定所选对象"} title={allLocked ? "解锁所选对象" : "锁定所选对象"} disabled={!canEdit || !selected.length || selectedRows.some(row => row.ancestorLocked)} onClick={() => toggleLock(selected)}><Icon name={allLocked ? "unlocked" : "locked"} /></TooltipButton>
       </div>
     </div>
-  </section>;
+  </section></WarmTooltipGroup>;
 });

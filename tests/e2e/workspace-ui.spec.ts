@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
   await seedCollectionWorkbench(page, PROJECT, data);
 });
 
-test("只读系列可查看规划位置", async ({ page }) => {
+test("只读系列可查看设计方向", async ({ page }) => {
   const data = workspaceFixture();
   await page.route(studioUrl, (route) => route.fulfill({
     json: {
@@ -24,8 +24,7 @@ test("只读系列可查看规划位置", async ({ page }) => {
   }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(planningUrl);
-  await page.getByRole("button", { name: /轻薄外套主推款/ }).click();
-  await expect(page.getByLabel("位置名称", { exact: true })).toBeDisabled();
+  await expect(page.getByRole("textbox", { name: /面料关键词/ })).toBeDisabled();
   await expect(page.locator('button[type="submit"]:enabled')).toHaveCount(0);
 });
 
@@ -35,6 +34,8 @@ test("空系列工作台保留系列选择和工作区目录", async ({ page }) 
   await seedCollectionWorkbench(page, PROJECT, empty);
   await page.setViewportSize({ width: 683, height: 384 });
   await page.goto(planningUrl);
+  await expect(page.getByRole("heading", { name: "建立系列", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "返回系列列表", exact: true }).click();
   await expect(page.getByRole("heading", { name: "选择系列", exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "工作区导航", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -58,6 +59,6 @@ test("工作室读取失败后可重试进入系列工作台", async ({ page }) 
   await expect(page.getByRole("heading", { name: "工作室暂时无法打开" })).toBeVisible();
   shouldFail = false;
   await page.getByRole("button", { name: "重新加载", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "款式规划", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "设计方向", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/tab=planning/u);
 });

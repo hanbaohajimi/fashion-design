@@ -4,6 +4,7 @@ import type { CanvasCreationDraft, CreationInputBinding } from "./canvas-creatio
 export type ReferenceNumbers = Readonly<Record<string, string>>;
 export const missingReferenceMark = "【待补引用】";
 const numberedToken = /(?:图|素材)[1-9]\d*/gu;
+const discussionToken = /图([ \t\u00a0\u3000]*)([1-9]\d*)/gu;
 
 export function isNumberedImage(input: CreationInputBinding, payload: Record<string, unknown>, module?: string) {
   return Boolean(input.assetId || module === "image" || (payload.mediaKind !== "audio" && payload.mediaKind !== "video" && (
@@ -11,9 +12,21 @@ export function isNumberedImage(input: CreationInputBinding, payload: Record<str
   )));
 }
 
+export function mentionedDiscussionReferences(prompt: string, ids: readonly string[]): string[] {
+  return [...new Set([...prompt.matchAll(discussionToken)].flatMap(match => {
+    const id = ids[Number(match[2]) - 1];
+    return id === undefined ? [] : [id];
+  }))];
+}
+
 export function renumberDiscussion(prompt: string, before: readonly string[], after: readonly string[]) {
-  const labels = (ids: readonly string[]) => Object.fromEntries(ids.map((id, index) => [`图${index + 1}`, id]));
-  return rewriteReferenceNumbers(prompt, labels(before), labels(after));
+  const numbers = new Map(after.map((id, index) => [id, index + 1]));
+  return prompt.replace(discussionToken, (token: string, space: string, number: string) => {
+    const id = before[Number(number) - 1];
+    if (id === undefined) return token;
+    const next = numbers.get(id);
+    return next === undefined ? missingReferenceMark : `图${space}${next}`;
+  });
 }
 
 export function creationReferenceNumbers(inputs: readonly CreationInputBinding[], isImage: (input: CreationInputBinding) => boolean): ReferenceNumbers {

@@ -1,4 +1,4 @@
-import { imageScale, zoomImageToDetail } from "./image-workspace-controls";
+import { expectImageFact, imageScale, openImageReview, zoomImageToDetail } from "./image-workspace-controls";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { prepareImageEditing } from "./image-editing-fixture";
@@ -10,14 +10,15 @@ test.beforeEach(async () => { await mkdir("output/playwright/image-comment-marke
 
 async function prepare(page: Page, width = 1440, initial?: ImageFeedback) {
   const state = await prepareImageEditing(page, width);
-  let feedback: ImageFeedback = initial ?? { revision: 0, annotations: [], comments: [] };
+  // Continue a previously saved review. Fresh images use the local edit toolbar.
+  let feedback: ImageFeedback = initial ?? { revision: 1, annotations: [], comments: [] };
   await page.route("**/api/design-assets/*/feedback", route => {
     if (route.request().method() === "PUT") feedback = { ...route.request().postDataJSON() as ImageFeedback, revision: feedback.revision + 1 };
     return route.fulfill({ json: feedback });
   });
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  await workspace.getByRole("button", { name: "添加评论", exact: true }).click();
+  await openImageReview(workspace);
   return { ...state, workspace, feedback: () => feedback };
 }
 const composer = (workspace: Locator) => workspace.getByRole("group", { name: /新增修改意见|编辑意见/ });
@@ -83,11 +84,11 @@ test("图片外点击、拖动与取消不落标记，200% 标记保持可点击
   await expect(draftPin(workspace)).toHaveCount(0);
   await page.mouse.click(x, y, { button: "right" });
   await page.keyboard.press("Escape");
-  if (!await composer(workspace).isVisible()) await workspace.getByRole("button", { name: "添加评论", exact: true }).click();
+  if (!await composer(workspace).isVisible()) await openImageReview(workspace);
   await expect(draftPin(workspace)).toHaveCount(0);
   await workspace.getByRole("button", { name: "收起工具", exact: true }).click();
   await zoomImageToDetail(workspace);
-  await workspace.getByRole("button", { name: "添加评论", exact: true }).click();
+  await openImageReview(workspace);
   const zoomed = await picture.boundingBox();
   if (!zoomed) throw new Error("缩放图片缺失");
   await page.mouse.click(zoomed.x + zoomed.width / 2, zoomed.y + zoomed.height / 2);
@@ -132,9 +133,9 @@ test("切换标记不会覆盖当前草稿，提交等待与丢失回执保留�
 test("画布留白不生成标注，保存期间锁定画笔和已有标注", async ({ page }) => {
   const state = await prepare(page);
   const { workspace } = state;
-  await workspace.getByRole("button", { name: "标注", exact: true }).click();
+  await workspace.getByRole("button", { name: "编辑画面标注", exact: true }).click();
   const view = workspace.getByLabel("图片查看区域");
-  await expect(workspace.getByText("600 × 800", { exact: true })).toBeVisible();
+  await expectImageFact(workspace, "600 × 800");
   const viewBox = await view.boundingBox();
   const imageBox = await workspace.getByAltText("藏蓝通勤外套", { exact: true }).boundingBox();
   if (!viewBox || !imageBox) throw new Error("原图未布局");

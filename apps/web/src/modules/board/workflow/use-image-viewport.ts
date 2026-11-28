@@ -4,10 +4,22 @@ import { useLayoutEffect, useRef, type RefObject, type PointerEvent, type WheelE
 import { motionTime, motionEase } from "../../../components/interactions/motion-policy";
 
 interface Point { x: number; y: number }
-export function clampImagePan(pan: Point, scale: number, image: { width: number; height: number }, bounds: { width: number; height: number }): Point {
-  const x = Math.max(0, (image.width * scale - bounds.width + 32) / 2);
-  const y = Math.max(0, (image.height * scale - bounds.height + 32) / 2);
-  return { x: Math.max(-x, Math.min(x, pan.x)), y: Math.max(-y, Math.min(y, pan.y)) };
+export interface ImageViewportInsets { top: number; right: number; bottom: number; left: number }
+export const noViewportInsets: ImageViewportInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+export function clampImagePan(pan: Point, scale: number, image: { width: number; height: number }, bounds: { width: number; height: number }, insets?: ImageViewportInsets): Point {
+  const x = (image.width * scale - bounds.width) / 2 + 16;
+  const y = (image.height * scale - bounds.height) / 2 + 16;
+  if (!insets) return {
+    x: Math.max(-Math.max(0, x), Math.min(Math.max(0, x), pan.x)),
+    y: Math.max(-Math.max(0, y), Math.min(Math.max(0, y), pan.y)),
+  };
+  // At either zoom extreme the user can align each image edge with the clear viewing area.
+  const constrain = (value: number, first: number, last: number) =>
+    Math.max(Math.min(0, first, last), Math.min(Math.max(0, first, last), value));
+  return {
+    x: constrain(pan.x, x + insets.left, -x - insets.right),
+    y: constrain(pan.y, y + insets.top, -y - insets.bottom),
+  };
 }
 export function pinchImagePan(anchor: Point, midpoint: Point, scale: number): Point {
   return { x: midpoint.x - anchor.x * scale, y: midpoint.y - anchor.y * scale };
@@ -17,6 +29,9 @@ type Options = {
   url: string;
   scale: number;
   fit: number;
+  fitted?: boolean | undefined;
+  pan?: Point | undefined;
+  insets?: ImageViewportInsets | undefined;
   size: { width: number; height: number };
   bounds: { width: number; height: number };
   host: RefObject<HTMLDivElement | null>;
@@ -49,9 +64,16 @@ export function useImageViewport(options: Options) {
     opts.host.current?.style.setProperty("--gallery-x", `${visual.current.swipe}px`);
   };
   const schedule = () => { if (!frame.current) frame.current = requestAnimationFrame(paint); };
-  const commit = () => {
+  const fitPosition = () => {
+    const { top, right, bottom, left } = current.current.insets ?? noViewportInsets;
+    return { x: (left - right) / 2, y: (top - bottom) / 2 };
+  };
+  const commit = (fitCommand?: boolean) => {
     cancelAnimationFrame(frame.current); paint();
-    current.current.onCommit(visual.current.scale, visual.current, Math.abs(visual.current.scale - current.current.fit) < .0001);
+    const sameScale = Math.abs(visual.current.scale - current.current.fit) < .0001;
+    const center = fitPosition();
+    const centered = Math.abs(visual.current.x - center.x) < .01 && Math.abs(visual.current.y - center.y) < .01;
+    current.current.onCommit(visual.current.scale, visual.current, fitCommand ?? (sameScale && (current.current.fitted === undefined || current.current.fitted && centered)));
   };
   const cancel = (save = true) => {
     pointers.current.clear(); gesture.current = null;
@@ -70,17 +92,18 @@ export function useImageViewport(options: Options) {
       return;
     }
     if (Math.abs(options.scale - visual.current.scale) > .0001 || gesture.current) cancel(false);
-    visual.current = { ...clampImagePan(visual.current, options.scale, options.size, options.bounds), scale: options.scale, swipe: 0 };
+    const position = options.fitted ? fitPosition() : clampImagePan(options.pan ?? visual.current, options.scale, options.size, options.bounds, options.insets);
+    visual.current = { ...position, scale: options.scale, swipe: 0 };
     paint();
     // Changes in external zoom/geometry are commands, not gesture frames.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options.enabled, options.scale, options.size.width, options.size.height, options.bounds.width, options.bounds.height]);
+  }, [options.enabled, options.scale, options.fitted, options.pan?.x, options.pan?.y, options.insets, options.size.width, options.size.height, options.bounds.width, options.bounds.height]);
   useLayoutEffect(() => {
-    visual.current.x = visual.current.y = visual.current.swipe = 0;
+    Object.assign(visual.current, current.current.fitted ? fitPosition() : { x: 0, y: 0 }, { swipe: 0 });
     if (current.current.enabled) paint();
   }, [options.url]);
   useLayoutEffect(() => {
-    const reset = () => { if (current.current.enabled) cancel(); };
+    const reset = () => { if (current.current.enabled && (gesture.current || wheelEnd.current)) cancel(); };
     const visibility = () => { if (document.hidden) reset(); };
     const media = matchMedia("(prefers-reduced-motion: reduce)");
     media.addEventListener("change", reset);
@@ -102,7 +125,7 @@ export function useImageViewport(options: Options) {
     const old = visual.current;
     const anchor = { x: (center.x - old.x) / old.scale, y: (center.y - old.y) / old.scale };
     const next = Math.max(.1, Math.min(4, scale));
-    visual.current = { ...clampImagePan(pinchImagePan(anchor, center, next), next, current.current.size, current.current.bounds), scale: next, swipe: 0 };
+    visual.current = { ...clampImagePan(pinchImagePan(anchor, center, next), next, current.current.size, current.current.bounds, current.current.insets), scale: next, swipe: 0 };
     schedule();
   };
   const navigate = (direction: -1 | 1 | null, dx: number) => {
@@ -137,7 +160,7 @@ export function useImageViewport(options: Options) {
       const g = gesture.current;
       if (points.length >= 2 && g.distance) {
         const scale = Math.max(.1, Math.min(4, g.scale * gap(points) / g.distance));
-        visual.current = { ...clampImagePan(pinchImagePan(g.anchor, local(midpoint(points)), scale), scale, options.size, options.bounds), scale, swipe: 0 };
+        visual.current = { ...clampImagePan(pinchImagePan(g.anchor, local(midpoint(points)), scale), scale, options.size, options.bounds, options.insets), scale, swipe: 0 };
       } else {
         const dx = event.clientX - g.first.x;
         const dy = event.clientY - g.first.y;
@@ -146,7 +169,7 @@ export function useImageViewport(options: Options) {
           const now = performance.now();
           g.velocity = (event.clientX - g.lastX) / Math.max(1, now - g.lastAt); g.lastX = event.clientX; g.lastAt = now;
           visual.current.swipe = dx * (dx > 0 ? options.previous ? 1 : .25 : options.next ? 1 : .25);
-        } else Object.assign(visual.current, clampImagePan({ x: g.pan.x + dx, y: g.pan.y + dy }, visual.current.scale, options.size, options.bounds));
+        } else Object.assign(visual.current, clampImagePan({ x: g.pan.x + dx, y: g.pan.y + dy }, visual.current.scale, options.size, options.bounds, options.insets));
       }
       schedule(); return true;
     },
@@ -168,7 +191,7 @@ export function useImageViewport(options: Options) {
       if (!options.enabled) return false;
       zoomAt(visual.current.scale * (event.deltaY > 0 ? .9 : 1.1), local({ x: event.clientX, y: event.clientY }));
       if (wheelEnd.current) clearTimeout(wheelEnd.current);
-      wheelEnd.current = setTimeout(() => { wheelEnd.current = null; commit(); }, 120);
+      wheelEnd.current = setTimeout(() => { wheelEnd.current = null; commit(current.current.insets ? false : undefined); }, 120);
       return true;
     },
     onDoubleClick(event: { clientX: number; clientY: number }) {
@@ -176,12 +199,12 @@ export function useImageViewport(options: Options) {
       cancel(false);
       const node = options.frame.current;
       const from = node ? getComputedStyle(node).transform : "none";
-      const fitted = Math.abs(visual.current.scale - options.fit) < .001;
+      const fitted = options.fitted || Math.abs(visual.current.scale - options.fit) < .001;
       if (fitted) zoomAt(2, local({ x: event.clientX, y: event.clientY }));
-      else visual.current = { x: 0, y: 0, scale: options.fit, swipe: 0 };
-      commit();
+      else visual.current = { ...fitPosition(), scale: options.fit, swipe: 0 };
+      commit(!fitted);
       if (node && typeof node.animate === "function" && !matchMedia("(prefers-reduced-motion: reduce)").matches) animation.current = node.animate([{ transform: from }, { transform: getComputedStyle(node).transform }], { duration: motionTime("--motion-gallery-reset", 280), easing: motionEase() });
     },
-    fit() { cancel(false); visual.current = { x: 0, y: 0, scale: options.fit, swipe: 0 }; commit(); },
+    fit() { cancel(false); visual.current = { ...fitPosition(), scale: options.fit, swipe: 0 }; commit(true); },
   };
 }

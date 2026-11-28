@@ -21,6 +21,7 @@ import {
 } from "./interactions/adaptive-popup";
 import styles from "./ui.module.css";
 import choices from "./choice-controls.module.css";
+import WarmTooltip from "./WarmTooltip";
 
 function flatten(nodes: ReactNode): ReactNode[] {
   return Children.toArray(nodes).flatMap((child) =>
@@ -47,10 +48,11 @@ export function Menu({
   align = "end",
   className = "",
   popupClassName,
+  itemsRole = "group",
   triggerRef,
   guideAnchor,
   disabled = false,
-  nativeTitle = true,
+  tooltip,
 }: {
   readonly label: string;
   readonly children: ReactNode;
@@ -60,10 +62,12 @@ export function Menu({
   readonly align?: "start" | "end";
   readonly className?: string | undefined;
   readonly popupClassName?: string | undefined;
+  readonly itemsRole?: "group" | "menu";
   readonly triggerRef?: Ref<HTMLElement>;
   readonly guideAnchor?: string | undefined;
   readonly disabled?: boolean;
-  readonly nativeTitle?: boolean;
+  /** Enable for an icon trigger. True uses its accessible name. */
+  readonly tooltip?: true | string;
   readonly portal?: boolean;
 }) {
   const anchor = useRef<HTMLElement>(null);
@@ -149,36 +153,40 @@ export function Menu({
             : (index + direction + buttons.length) % buttons.length
     ]?.focus();
   };
+  const summary = (
+    <summary
+      data-guide={guideAnchor}
+      role="button"
+      aria-label={label}
+      aria-disabled={disabled || undefined}
+      aria-expanded={open}
+      aria-haspopup={itemsRole === "menu" ? "menu" : undefined}
+      aria-controls={open ? id : undefined}
+      ref={anchor}
+      onClick={(event) => {
+        event.preventDefault();
+        if (open) close(true);
+        else show();
+      }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          show(event.key === "ArrowUp");
+        }
+        if (event.key === "Escape" && open) {
+          event.preventDefault();
+          event.stopPropagation();
+          close(true);
+        }
+      }}
+    >
+      {trigger ?? label}
+    </summary>
+  );
   return (
     <details className={`${styles.menu} ${className}`} open={open}>
-      <summary
-        data-guide={guideAnchor}
-        role="button"
-        aria-label={label}
-        aria-disabled={disabled || undefined}
-        title={nativeTitle ? label : undefined}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        ref={anchor}
-        onClick={(event) => {
-          event.preventDefault();
-          if (open) close(true);
-          else show();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            show(event.key === "ArrowUp");
-          }
-          if (event.key === "Escape" && open) {
-            event.preventDefault();
-            event.stopPropagation();
-            close(true);
-          }
-        }}
-      >
-        {trigger ?? label}
-      </summary>
+      {tooltip ? <WarmTooltip asChild content={tooltip === true ? label : tooltip} disabled={open}>{summary}</WarmTooltip> : summary}
       <AdaptivePopup
         open={open}
         session={session}
@@ -207,7 +215,7 @@ export function Menu({
           <div
             className={`${styles.commandItems} ${choices.list}`}
             id={id}
-            role="group"
+            role={itemsRole}
             aria-label={`${label}选项`}
             ref={panel}
             onClick={(event) => {

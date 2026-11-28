@@ -89,7 +89,14 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
     const onRefresh = () => { void refresh(controller.signal).catch((cause: unknown) => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "创作记录同步失败"); }); };
     window.addEventListener("fashion-workflow:refresh", onRefresh);
     window.addEventListener("fashion-creations:refresh", onRefresh);
-    return () => { controller.abort(); clearTimeout(timer); window.removeEventListener("fashion-workflow:refresh", onRefresh); window.removeEventListener("fashion-creations:refresh", onRefresh); };
+    window.addEventListener("online", onRefresh);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      window.removeEventListener("fashion-workflow:refresh", onRefresh);
+      window.removeEventListener("fashion-creations:refresh", onRefresh);
+      window.removeEventListener("online", onRefresh);
+    };
   }, [enabled, refresh]);
 
   const serialized = useCallback(<T,>(work: () => Promise<T>): Promise<T> => {
@@ -130,13 +137,13 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
     catch (cause) { if (cause instanceof CanvasApiError && [400, 403, 404, 409, 422].includes(cause.status)) { pendingUpdates.current.delete(id); persistPending(); } throw cause; }
   }), [accept, persistPending, projectId, serialized]);
 
-  const run = useCallback((id: string, conversationId?: string) => {
+  const run = useCallback((id: string) => {
     const existing = runFlights.current.get(id);
     if (existing) return existing;
     const flight = serialized(async () => {
     const current = live.current.items.find((item) => item.id === id);
     if (!current) throw new Error("创作节点暂不可用");
-    const input = pending.current.get(id) ?? { mutationId: crypto.randomUUID(), expectedRevision: current.revision, ...(conversationId ? { conversationId } : {}) };
+    const input = pending.current.get(id) ?? { mutationId: crypto.randomUUID(), expectedRevision: current.revision };
     pending.current.set(id, input);
     persistPending();
     try {

@@ -15,6 +15,7 @@ import type { AmuxClaudeJsonRequest } from "@fashion/ai";
 import { AssistantCanvasActionsService } from "./assistant-canvas-actions.service";
 import { DesignContextService } from "../design-context/design-context.service";
 import { WorkflowCoordinator } from "./workflow-coordinator";
+import { assistantCreationRunMutationId } from "./direct-execution";
 
 const json = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 const fixtures = new Map<string, { workspaceId: string; projectId: string; users: string[] }>();
@@ -288,6 +289,7 @@ describe("真实数据库的创作目标与执行绑定", () => {
     const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "失败回执" } });
     await f.creations.executeToolCommand(f.user.id, f.project.id, { type: "run_tool", mutationId: randomUUID(), toolKey: "transform_image", title: "旋转图片", parameters: { width: 3000, height: 2000, rotate: 90 }, inputs: [{ nodeId: f.sourceId, port: "source" }], conversationId: conversation.id });
     const event = await prisma.workflowOutbox.findFirstOrThrow({ where: { projectId: f.project.id, eventType: "execution.terminal" } });
+    await prisma.agentMessage.create({ data: { conversationId: conversation.id, role: "ASSISTANT", content: "已按要求提交旋转", executionId: event.executionId } });
     const assistant = new WorkflowAssistantService(prisma, f.workflows, f.runtime, {} as never, {} as never, f.model as never, undefined, f.access, f.commands, f.creations);
     await assistant.observeExecution(event.id);
     const page = await assistant.messages(f.user.id, conversation.id, { limit: 20 });
@@ -301,11 +303,12 @@ describe("真实数据库的创作目标与执行绑定", () => {
     const f = await fixture();
     const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "未知回执" } });
     const target = await f.create();
-    const run = await prisma.canvasCreationRun.create({ data: { id: randomUUID(), projectId: f.project.id, creationId: target.id, actorId: f.user.id, mutationId: randomUUID(), requestHash: "unknown-receipt", draftRevision: target.revision, draftSnapshot: json(target.draft), command: {}, conversationId: conversation.id, error: "网络回执丢失" } });
+    const reply = await prisma.agentMessage.create({ data: { conversationId: conversation.id, role: "ASSISTANT", kind: "executing", content: "正在筹备创作" } });
+    const run = await prisma.canvasCreationRun.create({ data: { id: randomUUID(), projectId: f.project.id, creationId: target.id, actorId: f.user.id, mutationId: assistantCreationRunMutationId(reply.id), requestHash: "unknown-receipt", draftRevision: target.revision, draftSnapshot: json(target.draft), command: {}, conversationId: conversation.id, error: "网络回执丢失" } });
     await prisma.agentMessage.create({ data: { conversationId: conversation.id, role: "ASSISTANT", status: "COMPLETED", origin: "creative_activity", content: "提交创作", context: json({ creationActivity: { creationId: target.id, runId: run.id, event: "submitted", title: target.title, prompt: target.draft.prompt, inputNodeIds: [], resultNodeId: null } }) } });
     const assistant = new WorkflowAssistantService(prisma, f.workflows, f.runtime, {} as never, {} as never, f.model as never, undefined, f.access, f.commands, f.creations);
     const page = await assistant.messages(f.user.id, conversation.id, { limit: 20 });
-    expect(page.items[0]?.context.creationActivity).toMatchObject({ status: "unconfirmed", runId: run.id });
+    expect(page.items.find(item => item.origin === "creative_activity")?.context.creationActivity).toMatchObject({ status: "unconfirmed", runId: run.id });
     expect(f.generation.createFromAgent).not.toHaveBeenCalled();
     expect(f.model.generateJson).not.toHaveBeenCalled();
   });
@@ -389,34 +392,50 @@ describe("真实数据库的创作目标与执行绑定", () => {
     expect(rerun.runs).toHaveLength(2); expect(rerun.id).toBe(target.id); expect(f.generation.createFromAgent).not.toHaveBeenCalled();
   }, 30_000);
 
-  it("纯文字目标直接生成，助手与手工共用目标执行，事实回执不触发模型回复", async () => {
+  it("同一目标仅在对话中显示由助手发起的执行，手动生成和采用仍留在画布历史", async () => {
     const f = await fixture();
     const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "创作记录" } });
     const draft = canvasCreationDraftSchema.parse({ prompt: "生成一件米白色外套" });
     const target = await f.create({ draft });
     const executed = await f.creations.run(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: target.revision, conversationId: conversation.id });
     expect(executed.runs[0]?.status).toBe("completed");
+    const manualExecutionId = executed.runs[0]?.executionId;
+    if (!manualExecutionId) throw new Error("缺少画布执行编号");
     expect(f.model.generateJson).not.toHaveBeenCalled();
-    const messages = await prisma.agentMessage.findMany({ where: { conversationId: conversation.id } });
-    expect(messages).toHaveLength(1); expect(messages[0]?.origin).toBe("creative_activity");
-    const event = await prisma.workflowOutbox.findFirstOrThrow({ where: { projectId: f.project.id, eventType: "execution.terminal" } });
     const assistant = new WorkflowAssistantService(prisma, f.workflows, f.runtime, {} as never, {} as never, f.model as never, undefined, f.access, f.commands, f.creations);
-    expect(await assistant.observeExecution(event.id)).toBe("completed");
-    expect(await assistant.observeExecution(event.id)).toBe("completed");
-    expect(await prisma.agentMessage.count({ where: { conversationId: conversation.id, origin: "execution_result" } })).toBe(1);
-    const page = await assistant.messages(f.user.id, conversation.id, { limit: 20 });
-    const submission = page.items.find(item => item.origin === "creative_activity");
-    expect(submission?.context.executionProgress).toMatchObject({ executionId: submission?.executionId, status: "completed" });
-    expect(submission?.context.executionResult).toMatchObject({ executionId: submission?.executionId, status: "completed" });
-    expect(submission?.context.creationActivity).toMatchObject({ status: "completed" });
-    expect(page.items.find(item => item.origin === "execution_result")?.context.creationActivity).toMatchObject({ status: "completed", task: true });
-    expect(f.model.generateJson).not.toHaveBeenCalled();
+    const manualEvent = await prisma.workflowOutbox.findFirstOrThrow({ where: { projectId: f.project.id, executionId: manualExecutionId, eventType: "execution.terminal" } });
+    expect(await assistant.observeExecution(manualEvent.id)).toBe("completed");
+    expect(await assistant.messages(f.user.id, conversation.id, { limit: 1 })).toEqual({ items: [], nextCursor: null });
+
     const decision = plannerDecisionSchema.parse({ kind: "propose", message: "重新生成这张图", action: { type: "create_tool", toolKey: "generate_design", toolVersion: "1", title: "米白外套", parameters: { prompt: "生成一件米白色外套" }, inputs: [], rationale: "按本次要求" }, canvasTarget: { creationId: target.id, revision: executed.revision, mode: "regenerate" }, execution: { requested: true, operation: "generate_design", sourceQuote: "重新生成这张图", parameters: {} } });
-    const messageId = randomUUID();
-    const result = await f.creations.executeAssistant(f.user.id, f.project.id, conversation.id, messageId, decision, { intentEpoch: conversation.intentEpoch, nodeVersions: {} });
-    const replay = await f.creations.executeAssistant(f.user.id, f.project.id, conversation.id, messageId, decision, { intentEpoch: conversation.intentEpoch, nodeVersions: {} });
+    const request = await prisma.agentMessage.create({ data: { conversationId: conversation.id, role: "USER", content: "重新生成这张图" } });
+    const reply = await prisma.agentMessage.create({ data: { conversationId: conversation.id, role: "ASSISTANT", kind: "executing", content: "正在提交创作", replyToId: request.id } });
+    const result = await f.creations.executeAssistant(f.user.id, f.project.id, conversation.id, reply.id, decision, { intentEpoch: conversation.intentEpoch, nodeVersions: {} });
+    const replay = await f.creations.executeAssistant(f.user.id, f.project.id, conversation.id, reply.id, decision, { intentEpoch: conversation.intentEpoch, nodeVersions: {} });
     expect(result.id).toBe(target.id); expect(replay.runs).toHaveLength(2);
     expect(f.generation.createFromAgent).toHaveBeenCalledTimes(2);
+    const assistantRun = result.runs.find(run => run.executionId !== manualExecutionId);
+    if (!assistantRun?.executionId) throw new Error("缺少助手执行编号");
+    const event = await prisma.workflowOutbox.findFirstOrThrow({ where: { projectId: f.project.id, executionId: assistantRun.executionId, eventType: "execution.terminal" } });
+    expect(await assistant.observeExecution(event.id)).toBe("completed");
+    expect(await assistant.observeExecution(event.id)).toBe("completed");
+    const adopted = await f.creations.update(f.user.id, f.project.id, target.id, { mutationId: randomUUID(), expectedRevision: result.revision, currentResultNodeId: executed.currentResult?.nodeId, conversationId: conversation.id });
+    expect(adopted.currentResult?.nodeId).toBe(executed.currentResult?.nodeId);
+    expect(adopted.runs).toHaveLength(2);
+
+    const page = await assistant.messages(f.user.id, conversation.id, { limit: 1 });
+    expect(page.items[0]).toMatchObject({ origin: "execution_result", executionId: assistantRun.executionId, context: { creationActivity: { status: "completed", task: true } } });
+    expect(page.nextCursor).toBe(page.items[0]?.id);
+    const older = await assistant.messages(f.user.id, conversation.id, { limit: 20, cursor: page.nextCursor ?? undefined });
+    expect(older.items.map(item => item.origin)).toEqual(["user", "user", "creative_activity"]);
+    const submission = older.items.find(item => item.origin === "creative_activity");
+    expect(submission?.context).toMatchObject({
+      creationActivity: { status: "completed", runId: assistantRun.id },
+      executionProgress: { executionId: assistantRun.executionId, status: "completed" },
+      executionResult: { executionId: assistantRun.executionId, status: "completed" },
+    });
+    expect(await prisma.agentMessage.count({ where: { conversationId: conversation.id, origin: "execution_result" } })).toBe(2);
+    expect(f.model.generateJson).not.toHaveBeenCalled();
   }, 30_000);
 
   it("旧印花成果仍可回读，新建印花返回 410", async () => {

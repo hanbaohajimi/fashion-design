@@ -1,4 +1,7 @@
-import { ARK_IMAGE_MODEL, ARK_VIDEO_MODEL, AmuxWanVideo, ArkClient, ArkSeedanceVideo, ArkSeedream } from "@fashion/ai";
+import {
+  AMUX_WAN_ORBIT_MODEL, ARK_IMAGE_MODEL, ARK_VIDEO_MODEL, ARK_VIDEO_PORTRAIT_REJECTED, WAN_MEDIA_UNREACHABLE,
+  AmuxWanVideo, ArkClient, ArkSeedanceVideo, ArkSeedream,
+} from "@fashion/ai";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 
@@ -71,6 +74,32 @@ describe("方舟 Seedream", () => {
 });
 
 describe("方舟 Seedance 转台", () => {
+  it("保留方舟的肖像审核原因，并使用同一签名图片提交 Wan 首尾帧", async () => {
+    const arkTransport = vi.fn<typeof fetch>().mockResolvedValue(response({
+      status: "failed", error: { code: ARK_VIDEO_PORTRAIT_REJECTED },
+    }));
+    const wanTransport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ id: "task_wan-fixture" }))
+      .mockResolvedValueOnce(response({ status: "failed",
+        error: { code: "InvalidParameter", message: "Failed to download media (media[1], url: https://example.com/input)" },
+      }));
+    const provider = new ArkSeedanceVideo(new ArkClient(arkTransport, key),
+      new AmuxWanVideo("fixture-key", "https://gateway.amux.ai/v1", wanTransport));
+    expect(await provider.retrieve("ark:cgt-fixture-id")).toEqual({
+      status: "failed", errorCode: ARK_VIDEO_PORTRAIT_REJECTED,
+    });
+
+    const url = "https://provider-media.example.com/api/fitting-room/provider-input/orbit?key=fixture";
+    expect(await provider.submitWan(url, "固定模特，镜头环绕一周", "wan-retry-key")).toBe("task_wan-fixture");
+    const options = wanTransport.mock.calls[0]?.[1];
+    expect(options?.headers).toMatchObject({ "Idempotency-Key": "wan-retry-key" });
+    expect(JSON.parse(String(options?.body))).toMatchObject({
+      model: AMUX_WAN_ORBIT_MODEL,
+      media: [{ type: "first_frame", url }, { type: "last_frame", url }],
+    });
+    expect(await provider.retrieve("task_wan-fixture")).toEqual({ status: "failed", errorCode: WAN_MEDIA_UNREACHABLE });
+  });
+
   it("私有试穿图按首尾帧提交，并区分已保存的旧 Amux 任务", async () => {
     const transport = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(response({ id: "cgt-fixture-id" }))

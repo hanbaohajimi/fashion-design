@@ -41,7 +41,7 @@ import {
 } from "./tools/MountTool";
 import styles from "./tool-rail.module.css";
 import { BottomToolbarIcon } from "./BottomToolbarIcon";
-import WarmTooltip from "../../components/WarmTooltip";
+import WarmTooltip, { TooltipButton } from "../../components/WarmTooltip";
 
 function RailButton({ title, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return <WarmTooltip content={title ?? props["aria-label"]}><button {...props} /></WarmTooltip>;
@@ -72,9 +72,8 @@ function isSketchFrame(shape: TLShape | undefined): shape is TLFrameShape {
 }
 
 function sketchTitle(shape: TLFrameShape | undefined): string {
-  if (!shape) return "廓形草图";
-  const title = shape.meta.sketchTitle;
-  return typeof title === "string" && title.trim() ? title : "廓形草图";
+  const title = shape?.meta.sketchTitle;
+  return typeof title === "string" && title.trim() ? title : shape?.props.name || "草图";
 }
 
 function sketchSequence(shape: TLFrameShape): number {
@@ -92,7 +91,7 @@ function safeSketchFilename(title: string): string {
     .replace(/[\\/:*?"<>|]+/g, "-")
     .replace(/\s+/g, "-")
     .slice(0, 80);
-  return `${normalized || "fashion-sketch"}.png`;
+  return `${normalized || "sketch"}.png`;
 }
 
 function sketchErrorMessage(cause: unknown): string {
@@ -376,7 +375,6 @@ export function ToolRail({
                   ...shape.meta,
                   fashionPencil: true,
                   pencilMaterial: "graphite",
-                  sketchStrokeKind: "outline",
                 },
                 opacity: pencil.opacity,
                 props: {
@@ -385,16 +383,6 @@ export function ToolRail({
                   size: sketchPencilSize,
                 },
                 type: "draw",
-              });
-            } else {
-              editor.updateShape({
-                id,
-                meta: {
-                  ...shape.meta,
-                  legacySketchStructureLine: true,
-                  sketchStrokeKind: "outline",
-                },
-                type: shape.type,
               });
             }
           }
@@ -537,7 +525,7 @@ export function ToolRail({
           .filter((shape): shape is TLFrameShape => isSketchFrame(shape))
           .map(sketchSequence),
       ) + 1;
-    const title = `廓形草图 ${String(sketchNumber).padStart(2, "0")}`;
+    const title = `草图 ${String(sketchNumber).padStart(2, "0")}`;
     const shapeId = createShapeId(`fashion-sketch-${crypto.randomUUID()}`);
     editor.markHistoryStoppingPoint("create fashion sketch");
     editor.createShape<TLFrameShape>({
@@ -777,7 +765,7 @@ export function ToolRail({
       editor.updateInstanceState({ isToolLocked: false });
       editor.setCurrentTool("select");
       setSketchStatus("ready");
-      setSketchMessage("已合并为单张廓形图片，可直接用于 AI 生成与修改");
+      setSketchMessage("草图已保存为图片，可用于 AI 生成与修改");
     } catch (cause) {
       const current = editor.getShape<TLFrameShape>(shapeId);
       if (
@@ -944,7 +932,6 @@ export function ToolRail({
                   className={styles.sketchDocumentTitle}
                   disabled={sketchSaving}
                   onClick={beginRenameSketch}
-                  title="重命名草图"
                   type="button"
                 >
                   <strong>{sketchTitle(activeSketch)}</strong>
@@ -974,7 +961,6 @@ export function ToolRail({
                 aria-pressed={currentToolId === "draw"}
                 className={`${styles.toolButton} ${styles.sketchPrimaryTool}`}
                 onClick={() => selectSketchTool("draw")}
-                title="石墨铅笔 (B)"
                 type="button"
               >
                 <svg aria-hidden="true" fill="none" viewBox="0 0 20 20">
@@ -993,7 +979,6 @@ export function ToolRail({
                 aria-pressed={currentToolId === SKETCH_ERASER_TOOL_ID}
                 className={`${styles.toolButton} ${styles.sketchPrimaryTool}`}
                 onClick={() => selectSketchTool("eraser")}
-                title="局部橡皮（沿轨迹擦除当前草图笔画）(E)"
                 type="button"
               >
                 <svg aria-hidden="true" fill="none" viewBox="0 0 20 20">
@@ -1013,7 +998,7 @@ export function ToolRail({
               </button>
             </div>
             <div className={styles.toolDivider} />
-            <button
+            <TooltipButton
               aria-label="适配草图纸"
               className={`${styles.toolButton} ${styles.sketchSecondaryTool}`}
               onClick={fitSketchToViewport}
@@ -1028,7 +1013,7 @@ export function ToolRail({
                   strokeWidth="1.45"
                 />
               </svg>
-            </button>
+            </TooltipButton>
             <div className={styles.sketchOptionGroup} data-control="size">
               <span className={styles.sketchOptionLabel} aria-hidden="true">
                 {currentToolId === SKETCH_ERASER_TOOL_ID ? "大小" : "粗细"}
@@ -1042,7 +1027,7 @@ export function ToolRail({
                 }
               >
                 {(["s", "m", "l"] as const).map((size) => (
-                  <button
+                  <TooltipButton
                     aria-label={
                       currentToolId === SKETCH_ERASER_TOOL_ID
                         ? `${{ l: "大", m: "中", s: "小" }[size]}橡皮`
@@ -1055,7 +1040,7 @@ export function ToolRail({
                     type="button"
                   >
                     <span />
-                  </button>
+                  </TooltipButton>
                 ))}
               </div>
             </div>
@@ -1065,7 +1050,7 @@ export function ToolRail({
               </span>
               <div className={styles.sketchColors} aria-label="石墨颜色">
                 {(["black", "grey"] as const).map((color) => (
-                  <button
+                  <TooltipButton
                     aria-label={color === "black" ? "黑色" : "灰色"}
                     aria-pressed={sketchColor === color}
                     data-color={color}
@@ -1078,7 +1063,7 @@ export function ToolRail({
             </div>
             <div className={styles.toolDivider} />
             <div className={styles.toolGroup} aria-label="草图历史">
-              <button
+              <TooltipButton
                 aria-label="撤销"
                 className={styles.toolButton}
                 onClick={() => editor.undo()}
@@ -1086,8 +1071,8 @@ export function ToolRail({
                 type="button"
               >
                 ↶
-              </button>
-              <button
+              </TooltipButton>
+              <TooltipButton
                 aria-label="重做"
                 className={styles.toolButton}
                 onClick={() => editor.redo()}
@@ -1095,8 +1080,8 @@ export function ToolRail({
                 type="button"
               >
                 ↷
-              </button>
-              <button
+              </TooltipButton>
+              <TooltipButton
                 aria-label="清空草图"
                 className={styles.toolButton}
                 disabled={sketchStrokeCount === 0}
@@ -1105,7 +1090,7 @@ export function ToolRail({
                 type="button"
               >
                 ×
-              </button>
+              </TooltipButton>
             </div>
             <div className={styles.toolDivider} />
             <button
@@ -1161,7 +1146,7 @@ export function ToolRail({
             <div className={styles.toolGroup}>
               {/* 选择 */}
               <RailButton
-                className={styles.toolButton}
+                className={`${styles.toolButton} ${embedded ? styles.selectButton : ""}`}
                 onClick={() => setTool("select")}
                 disabled={!ready}
                 title="选择 (V)"
@@ -1172,17 +1157,14 @@ export function ToolRail({
                 <BottomToolbarIcon name="select" />
               </RailButton>
 
-              {/* 服装草绘入口 */}
+              {/* 草图入口 */}
               <RailButton
                 className={styles.toolButton}
                 data-tool="sketch"
                 onClick={openSketch}
                 disabled={!editable}
-                title={selectedSketchId ? "编辑选中的廓形草图" : "新建廓形草图"}
                 type="button"
-                aria-label={
-                  selectedSketchId ? "编辑选中的廓形草图" : "新建廓形草图"
-                }
+                aria-label={selectedSketchId ? "编辑草图" : "新建草图"}
                 aria-pressed={Boolean(selectedSketchId)}
               >
                 <BottomToolbarIcon name="sketch" />

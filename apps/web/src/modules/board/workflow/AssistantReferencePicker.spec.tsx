@@ -28,17 +28,15 @@ const graph = {
 function picker(ids: readonly string[] = []) {
   const onApply = vi.fn();
   const onClose = vi.fn();
-  const onAddMaterial = vi.fn();
   render(
     <AssistantReferencePicker
       graph={graph}
       selectedIds={ids}
       onApply={onApply}
       onClose={onClose}
-      onAddMaterial={onAddMaterial}
     />,
   );
-  return { onApply, onClose, onAddMaterial };
+  return { onApply, onClose };
 }
 
 it("区分同名对象，搜索不会丢失已选引用，确认前不提交", () => {
@@ -74,14 +72,13 @@ it("16 项时说明上限，取消选择后允许添加", () => {
   expect(ids).not.toContain("candidate-2");
 });
 
-it("取消不改变引用，去添加素材有明确回调", () => {
-  const { onApply, onClose, onAddMaterial } = picker();
+it("引用选择器只处理已有引用，取消不改变引用", () => {
+  const { onApply, onClose } = picker();
+  expect(screen.queryByRole("button", { name: "去添加素材" })).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: "方案 2 设计图" }));
   fireEvent.click(screen.getByRole("button", { name: "取消" }));
   expect(onClose).toHaveBeenCalledOnce();
   expect(onApply).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "去添加素材" }));
-  expect(onAddMaterial).toHaveBeenCalledOnce();
 });
 
 it("过滤已删除对象，不将失效 id 发送给助手", () => {
@@ -99,7 +96,7 @@ it("不把视频和音频作为尚未支持的视觉输入提供给助手", () =
     ],
   } as unknown as WorkflowGraph;
   const onApply = vi.fn();
-  render(<AssistantReferencePicker graph={mediaGraph} selectedIds={[]} onApply={onApply} onClose={vi.fn()} onAddMaterial={vi.fn()} />);
+  render(<AssistantReferencePicker graph={mediaGraph} selectedIds={[]} onApply={onApply} onClose={vi.fn()} />);
   expect(screen.queryByRole("checkbox", { name: /视频成片/ })).toBeNull();
   expect(screen.queryByRole("checkbox", { name: /服装秀配乐/ })).toBeNull();
 });
@@ -125,7 +122,6 @@ it("保留设计工具作为助手引用", () => {
       selectedIds={[]}
       onApply={onApply}
       onClose={vi.fn()}
-      onAddMaterial={vi.fn()}
     />,
   );
   fireEvent.click(screen.getByText("设计工具（1）"));
@@ -147,7 +143,7 @@ it("长项目分批呈现，完整目录仍可按同名编号、来源文件和�
     title: "打样核对", payload: { text: "复核海军蓝滚边辅料" } }, { ...unit, id: "tool", type: "generate_design" as const,
     kind: "tool" as const, title: "秋装搭配", payload: {} }];
   const apply = vi.fn();
-  render(<AssistantReferencePicker graph={{ ...graph, nodes: items }} selectedIds={[]} onApply={apply} onAddMaterial={vi.fn()} onClose={vi.fn()} />);
+  render(<AssistantReferencePicker graph={{ ...graph, nodes: items }} selectedIds={[]} onApply={apply} onClose={vi.fn()} />);
   const search = screen.getByRole("textbox", { name: "搜索项目对象" });
   expect(screen.getAllByRole("checkbox")).toHaveLength(40);
   fireEvent.click(screen.getByRole("button", { name: "显示更多素材" }));

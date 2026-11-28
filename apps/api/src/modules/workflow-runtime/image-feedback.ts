@@ -1,5 +1,10 @@
 import { BadRequestException } from "@nestjs/common";
-import type { ImageCommentMarker, ImageFeedback } from "@fashion/shared";
+import { imagePointCommentsSchema, type ImageCommentMarker, type ImageFeedback } from "@fashion/shared";
+
+export function buildPointCommentRequest(value: unknown) {
+  const comments = imagePointCommentsSchema.parse(value).map(comment => ({ ...comment, annotationIds: [] }));
+  return buildImageFeedbackRequest({ revision: 0, annotations: [], comments }, comments.map(comment => comment.id));
+}
 
 /** Freeze the selected comments and their visible numbers in the execution snapshot. */
 export function buildImageFeedbackRequest(feedback: ImageFeedback, ids: unknown) {

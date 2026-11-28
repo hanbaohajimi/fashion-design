@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { PROJECT } from "../visual/fixtures";
-import { assistantTool, elementBox, loadZhiya, openZhiya, prepareZhiya, zhiya } from "./zhiya-fixture";
+import { assistantTool, elementBox, loadZhiya, openZhiya, prepareZhiya } from "./zhiya-fixture";
 
 test.setTimeout(90_000);
 
@@ -59,12 +59,23 @@ test("工具栏入口与同一聊天：首访、草稿光标、阅读位置与�
   await expect.poll(async () => Math.abs((await relativeArtwork()).x - before.x)).toBeLessThan(3);
   const separator = page.getByRole("separator", { name: "调整侧栏宽度" });
   await page.getByRole("button", { name: "停靠到右侧", exact: true }).click();
-  const divider = await separator.boundingBox();
-  if (!divider) throw new Error("侧栏分隔条缺失");
+  const docked = await elementBox(sidebar);
   const beforeResize = await relativeArtwork();
-  await page.mouse.move(divider.x + 3, divider.y + 180); await page.mouse.down();
-  await page.mouse.move(divider.x - 57, divider.y + 180, { steps: 8 }); await page.mouse.up();
-  await expect.poll(async () => (await sidebar.boundingBox())?.width ?? 0).toBeGreaterThan(430);
+  const resizeY = docked.y + 180;
+  const expectTransparentSeparator = async () => {
+    await expect(separator).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(separator).toHaveCSS("border-inline-end-width", "0px");
+    await expect(separator).toHaveCSS("outline-style", "none");
+    expect(await separator.evaluate(node => getComputedStyle(node, "::after").content)).toBe("none");
+  };
+  await page.mouse.move(docked.x - 1, resizeY);
+  await expectTransparentSeparator();
+  await page.mouse.move(docked.x, resizeY);
+  await page.mouse.down();
+  await page.mouse.move(docked.x - 60, resizeY, { steps: 8 });
+  await expect.poll(async () => (await elementBox(sidebar)).width).toBeGreaterThan(docked.width + 30);
+  await expectTransparentSeparator();
+  await page.mouse.up();
   await expect.poll(async () => Math.abs((await relativeArtwork()).x - beforeResize.x)).toBeLessThan(3);
   const resized = await relativeArtwork();
   expect(Math.abs(resized.x - beforeResize.x)).toBeLessThan(3);
@@ -73,22 +84,27 @@ test("工具栏入口与同一聊天：首访、草稿光标、阅读位置与�
   await close.click();
   await page.reload(); await expect(assistantTool(page)).toBeVisible();
   await openZhiya(page); await expect(input).toHaveValue("下一轮的中文设计草稿，先不要发送");
-  expect((await elementBox(sidebar)).width).toBeGreaterThan(430);
+  const restored = await elementBox(sidebar);
+  expect(restored.width).toBeGreaterThan(430);
+  await separator.press("ArrowLeft");
+  await expect(separator).toBeFocused();
+  await expect.poll(async () => (await elementBox(sidebar)).width).toBeGreaterThan(restored.width);
+  expect(await separator.evaluate(node => getComputedStyle(node, "::after").content)).toBe('""');
   expect(state.mutations).toEqual([]);
   expect(state.errors).toEqual([]);
   expect(state.saves.every(save => !JSON.stringify(save.snapshot).includes("zhiya"))).toBe(true);
 });
 
 
-test("引用明确展开聊天，会话链接覆盖收起偏好", async ({ page }) => {
-  const state = await prepareZhiya(page);
+test("打开助手同步画布已有选择，会话链接覆盖收起偏好", async ({ page }) => {
+  const state = await prepareZhiya(page, { count: 4 });
   await loadZhiya(page);
-  const art = await page.getByRole("group", { name: "通勤外套 1", exact: true }).boundingBox();
-  if (!art) throw new Error("作品未出现");
-  await page.mouse.click(art.x + art.width / 2, art.y + art.height / 2);
-  await page.getByRole("button", { name: "引用到助手", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "描述设计需求" })).toBeVisible();
-  await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("通勤外套 1");
+  const text = await elementBox(page.getByLabel("设计灵感 4", { exact: true }));
+  await page.mouse.click(text.x + text.width * 0.025, text.y + text.height * 0.025);
+  await expect(page.getByRole("toolbar", { name: "所选对象操作", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "描述设计需求" })).toBeHidden();
+  await openZhiya(page);
+  await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("设计灵感 4");
   await page.getByRole("button", { name: "收起设计助手", exact: true }).click();
   await expect(assistantTool(page)).toHaveAttribute("aria-expanded", "false");
   await page.goto(`/${PROJECT}?conversationId=visual-chat`);

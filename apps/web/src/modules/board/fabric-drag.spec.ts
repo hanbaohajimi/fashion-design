@@ -188,7 +188,7 @@ describe("sketch eraser geometry", () => {
 });
 
 describe("finalized fashion sketch", () => {
-  it("把可编辑草图纸转换成单张手动廓形图片记录", () => {
+  it("把可编辑草图纸转换成单张保留名称的图片记录", () => {
     const frame = {
       id: "shape:sketch-paper",
       index: "a1",
@@ -196,11 +196,11 @@ describe("finalized fashion sketch", () => {
       meta: {
         fashionSketch: true,
         sketchDirty: true,
-        sketchTitle: "廓形草图 04",
+        sketchTitle: "织纹探索 04",
       },
       opacity: 1,
       parentId: "page:page",
-      props: { h: 860, name: "廓形草图 04", w: 640 },
+      props: { h: 860, name: "织纹探索 04", w: 640 },
       rotation: 0,
       type: "frame",
       typeName: "shape",
@@ -226,6 +226,7 @@ describe("finalized fashion sketch", () => {
       props: {
         fileId: "file-sketch",
         role: "reference",
+        title: "织纹探索 04",
         url: "/api/files/file-sketch/thumbnail/1024",
       },
       type: "fashion-image",

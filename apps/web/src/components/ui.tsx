@@ -34,6 +34,7 @@ import { createPortal } from "react-dom";
 import { userFacingError } from "./user-facing-error";
 import { useTooltipGroup } from "./tooltip-group";
 import { Select, ChoiceSelect, RadioGroup, Switch } from "./choice-controls";
+import WarmTooltip from "./WarmTooltip";
 export { Select, ChoiceSelect, RadioGroup, Switch };
 export type { ChoiceOption, ChoiceSelectProps, RadioGroupProps } from "./choice-controls";
 export { TooltipGroup } from "./tooltip-group";
@@ -60,6 +61,7 @@ export function Button({
   children,
   disabled,
   type = "button",
+  title,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   readonly variant?: "primary" | "secondary" | "ghost" | "danger";
@@ -107,7 +109,7 @@ export function Button({
       ) : null}
     </>
   );
-  return (
+  const button = (
     <button
       {...props}
       {...(interaction === "ripple"
@@ -189,6 +191,7 @@ export function Button({
       ) : null}
     </button>
   );
+  return title ? <WarmTooltip asChild content={title}>{button}</WarmTooltip> : button;
 }
 
 export function InlineIcon({ children }: { readonly children: ReactNode }) {

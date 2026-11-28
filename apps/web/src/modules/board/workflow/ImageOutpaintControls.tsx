@@ -7,7 +7,7 @@ import {
   resizeOutpaintFrame,
 } from "./image-outpaint";
 import styles from "./image-outpaint.module.css";
-import workspace from "./image-workspace.module.css";
+import markupStyles from "./image-markup.module.css";
 
 export function ImageOutpaintControls({
   frame,
@@ -68,139 +68,33 @@ export function ImageOutpaintControls({
           ),
     );
   };
-  return (
-    <>
-      <div className={styles.content}>
-        {methodControl}
-        <p>拖动原图安排位置，拉动右下角扩展画布。棋盘格区域将由 AI 补全。</p>
-        <fieldset className={styles.controls} disabled={locked || unavailable}>
-          <legend className={workspace.srOnly}>扩图设置</legend>
-          <div className={styles.pair}>
-            <button
-              type="button"
-              onClick={() => size && update(initialOutpaintFrame(size))}
-            >
-              四周留白
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                size &&
-                update(
-                  moveOutpaintFrame(
-                    frame,
-                    size,
-                    (frame.width - size.width) / 2,
-                    (frame.height - size.height) / 2,
-                  ),
-                )
-              }
-            >
-              原图居中
-            </button>
-          </div>
-          <div className={styles.pair}>
-            {(["width", "height", "left", "top"] as const).map((key) => (
-              <label key={key}>
-                {
-                  {
-                    width: "画布宽度",
-                    height: "画布高度",
-                    left: "原图左边距",
-                    top: "原图上边距",
-                  }[key]
-                }
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={key === "width" || key === "height" ? 256 : 0}
-                  max={
-                    key === "width" || key === "height"
-                      ? 2048
-                      : key === "left"
-                        ? Math.max(0, frame.width - (size?.width ?? 0))
-                        : Math.max(0, frame.height - (size?.height ?? 0))
-                  }
-                  step={key === "width" || key === "height" ? 16 : 1}
-                  value={input?.key === key ? input.text : frame[key]}
-                  aria-describedby={hint}
-                  onFocus={(event) =>
-                    event.currentTarget.scrollIntoView({
-                      block: "center",
-                      inline: "nearest",
-                    })
-                  }
-                  onChange={(event) =>
-                    setInput({ key, text: event.currentTarget.value })
-                  }
-                  onBlur={commitInput}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      commitInput();
-                    }
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      setInput(null);
-                    }
-                  }}
-                />
-              </label>
-            ))}
-          </div>
-          <small id={hint}>
-            完成输入后，边长按 16 px 对齐，边距限定在画布内。
-          </small>
-          <label>
-            扩图要求
-            <textarea
-              value={prompt}
-              maxLength={1000}
-              onFocus={(event) =>
-                event.currentTarget.scrollIntoView({
-                  block: "center",
-                  inline: "nearest",
-                })
-              }
-              onChange={(event) => onPrompt(event.target.value)}
-            />
-          </label>
-          <details className={styles.help}>
-            <summary>键盘操作与尺寸范围</summary>
-            <p>
-              聚焦原图后，方向键移动 1 px，Shift 加快至 10
-              px；聚焦边界后，方向键调整 16 px，Shift 调整 64 px。拖动时按
-              Escape 撤回。
-            </p>
-            <p>
-              最长边 2048 px，至少 65.5 万像素，长宽比不超过
-              3:1。原图区域与透明度会保留。
-            </p>
-          </details>
-        </fieldset>
-      </div>
+  return <>
+    {methodControl}
+    <fieldset className={styles.controls} aria-label="扩图设置" disabled={locked || unavailable}>
+      {(["width", "height", "left", "top"] as const).map(key => {
+        const dimension = key === "width" || key === "height";
+        const label = { width: "画布宽度", height: "画布高度", left: "原图左边距", top: "原图上边距" }[key];
+        return <label key={key}>{label}
+          <input type="number" min={dimension ? 256 : 0}
+            max={dimension ? 2048 : key === "left" ? frame.width - (size?.width ?? 0) : frame.height - (size?.height ?? 0)}
+            step={dimension ? 16 : 1} value={input?.key === key ? input.text : frame[key]}
+            aria-describedby={hint} onChange={event => setInput({ key, text: event.currentTarget.value })}
+            onBlur={commitInput} onKeyDown={event => {
+              if (event.key === "Enter") { event.preventDefault(); commitInput(); }
+              if (event.key === "Escape") { event.preventDefault(); setInput(null); }
+            }} />
+        </label>;
+      })}
+      <label>扩图要求<textarea rows={1} value={prompt} maxLength={1000} onChange={event => onPrompt(event.currentTarget.value)} /></label>
       <div className={styles.actions}>
-        <div className={styles.output}>
-          <span>输出尺寸</span>
-          <strong>
-            {frame.width} × {frame.height} px
-          </strong>
-        </div>
-        {problem ? (
-          <p id={problemId} role="status">
-            {problem}
-          </p>
-        ) : null}
-        <button
-          type="button"
-          className={workspace.primary}
-          disabled={locked || Boolean(problem)}
-          aria-describedby={problem ? problemId : undefined}
-          onClick={onSubmit}
-        >
-          {busy ? "正在提交…" : "生成扩图版本"}
-        </button>
+        <button type="button" onClick={() => size && update(initialOutpaintFrame(size))}>四周留白</button>
+        <button type="button" onClick={() => size && update(moveOutpaintFrame(frame, size,
+          (frame.width - size.width) / 2, (frame.height - size.height) / 2))}>原图居中</button>
       </div>
-    </>
-  );
+    </fieldset>
+    <span className={markupStyles.visuallyHidden} id={hint}>拖动原图调整位置，拉动右下角扩展边界。尺寸按 16 像素对齐。</span>
+    <button type="button" className={markupStyles.apply} disabled={locked || Boolean(problem)}
+      aria-describedby={problem ? problemId : undefined} aria-label="生成扩图版本" onClick={onSubmit}>{busy ? "正在提交…" : "生成扩图"}</button>
+    {problem ? <span id={problemId} className={styles.issue} role="status">{problem}</span> : null}
+  </>;
 }

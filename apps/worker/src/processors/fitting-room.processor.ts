@@ -1,4 +1,7 @@
-import { AmuxVideoError, ArkHttpError, type AmuxClaudeJsonClient, type ArkSeedanceVideo } from "@fashion/ai";
+import {
+  ARK_VIDEO_PORTRAIT_REJECTED, WAN_MEDIA_UNREACHABLE, AmuxVideoError, ArkHttpError, fittingOrbitInputUrl,
+  fittingOrbitSourceConfig, type AmuxClaudeJsonClient, type ArkSeedanceVideo,
+} from "@fashion/ai";
 import { Prisma, type FittingOrbit, type PrismaClient } from "@fashion/db";
 import {
   FITTING_ROOM_ATLAS_VERSION, FITTING_ROOM_ORIGIN, fittingHotspotsSchema, fittingOrbitFrameKey,
@@ -16,11 +19,26 @@ const POLL_INTERVAL_MS = 12_000;
 const SUBMISSION_GRACE_MS = 110_000;
 const POLL_DEADLINE_MS = 45 * 60_000;
 const future = (interval: number) => new Date(Date.now() + interval);
+const wanSourceConfig = () => process.env.AMUX_API_KEY?.trim() ? fittingOrbitSourceConfig() : null;
+const isPortraitRejection = (error: unknown) =>
+  error instanceof ArkHttpError && error.status === 400 && error.code === ARK_VIDEO_PORTRAIT_REJECTED;
+const portraitFailure = {
+  status: "failed",
+  errorCode: "INPUT_PORTRAIT_REVIEW",
+  error: "试穿图触发了真人肖像审核，当前未配置 Wan 后备生成",
+};
+const portraitFailureUpdate = () => process.env.AMUX_API_KEY?.trim() &&
+  (process.env.FITTING_ROOM_PROVIDER_MEDIA_SECRET?.trim().length ?? 0) >= 32 &&
+  process.env.FITTING_ROOM_PROVIDER_MEDIA_ORIGIN?.trim() === "auto" ? {
+    status: "failed",
+    errorCode: WAN_MEDIA_UNREACHABLE,
+    error: "Wan 的 HTTPS 素材入口正在连接，请稍后重新生成",
+  } : portraitFailure;
 
 export function createFittingRoomProcessor(
   db: PrismaClient,
   storage: Pick<ThumbnailStorage, "get" | "put" | "delete">,
-  video: Pick<ArkSeedanceVideo, "submit" | "retrieve" | "download">,
+  video: Pick<ArkSeedanceVideo, "submit" | "submitWan" | "retrieve" | "download">,
   vision: AmuxClaudeJsonClient,
   queue: Pick<Queue<FittingOrbitJob>, "add">,
 ) {
@@ -48,8 +66,31 @@ export function createFittingRoomProcessor(
     });
   }
 
+  function submitWan(orbit: FittingOrbit, submittedAt: Date, config: NonNullable<ReturnType<typeof wanSourceConfig>>) {
+    const imageUrl = fittingOrbitInputUrl({ id: orbit.id, frontAssetId: orbit.frontAssetId, submittedAt }, config);
+    return video.submitWan(imageUrl, orbit.prompt, `fitting-room-wan-${orbit.id}`);
+  }
+
+  async function saveSubmission(orbitId: string, submittedAt: Date, send: () => Promise<string>) {
+    const where = { id: orbitId, status: "submitting", providerTaskId: null, submittedAt };
+    let providerTaskId: string;
+    try {
+      providerTaskId = await send();
+    } catch (error) {
+      const status = error instanceof ArkHttpError || error instanceof AmuxVideoError ? error.status : undefined;
+      const rejected = status !== undefined && status >= 400 && status < 500 && status !== 408;
+      await db.fittingOrbit.updateMany({ where, data: isPortraitRejection(error) ? portraitFailureUpdate() : {
+        status: rejected ? "failed" : "needs_attention",
+        errorCode: rejected ? "PROVIDER_REJECTED" : "SUBMISSION_UNKNOWN",
+        error: rejected ? "视频服务未接受这次生成，请稍后重试" : "视频服务的提交结果待核对",
+      } });
+      return;
+    }
+    await db.fittingOrbit.updateMany({ where,
+      data: { providerTaskId, status: "polling", pollAfter: future(20_000) } });
+  }
+
   async function submit(orbit: FittingOrbit) {
-    const submittedAt = new Date();
     let image: Buffer;
     try {
       image = await storage.get(orbit.frontObjectKey);
@@ -57,21 +98,39 @@ export function createFittingRoomProcessor(
       await save(orbit, { status: "failed", errorCode: "MEDIA_INPUT", error: "无法读取用于制作 360° 的试穿图" });
       return;
     }
+    const submittedAt = new Date();
     const claimed = await save(orbit, { status: "submitting", submittedAt });
     if (!claimed.count) return;
-    try {
-      const providerTaskId = await video.submit(image, orbit.prompt);
-      await db.fittingOrbit.updateMany({ where: { id: orbit.id, status: "submitting" },
-        data: { providerTaskId, status: "polling", pollAfter: future(20_000) } });
-    } catch (error) {
-      const rejected = error instanceof ArkHttpError &&
-        error.status >= 400 && error.status < 500 && error.status !== 408;
-      await db.fittingOrbit.updateMany({ where: { id: orbit.id, status: "submitting", providerTaskId: null }, data: {
-        status: rejected ? "failed" : "needs_attention",
-        errorCode: rejected ? "PROVIDER_REJECTED" : "SUBMISSION_UNKNOWN",
-        error: rejected ? "视频服务未接受这次生成，请稍后重试" : "视频服务的提交结果待核对",
-      } });
+    await saveSubmission(orbit.id, submittedAt, async () => {
+      try {
+        return await video.submit(image, orbit.prompt);
+      } catch (error) {
+        if (!isPortraitRejection(error)) throw error;
+        const config = wanSourceConfig();
+        if (!config) throw error;
+        return submitWan(orbit, submittedAt, config);
+      }
+    });
+  }
+
+  async function handleProviderFailure(orbit: FittingOrbit, errorCode: string | undefined) {
+    if (errorCode === WAN_MEDIA_UNREACHABLE) {
+      await save(orbit, { status: "failed", errorCode, error: "Wan 无法读取签名试穿图，请检查 HTTPS 素材入口" });
+      return;
     }
+    if (errorCode !== ARK_VIDEO_PORTRAIT_REJECTED) {
+      await save(orbit, { status: "failed", errorCode: "PROVIDER_FAILED", error: "视频生成未成功，可以重新生成" });
+      return;
+    }
+    const config = wanSourceConfig();
+    if (!config) {
+      await save(orbit, portraitFailureUpdate());
+      return;
+    }
+    const submittedAt = new Date();
+    const claimed = await save(orbit, { status: "submitting", providerTaskId: null, submittedAt, pollAfter: null });
+    if (!claimed.count) return;
+    await saveSubmission(orbit.id, submittedAt, () => submitWan(orbit, submittedAt, config));
   }
 
   async function poll(orbit: FittingOrbit) {
@@ -79,8 +138,7 @@ export function createFittingRoomProcessor(
     try {
       const result = await video.retrieve(orbit.providerTaskId);
       if (result.status === "failed") {
-        await save(orbit, { status: "failed", errorCode: "PROVIDER_FAILED", error: "视频生成未成功，可以重新生成" });
-        return;
+        return handleProviderFailure(orbit, result.errorCode);
       }
       if (result.status === "succeeded" && result.videoUrl) {
         const videoKey = `fitting-room/orbits/${orbit.id}/source.mp4`;
@@ -127,7 +185,7 @@ export function createFittingRoomProcessor(
       });
     } catch (error) { await discard(); throw error; }
     const manifest: FittingOrbitManifest = { ...grid, atlasVersion: FITTING_ROOM_ATLAS_VERSION, atlasId,
-      ...("manifest" in calibration ? { previousAtlas: calibration.manifest.foreground ? "cutout" : "white" } : {}) };
+      ...("manifest" in calibration ? { previousManifest: calibration.manifest } : {}) };
     // Publish only a complete set. Concurrent attempts never write into each other's images.
     const saved = await save(orbit, { status: "ready", manifest, error: null, errorCode: null });
     if (!saved.count) await discard();
@@ -138,7 +196,7 @@ export function createFittingRoomProcessor(
     return Promise.all([0, 1, 2, 3].map(async quarter => {
       const frame = quarter * grid.frameCount / 4;
       const tile = frame % capacity;
-      const sheet = await storage.get(fittingOrbitFrameKey(id, Math.floor(frame / capacity)));
+      const sheet = await storage.get(fittingOrbitFrameKey(id, Math.floor(frame / capacity), grid.atlasId, grid.atlasVersion));
       return sharp(sheet).extract({ left: tile % grid.columns * grid.frameWidth,
         top: Math.floor(tile / grid.columns) * grid.frameHeight, width: grid.frameWidth, height: grid.frameHeight }).png().toBuffer();
     }));
@@ -192,7 +250,7 @@ export function createFittingRoomProcessor(
     if (!orbit) return;
     if ("upgradeOrbitId" in job) {
       const old = fittingOrbitManifestSchema.safeParse(orbit.manifest);
-      if (orbit.status !== "ready" || !orbit.videoKey || !old.success || old.data.atlasVersion) return;
+      if (orbit.status !== "ready" || !orbit.videoKey || !old.success || old.data.atlasVersion === FITTING_ROOM_ATLAS_VERSION) return;
       await publishAtlas(orbit, orbit.videoKey, {
         manifest: old.data, publishedViews: () => publishedViews(orbit.id, old.data),
       });

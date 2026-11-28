@@ -127,7 +127,7 @@ services:
       AMUX_API_KEY: ${AMUX_API_KEY:-}
       AMUX_BASE_URL: ${AMUX_BASE_URL:-https://gateway.amux.ai/v1}
       AMUX_CLAUDE_MODEL: ${AMUX_CLAUDE_MODEL:-anthropic/claude-opus-5-5}
-      RUNWAY_MUSIC_ENABLED: ${RUNWAY_MUSIC_ENABLED:-false}
+      RUNWAY_MUSIC_ENABLED: ${RUNWAY_MUSIC_ENABLED:-true}
       RUNWAY_LLM_BASE_URL: ${RUNWAY_LLM_BASE_URL:-https://openrouter.ai/api/v1}
       RUNWAY_LLM_MODEL: ${RUNWAY_LLM_MODEL:-openai/gpt-4o}
       RUNWAY_LLM_API_KEY: ${RUNWAY_LLM_API_KEY:-}

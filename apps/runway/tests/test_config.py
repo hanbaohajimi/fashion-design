@@ -77,6 +77,21 @@ def test_provider_mode_whitespace_matches_api_normalization(monkeypatch):
     assert Settings.from_env().mode == "live"
 
 
+@pytest.mark.parametrize(("setting", "enabled"), [(None, True), ("", True), ("false", False)])
+def test_music_defaults_to_enabled_and_respects_explicit_disable(monkeypatch, setting, enabled):
+    monkeypatch.setenv("RUNWAY_PROVIDER_MODE", "live")
+    monkeypatch.setenv("RUNWAY_MUSIC_PROVIDER", "minimax")
+    if setting is None:
+        monkeypatch.delenv("RUNWAY_MUSIC_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("RUNWAY_MUSIC_ENABLED", setting)
+    monkeypatch.setenv("RUNWAY_MUSIC_API_KEY", "")
+    assert Settings.from_env().music_enabled is enabled
+    assert not Settings.from_env().capabilities()["music"]
+    monkeypatch.setenv("RUNWAY_MUSIC_API_KEY", "music-fixture")
+    assert Settings.from_env().capabilities()["music"] is enabled
+
+
 @pytest.mark.parametrize("value", ["public;DROP SCHEMA public", "a-b", "UPPER"])
 def test_checkpoint_schema_is_identifier(monkeypatch, value):
     monkeypatch.setenv("RUNWAY_CHECKPOINT_SCHEMA", value)

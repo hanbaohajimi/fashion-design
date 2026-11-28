@@ -1,6 +1,8 @@
+import { chooseAdvancedImageTool, expectImageFact } from "./image-workspace-controls";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator } from "@playwright/test";
 import { prepareImageOrientation } from "./image-orientation-fixture";
+import { canvasAction } from "./canvas-workspace-controls";
 import { elementBox } from "./zhiya-fixture";
 
 test.setTimeout(90_000);
@@ -28,10 +30,8 @@ for (const width of [1440, 390, 320]) {
     const state = await prepareImageOrientation(page, width);
     await state.open();
     const workspace = page.getByRole("dialog", { name: "图片工作区" });
-    await workspace
-      .getByRole("button", { name: "旋转与翻转", exact: true })
-      .click();
-    const panel = workspace.getByRole("complementary", {
+    await chooseAdvancedImageTool(workspace, "旋转与翻转");
+    const panel = workspace.getByRole("toolbar", {
       name: "图片工具参数",
     });
     await expect(
@@ -87,7 +87,7 @@ for (const width of [1440, 390, 320]) {
     expect(
       (await elementBox(panel.getByRole("button", { name: "向右旋转 90 度" })))
         .height,
-    ).toBeGreaterThanOrEqual(width < 768 ? 44 : 32);
+    ).toBeGreaterThanOrEqual(32);
     if (process.env.IMAGE_ORIENTATION_DEMO) await page.waitForTimeout(1800);
     await panel.getByRole("button", { name: "保存为新版本" }).click();
     await expect.poll(() => state.commands.length).toBe(1);
@@ -103,28 +103,12 @@ for (const width of [1440, 390, 320]) {
     });
     expect(state.results.size).toBe(1);
     if (width < 768) {
-      await workspace
-        .getByRole("button", { name: "导出", exact: true })
-        .click();
-      await expect(
-        workspace.getByRole("button", { name: "下载图片", exact: true }),
-      ).toBeInViewport({ ratio: 1 });
-      await expect(
-        workspace.getByRole("button", { name: "分享链接", exact: true }),
-      ).toBeVisible();
-      await expect(
-        workspace.getByRole("link", { name: "保存为款式", exact: true }),
-      ).toHaveCount(0);
-      await page.keyboard.press("Escape");
-      await expect(
-        workspace.getByRole("button", { name: "导出", exact: true }),
-      ).toBeFocused();
+      await expect(workspace.getByRole("button", { name: "下载图片", exact: true })).toBeInViewport({ ratio: 1 });
     }
     await workspace.getByRole("button", { name: "关闭图片工作区" }).click();
     await expect(workspace).toBeHidden();
     await expect(page.getByText("新的设计方案已到达", { exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "更多白板操作", exact: true }).click();
-    await page.getByRole("button", { name: "查看全图", exact: true }).click();
+    await canvasAction(page, "查看全图");
     await state.open("外套调整 1");
     await expect(
       workspace.getByAltText("外套调整 1", { exact: true }),
@@ -150,9 +134,7 @@ test("关闭与重新进入保留方向草稿，复位后不再恢复", async ({
   const state = await prepareImageOrientation(page);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  await workspace
-    .getByRole("button", { name: "旋转与翻转", exact: true })
-    .click();
+  await chooseAdvancedImageTool(workspace, "旋转与翻转");
   await workspace.getByLabel("旋转角度", { exact: true }).fill("-12.5");
   await workspace.getByRole("button", { name: "垂直翻转" }).click();
   await workspace.getByRole("button", { name: "关闭图片工作区" }).click();
@@ -178,9 +160,7 @@ test("未确认的提交可用同一操作重试，恢复期间禁止再次创�
   const state = await prepareImageOrientation(page);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  await workspace
-    .getByRole("button", { name: "旋转与翻转", exact: true })
-    .click();
+  await chooseAdvancedImageTool(workspace, "旋转与翻转");
   await workspace.getByRole("button", { name: "向左旋转 90 度" }).click();
   state.failNextSubmission();
   await workspace.getByRole("button", { name: "保存为新版本" }).click();
@@ -210,8 +190,7 @@ test("数字裁剪保持画面比例，切换工具和刷新后保留范围", as
   const state = await prepareImageOrientation(page);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  const resize = workspace.getByRole("button", { name: "调整大小", exact: true });
-  await resize.click();
+  await chooseAdvancedImageTool(workspace, "精确尺寸与裁剪");
   await workspace.getByRole("radio", { name: "裁剪", exact: true }).click();
   const width = workspace.getByLabel("裁剪宽度", { exact: true });
   const height = workspace.getByLabel("裁剪高度", { exact: true });
@@ -231,7 +210,7 @@ test("数字裁剪保持画面比例，切换工具和刷新后保留范围", as
   await expect(outputWidth).toHaveValue("240");
   await expect(outputHeight).toHaveValue("320");
   await workspace.getByRole("button", { name: "收起工具" }).click();
-  await resize.click();
+  await chooseAdvancedImageTool(workspace, "精确尺寸与裁剪");
   await expect(left).toHaveValue("71");
   await workspace.getByRole("radio", { name: "缩放尺寸", exact: true }).click();
   await expect(outputWidth).toHaveValue("600");
@@ -251,7 +230,7 @@ test("数字裁剪保持画面比例，切换工具和刷新后保留范围", as
     crop: { left: 71, top: 0, width: 300, height: 400 },
   });
   await workspace.getByRole("button", { name: "查看编辑结果" }).click();
-  await expect(workspace.getByText("240 × 320", { exact: true })).toBeVisible();
+  await expectImageFact(workspace, "240 × 320");
   expect(state.errors).toEqual([]);
 });
 
@@ -259,7 +238,7 @@ test("原图和工作流暂时不可读时仍能确认已提交的操作", async
   const state = await prepareImageOrientation(page);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  await workspace.getByRole("button", { name: "旋转与翻转", exact: true }).click();
+  await chooseAdvancedImageTool(workspace, "旋转与翻转");
   await workspace.getByRole("button", { name: "向右旋转 90 度" }).click();
   state.failNextSubmission();
   await workspace.getByRole("button", { name: "保存为新版本" }).click();
@@ -281,9 +260,7 @@ test("减弱动态、键盘和短屏仍能预览、复位与保存", async ({ pa
   await page.emulateMedia({ reducedMotion: "reduce" });
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  await workspace
-    .getByRole("button", { name: "旋转与翻转", exact: true })
-    .click();
+  await chooseAdvancedImageTool(workspace, "旋转与翻转");
   await workspace.getByLabel("旋转角度", { exact: true }).focus();
   await page.keyboard.press("ArrowUp");
   await expect(workspace.getByLabel("旋转角度", { exact: true })).toHaveValue(

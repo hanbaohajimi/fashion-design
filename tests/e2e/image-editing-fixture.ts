@@ -1,3 +1,4 @@
+import sharp from "../../apps/worker/node_modules/sharp";
 import { expect, type Page } from "@playwright/test";
 import {
   canvasCommandSchema,
@@ -18,6 +19,14 @@ export async function prepareImageEditing(page: Page, width = 1440, height = 900
   let hold: Promise<void> | null = null;
   let release: (() => void) | undefined;
   let uploadFailure = false;
+  let deferResult = false;
+  let finishResult: (() => void) | undefined;
+  await page.route(`**/api/projects/${PROJECT}/workflow/nodes/edit-tool-*/history`, route => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-2);
+    const status = state.getGraph().nodes.find(node => node.id === id)?.status ?? "running";
+    return route.fulfill({ json: { items: [{ id: `attempt-${id}`, ordinal: 1, status,
+      generationTaskId: `job-${id}`, error: null, createdAt: NOW, request: {} }] } });
+  });
   const file = {
     id: "edit-mask",
     name: "局部修改蒙版.png",
@@ -84,7 +93,10 @@ export async function prepareImageEditing(page: Page, width = 1440, height = 900
         expect(sourceNode?.payload.assetId).toBe("look-0");
         const bytes = state.assets.get("look-0");
         if (!bytes) throw new Error("原图缺失");
-        state.assets.set(resultId, bytes);
+        const reframe = parsed.parameters.intent === "reframe";
+        const imageWidth = reframe ? Number(parsed.parameters.width) : 600;
+        const imageHeight = reframe ? Number(parsed.parameters.height) : 800;
+        state.assets.set(resultId, reframe ? await sharp(bytes).resize(imageWidth, imageHeight, { fit: "contain", background: "#fff" }).png().toBuffer() : bytes);
         state.replaceGraph({
           ...graph,
           revision: graph.revision + 1,
@@ -118,8 +130,8 @@ export async function prepareImageEditing(page: Page, width = 1440, height = 900
                 rootAssetId: "look-0",
                 executionId: parsed.mutationId,
                 imageUrl: `/api/design-assets/${resultId}/content`,
-                imageWidth: 600,
-                imageHeight: 800,
+                imageWidth,
+                imageHeight,
               },
             },
           ],
@@ -141,6 +153,24 @@ export async function prepareImageEditing(page: Page, width = 1440, height = 900
             },
           ],
         });
+        if (deferResult) {
+          deferResult = false;
+          const completed = state.getGraph();
+          const result = completed.nodes.find(node => node.id === resultId);
+          const output = completed.edges.find(edge => edge.targetNodeId === resultId);
+          if (!result || !output) throw new Error("缺少画幅任务的输出节点或连线");
+          state.replaceGraph({ ...completed,
+            nodes: completed.nodes.filter(node => node.id !== resultId).map(node => node.id === nodeId ? { ...node, status: "queued" } : node),
+            edges: completed.edges.filter(edge => edge.id !== output.id),
+          });
+          finishResult = () => {
+            const latest = state.getGraph();
+            state.replaceGraph({ ...latest, revision: latest.revision + 1,
+              nodes: [...latest.nodes.map(node => node.id === nodeId ? { ...node, status: "completed" } : node), result],
+              edges: [...latest.edges, output],
+            });
+          };
+        }
         receipts.set(parsed.mutationId, nodeId);
       }
       if (loseResponse) {
@@ -160,6 +190,8 @@ export async function prepareImageEditing(page: Page, width = 1440, height = 900
     commands,
     masks,
     receipts,
+    deferNextResult: () => { deferResult = true; },
+    finishResult: () => { finishResult?.(); finishResult = undefined; },
     loseNextResponse: () => {
       loseResponse = true;
     },

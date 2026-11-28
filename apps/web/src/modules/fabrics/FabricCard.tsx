@@ -27,6 +27,7 @@ import {
   FabricDetailsEditor,
   FabricDetailsSummary,
 } from "./FabricDetailsEditor";
+import { TooltipButton } from "../../components/WarmTooltip";
 
 const FABRIC_IMAGE_ACCEPT =
   "image/jpeg,image/png,image/webp,image/heic,image/heif";
@@ -483,14 +484,14 @@ export function FabricCard({
         >
           <header>
             <h2>{manageable ? "管理面料" : "面料档案"}</h2>
-            <button
+            <TooltipButton
               aria-label="关闭"
               disabled={saving}
               onClick={() => setDialogOpen(false)}
               type="button"
             >
               ×
-            </button>
+            </TooltipButton>
           </header>
           <div className={styles.fabricDialogImage}>
             <ImagePreview alt={label} src={fabric.mainImageUrl} />

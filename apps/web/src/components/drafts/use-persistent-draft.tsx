@@ -8,20 +8,39 @@ export interface DraftScope { accountId: string; projectId: string; editor: stri
 const Scope = createContext<DraftScope | null>(null);
 export const useDraftScope = () => useContext(Scope);
 const Reports = createContext<((key: string, node: ReactNode) => void) | null>(null);
+const RecoveryNotices = createContext<Record<string, ReactNode>>({});
+const isConflictNotice = (node: ReactNode) => isValidElement<{ draft: { conflict: unknown } }>(node) && Boolean(node.props.draft.conflict);
+
+export function DraftConflictNotices({ objectSuffix }: { objectSuffix: string }) {
+  const reports = useContext(RecoveryNotices);
+  return Object.entries(reports).filter(([key, node]) =>
+    isConflictNotice(node) && (JSON.parse(key) as string[])[3]?.endsWith(objectSuffix)
+  ).map(([key, node]) => <div key={key}>{node}</div>);
+}
+
 export function DraftScopeProvider({ scope, children }: { scope: DraftScope | null; children: ReactNode }) {
   const [reports, setReports] = useState<Record<string, ReactNode>>({});
   const report = useCallback((key: string, node: ReactNode) => setReports(current => {
     return node ? { ...current, [key]: node } : Object.fromEntries(Object.entries(current).filter(([id]) => id !== key));
   }), []);
-  return <Scope.Provider value={scope}><Reports.Provider value={report}>{children}
-    {Object.keys(reports).length ? <aside aria-label="本机草稿恢复" style={{ position: "fixed", bottom: 16, left: 16, maxWidth: "min(480px, calc(100vw - 32px))", maxHeight: "40dvh", overflow: "auto", zIndex: 45, padding: 8, background: "var(--color-paper)", border: "0.5px solid var(--color-border)", borderRadius: 8 }}><details><summary role="button" aria-label="本机草稿状态" style={{ cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center", fontSize: 12 }}>本机草稿状态{Object.values(reports).some(node => isValidElement<{ draft: { conflict: unknown } }>(node) && node.props.draft.conflict) ? "：有差异待核对" : ""}</summary>{Object.entries(reports).map(([key, node]) => <div key={key}>{node}</div>)}</details></aside> : null}
+  const entries = Object.entries(reports);
+  const hasConflict = entries.some(([, node]) => isConflictNotice(node));
+  return <Scope.Provider value={scope}><Reports.Provider value={report}><RecoveryNotices.Provider value={reports}>{children}</RecoveryNotices.Provider>
+    {entries.length > 0 && <aside aria-label="本机草稿恢复" style={{ position: "fixed", bottom: 16, left: 16, maxWidth: "min(480px, calc(100vw - 32px))", maxHeight: "40dvh", overflow: "auto", zIndex: 45, padding: 8, background: "var(--color-paper)", border: "0.5px solid var(--color-border)", borderRadius: 8 }}>
+      <details>
+        <summary role="button" style={{ cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center", fontSize: 12 }}>
+          {hasConflict ? "核对本机草稿" : "本机草稿暂未保存"}
+        </summary>
+        {entries.map(([key, node]) => <div key={key}>{node}</div>)}
+      </details>
+    </aside>}
   </Reports.Provider></Scope.Provider>;
 }
 
-export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline, objectKey = "new", enabled = true, notifyOnRestore = true, migrate }: {
+export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline, objectKey = "new", enabled = true, migrate, reportStorageFailure = true }: {
   value: T; restore: (value: T) => void; baseline: string; objectKey?: string; enabled?: boolean;
-  notifyOnRestore?: boolean;
   migrate?: (() => Promise<{ value: T; finish: () => Promise<void> } | undefined>) | undefined;
+  reportStorageFailure?: boolean | "dirty";
 }) {
   const baseline = normalizeDraftBaseline(serverBaseline);
   const scope = useContext(Scope);
@@ -36,7 +55,7 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
   const [conflict, setConflict] = useState<DraftRecord<T> | null>(null);
   const [showDiff, setShowDiff] = useState(false);
   const accountId = scope?.accountId;
-  const controller = useRef<{ key: string; flush: () => Promise<void>; checkpoint: (value: T, baseline: string) => Promise<void>; discard: () => Promise<void>; capture: (value: T, baseline: string) => void; getRevision: () => number; acknowledge: (value: T, expectedRevision?: number) => Promise<void> } | null>(null);
+  const controller = useRef<{ key: string; flush: () => Promise<void>; checkpoint: (value: T, baseline: string, requireSaved: boolean) => Promise<void>; discard: () => Promise<void>; capture: (value: T, baseline: string) => void; getRevision: () => number; acknowledge: (value: T, expectedRevision?: number) => Promise<void> } | null>(null);
   useEffect(() => {
     if (!key || !accountId) return;
     draftRepository.enableAccount(accountId);
@@ -47,6 +66,7 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
     let conflictCopy: DraftRecord<T> | undefined;
     let revision = 0;
     let saved = "";
+    let savedOnDisk = false;
     let acknowledged = "";
     let restoring: string | null = null;
     let base = live.current.baseline;
@@ -55,7 +75,8 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
     let timer: ReturnType<typeof setTimeout> | undefined;
     const initial = serializeDraft(live.current.value);
     const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("fashion-workspace-drafts");
-    const restoreRecord = (record: DraftRecord<T>) => {
+    const restoreRecord = (record: DraftRecord<T>, persisted: boolean) => {
+      savedOnDisk = persisted;
       revision = record.revision; saved = serializeDraft(record.value);
       if (sameDraftBaseline(saved, record.baseline)) {
         // A clean record may survive an interrupted acknowledgement. It must not
@@ -68,7 +89,7 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
         blocked = true; setConflict(record); setNotice("本机草稿与当前资料存在差异，请核对后继续。");
       } else {
         base = record.baseline; restoring = saved; live.current.restore(record.value);
-        setNotice(notifyOnRestore ? "已恢复本机草稿，尚未保存到项目。" : null);
+        setNotice(null);
       }
     };
     const initialization = Promise.all([draftRepository.read<T>(key), draftRepository.conflicts<T>(key)]).then(async ([record, copies]) => {
@@ -89,7 +110,7 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
         }
       }
       if (!active) return;
-      if (latest) restoreRecord(latest);
+      if (latest) restoreRecord(latest, latest !== cached);
       else saved = initial;
       if (copies[0]) { conflictCopy = copies[0]; blocked = true; setConflict(copies[0]); setNotice("另一个版本的本机草稿已保留，请核对差异。"); }
       loaded = true;
@@ -97,15 +118,18 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
     }).catch(() => {
       if (!active) return;
       const cached = draftRepository.memory<T>(key);
-      if (cached) restoreRecord(cached);
+      if (cached) restoreRecord(cached, false);
       loaded = true; setNotice("本机草稿暂未保存，当前内容仅保留在本页。");
       setLoadedOwner(hydrationOwner);
     });
-    const flush = (snapshot?: { value: T; baseline: string }) => {
+    const flush = (snapshot?: { value: T; baseline: string }, requireSaved = false) => {
       clearTimeout(timer);
-      queue = queue.then(async () => {
+      const operation = queue.then(async () => {
         await initialization;
-        if (!loaded || blocked) return;
+        if (!loaded || blocked) {
+          if (requireSaved) throw new Error("请先核对本机草稿。");
+          return;
+        }
         if (snapshot) owned = { ...owned, ...snapshot };
         else if (live.current.key === key) owned = { ...live.current };
         const signature = serializeDraft(owned.value);
@@ -115,25 +139,34 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
         if (restoring && signature === initial && signature !== restoring) return;
         restoring = null;
         if (acknowledged && signature === acknowledged) return;
-        if (signature === saved && currentBase === base) return;
+        if (signature === saved && currentBase === base && (!requireSaved || savedOnDisk)) return;
         // Clean drafts are removed only when the stored version is still ours.
         if (sameDraftBaseline(signature, currentBase)) {
-          if (revision) await draftRepository.remove(key, revision);
-          revision = 0; base = currentBase; saved = signature; return;
+          if (revision && !await draftRepository.remove(key, revision)) {
+            const current = await draftRepository.read<T>(key);
+            if (current) {
+              blocked = true;
+              if (active) { setConflict(current); setNotice("此草稿已在另一个标签页更新，请核对差异。"); }
+              throw new DraftConflict(current);
+            }
+          }
+          revision = 0; base = currentBase; saved = signature; savedOnDisk = true;
+          return;
         }
         if (currentBase !== base) base = currentBase;
         const record = { key, accountId: accountId, value: JSON.parse(signature) as T, baseline: base, revision, updatedAt: Date.now(), writer: draftWriter };
         draftRepository.remember(record);
         try {
           const result = await draftRepository.write(record, revision);
-          revision = result.revision; saved = signature;
-          channel?.postMessage({ key, writer: draftWriter });
+          revision = result.revision; saved = signature; savedOnDisk = true;
+          if (active) { setNotice(null); channel?.postMessage({ key, writer: draftWriter }); }
         } catch (error) {
           if (error instanceof DraftConflict) { blocked = true; if (active) { setConflict(error.current as DraftRecord<T>); setNotice("另一个标签页已修改此草稿，本页副本已保留。"); } }
-          else if (active) setNotice("本机草稿暂未保存，当前内容仅保留在本页。");
+          throw error;
         }
-      }).catch(() => { if (active) setNotice("本机草稿暂未保存，当前内容仅保留在本页。"); });
-      return queue;
+      });
+      queue = operation.catch(() => { if (active && !blocked) setNotice("本机草稿暂未保存，当前内容仅保留在本页。"); });
+      return requireSaved ? operation : queue;
     };
     const change = () => { clearTimeout(timer); timer = setTimeout(() => void flush(), 300); };
     const hidden = () => { if (document.hidden) void flush(); };
@@ -164,7 +197,7 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
         catch { if (active) setNotice("本机草稿暂未保存，当前内容仅保留在本页。"); }
       }
     };
-    controller.current = { key, acknowledge, getRevision: () => revision, checkpoint: (value, baseline) => flush({ value, baseline }), capture: (value, baseline) => { if (restoring === serializeDraft(value)) restoring = null; if (acknowledged && serializeDraft(value) !== acknowledged) acknowledged = ""; owned = { ...owned, value, baseline }; if (abandoned && sameDraftBaseline(serializeDraft(value), baseline)) { abandoned = false; blocked = false; saved = serializeDraft(value); base = baseline; } }, flush: async () => { change(); await flush(); }, discard };
+    controller.current = { key, acknowledge, getRevision: () => revision, checkpoint: (value, baseline, requireSaved) => flush({ value, baseline }, requireSaved), capture: (value, baseline) => { if (restoring === serializeDraft(value)) restoring = null; if (acknowledged && serializeDraft(value) !== acknowledged) acknowledged = ""; owned = { ...owned, value, baseline }; if (abandoned && sameDraftBaseline(serializeDraft(value), baseline)) { abandoned = false; blocked = false; saved = serializeDraft(value); base = baseline; } }, flush: async () => { change(); await flush(); }, discard };
     const unregister = registerDraftFlush(flush);
     const unregisterDiscard = registerDraftDiscard(key, async () => {
       await queue;
@@ -180,7 +213,7 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
       document.removeEventListener("visibilitychange", hidden);
       if (controller.current?.key === key) controller.current = null;
     };
-  }, [key, accountId, hydrationOwner, notifyOnRestore]);
+  }, [key, accountId, hydrationOwner]);
   useLayoutEffect(() => { if (controller.current?.key === key) controller.current.capture(value, baseline); }, [key, value, baseline]);
   const signature = serializeDraft(value);
   useEffect(() => {
@@ -191,12 +224,15 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
   const result = useMemo(() => ({
     ready, notice, conflict, showDiff, setShowDiff,
     dismiss: () => setNotice(null),
-    checkpoint: async (next: T, nextBaseline: string) => {
+    checkpoint: async (next: T, nextBaseline: string, requireSaved = false) => {
       const owner = controller.current;
-      if (!owner || owner.key !== key) return;
+      if (!owner || owner.key !== key) {
+        if (requireSaved) throw new Error("本机草稿尚未就绪。");
+        return;
+      }
       // A server save can be followed immediately by reload. Persist the new
       // baseline and the retained editor state before starting another request.
-      await owner.checkpoint(next, normalizeDraftBaseline(nextBaseline));
+      await owner.checkpoint(next, normalizeDraftBaseline(nextBaseline), requireSaved);
     },
     acknowledge: (submitted: T) => controller.current?.key === key ? controller.current.acknowledge(submitted) : undefined,
     captureAcknowledgement: async (submitted: T) => {
@@ -211,7 +247,9 @@ export function usePersistentDraft<T>({ value, restore, baseline: serverBaseline
     useLocal: async () => { const record = conflict; await controller.current?.discard(); if (record) live.current.restore(record.value); },
     continueEditing: async () => { await controller.current?.discard(); await controller.current?.flush(); },
   }), [ready, notice, conflict, showDiff, key]);
-  const node = useMemo(() => notice ? <DraftRecoveryNotice draft={result} current={JSON.parse(signature) as T} /> : null, [notice, result, signature]);
+  const node = useMemo(() => notice && (conflict || reportStorageFailure === true ||
+    reportStorageFailure === "dirty" && !sameDraftBaseline(signature, baseline))
+    ? <DraftRecoveryNotice draft={result} current={JSON.parse(signature) as T} /> : null, [notice, reportStorageFailure, conflict, baseline, result, signature]);
   useEffect(() => { if (key) report?.(key, node); return () => { if (key) report?.(key, null); }; }, [key, node, report]);
   return result;
 }

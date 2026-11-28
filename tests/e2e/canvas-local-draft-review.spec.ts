@@ -1,11 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PROJECT } from "../visual/fixtures";
 import { openCanvasFunction } from "./canvas-function-navigation";
-import { canvasAction } from "./canvas-workspace-controls";
+import { canvasAction, canvasZoom } from "./canvas-workspace-controls";
 import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
 
 type Snapshot = {
-  document: { store: Record<string, { id: string; typeName: string; type?: string; props?: Record<string, unknown> }> };
+  document: { store: Record<string, {
+    id: string; typeName: string; type?: string; parentId?: string;
+    props?: Record<string, unknown>; meta?: Record<string, unknown>; isLocked?: boolean;
+  }> };
   session: { pageStates: { camera?: { x: number; y: number; z: number } }[] };
 };
 const accountId = "visual-designer";
@@ -14,20 +17,24 @@ const cameraKey = `fashion:canvas-view:${accountId}:${PROJECT}`;
 const personalZoom = 1.5;
 
 async function baseline(page: Page) {
-  const state = await prepareZhiya(page, { realClock: true, count: 0 });
+  const state = await prepareZhiya(page, { realClock: true, count: 2 });
   await loadZhiya(page);
-  await canvasAction(page, "画框");
-  await page.mouse.move(420, 340); await page.mouse.down();
-  await page.mouse.move(720, 540, { steps: 10 }); await page.mouse.up();
+  await page.getByRole("button", { name: "选择工具", exact: true }).click();
+  await page.keyboard.press("Control+a");
+  await canvasAction(page, "分组");
   const captured = () => state.getCanvasDocument().snapshot as unknown as Snapshot;
-  const frame = () => Object.values(captured().document?.store ?? {}).find(row => row.type === "frame" || row.type === "fashion-frame");
-  await expect.poll(() => frame()?.id).toBeTruthy();
-  const id = frame()?.id;
-  if (!id) throw new Error("没有实际保存的画框");
+  const group = () => Object.values(captured().document?.store ?? {}).find(row => row.type === "group");
+  await expect.poll(() => group()?.id).toBeTruthy();
+  const id = group()?.id;
+  if (!id) throw new Error("没有实际保存的分组");
   // Seed only while the originating editor is unmounted, after its save/cleanup has finished.
   await page.goto("/projects");
   const snapshot = structuredClone(captured());
   if (!snapshot.session?.pageStates.length) throw new Error("缺少实际保存的会话视野");
+  const container = snapshot.document.store[id];
+  if (!container) throw new Error("缺少已保存的容器");
+  snapshot.document.store[id] = { ...container, type: "frame", props: { name: "原系列", w: 960, h: 620 } };
+  state.setCanvasSnapshot(snapshot);
   return { state, snapshot, id };
 }
 
@@ -74,10 +81,56 @@ async function storedDraftExists(page: Page) {
   }, draftKey);
 }
 
-async function expectPersonalZoom(page: Page) {
-  await canvasAction(page, "画布总览");
-  await expect(page.getByRole("application", { name: "画布总览导航" })).toHaveAttribute("data-zoom", String(personalZoom));
-}
+test("旧画框以分组载入，所选范围可以导出框内素材", async ({ page }) => {
+  const { state, snapshot, id } = await baseline(page);
+  const initialSaves = state.saves.length;
+  await loadZhiya(page);
+  await expect(page.getByText("原系列", { exact: true })).toHaveCount(0);
+  await openCanvasFunction(page, "画布对象");
+  const objects = page.getByRole("region", { name: "画布对象", exact: true });
+  const group = objects.locator(`[data-canvas-object-id="${id}"]`).getByRole("button", { name: "选择 原系列", exact: true });
+  await group.hover();
+  await expect(group).toHaveAccessibleDescription("分组");
+  await expect(group).not.toHaveAttribute("data-warm-tooltip-trigger");
+  await group.click();
+  const closeObjects = objects.getByRole("button", { name: "关闭画布对象", exact: true });
+  await closeObjects.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("关闭画布对象");
+  await closeObjects.click();
+  await openCanvasFunction(page, "导出画布 PNG", "选择范围");
+  const exportDialog = page.getByRole("dialog", { name: "导出画布 PNG", exact: true });
+  await exportDialog.getByRole("radio", { name: "所选对象", exact: true }).click();
+  await expect(exportDialog.getByRole("status")).toContainText("2 个可见对象");
+  await exportDialog.getByRole("button", { name: "取消", exact: true }).click();
+  expect(state.saves).toHaveLength(initialSaves);
+
+  await canvasAction(page, "复制所选对象");
+  await expect.poll(() => state.saves.length).toBeGreaterThan(initialSaves);
+  const saved = state.getCanvasDocument().snapshot as unknown as Snapshot;
+  expect(saved.document.store[id]?.type).toBe("group");
+  const originalChildren = Object.values(snapshot.document.store).filter(row => row.parentId === id);
+  expect(originalChildren).toHaveLength(2);
+  for (const child of originalChildren) expect(saved.document.store[child.id]).toMatchObject(child);
+});
+
+test("只有一个素材的旧画框退役后仍保护素材的锁定和隐藏状态", async ({ page }) => {
+  const { state, snapshot, id } = await baseline(page);
+  const frame = snapshot.document.store[id];
+  const [child, sibling] = Object.values(snapshot.document.store).filter(row => row.parentId === id);
+  if (!frame?.parentId || !child?.props || !sibling) throw new Error("缺少旧画框和素材");
+  frame.meta = { ...frame.meta, canvasHidden: true };
+  frame.isLocked = true;
+  sibling.parentId = frame.parentId;
+  child.props.title = "旧素材名称";
+  state.setCanvasSnapshot(snapshot);
+
+  await loadZhiya(page);
+  await openCanvasFunction(page, "画布对象");
+  const row = page.locator(`[data-canvas-object-id="${child.id}"]`);
+  await expect(row).toHaveAttribute("data-locked", "true");
+  await expect(row).toHaveAttribute("data-hidden", "true");
+  await expect(row).toContainText("通勤外套");
+});
 
 test("画布本机草稿与服务器修改同一画框时，可从工作区草稿入口核对并采用所选版本", async ({ page }) => {
   const { state, snapshot, id } = await baseline(page);
@@ -91,7 +144,7 @@ test("画布本机草稿与服务器修改同一画框时，可从工作区草�
   const row = page.locator(`[data-canvas-object-id="${id}"]`);
   await expect(row).toContainText("服务端袖型");
   const recovery = page.getByRole("complementary", { name: "本机草稿恢复" });
-  await recovery.getByRole("button", { name: "本机草稿状态" }).click();
+  await recovery.getByRole("button", { name: "核对本机草稿" }).click();
   const notice = recovery.locator("[data-draft-recovery]").filter({ hasText: "本机草稿与当前资料存在差异" });
   await notice.getByRole("button", { name: "查看差异" }).click();
   await expect(notice.locator("pre").first()).toContainText("服务端袖型");
@@ -107,7 +160,7 @@ test("画布本机草稿如果仅有旧视野，重开时仍使用更新的个�
   const count = state.saves.length;
   await loadZhiya(page);
   await expect.poll(() => storedDraftExists(page)).toBe(false);
-  await expectPersonalZoom(page);
+  await expect.poll(() => canvasZoom(page)).toBeCloseTo(personalZoom);
   expect(state.saves).toHaveLength(count);
 });
 
@@ -118,8 +171,9 @@ test("画布恢复有效的本机作品编辑时，重开后不能用旧草稿�
   await openCanvasFunction(page, "画布对象");
   const objects = page.getByRole("region", { name: "画布对象", exact: true });
   await expect(objects.locator(`[data-canvas-object-id="${id}"]`)).toContainText("待恢复的廓形");
+  await expect(page.getByRole("complementary", { name: "本机草稿恢复" })).toHaveCount(0);
   await objects.getByRole("button", { name: "关闭画布对象" }).click();
-  await expectPersonalZoom(page);
+  await expect.poll(() => canvasZoom(page)).toBeCloseTo(personalZoom);
 });
 
 test("没有个人视野偏好时，有效旧草稿仍能恢复保存时的缩放", async ({ page }) => {
@@ -127,6 +181,5 @@ test("没有个人视野偏好时，有效旧草稿仍能恢复保存时的缩�
   await seedDraft(page, snapshot, withFrameName(snapshot, id, "手工收省"));
   await page.evaluate(key => localStorage.removeItem(key), cameraKey);
   await loadZhiya(page);
-  await canvasAction(page, "画布总览");
-  await expect(page.getByRole("application", { name: "画布总览导航" })).toHaveAttribute("data-zoom", "0.25");
+  await expect.poll(() => canvasZoom(page)).toBeCloseTo(0.25);
 });

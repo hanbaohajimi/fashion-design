@@ -153,6 +153,16 @@
 .toolRail[data-embedded="true"]:not(.sketchToolRail) .toolGroup { gap: 3px; }
 .toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton[aria-pressed="true"] { box-shadow: none; }
 
+.toolButton.selectButton[aria-pressed="true"] {
+  border-color: var(--color-border);
+  background: var(--surface-3);
+  color: var(--color-ink);
+}
+.toolButton.selectButton[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface);
+}
+
 /* ─── Fashion sketch focus mode ─────────────────────────────────────────── */
 .sketchFocusShade {
   position: fixed;

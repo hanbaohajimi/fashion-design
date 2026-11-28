@@ -28,7 +28,7 @@ import { CanvasService, canvasHash, canvasJson, canvasObject } from "../canvas/c
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { WorkflowsService } from "../workflows/workflows.service";
 import { CanvasCommandService } from "./canvas-command.service";
-import { directMutationId } from "./direct-execution";
+import { assistantCreationRunMutationId, directMutationId } from "./direct-execution";
 import type { PlannerDecision } from "./workflow-planner";
 import { readCreationResource, snapshotCreationResource, type ResourceSnapshot } from "./canvas-creation-resources";
 import { projectCopiedMediaPayloads } from "../runway/project-canvas-media";
@@ -447,7 +447,7 @@ export class CanvasCreationsService {
   async executeAssistant(userId: string, projectId: string, conversationId: string, messageId: string, decision: PlannerDecision, guard: { intentEpoch: number; nodeVersions: Record<string, string> }) {
     const action = decision.action;
     if (!action || !decision.execution.requested) throw new BadRequestException("没有明确执行指令");
-    const runMutation = directMutationId(`creation-agent-run:${messageId}`);
+    const runMutation = assistantCreationRunMutationId(messageId);
     const prior = await this.database.canvasCreationRun.findUnique({ where: { projectId_mutationId: { projectId, mutationId: runMutation } } });
     if (prior) {
       await this.dispatch(userId, prior, guard);

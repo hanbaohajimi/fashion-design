@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { imageAnnotationsSvg, imageCommentMarkerSchema, type ImageFeedback } from "@fashion/shared";
+import { imageAnnotationsSvg, imageCommentMarkerSchema, parseWorkflowToolParameters, type ImageFeedback } from "@fashion/shared";
 import { aiGenerationRequestSchema } from "@fashion/ai";
-import { buildImageFeedbackRequest } from "./image-feedback";
+import { buildImageFeedbackRequest, buildPointCommentRequest } from "./image-feedback";
 
 const feedback: ImageFeedback = {
   revision: 7,
@@ -15,6 +15,29 @@ const feedback: ImageFeedback = {
     { id: "edge", text: "右侧加留白", point: { x: 1, y: 0 }, annotationIds: [] },
   ],
 };
+
+describe("直接提交图上评论", () => {
+  const pins = [
+    { id: "collar", point: { x: .5, y: .25 }, text: "收窄领口" },
+    { id: "hem", point: { x: 1, y: 1 }, text: " 保留下摆长度 " },
+  ];
+  const command = { intent: "feedback", taskType: "i2i", prompt: "按编号修改", pointComments: pins };
+  it("同一份快照确定意见、顺序和独立参考图上的坐标", () => {
+    const parsed = parseWorkflowToolParameters("edit_design", command);
+    const selection = buildPointCommentRequest(parsed.pointComments);
+    expect(selection.markers).toEqual(pins.map((pin, index) => ({ number: index + 1, point: pin.point })));
+    expect(selection.instructions).toContain("意见 1，标记 1 (0.500,0.250)：收窄领口");
+    expect(selection.instructions).toContain("意见 2，标记 2 (1.000,1.000)：保留下摆长度");
+    expect(selection.annotations).toEqual([]);
+  });
+  it.each([
+    { pointComments: [] }, { pointComments: [pins[0], pins[0]] },
+    { pointComments: [{ id: "bad", text: "  ", point: { x: 2, y: 0 } }] },
+    { intent: "markup" }, { taskType: "inpaint" }, { feedbackRevision: 1, commentIds: ["other"] },
+  ])("拒绝无效意见或混合来源 %j", change => {
+    expect(() => parseWorkflowToolParameters("edit_design", { ...command, ...change })).toThrow();
+  });
+});
 
 describe("按选中意见冻结图片标记", () => {
   it("选择顺序和重复 ID 不改变原始编号，只附带明确关联的标注", () => {

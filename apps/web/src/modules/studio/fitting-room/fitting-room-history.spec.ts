@@ -16,6 +16,7 @@ describe("试衣间场景历史", () => {
       layeringConfirmed: false,
       outfit: null,
     });
+    if (!draft) throw new Error("旧草稿未能读取");
     expect(storedFittingDraft(emptyFittingDraft)).toEqual({
       items: [],
       modelId: "",
@@ -32,6 +33,12 @@ describe("试衣间场景历史", () => {
     expect(
       fittingHistory(initialHistory, { kind: "restore", draft }).past,
     ).toHaveLength(0);
+  });
+  it("区分主动清空的搭配和没有本机草稿", () => {
+    const cleared = storedFittingDraft(emptyFittingDraft, true);
+    expect(cleared).not.toEqual(storedFittingDraft(emptyFittingDraft));
+    expect(fittingDraftFrom(cleared)).toEqual(emptyFittingDraft);
+    expect(fittingDraftFrom({ items: null })).toBeUndefined();
   });
   it("连续撤销、重做与分支编辑保留搭配顺序", () => {
     const picked = fittingHistory(initialHistory, {

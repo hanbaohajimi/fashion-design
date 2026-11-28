@@ -1,5 +1,5 @@
 export const imageToolEntries = [
-  { action: "inpaint", label: "局部重绘", description: "圈选范围，按文字要求改图" },
+  { action: "inpaint", label: "局部修改", description: "在原图上画线或标记，输入修改要求" },
   { action: "erase", label: "擦除", description: "涂抹需要移除的元素" },
   { action: "remove_background", label: "移除背景", description: "生成保留主体的透明背景图" },
   { action: "crop", label: "裁剪图片", description: "调整原图的保留范围" },

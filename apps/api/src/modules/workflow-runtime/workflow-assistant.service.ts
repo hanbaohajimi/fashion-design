@@ -1,6 +1,7 @@
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { assistantCanvasObservationSchema, assistantCanvasResultSchema, type AssistantCanvasProof, canvasCreationDraftSchema, creationActivitySchema, workflowReferenceSummarySchema, workflowExecutionResultSchema } from "@fashion/shared";
 import { readWorkflowMessageExecutions } from "./workflow-message-executions";
+import { readAssistantConversationPage } from "./assistant-conversation-messages";
 import { buildWorkflowExecutionResults, workflowExecutionResultText } from "./workflow-execution-result";
 import { buildWorkflowReferenceSummary } from "./workflow-reference-summary";
 import { AgentMessageRole, AgentMessageStatus, Prisma, appendWorkflowOutbox, ensureWorkflowNodeVersions, type PrismaClient } from "@fashion/db";
@@ -18,7 +19,7 @@ import { WorkflowCoordinator, MAX_PLANNER_CALLS } from "./workflow-coordinator";
 import { CanvasCommandService } from "./canvas-command.service";
 import { CanvasCreationsService } from "./canvas-creations.service";
 import { readCreationResource, type ResourceSnapshot } from "./canvas-creation-resources";
-import { allowsCanvasPreparation, allowsDirectExecution, directMutationId } from "./direct-execution";
+import { allowsCanvasPreparation, allowsDirectExecution, assistantWorkflowMutationId } from "./direct-execution";
 import { plannerDecisionSchema } from "./workflow-planner";
 import { AssistantCanvasActionsService } from "./assistant-canvas-actions.service";
 
@@ -153,9 +154,7 @@ export class WorkflowAssistantService {
     const { capabilities, archived } = await this.access.require(userId, conversation.projectId);
     if (capabilities.edit) await this.database.agentMessage.updateMany({ where: { conversationId, status: "PENDING", OR: [{ kind: null }, { kind: { not: "executing" } }], updatedAt: { lt: new Date(Date.now() - TURN_TIMEOUT_MS) } },
       data: { status: "FAILED", errorCode: "WORKFLOW_TURN_TIMEOUT", errorMessage: "本轮处理超时，可以重试", content: "本轮处理超时，请重试。" } });
-    const rows = await this.database.agentMessage.findMany({ where: { conversationId }, include: { proposal: true },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: input.limit + 1,
-      ...(input.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}) });
+    const rows = await readAssistantConversationPage(this.database, { projectId: conversation.projectId, userId, conversationId }, input);
     const page = rows.slice(0, input.limit);
     const missing = page.filter(row => row.origin === "execution_result" && row.executionId && !workflowExecutionResultSchema.safeParse(object(row.context).executionResult).success);
     const executionIds = page.flatMap(row => row.executionId && (row.origin !== "execution_result" || missing.includes(row)) ? [row.executionId] : []);
@@ -505,7 +504,7 @@ export class WorkflowAssistantService {
         });
       }
       if (!message.proposal) throw new ConflictException("执行步骤缺失，请重新发送请求");
-      const commandId = directMutationId(`direct:${message.id}`);
+      const commandId = assistantWorkflowMutationId(message.id);
       if (execution.creationProtocol === 1 && this.canvasCreations) {
         const creation = await this.canvasCreations.executeAssistant(userId, projectId, conversationId, message.id, decision, guard);
         const run = creation.runs[0];

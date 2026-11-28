@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { imageTransformSchema, imageOutpaintSchema } from "./image-workspace";
+import { imageAnnotationSchema, imageTransformSchema, imageOutpaintSchema, imagePointCommentsSchema } from "./image-workspace";
 import { imageTextEditsSchema } from "./image-text";
 import type { WorkflowConnectionPort } from "./workflow-connections";
 
@@ -36,10 +36,12 @@ const commonGenerationShape = {
   referenceInputs: z.array(workflowReferenceParameterSchema).max(16).default([]).describe("按用户看到的顺序列出明确连接的图片、文字、色卡等输入；用途只由本次文字要求表达"),
 };
 export const workflowToolParametersSchema = z.object({
-  intent: z.enum(["edit", "feedback", "erase", "remove_background", "outpaint"]).default("edit"),
+  intent: z.enum(["edit", "feedback", "markup", "erase", "remove_background", "outpaint", "reframe"]).default("edit"),
+  annotations: z.array(imageAnnotationSchema).min(1).max(100).optional(),
   outpaint: imageOutpaintSchema.optional(),
   textEdits: imageTextEditsSchema.optional().describe("图片内文字替换；需使用inpaint并提供覆盖对应文字区域的实际蒙版，original/replacement按字面呈现"),
   feedbackRevision: z.number().int().nonnegative().optional(),
+  pointComments: imagePointCommentsSchema.optional(),
   commentIds: z.array(z.string().max(128)).max(100).optional(),
   ...commonGenerationShape,
   taskType: z.enum(["t2i", "i2i", "inpaint"]).default("t2i"),
@@ -49,6 +51,12 @@ export const workflowToolParametersSchema = z.object({
 const textParametersSchema = z.object({ prompt: promptSchema }).strict();
 const generateParametersSchema = z.object({ ...commonGenerationShape, count: commonGenerationShape.count.default(2), taskType: z.literal("t2i").default("t2i") }).strict();
 const editParametersSchema = workflowToolParametersSchema.extend({ taskType: z.enum(["i2i", "inpaint"]).default("i2i") }).superRefine((value, context) => {
+  if (value.intent === "reframe" && value.taskType !== "i2i")
+    context.addIssue({ code: "custom", path: ["taskType"], message: "调整画幅需要根据原图重新构图" });
+  if (value.pointComments && (value.intent !== "feedback" || value.taskType !== "i2i" || value.feedbackRevision !== undefined || value.commentIds !== undefined))
+    context.addIssue({ code: "custom", path: ["pointComments"], message: "图上评论只能作为本次图片修改意见单独发送" });
+  if (value.intent === "markup" ? value.taskType !== "i2i" || !value.annotations?.length : value.annotations !== undefined)
+    context.addIssue({ code: "custom", path: ["annotations"], message: "画面标记需要原图、标记和图片编辑任务" });
   if (value.textEdits && (value.taskType !== "inpaint" || value.intent !== "edit")) context.addIssue({ code: "custom", path: ["textEdits"], message: "文字修改必须使用局部重绘和对应蒙版" });
   if (value.intent === "outpaint" && !value.outpaint) context.addIssue({ code: "custom", path: ["outpaint"], message: "扩图需要目标画布" });
   if (value.intent === "erase" && value.taskType !== "inpaint") context.addIssue({ code: "custom", path: ["taskType"], message: "擦除需要蒙版" });

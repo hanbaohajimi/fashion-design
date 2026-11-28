@@ -14,12 +14,14 @@ const width = 64;
 const height = 96;
 const thumbnail = (frame: string | Buffer) => sharp(frame).flatten({ background: "white" })
   .resize(width, height, { fit: "fill" }).toColourspace("srgb").removeAlpha().raw().toBuffer();
+const backdrop = (rgb: Buffer, row: number) => [0, 1, 2].map(channel =>
+  (rgb.readUInt8(row + 9 + channel) + rgb.readUInt8(row + (width - 4) * 3 + channel)) / 2);
 
 function torsoSpan(rgb: Buffer) {
   const spans: number[] = [];
   for (let y = 20; y < 48; y += 2) {
     const row = y * width * 3;
-    const [red = 0, green = 0, blue = 0] = [0, 1, 2].map(c => (rgb.readUInt8(row + 9 + c) + rgb.readUInt8(row + (width - 4) * 3 + c)) / 2);
+    const [red = 0, green = 0, blue = 0] = backdrop(rgb, row);
     let first = width, last = -1;
     for (let x = 0; x < width; x++) {
       const i = row + 3 * x;
@@ -80,16 +82,38 @@ export function silhouetteAnchors(progress: number[], spans: number[]): number[]
   return positions;
 }
 
-/** A previously accepted turn can reuse its published quarter views when the silhouette is ambiguous. */
+function referenceForeground(reference: Buffer) {
+  const pixels: number[] = [];
+  for (let y = 5; y < 87; y++) {
+    const row = y * width * 3;
+    const [red = 0, green = 0, blue = 0] = backdrop(reference, row);
+    for (let x = 9; x < width - 9; x++) {
+      const pixel = row + x * 3;
+      if (Math.max(Math.abs(reference.readUInt8(pixel) - red), Math.abs(reference.readUInt8(pixel + 1) - green),
+        Math.abs(reference.readUInt8(pixel + 2) - blue)) > 24) pixels.push(pixel);
+    }
+  }
+  return pixels;
+}
+
+/** Match the published garment positions without comparing their matted backgrounds. */
 export async function matchPublishedViews(images: Buffer[], views: Buffer[]) {
   const references = await Promise.all(views.map(thumbnail));
   const positions: number[] = [];
   for (const [quarter, reference] of [...references, frameAt(references, 0)].entries()) {
+    const foreground = referenceForeground(reference);
     const first = Math.max((positions.at(-1) ?? -1) + 1, Math.floor((quarter === 4 ? 0.75 : 0) * images.length));
     const last = Math.min(images.length - (4 - quarter), quarter === 0 ? Math.ceil(images.length * 0.25) : images.length);
     let winner = first, best = Infinity;
     for (let i = first; i < last; i++) {
-      const difference = appearanceChange(reference, frameAt(images, i));
+      const candidate = frameAt(images, i);
+      let difference = 0;
+      for (const pixel of foreground) {
+        difference += Math.abs(reference.readUInt8(pixel) - candidate.readUInt8(pixel)) +
+          Math.abs(reference.readUInt8(pixel + 1) - candidate.readUInt8(pixel + 1)) +
+          Math.abs(reference.readUInt8(pixel + 2) - candidate.readUInt8(pixel + 2));
+      }
+      if (!foreground.length) difference = appearanceChange(reference, candidate);
       if (difference < best) { winner = i; best = difference; }
     }
     positions.push(winner);

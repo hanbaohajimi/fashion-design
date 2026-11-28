@@ -45,7 +45,6 @@
 .canvasProjectMenu > summary > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvasProjectMenu > summary > svg { flex: none; }
 .canvasChrome > :last-child { flex: none; }
-.canvasSyncNotice { position: absolute; left: 16px; bottom: 100px; z-index: 9; max-width: calc(100% - 32px); display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; font-size: 14px; border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); background: var(--color-paper); color: var(--color-ink); }
 .runwayPicker {
   position: absolute;
   z-index: 10;
@@ -71,13 +70,11 @@
 }
 .runwayPicker > div span { font-size: var(--text-sm); }
 .canvasSection[data-runway-picking] :is(
-  [data-canvas-selection-tools],
   [data-creation-node-tools],
   [data-connection-source],
   [aria-label="选择图片参考"]
 ) { display: none; }
-.canvasAssistantEntry { position: absolute; right: 20px; bottom: 112px; z-index: 8; border: var(--border-hairline) solid var(--color-border); border-radius: 12px; color: var(--color-ink); background: var(--color-paper); box-shadow: var(--shadow-material-1); }
-.canvasAssistantEntry button { width: 44px; height: 44px; }
+.canvasAssistantEntry { position: absolute; right: 20px; bottom: 112px; z-index: 8; }
 
 .nativeDialog {
   max-width: calc(100vw - 32px);
@@ -1939,7 +1936,6 @@
 .actionQuiet,
 .nodeLink,
 .historyAction,
-.referenceAction,
 .sidebarNavigation,
 .sidebarCollapse {
   max-width: 100%;
@@ -2045,25 +2041,6 @@
   margin: 0 0 10px;
 }
 
-.referenceAction {
-  overflow: hidden;
-  border-color: var(--color-border);
-  margin: 0 0 10px;
-  background: var(--color-surface);
-  color: var(--swatch-indigo);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.referenceAction:enabled:hover {
-  border-color: var(--swatch-indigo);
-  background: var(--swatch-indigo-wash);
-}
-
-.referenceAction:enabled:active {
-  background: var(--color-border);
-}
-
 .sidebarNavigation {
   padding: 3px 6px;
 }
@@ -2079,7 +2056,6 @@
   .actionQuiet,
   .nodeLink,
   .historyAction,
-  .referenceAction,
   .sidebarNavigation,
   .sidebarCollapse
 ):disabled {
@@ -2150,7 +2126,6 @@
   .actionQuiet,
   .nodeLink,
   .historyAction,
-  .referenceAction,
   .sidebarNavigation,
   .sidebarCollapse
 ):focus-visible,
@@ -3049,6 +3024,7 @@
   inset: auto;
   width: 100%;
   height: 100%;
+  margin: 0;
   padding-bottom: 0;
   box-shadow: none;
 }

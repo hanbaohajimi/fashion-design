@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-export async function openCanvasFunction(page: Page, name: string, exportScope: "整张画布" | "所选对象" | "画框" | "选择范围" = "整张画布") {
+export async function openCanvasFunction(page: Page, name: string, exportScope: "整张画布" | "所选对象" | "选择范围" = "整张画布") {
   const catalog = page.getByRole("dialog", {
     name: "全部功能模块",
     exact: true,

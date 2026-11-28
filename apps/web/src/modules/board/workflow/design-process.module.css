@@ -1,0 +1,343 @@
+.dialog.dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  color: var(--color-ink);
+  background: var(--color-canvas);
+}
+
+.dialog[open] {
+  display: flex;
+}
+
+.process,
+.scene,
+.preview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.scene[hidden] {
+  display: none;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  min-height: var(--studio-header-height);
+  border-bottom: var(--border-hairline) solid var(--color-border);
+  background: var(--surface-3);
+}
+
+.header button,
+.tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.heading {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.heading > span {
+  color: var(--color-ink-secondary);
+  font-size: 13px;
+}
+
+.heading h2,
+.heading > span,
+.nodeTitle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.status {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: var(--space-4);
+  color: var(--color-ink-secondary);
+}
+
+.status p {
+  text-align: center;
+}
+
+.notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  background: var(--surface-3);
+  border-bottom: var(--border-hairline) solid var(--color-border);
+  color: var(--color-ink-secondary);
+  font-size: 13px;
+}
+
+.canvas {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.viewport {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: clip;
+  isolation: isolate;
+  background-color: var(--color-studio-canvas);
+  background-image: radial-gradient(circle, var(--color-canvas-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.viewport:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.viewport[data-panning] {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.plane {
+  position: absolute;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+  transform-origin: top left;
+}
+
+.edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.edges > path {
+  fill: none;
+  stroke: var(--color-ink-tertiary, var(--color-ink-secondary));
+  stroke-width: 1.5px;
+}
+
+.edges > path[data-path="true"] {
+  stroke: var(--color-action);
+  stroke-width: 2.5px;
+}
+
+.edges > path[data-grouped] {
+  stroke-dasharray: 4 5;
+}
+
+.node {
+  box-sizing: border-box;
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-paper);
+}
+
+.node[data-path="true"] {
+  border-color: var(--color-focus-ring);
+}
+
+.node[data-current] {
+  border: 2px solid var(--color-action);
+}
+
+.node[data-kind="operation"][data-path="true"] {
+  background: var(--color-selection-bg);
+}
+
+.node[data-kind="group"] {
+  border-style: dashed;
+}
+
+.node:has(.imageNode) {
+  justify-content: flex-start;
+  padding: 4px;
+}
+
+.process .node .imageNode {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+  flex: 1;
+  gap: 5px;
+  padding: 0 0 1px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.process .node button:hover {
+  background: var(--color-overlay);
+}
+
+.thumbnail {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: calc(var(--radius-lg) - 4px);
+  background: var(--color-studio-canvas);
+  color: var(--color-ink-secondary);
+}
+
+.thumbnail img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--color-studio-canvas);
+}
+
+.nodeTitle {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.imageNode .nodeTitle {
+  padding-inline: 7px;
+}
+
+.nodeDetail {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--color-ink-secondary);
+}
+
+.swatches {
+  display: flex;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.swatches span {
+  width: 12px;
+  height: 12px;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: 2px;
+}
+
+.process .node .compare,
+.current {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 7px;
+  border: 0;
+  background: transparent;
+  color: var(--color-action);
+  font-size: 12px;
+}
+
+.process .node .compare:hover {
+  background: var(--color-selection-bg);
+}
+
+.compare svg {
+  width: 14px;
+  height: 14px;
+}
+
+.tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-top: var(--border-hairline) solid var(--color-border);
+  background: var(--surface-3);
+}
+
+.tools output {
+  min-width: 4ch;
+  color: var(--color-ink-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.tools .divider {
+  width: 1px;
+  height: 24px;
+  background: var(--color-border);
+  margin-inline: var(--space-1);
+}
+
+.previewImage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+@media (max-width: 600px) {
+  .header {
+    gap: var(--space-2);
+  }
+
+  .heading {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .heading > span {
+    max-width: 100%;
+  }
+
+  .header button svg,
+  .tools button:not([aria-label]) svg {
+    display: none;
+  }
+}

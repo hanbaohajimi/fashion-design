@@ -16,7 +16,7 @@
 
 2026-11-15普通图片名称统一、同次执行消息归并、适中结果预览与“查看画布”、保存记录退出聊天主线及旧记录保留，见[助手任务归并与显示层级](design/assistant-task-transcript-validation.md)。
 
-2026-11-15系列规划并入系列工作台，提供设计方向、款式规划与系列扩展，款式档案及商品展示继续独立；数据、历史链接、草稿与验证范围见[系列工作台合并](design/collection-workbench-validation.md)。
+现行系列工作台提供设计方向与系列扩展。旧 `studio?tab=planning` 链接打开设计方向，合并经过见[系列工作台合并记录](design/collection-workbench-validation.md)。
 
 2026-11-15接入用户确认的StatusMark轻量状态图标，完善ThoughtLine的默认单行、真实计时与阶段交接；文字和结果块保持稳定，历史／后台恢复不重播。见[状态动效验证](design/assistant-status-motion-validation.md)。
 
@@ -62,7 +62,7 @@
 
 宽幅与长图完整呈现、旧摆放匹配比例、透明图片与加载恢复、导出图片校验及取消见[画布图片完整性验收](design/canvas-image-integrity-validation.md)（2026-11-10），保留实际丢失边缘的修复前文件，并记录像素、界面与旧流程回归。
 
-画布总览的点击、拖动、键盘导航、显隐、后台清理和窄屏操作见[画布总览导航验收](design/canvas-overview-validation.md)（2026-11-10），含桌面/手机录屏、实际导出隔离与定向回归。
+旧版画布总览的点击、拖动、键盘导航、显隐、后台清理和窄屏操作见[画布总览历史验收](design/canvas-overview-validation.md)（2026-11-10），含当时的桌面与窄屏录屏、导出隔离与定向回归。
 
 项目已有图片、视频、音频及导出文件的集中浏览、原文件下载、历史设计路径与准确来源定位见[生成文件验收](design/generated-files-validation.md)（2026-11-10）。62项不同单元/集成、20项浏览器、2项画面检查通过；真实数据库/私有文件、过期与缺失来源、100对象/120文件性能分别记录。
 

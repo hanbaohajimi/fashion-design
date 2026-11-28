@@ -25,10 +25,8 @@
 }
 
 @container (max-width: 760px) {
-  .assetDialog[data-embedded-editor] .previewLayout,
   .sketchDialog[data-embedded-editor] .sketchBody { grid-template-columns: minmax(0, 1fr); min-height: 0; }
   .sketchDialog[data-embedded-editor] .sketchControls { max-height: none; }
-  .assetDialog[data-embedded-editor] .imageStage img { max-height: 50dvh; }
 }
 
 .header {
@@ -45,8 +43,7 @@
   gap: var(--space-1);
 }
 
-.header span,
-.previewAside > span {
+.header span {
   color: var(--color-ink-tertiary);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
@@ -75,62 +72,6 @@
   color: var(--color-ink);
 }
 
-.tabs {
-  display: flex;
-  border-bottom: var(--border-hairline) solid var(--color-ink);
-}
-
-.tabs button {
-  border-right: var(--border-hairline) solid var(--color-ink);
-  padding: 0 22px;
-  background: transparent;
-  color: var(--color-ink-secondary);
-  cursor: pointer;
-  font: inherit;
-}
-
-.previewLayout {
-  display: grid;
-  min-height: min(640px, calc(100dvh - 162px));
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
-}
-
-.assetDialog .editMaskStage { min-height: 0; }
-.assetDialog .editMaskStage > div,
-.assetDialog .editMaskStage > div > img { max-height: calc(100dvh - 180px); }
-@media (max-width: 767px) {
-  .assetDialog .editMaskStage > div,
-  .assetDialog .editMaskStage > div > img { max-height: 40dvh; }
-}
-
-.imageStage {
-  display: grid;
-  border-right: var(--border-hairline) solid var(--color-ink);
-  margin: 0;
-  place-items: center;
-}
-
-.imageStage img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  max-height: calc(100dvh - 164px);
-  object-fit: contain;
-}
-
-.previewAside {
-  display: grid;
-  align-content: start;
-}
-
-.previewAside h3 {
-  margin: 0;
-  font-size: clamp(27px, 2.7vw, 39px);
-  font-weight: var(--font-semibold);
-  line-height: 1.05;
-}
-
-.previewAside p,
 .sketchControls p {
   margin: 0;
   color: var(--color-ink-secondary);
@@ -138,45 +79,6 @@
   line-height: 1.65;
 }
 
-.previewAside dl {
-  display: grid;
-  border-top: var(--border-hairline) solid var(--color-border-strong);
-  border-bottom: var(--border-hairline) solid var(--color-border-strong);
-  margin: 0;
-}
-
-.previewAside dl > div {
-  display: flex;
-  justify-content: space-between;
-  padding: 11px 0;
-  gap: var(--space-3);
-}
-
-.previewAside dl > div + div {
-  border-top: var(--border-hairline) solid var(--color-border);
-}
-
-.previewAside dt,
-.previewAside dd {
-  margin: 0;
-  font-size: var(--text-sm);
-}
-
-.previewAside dt {
-  color: var(--color-ink-secondary);
-}
-
-.previewAside dd {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.actionStack {
-  display: grid;
-  gap: 7px;
-}
-
-.actionStack button,
 .primary,
 .notice button {
   min-height: 42px;
@@ -190,17 +92,11 @@
   font-weight: var(--font-semibold);
 }
 
-.actionStack .primary,
 .primary {
   background: var(--color-primary-fill);
   color: var(--color-on-primary-fill);
 }
 
-.actionStack button:hover:not(:disabled) {
-  background: var(--color-overlay);
-  color: var(--color-ink);
-}
-.actionStack .primary:hover:not(:disabled),
 .primary:hover:not(:disabled) {
   background: var(--color-primary-fill-hover);
   color: var(--color-on-primary-fill);
@@ -224,7 +120,6 @@
   font-size: var(--text-sm);
 }
 
-.previewAside .error,
 .sketchControls .error {
   border: var(--border-hairline) solid var(--color-error);
   padding: var(--space-2) 10px;
@@ -332,7 +227,6 @@
 }
 
 .sketchControls button:disabled,
-.actionStack button:disabled,
 .notice button:disabled {
   cursor: not-allowed;
   background: var(--color-disabled-bg);
@@ -355,30 +249,8 @@
   .sketchDialog {
     max-height: calc(100dvh - 16px);
   }
-  .previewLayout,
   .sketchBody {
     grid-template-columns: 1fr;
-  }
-  .imageStage {
-    min-height: 42dvh;
-    max-height: 53dvh;
-    border-right: 0;
-    border-bottom: var(--border-hairline) solid var(--color-ink);
-  }
-  .imageStage img {
-    max-height: 53dvh;
-  }
-  .previewAside {
-    padding: var(--space-5);
-  }
-  .previewAside h3 {
-    max-width: none;
-  }
-  .tabs {
-    overflow-x: auto;
-  }
-  .tabs button {
-    flex: 1 0 auto;
   }
   .sketchCanvasWrap {
     border-right: 0;
@@ -398,9 +270,6 @@
   background: var(--color-paper);
   box-shadow: var(--shadow-modal);
 }
-.assetDialog > section[hidden] {
-  display: none;
-}
 .header {
   min-height: var(--studio-header-height);
   border-color: var(--color-border);
@@ -409,8 +278,7 @@
   font: var(--font-semibold) var(--text-xl)/var(--leading-snug) var(--font-sans);
   letter-spacing: 0;
 }
-.header span,
-.previewAside > span {
+.header span {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   letter-spacing: 0;
@@ -420,96 +288,17 @@
   font-size: var(--text-base);
   font-weight: var(--font-medium);
 }
-.tabs {
-  padding-inline: var(--space-4);
-  gap: var(--space-2);
-  border-color: var(--color-border);
-}
-.tabs button {
-  min-height: var(--control-height-touch);
-  padding-inline: var(--space-3);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  font-size: var(--text-base);
-  font-weight: var(--font-medium);
-}
-.tabs button[aria-current="page"] {
-  color: var(--color-selection-border);
-  background: transparent;
-  border-bottom-color: var(--color-selection-border);
-}
-.imageStage {
-  min-height: 320px;
-  background: var(--image-stage-background);
-  border-color: var(--color-border);
-  overflow: auto;
-}
-.imageStage[data-actual-size="true"] {
-  display: block;
-}
-.imageStage[data-actual-size="true"] img {
-  width: auto;
-  height: auto;
-  max-width: none;
-  max-height: none;
-}
-.previewAside {
-  gap: var(--space-4);
-  padding: var(--space-6);
-}
-.previewAside h3 {
-  max-width: none;
-  font: var(--font-semibold) var(--text-xl)/var(--leading-normal)
-    var(--font-sans);
-  letter-spacing: 0;
-}
-.previewAside p,
 .sketchControls p {
   font-size: var(--text-base);
   line-height: var(--leading-relaxed);
 }
-.previewTools {
-  display: flex;
-  gap: var(--space-2);
-}
-.previewTools button[aria-pressed="true"] {
-  border-color: var(--color-selection-border);
-  color: var(--color-selection-border);
-}
-.actionStack button,
 .sketchControls button {
   min-height: var(--control-height-primary);
   font-size: var(--text-base);
   border-radius: var(--radius-md);
 }
-.actionStack button {
-  border-color: var(--color-border);
-}
-.actionStack button.primary {
-  border-color: var(--color-action);
-}
 .backdrop {
   z-index: var(--z-modal);
-}
-@media (max-width: 767px) {
-  .previewLayout {
-    grid-template-columns: 1fr;
-  }
-  .imageStage img {
-    max-height: 55dvh;
-  }
-  .previewAside {
-    padding: var(--space-4);
-  }
-  .tabs {
-    overflow: auto;
-    padding-inline: var(--space-2);
-    gap: 0;
-  }
-  .tabs button {
-    white-space: nowrap;
-    padding-inline: var(--space-2);
-  }
 }
 
 /* Keep the expanded sketch controls usable on laptop-height viewports. */

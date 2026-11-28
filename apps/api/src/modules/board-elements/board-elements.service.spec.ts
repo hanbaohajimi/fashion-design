@@ -4,7 +4,7 @@ import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { BoardElementsService } from "./board-elements.service";
 
 describe("BoardElementsService sketch references", () => {
-  it("binds a rendered sketch as one finalized silhouette image", async () => {
+  it("binds a rendered sketch as one finalized image", async () => {
     const record = {
       id: "shape:sketch",
       meta: {
@@ -22,7 +22,7 @@ describe("BoardElementsService sketch references", () => {
 
 
 
-        title: "廓形草图 01",
+        title: "草图 01",
         uploadStatus: "ready",
         url: "https://files.example/sketch.png",
         w: 640,

@@ -27,7 +27,8 @@ for (const width of [1440, 320]) test(`${width}px媒体卡片的放置、播放�
   await objects.getByRole("button", { name: "选择 秋冬服装秀成片", exact: true }).click();
   await objects.getByRole("button", { name: "置于顶层", exact: true }).click();
   await objects.getByRole("button", { name: "关闭画布对象", exact: true }).click();
-  await page.getByRole("button", { name: "查看详情", exact: true }).click();
+  await expect(page.getByRole("toolbar", { name: "所选对象操作", exact: true })).toHaveCount(0);
+  await card.locator("header").dblclick();
   await expect(page.getByRole("region", { name: "媒体来源", exact: true })).toContainText("不会自动分析");
   await page.waitForTimeout(1000);
   expect(state.placements).toHaveLength(1); expect(state.errors).toEqual([]);

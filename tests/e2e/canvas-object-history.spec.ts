@@ -1,3 +1,4 @@
+import { chooseAdvancedImageTool } from "./image-workspace-controls";
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
@@ -15,6 +16,23 @@ async function pathFixture(page: Page) {
     return route.fulfill({ json: { assetId: id, incomplete: false, steps: [{ id: "original-step", version: 1, actor: "agent", tool: "t2i", intent: "原来的藏蓝外套", sources: [], constraints: { palette: [], notes: ["保留藏蓝色和宽松廓形"], avoidLabels: [], fabricTerms: [] }, parameters: {}, createdAt: "2026-11-08T12:00:00.000Z", status: "succeeded", snapshotAvailable: true, conversationId: null, outputs: [{ id, url: `/api/design-assets/${id}/content`, thumbnailUrl: null, parentAssetId: null }] }] } });
   });
 }
+
+test("对象历史只在图标布局显示悬停提示", async ({ page }) => {
+  await prepareImageComparison(page, 1440);
+  await openObjects(page);
+  const trigger = objects(page).getByRole("button", { name: "查看 藏蓝通勤外套 的历史", exact: true });
+  const label = trigger.getByText("查看历史", { exact: true });
+  const tooltip = page.getByRole("tooltip");
+
+  await expect(label).toBeHidden();
+  await trigger.hover();
+  await expect(tooltip).toHaveText("查看图片版本与设计路径");
+
+  await page.setViewportSize({ width: 640, height: 900 });
+  await expect(label).toBeVisible();
+  await trigger.hover();
+  await expect(tooltip).toHaveCount(0);
+});
 
 test("从所选图片浏览历史、比较和路径，保留画布及聊天草稿", async ({ page }) => {
   const state = await prepareImageComparison(page); await pathFixture(page); await openZhiya(page);
@@ -184,7 +202,7 @@ test("版本关联变化时不恢复到另一张图，保留可查阅的旧历�
 test("历史入口复用已打开的图片编辑器，保留未提交方向草稿", async ({ page }) => {
   const state = await prepareImageComparison(page); await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true }).filter({ visible: true });
-  await workspace.getByRole("button", { name: "旋转与翻转", exact: true }).click();
+  await chooseAdvancedImageTool(workspace, "旋转与翻转");
   await workspace.getByRole("button", { name: "向右旋转 90 度" }).click();
   const instance = await workspace.elementHandle();
   await workspace.getByRole("button", { name: "关闭图片工作区", exact: true }).click();
@@ -194,7 +212,7 @@ test("历史入口复用已打开的图片编辑器，保留未提交方向草�
   await expect(workspace.getByRole("region", { name: "版本时间线" })).toBeVisible();
   expect(await instance?.evaluate(element => element.isConnected)).toBe(true);
   await workspace.getByRole("button", { name: "返回图片", exact: false }).first().click();
-  await workspace.getByRole("button", { name: "旋转与翻转", exact: true }).click();
+  await chooseAdvancedImageTool(workspace, "旋转与翻转");
   await expect(workspace.getByRole("spinbutton", { name: "旋转角度", exact: true })).toHaveValue("90");
   expect(state.commands).toEqual([]); expect(state.restores).toEqual([]); expect(state.errors).toEqual([]);
 });

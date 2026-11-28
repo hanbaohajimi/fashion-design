@@ -2,6 +2,19 @@
 .caption { position: absolute; left: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 20px; transform-origin: bottom left; pointer-events: none; user-select: none; color: var(--color-ink-secondary); font-size: 13px; line-height: 20px; font-weight: 400; white-space: nowrap; }
 .name { min-width: 0; display: flex; align-items: center; gap: 5px; }
 .name svg { flex: none; }
+.renameName {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: text;
+}
+.renameName:hover { text-decoration: underline; text-underline-offset: 3px; }
+.renameName:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; border-radius: 2px; }
+.caption:has([data-artwork-name-editor]) { z-index: 5; }
+.name:has([data-artwork-name-editor]) { flex: 1; }
 .dimensions { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
 .picture { position: relative; width: 100%; height: 100%; overflow: hidden; padding: 0; background: transparent; box-shadow: none; }
 .picture::after { content: ""; position: absolute; inset: 0; z-index: 4; border: var(--image-outline-width, 1px) solid transparent; border-radius: inherit; pointer-events: none; }

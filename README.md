@@ -244,7 +244,9 @@ pnpm local:start
 
 也可以直接双击仓库根目录的 `start-platform.cmd`。脚本会检查 Node.js、pnpm 与
 Docker，必要时启动 Docker Desktop、从 `.env.example` 创建 `.env`，并同步本地
-Supabase 地址与公钥；页面就绪后会自动打开浏览器。
+Supabase 地址与公钥。Web 使用 `.env` 中 `APP_ORIGIN` 指定的本机 HTTP 地址，API 使用
+`API_PORT`。如果配置了本机 `API_INTERNAL_URL`，其端口须和 `API_PORT` 一致。Web 和
+API 就绪后，脚本会在默认浏览器中打开 `APP_ORIGIN` 指向的工作台入口。
 启动前会检查基础设施端口。端口被占用或 Windows 拒绝绑定（`EACCES`）时，自动探测
 替代端口并同步 `.env` 中匹配的本地连接地址：PostgreSQL 从 15432、Redis 从 16379、
 MinIO 从 19000/19001 开始查找。现有数据卷和其他配置保留；远程或不一致的连接地址
@@ -273,7 +275,7 @@ MinIO 从 19000/19001 开始查找。现有数据卷和其他配置保留；远�
 ```
 
 上述参数也可传给 `pnpm local:start`，例如 `pnpm local:start -SkipInstall -NoBrowser`。
-`-SkipInstall` 仅跳过本脚本的安装步骤，适合依赖已就绪时使用；`-DryRun` 仅预览顺序，
+`-SkipInstall` 仅跳过本脚本的安装步骤，适合依赖已就绪时使用；`-DryRun` 预览顺序和实际地址，
 不会修改 `.env`、运行迁移或启动服务。已有 `.env` 中的模型令牌等配置会保留。
 pnpm 自身可能在执行脚本前自动检查安装依赖，因此仅预览时建议直接运行
 `.\start-platform.cmd -DryRun`，避免在进入脚本前触发额外联网检查。
@@ -291,9 +293,9 @@ pnpm dev
 
 启动完成后：
 
-- Web：http://localhost:3000
-- API Liveness：http://localhost:3001/health/live
-- API Readiness：http://localhost:3001/health/ready
+- Web 默认地址：http://localhost:3000（一键启动以 `APP_ORIGIN` 为准）
+- API 默认存活检查：http://localhost:3001/health/live（端口以 `API_PORT` 为准）
+- API 默认就绪检查：http://localhost:3001/health/ready（端口以 `API_PORT` 为准）
 - PostgreSQL：localhost:5432（发生自动避让时以 `.env` 的 `POSTGRES_PORT` 为准）
 - Redis：localhost:6379（发生自动避让时以 `.env` 的 `REDIS_PORT` 为准）
 - Supabase API：http://127.0.0.1:54321
@@ -480,9 +482,9 @@ Agent 修改选中的设计时会绑定来源资产，创建图片编辑任务�
 
 ## 助手会话与任务
 
-当前对话使用 `POST /agent-conversations/:id/workflow-messages`，已有消息由 `GET /agent-conversations/:id/messages` 读取。对话中的创作卡片用于查看生成结果、处理失败和停止生成。模板按账号保存为个人技能。
+当前对话使用 `POST /agent-conversations/:id/workflow-messages`，已有消息由 `GET /agent-conversations/:id/messages` 读取。对话中的创作卡片用于查看生成结果、处理失败和停止生成。
 
-旧会话、分步计划和工作区共享技能已移除。升级时先停止旧版服务，再执行 `pnpm db:deploy` 并启动新版。迁移保留现行对话、消息、个人技能和已提交的生成任务。 [清理记录](doc/history/旧版系统留存清单-2026-11-21.md)
+旧会话、分步计划和常用技能已移除。升级时先停止旧版服务，再执行 `pnpm db:deploy` 并启动新版。迁移保留现行对话、消息、历史个人技能数据和已提交的生成任务。 [清理记录](doc/history/旧版系统留存清单-2026-11-21.md)
 
 ## 质量检查
 

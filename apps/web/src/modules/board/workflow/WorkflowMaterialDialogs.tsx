@@ -1,4 +1,5 @@
 "use client";
+
 import { usePersistentDraft } from "../../../components/drafts/use-persistent-draft";
 
 import { readSwatchColors } from "@fashion/shared";
@@ -256,7 +257,7 @@ export function WorkflowFabricDialog({
   readonly onAdd: (item: LibraryItem) => Promise<void>;
   readonly onClose: () => void;
   readonly onOpenLibrary: () => Promise<void>;
-  readonly returnFocusSelector: string;
+  readonly returnFocusSelector?: string | undefined;
 }) {
   const label = "选择面料";
   const [saving, setSaving] = useState(false);
@@ -341,7 +342,7 @@ export function WorkflowFabricDialog({
     <WorkflowDialog
       label={label}
       onClose={onClose}
-      returnFocusSelector={returnFocusSelector}
+      {...(returnFocusSelector ? { returnFocusSelector } : {})}
       className={panel.picker}
     >
       <section
@@ -426,7 +427,7 @@ export function WorkflowFabricDialog({
                     revealOnLoad={false}
                   />
                 </span>
-                <strong title={item.label}>{item.label}</strong>
+                <strong>{item.label}</strong>
               </button>
             ))}
           </div>

@@ -34,7 +34,7 @@ export const bindSketchReferenceSchema = z
     ) {
       context.addIssue({
         code: "custom",
-        message: "草图记录必须是已完成且与渲染内容一致的廓形图片",
+        message: "草图记录必须与已完成的草图图片一致",
         path: ["record"],
       });
     }

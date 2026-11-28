@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import type { CanvasSave } from "../../packages/shared/src/canvas-workspace";
 import { canvasAction } from "./canvas-workspace-controls";
-import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
+import { loadZhiya, openZhiya, prepareZhiya } from "./zhiya-fixture";
 import { PROJECT } from "../visual/fixtures";
 
 test.setTimeout(60_000);
@@ -23,7 +23,7 @@ async function groupFirstTwo(page: Page) {
   await row(page, 0).getByRole("button", { name: /^选择/ }).click();
   await row(page, 1).getByRole("button", { name: /^选择/ }).click({ modifiers: ["Shift"] });
   await close(page);
-  await page.getByRole("button", { name: "分组", exact: true }).click();
+  await canvasAction(page, "分组");
   await open(page);
 }
 
@@ -137,10 +137,13 @@ test("分组引用跳过隐藏内容，已明确添加的引用不受显隐影�
   await loadZhiya(page); await groupFirstTwo(page); await hide(page, 0);
   await panel(page).getByRole("button", { name: "选择 分组", exact: true }).click();
   await close(page);
-  await page.getByRole("button", { name: "引用到助手", exact: true }).click();
+  await openZhiya(page);
   const discussion = page.getByLabel("正在讨论", { exact: true });
   await expect(discussion.getByRole("button", { name: /移除引用/ })).toHaveCount(1);
   await expect(discussion.getByRole("button", { name: "移除引用 通勤外套 2", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "添加素材", exact: true }).click();
+  await page.getByRole("button", { name: "添加引用", exact: true }).click();
+  await page.getByRole("dialog", { name: "添加引用", exact: true }).getByRole("button", { name: "使用所选引用", exact: true }).click();
   await open(page); await hide(page, 1); await close(page);
   await expect(discussion.getByRole("button", { name: /移除引用/ })).toHaveCount(1);
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
@@ -235,7 +238,7 @@ test("下载的 PNG 排除隐藏对象与分组后代，空画布不下载", asy
   await open(page); await hide(page, 2); await close(page);
   let downloads = 0; page.on("download", () => downloads++);
 
-  await openCanvasFunction(page, "导出画布 PNG");
+  await openCanvasFunction(page, "导出画布 PNG", "选择范围");
   await expect(page.getByRole("alert").filter({ hasText: "当前没有可导出的可见对象" })).toBeVisible();
   expect(downloads).toBe(0);
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
@@ -248,9 +251,10 @@ test("分组内全部对象独立隐藏后，全图不跳动且不导出空白 P
   await canvasAction(page, "查看全图");
   let downloads = 0; page.on("download", () => downloads++);
 
-  await openCanvasFunction(page, "导出画布 PNG");
+  await openCanvasFunction(page, "导出画布 PNG", "选择范围");
   await expect(page.getByRole("alert").filter({ hasText: "当前没有可导出的可见对象" })).toBeVisible();
   expect(downloads).toBe(0);
+  await page.getByRole("dialog", { name: "导出画布 PNG", exact: true }).getByRole("button", { name: "取消", exact: true }).click();
   await open(page); await show(page, 0); await expect(shape(page, 0)).toBeVisible();
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });

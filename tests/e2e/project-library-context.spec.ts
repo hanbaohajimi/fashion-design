@@ -1,9 +1,68 @@
 import { expect, test } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
 import { NOW, PROJECT, seedVisualApp } from "../visual/fixtures";
 
 function project(id: string, name: string, archived = false) {
   return { id, name, archived, assetCount: 0, coverAssetId: null, coverUrl: null, createdAt: NOW, updatedAt: NOW };
 }
+
+test("日期、画布对象与设计图统计在桌面项目卡片内同一行对齐", async ({ page }) => {
+  const lastEditedAt = "2026-11-27T12:00:00.000Z";
+  const items = [
+    { ...project("tide", "海雾通勤系列"), coverUrl: "/visual-garment.svg", lastEditedAt, canvasObjectCount: 8, assetCount: 17 },
+    { ...project("created", "针织系列探索"), creationCount: 2, assetCount: 6 },
+    project("empty", "未命名项目"),
+    { ...project("many", "设计资料归档"), canvasObjectCount: 123456789, assetCount: 987654321 },
+  ];
+  await seedVisualApp(page);
+  await page.setViewportSize({ width: 1776, height: 1253 });
+  await page.route("**/api/projects?**", route => route.fulfill({
+    json: { items, total: items.length, page: 1, hasMore: false, nextCursor: null },
+  }));
+  await page.goto("/projects");
+  const cards = page.locator("[data-project-card]");
+  await expect(cards).toHaveCount(items.length);
+  const tide = cards.filter({ has: page.getByRole("link", { name: "打开项目 海雾通勤系列" }) });
+  await expect(tide.locator("time")).toHaveText("2026/11/27");
+  await expect(tide.locator("time")).toHaveAttribute("datetime", lastEditedAt);
+  await expect(tide.getByText("8 个画布对象，17 张设计图", { exact: true })).toBeVisible();
+  await expect(cards.nth(1).getByText("2 项创作记录，6 张设计图", { exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  for (const width of [1776, 1280, 960]) {
+    await page.setViewportSize({ width, height: 1253 });
+    const layout = await cards.locator("time").evaluateAll(dates => dates.map(date => {
+      const row = date.parentElement;
+      if (!row) throw new Error("项目日期缺少元数据行");
+      const summary = date.nextElementSibling as HTMLElement | null;
+      const dateBox = date.getBoundingClientRect();
+      const summaryBox = summary?.getBoundingClientRect();
+      return {
+        rowHeight: row.getBoundingClientRect().height,
+        dateHeight: dateBox.height,
+        dateWidth: dateBox.width,
+        dateFits: date.scrollWidth <= date.clientWidth,
+        rowFits: row.scrollWidth <= row.clientWidth,
+        summaryAfterDate: !summaryBox || summaryBox.left >= dateBox.right,
+        summaryFits: !summary || summary.scrollWidth <= summary.clientWidth,
+      };
+    }));
+    expect(layout).toHaveLength(items.length);
+    const [first] = layout;
+    if (!first) throw new Error("未找到项目日期");
+    for (const [index, card] of layout.entries()) {
+      expect(card.rowHeight).toBeCloseTo(card.dateHeight, 0);
+      expect(card.dateWidth).toBeCloseTo(first.dateWidth, 0);
+      expect(card.dateFits && card.rowFits && card.summaryAfterDate).toBe(true);
+      if (index < 2) expect(card.summaryFits).toBe(true);
+    }
+    if (width === 1776) {
+      const output = "output/playwright/project-card-metadata";
+      await mkdir(output, { recursive: true });
+      await tide.screenshot({ path: `${output}/project-card.png` });
+    }
+  }
+});
 
 test("项目库重开、返回和关闭新建弹窗保留原搜索及归档范围", async ({ page }) => {
   await seedVisualApp(page);

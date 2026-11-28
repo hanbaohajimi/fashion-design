@@ -374,9 +374,107 @@ describe("DesignAssetsService lineage integration", () => {
       await expect(
         service.versions(outsider.id, fixture.currentId, undefined, 10),
       ).rejects.toMatchObject({ status: HttpStatus.FORBIDDEN });
+      await expect(service.designProcess(outsider.id, fixture.currentId))
+        .rejects.toMatchObject({ status: HttpStatus.FORBIDDEN });
     } finally {
       await prisma.user.delete({ where: { id: outsider.id } });
       await prisma.user.delete({ where: { id: fixture.userId } });
+    }
+  });
+
+  it("设计过程展开同批出图、同一创作的其他轮次和已归档的派生图", async () => {
+    const { projectId, userId } = await createImportFixture();
+    const workflows = new WorkflowsService(prisma);
+    try {
+      const creationId = crypto.randomUUID();
+      const referenceId = crypto.randomUUID();
+      const unrelatedId = crypto.randomUUID();
+      await prisma.canvasCreation.create({ data: { id: creationId, projectId, createdById: userId, title: "外套", draft: {} } });
+      await prisma.designAsset.createMany({ data: [
+        { id: referenceId, projectId, rootAssetId: referenceId, operation: "IMPORTED", url: "s3://images/reference.png" },
+        { id: unrelatedId, projectId, rootAssetId: referenceId, parentAssetId: referenceId, operation: "VARIATION", url: "s3://images/unrelated.png" },
+      ] });
+      const referenceNodeId = crypto.randomUUID();
+      const toolIds = [crypto.randomUUID(), crypto.randomUUID()];
+      await workflows.applySystemMutation(projectId, {
+        mode: "semantic", mutationId: crypto.randomUUID(), baseRevision: 0,
+        operations: [
+          { type: "add_node", node: { id: referenceNodeId, kind: "asset", type: "candidate", title: "参考外套", payload: { assetId: referenceId }, x: 0, y: 0, status: "completed" } },
+          ...toolIds.flatMap((id) => [
+            { type: "add_node" as const, node: { id, kind: "tool" as const, type: "generate_design" as const, title: "生成外套", payload: { canvasCreationId: creationId, toolKey: "generate_design", toolVersion: "1", params: { prompt: "通勤外套" } }, x: 300, y: 0 } },
+            { type: "add_edge" as const, edge: { id: crypto.randomUUID(), sourceNodeId: referenceNodeId, targetNodeId: id, sourcePort: "out" as const, targetPort: "reference" as const } },
+          ]),
+        ],
+      });
+      const reference = await prisma.workflowNodeVersion.findFirstOrThrow({ where: { nodeId: referenceNodeId } });
+      const outputs = [];
+      for (const [index, toolId] of toolIds.entries()) {
+        const version = await prisma.workflowNodeVersion.findFirstOrThrow({ where: { nodeId: toolId } });
+        await prisma.canvasCreationRun.create({ data: {
+          id: crypto.randomUUID(), projectId, creationId, actorId: userId, mutationId: crypto.randomUUID(),
+          requestHash: "fixture", draftRevision: index, draftSnapshot: {}, command: {}, toolNodeId: toolId, state: "completed",
+        } });
+        const execution = await prisma.workflowExecution.create({ data: {
+          projectId, userId, toolNodeId: toolId, nodeVersionId: version.id, executionKey: crypto.randomUUID(), status: "completed", requestSnapshot: {},
+        } });
+        for (let ordinal = 1; ordinal <= (index === 0 ? 2 : 1); ordinal += 1) {
+          const id = crypto.randomUUID();
+          const task = await prisma.generationTask.create({ data: { userId, projectId, status: "SUCCEEDED", taskType: "t2i", input: {} } });
+          const attempt = await prisma.workflowAttempt.create({ data: {
+            projectId, toolNodeId: toolId, ordinal, nodeVersionId: version.id, executionId: execution.id, generationTaskId: task.id,
+            executionKey: crypto.randomUUID(), status: "completed", requestSnapshot: {
+              inputSnapshot: [{ id: referenceNodeId, nodeVersionId: reference.id, title: "参考外套", type: "candidate", payload: { assetId: referenceId } }],
+              request: { prompt: index === 0 ? "第一版通勤外套" : "重新生成短款外套" },
+            },
+          } });
+          await prisma.designAsset.create({ data: { id, projectId, rootAssetId: id, generationTaskId: task.id, operation: "GENERATED", url: "s3://images/generated.png" } });
+          await prisma.workflowNodeVersion.create({ data: {
+            projectId, nodeId: crypto.randomUUID(), version: 1, graphRevision: version.graphRevision + 1,
+            kind: "asset", type: "candidate", title: "生成结果", origin: "system",
+            payload: { assetId: id, attemptId: attempt.id, generationTaskId: task.id },
+            inputBindings: [{ sourceNodeId: toolId, sourceNodeVersionId: version.id, sourcePort: "out", targetPort: "source" }],
+          } });
+          outputs.push(id);
+        }
+      }
+      const [current, sibling, rerun] = outputs;
+      if (!current || !sibling || !rerun) throw new Error("出图记录不完整");
+      const edited = await prisma.designAsset.create({ data: {
+        projectId, rootAssetId: sibling, parentAssetId: sibling, operation: "INPAINT", url: "s3://images/cuff.png", archivedAt: new Date(),
+      } });
+
+      const process = await service.designProcess(userId, current);
+      expect(process.incomplete).toBe(false);
+      expect(process.versions.map((image) => image.id).sort()).toEqual([current, sibling, rerun, edited.id].sort());
+      expect(process.steps).toEqual(expect.arrayContaining([
+        expect.objectContaining({ creationId, intent: "第一版通勤外套", sources: [expect.objectContaining({ assetId: referenceId })],
+          outputs: expect.arrayContaining([expect.objectContaining({ id: current }), expect.objectContaining({ id: sibling })]) }),
+        expect.objectContaining({ creationId, intent: "重新生成短款外套", outputs: [expect.objectContaining({ id: rerun })] }),
+        expect.objectContaining({ tool: "inpaint", outputs: [expect.objectContaining({ id: edited.id, parentAssetId: sibling })] }),
+      ]));
+      expect(JSON.stringify(process)).not.toContain(unrelatedId);
+    } finally {
+      await prisma.user.delete({ where: { id: userId } });
+    }
+  });
+
+  it("设计过程跨过单批读取数量，保留全部可读版本", async () => {
+    const { projectId, userId } = await createImportFixture();
+    try {
+      const rootId = crypto.randomUUID();
+      await prisma.designAsset.create({ data: {
+        id: rootId, projectId, rootAssetId: rootId, operation: "GENERATED", url: "s3://images/root.png",
+      } });
+      const branchIds = Array.from({ length: 105 }, () => crypto.randomUUID());
+      await prisma.designAsset.createMany({ data: branchIds.map((id) => ({
+        id, projectId, rootAssetId: rootId, parentAssetId: rootId, operation: "VARIATION", url: "s3://images/version.png",
+      })) });
+      const process = await service.designProcess(userId, rootId);
+      expect(process.incomplete).toBe(false);
+      expect(process.versions.map((version) => version.id).sort()).toEqual([rootId, ...branchIds].sort());
+      expect(process.steps.flatMap((step) => step.outputs.map((output) => output.id)).sort()).toEqual([rootId, ...branchIds].sort());
+    } finally {
+      await prisma.user.delete({ where: { id: userId } });
     }
   });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
-import { finishImageEdit, prepareImageEdit, prepareInpaintInputs } from "./image-edit";
-import { aiGenerationRequestSchema, type AiGenerationRequest } from "@fashion/ai";
+import { finishImageEdit, imageEditTemporaryKeys, prepareImageEdit, prepareInpaintInputs } from "./image-edit";
+import { aiGenerationRequestSchema, imageGenerationPrompt, resolveGenerationImageInputs, type AiGenerationRequest } from "@fashion/ai";
 import { readHeicPanel } from "../../tests/fixtures/heic-panel";
 const request: AiGenerationRequest = {
   taskType: "i2i",
@@ -12,6 +12,61 @@ const request: AiGenerationRequest = {
   imageEdit: { intent: "remove_background" },
 };
 describe("图片编辑结果", () => {
+  it("标注橡皮只清除扫过的像素并把结果交给模型", async () => {
+    const source = await sharp({ create: { width: 160, height: 80, channels: 3, background: "white" } }).png().toBuffer();
+    const edit: AiGenerationRequest = {
+      ...request, prompt: "参考标记调整缝线",
+      imageEdit: { intent: "markup", annotations: [{
+        id: "seam", kind: "pen", color: "#dc2828", text: "", width: 20,
+        points: [{ x: .125, y: .5 }, { x: .875, y: .5 }],
+        erasures: [{ width: 16, points: [{ x: .375, y: -.2 }, { x: .375, y: -.125 }] }],
+      }] },
+    };
+    const put = vi.fn<(key: string, bytes: Buffer, mime: string) => Promise<void>>(async () => {});
+    await prepareImageEdit(edit, source, "paint", { put, get: async () => source, delete: async () => {}, downloadUrl: async key => `https://example.test/${key}` });
+    const marked = put.mock.calls[0]?.[1];
+    if (!marked) throw new Error("缺少提交给模型的标记图");
+    const pixel = async (x: number, y: number) =>
+      [...await sharp(marked).extract({ left: x, top: y, width: 1, height: 1 }).removeAlpha().raw().toBuffer()];
+    expect(await pixel(80, 33)).toEqual([255, 255, 255]);
+    expect(await pixel(80, 44)).toEqual([220, 40, 40]);
+    expect(await pixel(68, 33)).toEqual([220, 40, 40]);
+  });
+  it("画幅任务按正立方向验收比例，规范同画幅输出尺寸，拒绝错误构图", async () => {
+    const edit: AiGenerationRequest = { ...request, width: 1024, height: 768, imageEdit: { intent: "reframe" } };
+    const rotated = await sharp({ create: { width: 600, height: 800, channels: 3, background: "#53644b" } })
+      .withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    const result = await finishImageEdit(rotated, edit);
+    expect(await sharp(result).metadata()).toMatchObject({ width: 1024, height: 768, format: "png" });
+    const square = await sharp({ create: { width: 768, height: 768, channels: 3, background: "white" } }).png().toBuffer();
+    await expect(finishImageEdit(square, edit)).rejects.toMatchObject({ code: "IMAGE_EDIT_INVALID_RESULT" });
+    expect(aiGenerationRequestSchema.safeParse(edit).success).toBe(true);
+    expect(aiGenerationRequestSchema.safeParse({ ...edit, referenceImageUrl: undefined, taskType: "t2i" }).success).toBe(false);
+    expect(imageEditTemporaryKeys("reframe", edit)).toEqual([]);
+  });
+  it("局部线标以第二张同尺寸参考图提交，原图和用户指令各自保留", async () => {
+    const edit: AiGenerationRequest = {
+      ...request, taskType: "i2i", referencePolicy: "instruction", prompt: "沿线收窄袖子",
+      referenceImageUrl: "https://example.test/original.png", referenceImages: [{ order: 0, url: "https://example.test/original.png" }],
+      imageEdit: { intent: "markup", annotations: [{ id: "cuff", kind: "ellipse", points: [{ x: .25, y: .25 }, { x: .75, y: .75 }], color: "#ff0000", text: "", width: 4 }] },
+    };
+    const source = await sharp({ create: { width: 160, height: 80, channels: 4, background: "white" } }).png().toBuffer();
+    const put = vi.fn<(key: string, bytes: Buffer, contentType: string) => Promise<void>>(async () => {});
+    const prepared = await prepareImageEdit(edit, source, "mark", { put, get: async () => source, delete: async () => {}, downloadUrl: async key => `https://example.test/${key}` });
+    expect(aiGenerationRequestSchema.safeParse(prepared).success).toBe(true);
+    expect(resolveGenerationImageInputs(prepared).urls).toEqual([edit.referenceImageUrl, "https://example.test/image-edit/mark/annotations.png"]);
+    expect(imageGenerationPrompt(prepared)).toContain("Image 2");
+    expect(prepared.prompt).toBe(edit.prompt);
+    expect(imageEditTemporaryKeys("mark", edit)).toEqual(["image-edit/mark/annotations.png"]);
+    const marked = put.mock.calls[0]?.[1];
+    if (!marked) throw new Error("缺少标记参考图");
+    expect(await sharp(marked).metadata()).toMatchObject({ width: 160, height: 80 });
+    const pixel = (bytes: Buffer, x: number, y: number) => sharp(bytes).extract({ left: x, top: y, width: 1, height: 1 }).ensureAlpha().raw().toBuffer();
+    expect([...await pixel(marked, 80, 20)]).toEqual([255, 0, 0, 255]);
+    expect(await pixel(marked, 80, 40)).toEqual(await pixel(source, 80, 40));
+    expect([...await pixel(source, 80, 20)]).toEqual([255, 255, 255, 255]);
+    expect(aiGenerationRequestSchema.safeParse({ ...edit, imageEdit: { intent: "markup", annotations: [] } }).success).toBe(false);
+  });
   it("HEIC 局部编辑和扩图沿用正立原图、按用户坐标保留原像素", async () => {
     const source = await readHeicPanel();
     const mask = await sharp({ create: { width: 160, height: 320, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer();

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { TooltipButton } from "./WarmTooltip";
 import styles from "./dialog-parts.module.css";
 
 export function DialogHeading({
@@ -27,7 +28,7 @@ export function DialogHeading({
         <h2>{title}</h2>
         {description && <p id={descriptionId}>{description}</p>}
       </div>
-      <button
+      <TooltipButton
         className={styles.close}
         type="button"
         aria-label="关闭"
@@ -47,7 +48,7 @@ export function DialogHeading({
         >
           <path d="m6 6 12 12M18 6 6 18" />
         </svg>
-      </button>
+      </TooltipButton>
     </header>
   );
 }

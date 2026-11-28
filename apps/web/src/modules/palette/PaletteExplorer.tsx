@@ -84,7 +84,7 @@ function PaletteOptions({ id, active, colors, onApply, onCancel }: {
     <div className={styles.controls}>
       <fieldset className={styles.bases} aria-label="基准色">
         <legend>基准色</legend>
-        <div>{[...bases].map(([hex, names]) => <label key={hex} className={styles.base} title={names.filter(Boolean).join("、") || hex}>
+        <div>{[...bases].map(([hex, names]) => <label key={hex} className={styles.base}>
           <input type="radio" name={id + "-base"} checked={baseHex === hex} value={hex} onChange={() => setChosen(hex)} />
           <i style={{ backgroundColor: hex }} aria-hidden="true" />
           <span><strong>{names[0] || "未命名颜色"}</strong><code>{hex}</code></span>

@@ -6,6 +6,7 @@ from PIL import Image
 
 from fashion_runway.config import AMUX_TEXT_MODEL, ARK_BASE_URL, SEEDANCE_MODEL, SEEDREAM_MODEL, Settings
 from fashion_runway.providers import ProviderError, Providers
+from fashion_runway.worker import captured_settings
 
 
 @pytest.fixture
@@ -48,7 +49,8 @@ def test_seedream_edits_and_seedance_submits_a_silent_five_second_shot(adapter, 
             assert payload["image"] == ["data:image/png;base64," + expected]
             return {"data": [{"b64_json": expected}]}
         assert url == ARK_BASE_URL + "/contents/generations/tasks"
-        assert payload["model"] == SEEDANCE_MODEL
+        assert payload["model"] == SEEDANCE_MODEL == "doubao-seedance-2-5-260628"
+        assert payload["resolution"] == "1080p"
         assert payload["content"][1]["role"] == "first_frame"
         assert payload["content"][1]["image_url"]["url"] == "data:image/png;base64," + expected
         assert payload["duration"] == 5
@@ -60,6 +62,22 @@ def test_seedream_edits_and_seedance_submits_a_silent_five_second_shot(adapter, 
     adapter.image("A runway first frame", [original], frame, "storyboard")
     assert frame.read_bytes() == original.read_bytes()
     assert adapter.submit_video(frame) == "cgt-test-generation"
+
+
+def test_seedance_reuses_the_captured_flash_model_at_720p(adapter, monkeypatch, tmp_path):
+    flash_model = "doubao-seedance-2-5-flash-261115"
+    historical = Providers(captured_settings(adapter.settings, {"mode": "live", "videoModel": flash_model}))
+    frame = tmp_path / "frame.png"
+    Image.new("RGB", (32, 32), "white").save(frame)
+
+    def call(operation, _url, _headers, payload):
+        assert operation == "VIDEO_SUBMIT"
+        assert payload["model"] == flash_model
+        assert payload["resolution"] == "720p"
+        return {"id": "cgt-historical-generation"}
+
+    monkeypatch.setattr(historical, "request_json", call)
+    assert historical.submit_video(frame) == "cgt-historical-generation"
 
 
 def test_seedance_discards_a_malformed_submission_receipt(adapter, monkeypatch, tmp_path):

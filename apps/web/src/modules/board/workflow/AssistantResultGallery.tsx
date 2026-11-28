@@ -130,7 +130,7 @@ export function AssistantResultGallery({
               <ResultThumbnail image={image} onOpen={() => onOpen(image)} />
               {onLocate ? <div className={styles.resultActions}>
                 {node ? <button type="button" className={styles.locate} onClick={() => onLocate(image)}>查看画布</button> : <span className={styles.detached}>已移出画布，仍可查看</span>}
-                <Menu label={`更多图片操作：${image.title}`} trigger={<WorkspaceIcon name="more" />} align="end">
+                <Menu label={`更多图片操作：${image.title}`} tooltip trigger={<WorkspaceIcon name="more" />} align="end">
                   <Button onClick={() => onOpen(image)}>放大查看</Button>
                   {node ? <Button disabled={disabled} onClick={() => onContinue(image)} aria-label={`继续修改：${image.title}`}>继续修改</Button> : null}
                 </Menu>

@@ -13,7 +13,7 @@ export const FITTING_ROOM_ORIGIN = "fitting_room";
 export const FITTING_ROOM_FRONT_VERSION = "studio-front-v1";
 export const FITTING_ROOM_ORBIT_VERSION = "wan3-orbit-v1";
 export const FITTING_ROOM_FIGURE_VERSION = "modnet-v1";
-export const FITTING_ROOM_ATLAS_VERSION = 2;
+export const FITTING_ROOM_ATLAS_VERSION = 4;
 export const FITTING_ROOM_ORBIT_QUEUE = "fitting-room-orbit";
 export const FITTING_ROOM_ORBIT_ACTIVE = ["queued", "submitting", "polling", "processing"] as const;
 export const FITTING_ROOM_PROVIDER_LINK_SECONDS = 3_600;
@@ -70,6 +70,7 @@ export const fittingFrontCreateSchema = z.object({
 export const fittingFrontLookupSchema = z.object({
   modelAssetId: id,
   selectionHash: hash,
+  tryOnId: id.optional(),
 }).strict();
 export const fittingOrbitCreateSchema = z.object({
   requestKey,
@@ -88,6 +89,7 @@ export type FittingOrbitCreate = z.infer<typeof fittingOrbitCreateSchema>;
 export const fittingDraftSchema = z.object({
   items: z.array(outfitSelectionSchema).max(12),
   modelId: z.string().max(128),
+  tryOnId: id.optional(),
   name: z.string().trim().min(1).max(120),
   layeringConfirmed: z.boolean(),
   outfit: z.object({ id, version: z.number().int().positive() }).strict().nullable(),
@@ -140,9 +142,9 @@ export const fittingHotspotsSchema = z.array(z.object({
 }).strict()).max(12);
 export type FittingHotspot = z.infer<typeof fittingHotspotsSchema>[number];
 
-export const fittingOrbitManifestSchema = z.object({
+const fittingOrbitAtlasSchema = z.object({
   foreground: z.literal(FITTING_ROOM_FIGURE_VERSION).optional(),
-  atlasVersion: z.literal(FITTING_ROOM_ATLAS_VERSION).optional(),
+  atlasVersion: z.union([z.literal(2), z.literal(3), z.literal(FITTING_ROOM_ATLAS_VERSION)]).optional(),
   atlasId: z.uuid().optional(),
   previousAtlas: z.enum(["cutout", "white"]).optional(),
   frameWidth: z.number().int().positive(),
@@ -153,9 +155,16 @@ export const fittingOrbitManifestSchema = z.object({
   sheetCount: z.number().int().min(1).max(100),
 }).strict().refine(m => Math.ceil(m.frameCount / (m.columns * m.rows)) === m.sheetCount &&
   Boolean(m.atlasId) === Boolean(m.atlasVersion) && (!m.previousAtlas || Boolean(m.atlasId)));
-export type FittingOrbitManifest = z.infer<typeof fittingOrbitManifestSchema>;
-export function fittingOrbitFrameKey(id: string, frame: string | number, atlasId?: string) {
-  return `fitting-room/orbits/${id}/${atlasId ? `v${FITTING_ROOM_ATLAS_VERSION}/${atlasId}/` : ""}${frame}.webp`;
+export type FittingOrbitManifest = z.infer<typeof fittingOrbitAtlasSchema> & {
+  previousManifest?: FittingOrbitManifest | undefined;
+};
+export const fittingOrbitManifestSchema: z.ZodType<FittingOrbitManifest> = fittingOrbitAtlasSchema.safeExtend({
+  previousManifest: z.lazy(() => fittingOrbitManifestSchema).optional(),
+}).refine(m => !m.previousManifest || (
+  (m.atlasVersion ?? 0) > (m.previousManifest.atlasVersion ?? 0)
+));
+export function fittingOrbitFrameKey(id: string, frame: string | number, atlasId?: string, atlasVersion = FITTING_ROOM_ATLAS_VERSION) {
+  return `fitting-room/orbits/${id}/${atlasId ? `v${atlasVersion}/${atlasId}/` : ""}${frame}.webp`;
 }
 export interface FittingOrbitView {
   id: string;
@@ -175,6 +184,13 @@ export interface FittingFrontView extends WardrobeTryOnView {
   hotspots: FittingHotspot[] | null;
   orbit: FittingOrbitView | null;
   previousResult?: { assetId: string; url: string };
+  completedTryOn?: FittingCompletedTryOn;
+}
+export type FittingTryOnSelection = Pick<FittingDraft, "modelId" | "items" | "layeringConfirmed">;
+export interface FittingCompletedTryOn {
+  tryOnId: string;
+  orbitId: string;
+  selection: FittingTryOnSelection;
 }
 export interface FittingRoomSummary {
   projectId: string;
@@ -184,6 +200,8 @@ export interface FittingRoomSummary {
   presetModels: FittingModelPreview[];
   items: WardrobeItemView[];
   outfits: OutfitView[];
+  lastTryOn?: FittingTryOnSelection;
+  lastCompletedTryOn?: FittingCompletedTryOn;
 }
 
 export type FittingOrbitJob = { orbitId: string } | { upgradeOrbitId: string } | { frontId: string } | { recover: true };

@@ -1,15 +1,12 @@
 import sharp from "sharp";
+import { fittingSubjectRows } from "./fitting-subject-bounds";
 
 /** Recover light footwear that portrait matting can mistake for a seamless studio floor. */
-export async function restoreFittingFootwear(rgba: Buffer, alpha: Buffer, width: number, height: number) {
-  let top = height;
-  let bottom = -1;
-  for (let y = 0; y < height; y++) {
-    let opaque = 0;
-    for (let x = 0; x < width; x++) if (alpha.readUInt8(y * width + x) >= 200) opaque++;
-    if (opaque >= Math.max(3, width * 0.012)) { top = Math.min(top, y); bottom = y; }
-  }
-  if (bottom <= top || width < 8) return;
+export async function restoreFittingFootwear(
+  rgba: Buffer, alpha: Buffer, width: number, height: number, subject = fittingSubjectRows(alpha, width, height),
+) {
+  if (!subject) return;
+  const { top, bottom } = subject;
 
   const first = top + Math.floor((bottom - top) * 0.70);
   const bandHeight = Math.min(height, bottom + 1 + Math.ceil(height * 0.025)) - first;

@@ -73,8 +73,3 @@
   line-height: 1.65;
   color: var(--color-ink-secondary);
 }
-.history { display: grid; gap: 12px; padding: 24px; max-height: 80dvh; overflow: auto; }
-.history article { padding-block: 12px; border-top: var(--border-hairline) solid var(--color-border); }
-.history p { margin: 0 0 6px; overflow-wrap: anywhere; }
-.history small { color: var(--color-ink-secondary); }
-.history button { display: block; min-height: 44px; border: 0; background: transparent; color: var(--color-action); font: inherit; cursor: pointer; }

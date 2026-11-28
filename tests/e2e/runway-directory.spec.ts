@@ -40,11 +40,10 @@ async function directory(page: Page, failFirst = false) {
     return route.fulfill({ json: runwayShowFixture({ ...item, projectId: PROJECT, runs: [] }) });
   });
   await page.goto(`/${PROJECT}/studio?tab=runway&showId=show-1`);
-  const menu = page.getByRole("button", { name: "服装秀菜单" });
-  await menu.click();
-  await page.getByRole("button", { name: "全部服装秀", exact: true }).click();
+  const trigger = page.getByRole("button", { name: "全部服装秀", exact: true });
+  await trigger.click();
   const dialog = page.getByRole("dialog", { name: "全部服装秀", exact: true });
-  return { dialog, menu, terms, selections: () => selections, nextAttempts: () => nextAttempts,
+  return { dialog, trigger, terms, selections: () => selections, nextAttempts: () => nextAttempts,
     reconnect: () => { failFirst = false; } };
 }
 
@@ -98,8 +97,8 @@ test("服装秀目录续页失败仍可浏览，并按名称与归档状态切�
   expect(state.selections()).toBeGreaterThanOrEqual(2);
 });
 
-test("服装秀目录首屏失败可恢复，无匹配时可清空并用 Escape 返回菜单触发器", async ({ page }) => {
-  const { dialog, menu, reconnect } = await directory(page, true);
+test("服装秀目录首屏失败可恢复，无匹配时可清空，Escape 返回目录按钮", async ({ page }) => {
+  const { dialog, trigger, reconnect } = await directory(page, true);
   await expect(dialog.getByRole("alert")).toContainText("目录暂不可用");
   await expect(dialog.getByText("项目中还没有服装秀")).toHaveCount(0);
   reconnect();
@@ -111,7 +110,7 @@ test("服装秀目录首屏失败可恢复，无匹配时可清空并用 Escape 
   await expect(dialog.getByRole("button", { name: original, exact: true })).toBeVisible();
   await dialog.getByRole("searchbox").press("Escape");
   await expect(dialog).toBeHidden();
-  await expect(menu).toBeFocused();
+  await expect(trigger).toBeFocused();
 });
 
 test("打开详情仍在等待时可用 Escape 离开目录，迟到回执不切换作品", async ({ page }) => {

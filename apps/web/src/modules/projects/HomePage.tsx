@@ -135,7 +135,7 @@ export function WorkspaceHome() {
                       )}
                     </span>
                     <span className={styles.projectInfo}>
-                      <strong title={project.name}>{project.name}</strong>
+                      <strong>{project.name}</strong>
                       <time dateTime={project.lastEditedAt ?? project.updatedAt}>
                         {new Date(project.lastEditedAt ?? project.updatedAt).toLocaleDateString(
                           "zh-CN",

@@ -2,6 +2,8 @@ import { join } from "node:path";
 import type { InferenceSession } from "onnxruntime-node";
 import sharp from "sharp";
 import { restoreFittingFootwear } from "./fitting-footwear";
+import { restoreFittingHead } from "./fitting-head";
+import { fittingSubjectRows } from "./fitting-subject-bounds";
 
 const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
 const maxPixels = 35_000_000;
@@ -79,6 +81,15 @@ async function predict(
   }
 }
 
+function predictMatte(rgba: Buffer, width: number, height: number) {
+  const task = inferenceQueue.then(() => predict(rgba, width, height));
+  inferenceQueue = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  return task;
+}
+
 async function readFrame(source: Buffer, orbit = false): Promise<Frame> {
   const {
     data: rgba,
@@ -105,12 +116,7 @@ async function readFrame(source: Buffer, orbit = false): Promise<Frame> {
   }
   // A designer-supplied cut-out already has its intended fine edges.
   if (clear > area * 0.05) return { rgba, width, height, alpha: original, suppliedAlpha: true };
-  const task = inferenceQueue.then(() => predict(rgba, width, height));
-  inferenceQueue = task.then(
-    () => undefined,
-    () => undefined,
-  );
-  const alpha = await task;
+  const alpha = await predictMatte(rgba, width, height);
   for (let i = 0; i < area; i++) {
     const value = alpha.readUInt8(i);
     alpha[i] = Math.min(
@@ -118,7 +124,13 @@ async function readFrame(source: Buffer, orbit = false): Promise<Frame> {
       value < 5 ? 0 : value > 250 ? 255 : value,
     );
   }
-  if (orbit) await restoreFittingFootwear(rgba, alpha, width, height);
+  if (orbit) {
+    const subject = fittingSubjectRows(alpha, width, height);
+    if (subject) {
+      await restoreFittingHead(rgba, alpha, width, height, subject, predictMatte);
+      await restoreFittingFootwear(rgba, alpha, width, height, subject);
+    }
+  }
   return { rgba, width, height, alpha, suppliedAlpha: false };
 }
 

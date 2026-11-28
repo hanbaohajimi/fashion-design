@@ -50,7 +50,7 @@ export function CanvasProjectMenu({
         trigger={
           <>
             <MotionReceipt receiptKey={`project:${projectId}`}>
-              <span title={projectName}>{projectName}</span>
+              <span>{projectName}</span>
             </MotionReceipt>
             <svg
               aria-hidden="true"

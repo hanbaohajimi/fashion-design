@@ -3,6 +3,7 @@ import { ensureWorkflowNodeVersions, type Prisma } from "@fashion/db";
 import {
   type CanvasCommand,
   type CanvasDocumentView,
+  artworkImageIdentity,
   canvasMediaPayloadSchema,
   canvasMediaUrl,
   parseWorkflowToolParameters,
@@ -244,6 +245,22 @@ export class CanvasCommandService {
             });
           }
           nodeId = placements[0]?.nodeId ?? "";
+        } else if (command.type === "rename_image") {
+          const image = graph.nodes.find(node => node.id === command.nodeId);
+          const payload = canvasObject(image?.payload);
+          const identity = image && artworkImageIdentity({ ...image, payload });
+          const matchesImage = command.assetId
+            ? payload.assetId === command.assetId
+            // A reference can acquire an editing asset while the same uploaded file is being renamed.
+            : command.fileId && image?.type === "reference_image" && payload.fileAssetId === command.fileId;
+          if (!image || !identity || !matchesImage)
+            throw new BadRequestException("这张图片已无法重命名，请重新打开作品。");
+          if (image.title !== command.title && image.title !== command.expectedTitle)
+            throw new ConflictException("作品名已更改，请核对后再保存。");
+          if (image.title !== command.title || payload.artworkNameEdited !== true) {
+            // A designer can intentionally reuse a label such as the historical automatic “候选 A”.
+            operations.push({ type: "update_node", nodeId: image.id, title: command.title, payload: { ...payload, artworkNameEdited: true } });
+          }
         } else if (command.type === "update_material") {
           const node = graph.nodes.find(
             (item) => item.id === command.nodeId && item.kind === "asset",
@@ -412,7 +429,7 @@ export class CanvasCommandService {
             undefined,
             undefined,
             tx,
-            ["import_reference_image", "import_reference_video"].includes(command.type) ? userId : undefined,
+            ["import_reference_image", "import_reference_video", "rename_image"].includes(command.type) ? userId : undefined,
           );
         if (command.type === "update_material") {
           const priorBinding = !command.shapeId

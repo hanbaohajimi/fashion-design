@@ -1,6 +1,6 @@
 import { privateFetch as fetch } from "../../auth/private-fetch";
 import { markMotion } from "../../../components/motion/events";
-import type { DesignPathView } from "@fashion/shared";
+import type { DesignPathView, DesignProcessView } from "@fashion/shared";
 import type {
   DesignAssetVersion,
   GenerationPaletteColor,
@@ -34,6 +34,18 @@ export async function fetchDesignPath(
   );
   if (!response.ok) throw await apiError(response, "设计路径读取失败");
   return (await response.json()) as DesignPathView;
+}
+
+export async function fetchDesignProcess(
+  assetId: string,
+  signal: AbortSignal,
+): Promise<DesignProcessView> {
+  const response = await fetch(
+    `/api/design-assets/${encodeURIComponent(assetId)}/path?scope=versions`,
+    { cache: "no-store", credentials: "include", signal },
+  );
+  if (!response.ok) throw await apiError(response, "设计过程读取失败");
+  return (await response.json()) as DesignProcessView;
 }
 
 export async function fetchAssetVersions(

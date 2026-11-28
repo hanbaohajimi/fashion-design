@@ -75,7 +75,7 @@ test("在同名款式目录按需辨认缩略图，从缩小的总览定位并�
   expect(state.mutations).toEqual([]);
 });
 
-test("开合不移动视野、不重建聊天；选择不追加引用或发送", async ({ page }) => {
+test("开合保留视野和聊天，选择同步草稿且不发送", async ({ page }) => {
   const state = await prepareZhiya(page, { realClock: true });
   await loadZhiya(page); await openZhiya(page);
   const input = page.getByRole("textbox", { name: "描述设计需求", exact: true });
@@ -94,8 +94,8 @@ test("开合不移动视野、不重建聊天；选择不追加引用或发送",
   expect(await handle?.evaluate(element => element.isConnected)).toBe(true);
   expect(await input.evaluate((element: HTMLTextAreaElement) => [element.selectionStart, element.selectionEnd])).toEqual([3, 5]);
   const discussion = page.getByLabel("正在讨论", { exact: true });
-  await expect(discussion).toHaveAttribute("data-has-references", "false");
-  await expect(discussion.getByRole("button", { name: /移除引用/ })).toHaveCount(0);
+  await expect(discussion).toHaveAttribute("data-has-references", "true");
+  await expect(discussion.getByRole("button", { name: /移除引用/ })).toHaveCount(2);
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
@@ -125,7 +125,7 @@ test("分组搜索保留上下文，折叠不删除对象，父级锁定传给�
   await loadZhiya(page); await open(page);
   await row(page, 0).getByRole("button", { name: /^选择/ }).click();
   await row(page, 1).getByRole("button", { name: /^选择/ }).click({ modifiers: ["Shift"] });
-  await close(page); await page.getByRole("button", { name: "分组", exact: true }).click(); await open(page);
+  await close(page); await canvasAction(page, "分组"); await open(page);
   await panel(page).getByRole("button", { name: "收起 分组", exact: true }).click();
   await expect(row(page, 0)).toHaveCount(0);
   await panel(page).getByRole("searchbox").fill("通勤外套 1");
@@ -154,14 +154,11 @@ test("锁定防止误拖和删除，刷新后仍可解锁且素材更新正常",
   await expect.poll(() => saved(state.saves, 1)?.isLocked).toBe(true);
   const before = saved(state.saves, 1);
   await row(page, 1).getByRole("button", { name: /^选择/ }).click(); await close(page);
-  await page.getByRole("button", { name: "更多白板操作", exact: true }).click();
-  await expect(page.getByRole("button", { name: "移除所选摆放", exact: true })).toBeDisabled();
-  await page.keyboard.press("Escape");
   const box = await shape(page, 1).boundingBox();
   if (!box) throw new Error("待保护对象不可见");
   await page.mouse.move(box.x + 80, box.y + 80); await page.mouse.down();
   await page.mouse.move(box.x + 160, box.y + 140, { steps: 12 }); await page.mouse.up();
-  await page.keyboard.press("Delete"); await page.waitForTimeout(700);
+  await canvasAction(page, "移除所选摆放"); await page.waitForTimeout(700);
   await expect(shape(page, 1)).toBeVisible();
   expect(saved(state.saves, 1)).toMatchObject({ x: before?.x, y: before?.y, isLocked: true });
   const updatedNode = state.graph.nodes[1];
@@ -191,18 +188,20 @@ test("只读画布允许查找定位，拒绝锁定与排序", async ({ page }) 
   expect(state.saves).toEqual([]); expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
-test("保存失败保留锁定、隐藏状态和本机草稿，可显式重试", async ({ page }) => {
+test("保存暂时失败时保持画布安静，后台保存锁定和隐藏状态", async ({ page }) => {
   const state = await prepareZhiya(page, { realClock: true });
   let fail = true;
   await page.route(`**/api/projects/${PROJECT}/canvas`, route => route.request().method() === "PATCH" && fail ? route.fulfill({ status: 503, json: { message: "本轮保存暂时失败" } }) : route.fallback());
   await loadZhiya(page); await open(page);
+  const failedSave = page.waitForResponse(response => response.url().endsWith("/canvas") && response.status() === 503);
   await row(page, 1).getByRole("button", { name: /^锁定/ }).click();
   await row(page, 1).getByRole("button", { name: /^隐藏/ }).click();
-  await expect(page.getByText("本轮保存暂时失败", { exact: false }).first()).toBeVisible();
+  await failedSave;
+  await expect(page.getByText("本轮保存暂时失败", { exact: false })).toHaveCount(0);
+  await expect(page.getByLabel("画布保存状态", { exact: true })).toHaveCount(0);
   await expect(row(page, 1)).toHaveAttribute("data-locked", "true");
   await expect(row(page, 1)).toHaveAttribute("data-hidden", "true");
   fail = false;
-  await page.getByRole("button", { name: "重试保存", exact: true }).click();
   await expect.poll(() => saved(state.saves, 1)?.isLocked).toBe(true);
   await expect.poll(() => saved(state.saves, 1)?.meta?.canvasHidden).toBe(true);
   expect(state.mutations).toEqual([]);
@@ -249,7 +248,7 @@ for (const width of [1440, 320]) test(`${width}px 八层分组保持可搜索、
     else await panel(page).getByRole("button", { name: /^选择 分组/ }).first().click();
     await row(page, level + 1).getByRole("button", { name: /^选择/ }).click({ modifiers: ["Shift"] });
     await close(page);
-    await page.getByRole("button", { name: "分组", exact: true }).click();
+    await canvasAction(page, "分组");
   }
   await page.setViewportSize({ width, height: width === 320 ? 568 : 900 });
   await open(page);

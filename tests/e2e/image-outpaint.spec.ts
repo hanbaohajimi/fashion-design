@@ -1,3 +1,4 @@
+import { chooseAdvancedImageTool } from "./image-workspace-controls";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator } from "@playwright/test";
 import { prepareImageEditing } from "./image-editing-fixture";
@@ -8,9 +9,7 @@ test.beforeEach(async () => {
 });
 
 async function openOutpaint(workspace: Locator) {
-  await workspace
-    .getByRole("button", { name: "调整大小", exact: true })
-    .click();
+  await chooseAdvancedImageTool(workspace, "精确尺寸与裁剪");
   await workspace.getByRole("radio", { name: "AI 扩图", exact: true }).click();
 }
 
@@ -37,9 +36,7 @@ for (const width of [1440, 320]) {
     await workspace
       .getByRole("button", { name: "收起工具", exact: true })
       .click();
-    await workspace
-      .getByRole("button", { name: "调整大小", exact: true })
-      .click();
+    await chooseAdvancedImageTool(workspace, "精确尺寸与裁剪");
     await expect(
       workspace.getByLabel("原图左边距", { exact: true }),
     ).toHaveValue("128");
@@ -243,9 +240,7 @@ test("扩图提交锁定范围，刷新后继续同一份任务且保留输入",
   await expect(
     workspace.getByRole("button", { name: "查看编辑结果", exact: true }),
   ).toBeVisible();
-  await workspace
-    .getByRole("button", { name: "调整大小", exact: true })
-    .click();
+  await chooseAdvancedImageTool(workspace, "精确尺寸与裁剪");
   await expect(workspace.getByLabel("扩图要求")).toHaveValue(prompt);
   await expect(
     page.getByText("修改已暂存于本次工作区，尚未保存。", { exact: true }),
@@ -300,38 +295,57 @@ test("输入尺寸后直接拖动不会覆盖刚输入的范围", async ({ page 
   expect(state.errors).toEqual([]);
 });
 
-test("裁剪复用的拖动在取消后恢复原范围，操作点保持固定大小", async ({
-  page,
-}) => {
+test("裁剪四角都能拖动，固定对角并支持键盘和撤回", async ({ page }) => {
   const state = await prepareImageEditing(page);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  await workspace
-    .getByRole("button", { name: "调整大小", exact: true })
-    .click();
+  await chooseAdvancedImageTool(workspace, "精确尺寸与裁剪");
   await workspace.getByRole("radio", { name: "裁剪", exact: true }).click();
   const width = workspace.getByLabel("裁剪宽度", { exact: true });
-  const handle = workspace.getByRole("button", { name: "调整裁剪区域" });
-  const box = await handle.boundingBox();
-  if (!box) throw new Error("裁剪边界不可见");
-  expect(box.width).toBeGreaterThanOrEqual(43.5);
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x - 60, box.y - 60, { steps: 5 });
-  expect(Number(await width.inputValue())).toBeLessThan(600);
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
-  await expect(width).toHaveValue("600");
-  await expect(
-    workspace.getByRole("radio", { name: "裁剪", exact: true }),
-  ).toBeChecked();
+  const height = workspace.getByLabel("裁剪高度", { exact: true });
+  const left = workspace.getByLabel("裁剪左边距", { exact: true });
+  const top = workspace.getByLabel("裁剪上边距", { exact: true });
+  const start = workspace.getByRole("button", { name: "调整裁剪区域左上角", exact: true });
+  const end = workspace.getByRole("button", { name: "调整裁剪区域右下角", exact: true });
+  const topRight = workspace.getByRole("button", { name: "调整裁剪区域右上角", exact: true });
+  const bottomLeft = workspace.getByRole("button", { name: "调整裁剪区域左下角", exact: true });
+  for (const [handle, dx, dy] of [[start, 1, 1], [topRight, -1, 1], [bottomLeft, 1, -1], [end, -1, -1]] as const) {
+    const box = await handle.boundingBox();
+    if (!box) throw new Error("裁剪边界不可见");
+    expect(box.width).toBeCloseTo(44, 1);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 55 * dx, y + 55 * dy, { steps: 5 });
+    await expect.poll(async () => Number(await width.inputValue())).toBeLessThan(600);
+    if (dx > 0) expect(Number(await left.inputValue()) + Number(await width.inputValue())).toBe(600);
+    else await expect(left).toHaveValue("0");
+    if (dy > 0) expect(Number(await top.inputValue()) + Number(await height.inputValue())).toBe(800);
+    else await expect(top).toHaveValue("0");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(width).toHaveValue("600");
+    await expect(height).toHaveValue("800");
+  }
+  await start.press("Shift+ArrowRight");
+  await start.press("Shift+ArrowDown");
+  await end.press("Shift+ArrowLeft");
+  await expect(left).toHaveValue("10");
+  await expect(top).toHaveValue("10");
+  await expect(width).toHaveValue("580");
+  await expect(height).toHaveValue("790");
+  await expect(workspace.getByRole("radio", { name: "裁剪", exact: true })).toBeChecked();
+  await mkdir("output/playwright/image-outpaint", { recursive: true });
+  await workspace.screenshot({ path: "output/playwright/image-outpaint/crop-four-corners.png" });
+  expect(state.commands).toHaveLength(0);
   expect(state.errors).toEqual([]);
 });
 
 for (const width of [1440, 320]) {
-  test(`${width}px 扩图操作短录屏`, async ({ browser }) => {
+  test(`${width}px 扩图操作短录屏`, async ({ browser, baseURL }) => {
     const context = await browser.newContext({
-      baseURL: "http://127.0.0.1:3000",
+      baseURL,
       viewport: { width, height: 900 },
       recordVideo: {
         dir: "output/playwright/image-outpaint/recordings",

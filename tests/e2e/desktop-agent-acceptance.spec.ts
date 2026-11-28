@@ -29,7 +29,7 @@ test("助手草稿刷新恢复且组合输入确认不会发送", async ({ page 
   })).toBe(true);
   await page.reload();
   await expect(input).toHaveValue("秋冬亚麻风衣，保留领型");
-  await expect(page.getByRole("complementary", { name: "本机草稿恢复" })).toContainText("已恢复本机草稿");
+  await expect(page.getByRole("complementary", { name: "本机草稿恢复" })).toHaveCount(0);
 });
 
 

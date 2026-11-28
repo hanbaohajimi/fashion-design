@@ -141,6 +141,28 @@ export async function prepareImageComparison(
   let failure: "restore" | "import" | null = null;
   let historyFails = false;
   let imageFails = false;
+  await page.route("**/api/design-assets/*/path?scope=versions", (route) => {
+    const assetId = new URL(route.request().url()).pathname.split("/")[3];
+    const versions = [
+      { ...version("look-a"), parentAssetId: "older" },
+      { ...version("look-b"), parentAssetId: "older" },
+      ...(third ? [{ ...version("look-c"), parentAssetId: "older" }] : []),
+      version("historic"),
+      version("older"),
+    ];
+    const step = (id: string, tool: string, intent: string, outputIds: string[]) => ({
+      id, tool, intent, version: 1, actor: "manual", createdAt: NOW, status: "succeeded",
+      snapshotAvailable: true, conversationId: null,
+      outputs: versions.filter((asset) => outputIds.includes(asset.id)),
+      sources: id === "start" ? [{ elementId: "brief", title: "款式要求", text: "藏蓝色，保留面料纹理", role: "goal" }] : [],
+      constraints: { palette: [], notes: [], avoidLabels: [], fabricTerms: [] }, parameters: {},
+    });
+    return route.fulfill({ json: { assetId, versions, incomplete: false, steps: [
+      { ...step("start", "t2i", "生成藏蓝通勤外套", ["older"]), creationId: "coat" },
+      { ...step("batch", "i2i", "尝试不同袖口", ["look-a", "look-b", "look-c"]), creationId: "coat" },
+      step("archive", "inpaint", "重绘翻领", ["historic"]),
+    ] } });
+  });
   await page.route(
     /\/api\/design-assets\/[^/]+\/(?:content|thumbnail)(?:\?.*)?$/,
     (route) => {

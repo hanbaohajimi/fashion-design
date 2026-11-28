@@ -180,8 +180,9 @@ const HASH_TITLE = /^[0-9a-f]{16,}(?:\.\w{1,5})?$/iu;
  * 因此在界面上替换为节点类型的可读名称；原始值仍在节点详情里可查。
  */
 export function displayNodeTitle(
-  node: Pick<WorkflowNode, "title" | "type">,
+  node: Pick<WorkflowNode, "title" | "type"> & Partial<Pick<WorkflowNode, "payload">>,
 ): string {
+  if (node.payload?.artworkNameEdited === true) return node.title;
   const fallback = nodeTypeLabel(node.type);
   const trimmed = node.title.trim();
   if (!trimmed) return fallback;

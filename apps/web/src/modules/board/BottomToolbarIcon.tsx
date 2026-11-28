@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type BottomToolbarIconName = "select" | "sketch" | "upload" | "note" | "swatches" | "fabric" | "objects" | "modules" | "more" | "assistant";
+export type BottomToolbarIconName = "select" | "sketch" | "upload" | "note" | "swatches" | "fabric" | "objects" | "modules";
 
 const artwork: Record<BottomToolbarIconName, ReactNode> = {
   select: <><path d="m5 3 14 9-7 1.5L9 20Z" fill="currentColor" fillOpacity=".1" /><path d="m12 13.5 4 6" /></>,
@@ -11,8 +11,6 @@ const artwork: Record<BottomToolbarIconName, ReactNode> = {
   fabric: <><path d="M7 4h11a3 3 0 0 1 0 6H7a3 3 0 0 1 0-6ZM4 7v10a3 3 0 0 0 3 3h11V10M7 7h11" /><path d="M8 13h6M8 16h4" /></>,
   objects: <><path d="M7 3h12a2 2 0 0 1 2 2v12" /><rect x="3" y="7" width="14" height="14" rx="2" /><path d="M7 11h6M7 15h4" /></>,
   modules: <><rect x="3" y="3" width="6.5" height="6.5" rx="1.6" /><path d="m17.5 2 4.5 4.5-4.5 4.5L13 6.5Z" fill="currentColor" fillOpacity=".12" /><rect x="3" y="14.5" width="6.5" height="6.5" rx="1.6" /><rect x="14.5" y="14.5" width="6.5" height="6.5" rx="1.6" /></>,
-  more: <><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" /></>,
-  assistant: <path d="M12 3.5 14.5 9.5 20.5 12 14.5 14.5 12 20.5 9.5 14.5 3.5 12 9.5 9.5Z" />,
 };
 
 /** A single optical scale for the canvas dock; tool semantics stay distinct. */

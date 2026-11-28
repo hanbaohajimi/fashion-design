@@ -7,4 +7,6 @@ export const CreationWorkspaceContext = createContext<{
   createNode: (kind: "image" | "text" | "video") => void;
   openResources: (tab: "upload" | "existing") => void;
   creating: boolean;
+  creationReady: boolean;
+  creationUnavailable: boolean;
 } | null>(null);

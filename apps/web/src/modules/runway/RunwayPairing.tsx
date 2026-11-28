@@ -231,7 +231,7 @@ export function RunwayPairing({
       {complete && !allChosen && <Notice tone="warning">请为已勾选的模特选择当前服装。</Notice>}
       {canEdit && (
         <footer className={styles.actionBar}>
-          <span role="status">已选 {pairs.length} 组搭配</span>
+          <span role="status">{complete && allChosen && pairs.length === 0 ? "请至少勾选一位出场模特" : `已选 ${pairs.length} 组搭配`}</span>
           <Button type="submit" variant="primary" disabled={disabled || !complete || !allChosen || !pairs.length}>
             确认搭配，开始试衣
           </Button>

@@ -6,6 +6,7 @@ import { workspaceFixture } from "../visual/workspace-fixture";
 import { openCanvasFunction, returnCanvasHome } from "./canvas-function-navigation";
 import { seedCollectionWorkbench } from "./collection-workbench-fixture";
 import { useCanvasPhotograph } from "./canvas-photo-fixture";
+import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
 
 const output = "output/home-assets-redesign";
 test("资产库按规格交付，同一批次重新打开可只确认丢回执的比例", async ({ page }) => {
@@ -106,12 +107,22 @@ test("连续审款按筛选翻页，失败可重试，退出回到正在看的�
     return route.fallback();
   });
   await page.goto("/assets?kind=image");
-  await page.getByRole("button", { name: "预览 藏蓝通勤外套" }).click();
+  const firstAsset = page.getByRole("button", { name: "预览 藏蓝通勤外套" });
+  await firstAsset.hover();
+  await expect(firstAsset).not.toHaveAttribute("data-warm-tooltip-trigger");
+  await expect(firstAsset).not.toHaveAttribute("title");
+  await firstAsset.click();
   const dialog = page.getByRole("dialog", { name: /^资产预览/ });
-  await expect(dialog.getByRole("button", { name: "上一件资产" })).toBeDisabled();
+  const previous = dialog.getByRole("button", { name: "上一件资产" });
+  const next = dialog.getByRole("button", { name: "下一件资产" });
+  await expect(previous).toBeDisabled();
+  await previous.hover();
+  const tooltip = dialog.getByRole("tooltip");
+  await expect(tooltip).toHaveText("上一件资产");
+  await next.hover();
+  await expect(tooltip).toHaveText("下一件资产", { timeout: 300 });
   await page.keyboard.press("ArrowRight");
   await expect(dialog.getByRole("heading", { name: "羊毛廓形探索" })).toBeVisible();
-  const next = dialog.getByRole("button", { name: "下一件资产" });
   await next.click();
   await expect(dialog.getByRole("alert")).toContainText("下一页读取失败");
   await expect(dialog.getByRole("heading", { name: "羊毛廓形探索" })).toBeVisible();
@@ -321,45 +332,32 @@ test("评级使最后一项离开筛选时焦点返回搜索框", async ({ page 
   ).toBeVisible();
   await expect(page.getByRole("searchbox", { name: "搜索资产" })).toBeFocused();
 });
-test("独立画布离开前保存，失败停留，普通选择不自动引用", async ({ page }) => {
-  await seed(page);
-  const fixture = await seedCanvas(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/${PROJECT}`);
-  const image = page.getByRole("group", { name: "藏蓝通勤外套", exact: true });
-  await expect(image).toBeVisible();
-  const bounds = await image.boundingBox();
-  if (!bounds) throw new Error("画布图片尚未就绪");
-  await page.mouse.click(
-    bounds.x + bounds.width / 2,
-    bounds.y + bounds.height / 2,
-  );
-  await expect(page.getByLabel("正在讨论", { exact: true })).not.toContainText(
-    "藏蓝通勤外套",
-  );
-  fixture.setFailSaves(true);
-  await page.mouse.move(
-    bounds.x + bounds.width / 2,
-    bounds.y + bounds.height / 2,
-  );
-  await page.mouse.down();
-  await page.mouse.move(
-    bounds.x + bounds.width / 2 + 70,
-    bounds.y + bounds.height / 2 + 40,
-    { steps: 6 },
-  );
-  await page.mouse.up();
-  await expect.poll(fixture.writes).toBeGreaterThan(0);
+test("独立画布离开前保存，失败停留并可重试", async ({ page }) => {
+  const fixture = await prepareZhiya(page, { count: 1, realClock: true });
+  let failSaves = true;
+  let failedSaves = 0;
+  await page.route(`**/api/projects/${PROJECT}/canvas`, route => {
+    if (route.request().method() !== "PATCH" || !failSaves) return route.fallback();
+    failedSaves++;
+    return route.fulfill({ status: 503, json: { message: "模拟保存失败" } });
+  });
+  await loadZhiya(page);
+  await openCanvasFunction(page, "画布对象");
+  const objects = page.getByRole("region", { name: "画布对象", exact: true });
+  await objects.getByRole("button", { name: "隐藏 通勤外套 1", exact: true }).click();
+  await expect(objects.getByRole("button", { name: "显示 通勤外套 1", exact: true })).toBeVisible();
+  await objects.getByRole("button", { name: "关闭画布对象", exact: true }).click();
+  await expect.poll(() => failedSaves).toBeGreaterThan(0);
+  const failuresBeforeLeaving = failedSaves;
   await returnCanvasHome(page);
+  await expect.poll(() => failedSaves).toBeGreaterThan(failuresBeforeLeaving);
   await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
-  fixture.setFailSaves(false);
+  failSaves = false;
   await returnCanvasHome(page);
   await expect(page).toHaveURL(/\/$/);
-  expect(fixture.writes()).toBeGreaterThan(1);
+  expect(fixture.saves.length).toBeGreaterThan(0);
 });
 async function seedCanvas(page: Page) {
-  let failSaves = false;
-  let writes = 0;
   let document = {
     projectId: PROJECT,
     mode: "canvas",
@@ -379,12 +377,6 @@ async function seedCanvas(page: Page) {
   };
   await page.route(`**/api/projects/${PROJECT}/canvas**`, (route) => {
     if (route.request().method() === "PATCH") {
-      writes++;
-      if (failSaves)
-        return route.fulfill({
-          status: 503,
-          json: { message: "模拟保存失败" },
-        });
       const data = route.request().postDataJSON();
       document = {
         ...document,
@@ -400,12 +392,6 @@ async function seedCanvas(page: Page) {
     }
     return route.fulfill({ json: document });
   });
-  return {
-    setFailSaves: (value: boolean) => {
-      failSaves = value;
-    },
-    writes: () => writes,
-  };
 }
 async function seed(page: Page, options: { pageSize?: number } = {}) {
   await seedVisualApp(page);

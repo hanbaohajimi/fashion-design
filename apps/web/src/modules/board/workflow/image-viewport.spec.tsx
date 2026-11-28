@@ -26,6 +26,14 @@ it("clamps panning and keeps the image point under the moving pinch midpoint", (
   expect(pinchImagePan({ x: 10, y: 20 }, { x: 90, y: 110 }, 3)).toEqual({ x: 60, y: 50 });
 });
 
+it("keeps pointer zoom anchored when a small image has space to move around the floating controls", () => {
+  const safe = { left: 56, right: 0, top: 45, bottom: 120 };
+  const pan = pinchImagePan({ x: 120, y: -40 }, { x: 120, y: -40 }, 1.1);
+  const clamped = clampImagePan(pan, 1.1, { width: 600, height: 800 }, { width: 1366, height: 768 }, safe);
+  expect(clamped.x).toBeCloseTo(-12);
+  expect(clamped.y).toBeCloseTo(4);
+});
+
 it("moves the common frame without a React commit on pointer frames, commits on release", () => {
   const commits = vi.fn(); const zoom = vi.fn();
   const { getByLabelText, container } = render(<Profiler id="viewer" onRender={commits}><ImageViewer {...props} onZoom={zoom} /></Profiler>);

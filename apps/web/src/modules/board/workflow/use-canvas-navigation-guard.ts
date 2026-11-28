@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { HISTORY_POSITION, navigationPosition, registerNavigationGuard, registerTraversalGuard } from "../../navigation";
 
-export function useCanvasNavigationGuard(beforeLeave: () => Promise<void>, hasUnsavedChanges: () => boolean) {
+export function useCanvasNavigationGuard(beforeLeave: () => Promise<void>, hasUnsavedChanges: () => boolean, hasUnprotectedChanges = hasUnsavedChanges) {
   const router = useRouter();
   useEffect(() => {
     let leaving = false;
@@ -13,7 +13,7 @@ export function useCanvasNavigationGuard(beforeLeave: () => Promise<void>, hasUn
     let traversal = 0;
     const unregister = registerNavigationGuard(beforeLeave);
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!hasUnsavedChanges()) return;
+      if (!hasUnprotectedChanges()) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -63,5 +63,5 @@ export function useCanvasNavigationGuard(beforeLeave: () => Promise<void>, hasUn
       document.removeEventListener("click", click, true);
       unregisterTraversal();
     };
-  }, [beforeLeave, hasUnsavedChanges, router]);
+  }, [beforeLeave, hasUnsavedChanges, hasUnprotectedChanges, router]);
 }

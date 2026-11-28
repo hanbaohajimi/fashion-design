@@ -1,8 +1,11 @@
+import { mentionedDiscussionReferences, renumberDiscussion } from "@fashion/shared";
+
 type NamedNode = { readonly id: string; readonly title: string };
 
 export const MAX_ASSISTANT_REFERENCES = 16;
 export type ReferenceInstances = Readonly<Record<string, readonly string[]>>;
 export type CanvasReferenceSelection = { nodeIds: string[]; instances: ReferenceInstances };
+export type CanvasDraftSelection = CanvasReferenceSelection & { unresolvedCount: number; error?: string };
 
 export function retainReferenceInstances(instances: ReferenceInstances, ids: readonly string[]): ReferenceInstances {
   return Object.fromEntries(Object.entries(instances).filter(([id]) => ids.includes(id)));
@@ -125,7 +128,7 @@ export function insertDraftMention(
   };
 }
 
-/** Shared by the composer preview and request builder. Selection alone is never a reference. */
+/** Keep the preview and request builder in the same order. */
 export function resolveDraftReferences(
   nodes: readonly NamedNode[],
   prompt: string,
@@ -156,6 +159,43 @@ export function resolveDraftReferences(
       nodes.some((node) => node.id === id),
     ),
     error: null,
+  };
+}
+
+/** Replace only the selection's contribution, using the numbers shown before the change. */
+export function syncCanvasDraftReferences(
+  nodes: readonly NamedNode[],
+  draft: {
+    prompt: string;
+    referencedIds: readonly string[];
+    canvasReferenceIds: readonly string[];
+    instances: ReferenceInstances;
+  },
+  displayedIds: readonly string[],
+  selection: CanvasDraftSelection,
+  pendingUploads: number,
+) {
+  const available = new Set(nodes.map(node => node.id));
+  const missing = new Set(draft.referencedIds.filter(id => !available.has(id)));
+  const previousCanvasIds = new Set(draft.canvasReferenceIds);
+  const previousNumbers = missing.size ? [...new Set([...draft.referencedIds, ...displayedIds])] : displayedIds;
+  const retained = new Set([
+    ...draft.referencedIds.filter(id => !previousCanvasIds.has(id) || missing.has(id)),
+    ...mentionedDiscussionReferences(draft.prompt, previousNumbers),
+  ]);
+  const incoming = new Set(selection.nodeIds);
+  const referencedIds = [...new Set([...draft.referencedIds, ...displayedIds, ...incoming])]
+    .filter(id => retained.has(id) || incoming.has(id));
+  const canvasReferenceIds = referencedIds.filter(id => !retained.has(id));
+  const instances = Object.fromEntries(referencedIds.flatMap(id => {
+    const shapes = retained.has(id) ? draft.instances[id] : selection.instances[id];
+    return shapes?.length ? [[id, shapes] as const] : [];
+  }));
+  const visibleIds = resolveDraftReferences(nodes, draft.prompt, referencedIds).ids;
+  return {
+    referencedIds, canvasReferenceIds, instances,
+    prompt: missing.size ? draft.prompt : renumberDiscussion(draft.prompt, displayedIds, visibleIds),
+    total: new Set([...referencedIds, ...visibleIds]).size + selection.unresolvedCount + pendingUploads,
   };
 }
 

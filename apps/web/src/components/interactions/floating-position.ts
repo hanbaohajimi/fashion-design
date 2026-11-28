@@ -1,5 +1,5 @@
 /** Native-dialog portals share its top layer, including its animated containing block. */
-export function placeFloatingPanel(panel: HTMLElement, left: number, top: number): void {
+export function floatingPanelCoordinates(panel: HTMLElement, left: number, top: number) {
   const surface = panel.closest("dialog[open]");
   if (surface instanceof HTMLElement) {
     const transform = getComputedStyle(surface).transform;
@@ -10,8 +10,13 @@ export function placeFloatingPanel(panel: HTMLElement, left: number, top: number
       if (x && y) { left = (left - bounds.left) / x - surface.clientLeft; top = (top - bounds.top) / y - surface.clientTop; }
     }
   }
-  panel.style.setProperty("left", `${left}px`);
-  panel.style.setProperty("top", `${top}px`);
+  return { left, top };
+}
+
+export function placeFloatingPanel(panel: HTMLElement, left: number, top: number): void {
+  const position = floatingPanelCoordinates(panel, left, top);
+  panel.style.setProperty("left", `${position.left}px`);
+  panel.style.setProperty("top", `${position.top}px`);
 }
 
 /** Re-anchor once the containing surface settles, without a perpetual frame watcher. */

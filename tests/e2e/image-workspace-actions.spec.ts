@@ -12,14 +12,14 @@ async function boundsFor(locator: Locator) {
 }
 test.beforeAll(async () => { await mkdir(output, { recursive: true }); });
 
-test("预览不可用时按原图像素导出标注，解码失败可重试，普通下载保留原文件", async ({ page }) => {
+test("单击图标直接下载当前图片，读取失败后可以重试", async ({ page }) => {
   await prepareImageOrientation(page);
-  const original = await sharp({ create: { width: 120, height: 80, channels: 3, background: "#ffffff" } }).png().toBuffer();
-  let corrupt = true;
+  const original = await sharp({ create: { width: 120, height: 80, channels: 3, background: "#ffffff" } }).jpeg().toBuffer();
+  let available = false;
   await page.route("**/api/design-assets/look-0/content", route => route.fulfill({ status: 503 }));
-  await page.route("**/api/design-assets/look-0/file", route => route.fulfill({
-    contentType: "image/png", body: corrupt ? Buffer.from("incomplete PNG") : original,
-  }));
+  await page.route("**/api/design-assets/look-0/file", route => available
+    ? route.fulfill({ contentType: "image/jpeg", body: original })
+    : route.fulfill({ status: 503 }));
   await page.route("**/api/design-assets/look-0/feedback", route => route.fulfill({ json: {
     revision: 1, comments: [], annotations: [
       { id: "seam", kind: "pen", color: "#e62a2a", width: 6, text: "", points: [{ x: .25, y: .5 }, { x: .75, y: .5 }] },
@@ -30,38 +30,25 @@ test("预览不可用时按原图像素导出标注，解码失败可重试，�
   await page.goto(url.href);
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
   await expect(workspace.getByRole("alert").filter({ hasText: "图片加载失败" })).toBeVisible();
-  const trigger = workspace.getByRole("button", { name: "导出", exact: true });
-  await trigger.click();
-  const menu = workspace.getByRole("group", { name: "导出选项" });
-  const annotate = menu.getByRole("checkbox", { name: "包含标注" });
-  const download = menu.getByRole("button", { name: "下载图片" });
+  const download = workspace.getByRole("button", { name: "下载图片", exact: true });
+  await expect(download).toHaveCSS("border-radius", "50%");
   const filenames: string[] = [];
   page.on("download", file => filenames.push(file.suggestedFilename()));
-  await annotate.check();
   await download.click();
-  await expect(menu.getByRole("alert")).toHaveText("原图解码失败，请重试下载标注图片。");
-  await expect(annotate).toBeChecked();
+  await expect(workspace.getByRole("alert").filter({ hasText: "原图下载失败" })).toBeVisible();
+  await expect(download).toBeEnabled();
   expect(filenames).toEqual([]);
 
-  corrupt = false;
-  const annotatedEvent = page.waitForEvent("download");
+  available = true;
+  const event = page.waitForEvent("download");
   await download.click();
-  const annotatedPath = await (await annotatedEvent).path();
-  if (!annotatedPath) throw new Error("缺少标注下载文件");
-  const { data, info } = await sharp(annotatedPath).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  expect([info.width, info.height]).toEqual([120, 80]);
-  const center = (40 * info.width + 60) * info.channels;
-  expect([...data.subarray(center, center + 3)]).toEqual([230, 42, 42]);
-  expect([...data.subarray(0, 3)]).toEqual([255, 255, 255]);
-
-  await trigger.click();
-  await annotate.uncheck();
-  const plainEvent = page.waitForEvent("download");
-  await download.click();
-  const plainPath = await (await plainEvent).path();
-  if (!plainPath) throw new Error("缺少原图下载文件");
-  expect((await readFile(plainPath)).equals(original)).toBe(true);
-  expect(filenames).toEqual(["藏蓝通勤外套-标注.png", "藏蓝通勤外套.png"]);
+  const result = await event;
+  const path = await result.path();
+  if (!path) throw new Error("缺少下载文件");
+  expect(await readFile(path)).toEqual(original);
+  expect(result.suggestedFilename()).toBe("藏蓝通勤外套.jpg");
+  await expect(workspace.getByRole("group", { name: "导出选项" })).toHaveCount(0);
+  await expect(workspace.getByRole("alert").filter({ hasText: "原图下载失败" })).toHaveCount(0);
 });
 
 for (const width of [1440, 320]) test(`${width}px 私有图片下载与键盘复位`, async ({ page }) => {
@@ -69,77 +56,80 @@ for (const width of [1440, 320]) test(`${width}px 私有图片下载与键盘复
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
   const view = workspace.getByLabel("图片查看区域", { exact: true });
-  await expect(workspace.getByLabel("缩放比例", { exact: true })).toHaveCount(0);
+  await expect(workspace.getByLabel("缩放比例", { exact: true })).toHaveText("100%");
   await expect(workspace.getByRole("button", { name: /适合窗口/ })).toHaveCount(0);
   await expect(workspace.getByRole("link", { name: /款式|试穿|衣架/ })).toHaveCount(0);
   await workspace.screenshot({ path: `${output}/workspace-${width}.png` });
-  await workspace.getByRole("button", { name: "版本与对比", exact: true }).click();
-  await expect(workspace.getByRole("group", { name: "版本与对比选项" }).getByRole("button")).toHaveText(["版本历史"]);
+  await workspace.getByRole("button", { name: "设计过程", exact: true }).click();
+  const process = page.getByRole("dialog", { name: "设计过程", exact: true });
+  await expect(process.getByRole("region", { name: "设计过程画布", exact: true })).toBeVisible();
+  await expect(process.getByRole("button", { name: /与当前图对比$/ })).toHaveCount(0);
+  await expect(process.getByRole("button", { name: "评审记录" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(workspace.getByRole("button", { name: "版本与对比", exact: true })).toBeFocused();
-  await workspace.getByRole("button", { name: "导出", exact: true }).click();
-  const menu = workspace.getByRole("group", { name: "导出选项" });
-  await expect(menu.getByRole("button")).toHaveText(["下载图片"]);
-  await expect(menu).toBeInViewport({ ratio: 1 });
-  await workspace.screenshot({ path: `${output}/download-${width}.png` });
+  await expect(workspace.getByRole("button", { name: "设计过程", exact: true })).toBeFocused();
+  const download = workspace.getByRole("button", { name: "下载图片", exact: true });
+  await expect(download).toBeInViewport({ ratio: 1 });
   const downloaded = page.waitForEvent("download");
-  await menu.getByRole("button", { name: "下载图片", exact: true }).click();
+  await download.click();
   expect((await downloaded).suggestedFilename()).toBe("藏蓝通勤外套.png");
-  await expect(menu).toBeHidden();
-  await expect(workspace.getByRole("button", { name: "导出", exact: true })).toBeFocused();
+  await expect(workspace.getByRole("group", { name: "导出选项" })).toHaveCount(0);
   const picture = view.getByRole("img").first();
+  await view.press("f");
   const original = await boundsFor(picture);
   await view.dblclick();
   const detailWidth = await picture.evaluate((element: HTMLImageElement) => element.naturalWidth * 2);
   await expect.poll(async () => (await boundsFor(picture)).width).toBeCloseTo(detailWidth, 0);
   const zoomedWidth = (await boundsFor(picture)).width;
-  await workspace.getByRole("button", { name: "添加评论", exact: true }).click();
-  await workspace.getByLabel("图片评论").fill("袖口");
-  await workspace.getByLabel("图片评论").press("f");
-  await expect(workspace.getByLabel("图片评论")).toHaveValue("袖口f");
+  await workspace.getByRole("button", { name: "局部修改", exact: true }).click();
+  await workspace.getByLabel("局部修改说明").fill("袖口");
+  await workspace.getByLabel("局部修改说明").press("f");
+  await expect(workspace.getByLabel("局部修改说明")).toHaveValue("袖口f");
   expect((await boundsFor(picture)).width).toBeCloseTo(zoomedWidth, 0);
   await workspace.getByRole("button", { name: "收起工具", exact: true }).click();
   await view.press("f");
   await expect.poll(async () => Math.abs((await boundsFor(picture)).width - original.width)).toBeLessThan(1);
-  await workspace.getByRole("button", { name: "标注", exact: true }).click();
-  await workspace.getByRole("button", { name: "导出", exact: true }).click();
-  await expect(menu.getByRole("checkbox", { name: "包含标注" })).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  const box = await boundsFor(view);
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2 + 30, { steps: 3 });
-  await page.mouse.up();
-  await workspace.getByRole("button", { name: "导出", exact: true }).click();
-  await menu.getByRole("checkbox", { name: "包含标注" }).check();
-  const annotated = page.waitForEvent("download");
-  await menu.getByRole("button", { name: "下载图片", exact: true }).click();
-  expect((await annotated).suggestedFilename()).toBe("藏蓝通勤外套-标注.png");
+  await expect(download).toBeEnabled();
   expect(state.commands).toHaveLength(0);
   expect(state.errors).toEqual([]);
 });
 
-test("可对比时只保留一个入口，关闭对比返回触发按钮", async ({ page }) => {
+test("设计过程一次展开版本分支，预览和对比返回原视野与焦点", async ({ page }) => {
   const state = await prepareImageComparison(page);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
-  const sourceTrigger = workspace.getByRole("button", { name: "来源", exact: true });
-  await sourceTrigger.click();
-  const source = page.getByRole("dialog", { name: "图片来源", exact: true });
-  await expect(source.getByRole("region", { name: "设计路径", exact: true })).toBeVisible();
-  await expect(source.getByText("设计师决定", { exact: true })).toHaveCount(0);
-  await expect(source.getByRole("button", { name: "选定此方案", exact: true })).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(source).toBeHidden();
-  await expect(sourceTrigger).toBeFocused();
-  const trigger = workspace.getByRole("button", { name: "版本与对比", exact: true });
+  const trigger = workspace.getByRole("button", { name: "设计过程", exact: true });
+  await expect(workspace.getByRole("button", { name: /^(来源|版本与对比)$/ })).toHaveCount(0);
   await trigger.click();
-  await expect(workspace.getByRole("button", { name: "对比图片", exact: true })).toHaveCount(1);
-  await workspace.getByRole("button", { name: "对比图片", exact: true }).click();
-  await expect(workspace.getByRole("region", { name: "比较方案", exact: true })).toBeVisible();
-  await workspace.getByRole("button", { name: "返回图片", exact: true }).click();
+  const process = page.getByRole("dialog", { name: "设计过程", exact: true });
+  const canvas = process.getByRole("region", { name: "设计过程画布", exact: true });
+  await expect(canvas.getByText("藏蓝色，保留面料纹理")).toBeVisible();
+  await expect(canvas.getByText("同一创作")).toBeVisible();
+  await expect(canvas.locator('[data-process-node^="image:"]')).toHaveCount(4);
+  await expect(canvas.locator('[data-process-node="image:look-a"]')).toHaveAttribute("data-current", "true");
+  await expect(canvas.locator('[data-process-node="image:older"]')).toHaveAttribute("data-path", "true");
+  await expect(canvas.locator('[data-process-node="image:historic"]')).toHaveAttribute("data-path", "false");
+  const version = canvas.locator('[data-process-node="image:look-b"]').getByRole("button", { name: /^查看/ });
+  await expect(version).toBeInViewport();
+  await process.screenshot({ path: `${output}/design-process.png`, animations: "disabled" });
+  await process.getByRole("button", { name: "放大画布" }).click();
+  const scale = await process.getByLabel("画布缩放比例").textContent();
+  await version.click();
+  const preview = process.getByRole("region", { name: "设计图片预览", exact: true });
+  await expect(preview.getByRole("img").first()).toHaveAttribute("src", "/api/design-assets/look-b/content");
+  await preview.getByRole("button", { name: "与当前图对比", exact: true }).click();
+  const comparison = process.getByRole("region", { name: "比较方案", exact: true });
+  await expect(comparison.getByRole("region", { name: "当前图片" }).getByRole("img").first()).toHaveAttribute("src", "/api/design-assets/look-a/content");
+  await expect(comparison.getByRole("region", { name: "对比图片" }).getByRole("img").first()).toHaveAttribute("src", "/api/design-assets/look-b/content");
+  await expect(comparison.getByRole("button", { name: /继续编辑|恢复/ })).toHaveCount(0);
+  await process.screenshot({ path: `${output}/design-process-comparison.png`, animations: "disabled" });
+  await comparison.getByRole("button", { name: "返回设计过程", exact: true }).click();
+  await expect(version).toBeFocused();
+  await expect(process.getByLabel("画布缩放比例")).toHaveText(scale ?? "");
+  await process.getByRole("button", { name: "定位当前图片", exact: true }).click();
+  await expect(canvas.getByRole("button", { name: "查看当前图片", exact: true })).toBeInViewport();
+  await process.getByRole("button", { name: "查看全图", exact: true }).click();
+  await process.getByRole("button", { name: "返回图片", exact: true }).click();
   await expect(trigger).toBeFocused();
-  await trigger.click();
-  await workspace.getByRole("button", { name: "版本历史", exact: true }).click();
-  await expect(workspace.getByRole("region", { name: "版本时间线" })).toBeVisible();
+  expect(state.commands).toHaveLength(0);
+  expect(state.restores).toHaveLength(0);
 });

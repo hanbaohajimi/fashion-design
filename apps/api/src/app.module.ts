@@ -14,7 +14,6 @@ import {
 } from "./health.controller";
 import { AiModule } from "./modules/ai/ai.module";
 import { AgentConversationsModule } from "./modules/agent-conversations/agent-conversations.module";
-import { AssistantSkillsModule } from "./modules/assistant-skills/assistant-skills.module";
 import { AssistantDelegationsModule } from "./modules/assistant-delegations/assistant-delegations.module";
 import { AuthGuard } from "./modules/auth/auth.guard";
 import { OriginGuard } from "./security/origin.guard";
@@ -43,7 +42,6 @@ import { SlowApiInterceptor } from "./observability/slow-api.interceptor";
     SecurityModule,
     AiModule,
     AgentConversationsModule,
-    AssistantSkillsModule,
     AssistantDelegationsModule,
     AuthModule,
     BoardElementsModule,

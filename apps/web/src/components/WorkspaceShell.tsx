@@ -20,6 +20,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const scope = useMemo(() => session && projectId
     ? { accountId: session.user.id, projectId, editor } : null, [session, projectId, editor]);
   return <Profiler id="workspace" onRender={profileWorkspaceCommit}><DraftScopeProvider scope={scope}><div data-workspace-shell data-workspace-layout={documentLayout ? "document" : "viewport"} style={{ display: "contents" }}>
-    <WorkspaceChrome accountId={independent ? null : session?.user.id ?? null} navigation={route.canvas || pathname === "/fitting-room" ? "none" : "standard"} kind={documentLayout ? "document" : "creation"} routeKey={`${pathname}?${query.toString()}`}>{children}</WorkspaceChrome>
+    <WorkspaceChrome accountId={independent ? null : session?.user.id ?? null} navigation={route.canvas || pathname === "/fitting-room" ? "none" : "standard"} announceConnection={!route.canvas} kind={documentLayout ? "document" : "creation"} routeKey={`${pathname}?${query.toString()}`}>{children}</WorkspaceChrome>
   </div></DraftScopeProvider></Profiler>;
 }

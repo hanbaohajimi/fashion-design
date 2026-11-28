@@ -89,17 +89,9 @@ describe("单人工作区 HTTP", () => {
         .send({ title: "旧会话", mode: "legacy" }).expect(400);
 
       const skills = `${base}/assistant-skills`;
-      const personalSkill = { name: "核对袖口", prompt: "请复核袖口尺寸" };
-      const saveSkill = (body: object, key: string) => http.post(skills).set("Cookie", ownerCookie)
-        .set("Origin", origin).set("Idempotency-Key", key).send(body);
-      const key = randomUUID();
-      const skill = await saveSkill(personalSkill, key).expect(201);
-      expect((await saveSkill(personalSkill, key).expect(201)).body.id).toBe(skill.body.id);
-      await saveSkill({ ...personalSkill, scope: "WORKSPACE" }, randomUUID()).expect(400);
-      const listed = await http.get(skills).set("Cookie", ownerCookie).expect(200);
-      expect(listed.body).toEqual([expect.objectContaining({ ...personalSkill, id: skill.body.id, scope: "PERSONAL" })]);
-      await http.get(skills).set("Cookie", memberCookie).expect(403);
-      await http.delete(`${skills}/${skill.body.id}`).set("Cookie", ownerCookie).set("Origin", origin).expect(200);
+      await http.get(skills).set("Cookie", ownerCookie).expect(404);
+      await http.post(skills).set("Cookie", ownerCookie).set("Origin", origin).send({}).expect(404);
+      await http.delete(`${skills}/retired`).set("Cookie", ownerCookie).set("Origin", origin).expect(404);
 
       for (const path of [`${base}/board`, `${base}/experiments`, "/image-shares/retired", "/studio-shares/retired"]) {
         await http.get(path).set("Cookie", ownerCookie).expect(404);

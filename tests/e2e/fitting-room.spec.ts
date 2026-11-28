@@ -6,6 +6,7 @@ import { fittingSelectionContent } from "../../packages/shared/src/fitting-room"
 import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
 import { fittingRoomFixture, seedFittingRoom } from "./fitting-room-fixture";
 import { openCanvasFunction } from "./canvas-function-navigation";
+import { generatedFilesFixture } from "./generated-files-fixture";
 
 test("保存套装失败在弹窗内提示，取消另存后仍更新原套装", async ({ page }) => {
   await prepareZhiya(page, { realClock: true, viewport: { width: 1440, height: 900 } });
@@ -249,6 +250,86 @@ test("手动加单品、快速换模特、失败重试、拖动 360° 并恢复�
   await page.screenshot({ path: "output/playwright/fitting-room-models.png" });
 });
 
+test("优先恢复已完成的试穿，可打开旧转台且只在明确重做时生成", async ({ page }) => {
+  const state = await prepareZhiya(page, { realClock: true });
+  const figure = await seedFittingRoom(page);
+  const room = fittingRoomFixture(PROJECT);
+  const base = `**/api/projects/${PROJECT}/fitting-room`;
+  const revision = {
+    id: "saved-coat-revision", itemId: "saved-coat", version: 1, createdAt: NOW, name: "已试穿的外套",
+    category: "outerwear" as const, sourceAssetId: "coat-photo", assetId: "coat-photo", display: "hanger" as const,
+    anchor: { x: .5, y: .08 }, reviewed: true, sourceKind: "isolated" as const, generatedCompletion: false,
+    url: room.defaultModel.thumbnailUrl,
+  };
+  room.items.push({
+    id: revision.itemId, projectId: PROJECT, name: revision.name, version: 1, archived: false,
+    revisions: [revision], currentRevision: revision,
+  });
+  const items = [{ revisionId: revision.id, layer: 2, wearNote: "敞开穿" }];
+  const selectionHash = createHash("sha256").update(fittingSelectionContent(items)).digest("hex");
+  const frontUrl = "/restored-front.webp";
+  const front: FittingFrontView = {
+    id: "saved-front", snapshotId: "saved-snapshot", modelAssetId: room.defaultModel.id,
+    taskId: "saved-task", status: "ready", error: null, createdAt: NOW, selectionHash, hotspots: [],
+    results: [{ assetId: "saved-front-image", url: frontUrl }],
+    orbit: { id: "saved-orbit", frontAssetId: "saved-front-image", status: "ready", error: null },
+  };
+  const selection = { modelId: front.modelAssetId, items, layeringConfirmed: false };
+  await page.route(base, route => route.fulfill({ json: {
+    ...room,
+    lastTryOn: { ...selection, items: [{ revisionId: revision.id, layer: 0, wearNote: "系扣穿" }] },
+    lastCompletedTryOn: { tryOnId: front.id, orbitId: "saved-orbit", selection },
+  } }));
+  let retryOf: string | undefined;
+  const newer = { ...front, id: "newer-front", status: "failed" as const, results: [], orbit: null };
+  await page.route(base + "/front?**", route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("modelAssetId")).toBe(front.modelAssetId);
+    expect(query.get("selectionHash")).toBe(selectionHash);
+    const pinned = query.get("tryOnId");
+    if (pinned) expect(pinned).toBe(front.id);
+    return route.fulfill({ json: pinned ? front : newer });
+  });
+  await page.route(base + "/front", route => {
+    retryOf = route.request().postDataJSON().retryOf;
+    return route.fulfill({ json: newer });
+  });
+  await page.route("**" + frontUrl, route => route.fulfill({ contentType: "image/webp", body: figure }));
+  await page.route(base + "/orbits/saved-orbit/manifest", route => route.fulfill({ json: {
+    frameWidth: 32, frameHeight: 48, columns: 2, rows: 2, frameCount: 4, sheetCount: 1,
+    poster: frontUrl, back: frontUrl, sheets: [frontUrl],
+  } }));
+
+  await loadZhiya(page);
+  await openCanvasFunction(page, "试衣间");
+  await expect(page.getByAltText("默认模特正面试穿")).toHaveAttribute("src", frontUrl);
+  await expect(page.getByRole("button", { name: "更换 " + revision.name })).toBeVisible();
+  await page.getByRole("button", { name: "查看 360° 展示", exact: true }).click();
+  await page.getByRole("button", { name: "背面", exact: true }).click();
+  await expect(page.getByRole("slider", { name: "旋转角度" })).toHaveValue("180");
+  await page.getByRole("button", { name: "返回画布", exact: true }).click();
+  await openCanvasFunction(page, "试衣间");
+  await expect(page.getByRole("button", { name: "查看 360° 展示", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "调整 " + revision.name }).click();
+  await page.getByText("移除单品", { exact: true }).click();
+  await expect(page.getByText("还没有选中单品", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "返回画布", exact: true }).click();
+  await openCanvasFunction(page, "试衣间");
+  await expect(page.getByText("还没有选中单品", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "查看已有 360° 展示", exact: true }).click();
+  await expect(page.getByRole("slider", { name: "旋转角度" })).toBeVisible();
+  await page.getByRole("button", { name: "返回搭配", exact: true }).click();
+  await expect(page.getByAltText("默认模特正面试穿")).toHaveAttribute("src", frontUrl);
+  expect(state.mutations.filter(operation => operation.includes("/fitting-room/"))).toEqual([]);
+
+  await page.getByRole("button", { name: "重新试穿", exact: true }).click();
+  await expect.poll(() => retryOf).toBe(newer.id);
+  expect(state.mutations.filter(operation => operation.includes("/fitting-room/"))).toEqual([
+    `POST /api/projects/${PROJECT}/fitting-room/front`,
+  ]);
+});
+
 test("旧试衣间链接保留项目、图片和用途", async ({ page }) => {
   await prepareZhiya(page, { realClock: true });
   await seedFittingRoom(page);
@@ -273,8 +354,8 @@ test("旧试衣间链接保留项目、图片和用途", async ({ page }) => {
   }
 });
 
-test("画布图片可带入独立试衣间，确认后才用于试穿", async ({ page }) => {
-  const canvas = await prepareZhiya(page, { count: 1, realClock: true });
+test("从画布生成文件带入独立试衣间，确认后才用于试穿", async ({ page }) => {
+  const canvas = await generatedFilesFixture(page, { count: 1, canvasCount: 1 });
   await seedFittingRoom(page);
   const base = `**/api/projects/${PROJECT}/fitting-room`;
   const photo = { id: "look-0", kind: "asset" as const, name: "通勤外套 1", url: "/visual-garment.svg", thumbnailUrl: "/visual-garment.svg" };
@@ -289,16 +370,14 @@ test("画布图片可带入独立试衣间，确认后才用于试穿", async ({
   await page.route(base + "/models/model-from-project", route => route.fulfill({ json: model }));
 
   async function openImageActions() {
-    const image = page.getByRole("group", { name: photo.name, exact: true });
-    await expect(image).toBeVisible();
-    const bounds = await image.boundingBox();
-    if (!bounds) throw new Error("画布图片不可见");
-    await page.mouse.dblclick(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-    await page.getByRole("button", { name: "来源", exact: true }).click();
+    await openCanvasFunction(page, "生成文件");
+    const files = page.getByRole("dialog", { name: "生成文件", exact: true });
+    await files.locator(`[data-generated-file-id="asset:${photo.id}"]`).getByRole("button", { name: /^预览 /u }).click();
+    return files;
   }
   await loadZhiya(page);
-  await openImageActions();
-  await page.getByRole("button", { name: "加入试衣间", exact: true }).click();
+  const garmentFiles = await openImageActions();
+  await garmentFiles.getByRole("button", { name: "加入试衣间", exact: true }).click();
   await expect(page).toHaveURL(`/fitting-room?projectId=${PROJECT}&assetId=${photo.id}&fromProjectId=${PROJECT}`);
   await expect(page.getByRole("dialog", { name: "加入试衣间" }).getByLabel("单品名称")).toHaveValue(photo.name);
   await page.keyboard.press("Escape");
@@ -306,8 +385,8 @@ test("画布图片可带入独立试衣间，确认后才用于试穿", async ({
   await page.getByRole("button", { name: "返回画布", exact: true }).click();
   await expect(page).toHaveURL(`/${PROJECT}`);
 
-  await openImageActions();
-  await page.getByRole("button", { name: "用于试衣模特", exact: true }).click();
+  const modelFiles = await openImageActions();
+  await modelFiles.getByRole("button", { name: "用于试衣模特", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "从项目选模特图" });
   await expect(dialog.getByAltText(photo.name)).toBeVisible();
   await expect(page).toHaveURL(`/fitting-room?projectId=${PROJECT}&assetId=${photo.id}&use=model&fromProjectId=${PROJECT}`);

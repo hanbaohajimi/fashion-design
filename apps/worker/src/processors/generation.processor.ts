@@ -360,7 +360,7 @@ export function createGenerationProcessor({
       let preparedInput = toJson(editRequest) as Prisma.JsonValue;
       let editSource: Buffer | undefined;
       let editMask: Buffer | undefined;
-      if (["outpaint", "feedback"].includes(editRequest.imageEdit?.intent ?? "")) {
+      if (["outpaint", "feedback", "markup"].includes(editRequest.imageEdit?.intent ?? "")) {
         const parent = task.parentAssetId ? await database.designAsset.findUnique({ where: { id: task.parentAssetId } }) : null;
         const sourceKey = refreshedImages.sourceObjectKey ?? (parent?.url.startsWith("s3://") ? parent.url.slice(5) : undefined);
         if (!parent || parent.projectId !== task.projectId || !sourceKey || !storage) throw new UnrecoverableError("图片编辑缺少原始资产");

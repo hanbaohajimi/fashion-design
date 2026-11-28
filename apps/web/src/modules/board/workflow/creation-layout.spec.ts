@@ -3,11 +3,24 @@ import { emptyCanvasCreationDraft } from "@fashion/shared";
 import { creationConnectionLines, creationOverlayLayout, emptyCreationPosition } from "./creation-layout";
 
 describe("创作界面定位", () => {
-  it("边缘素材的工具和输入框保持在手机可视范围", () => {
+  it("紧凑视口为文本和视频工具保留显示区域", () => {
     for (const x of [-500, 0, 350, 1500]) {
       const layout = creationOverlayLayout({ x, y: 600, w: 400, h: 500 }, { w: 390, h: 844 });
       expect(layout.x).toBeGreaterThanOrEqual(20); expect(layout.x + layout.width).toBeLessThanOrEqual(370);
       expect(layout.composerY).toBeLessThan(650); expect(layout.compact).toBe(true);
+    }
+  });
+  it("图片创作框在常规与紧凑视口中始终对齐图片底边和中心", () => {
+    for (const viewport of [{ w: 1440, h: 900 }, { w: 820, h: 560 }]) {
+      for (const rect of [
+        { x: -500, y: -420, w: 400, h: 350 },
+        { x: 320, y: 220, w: 400, h: 350 },
+        { x: viewport.w - 100, y: viewport.h - 130, w: 400, h: 350 },
+      ]) {
+        const { imageComposer, width } = creationOverlayLayout(rect, viewport);
+        expect(imageComposer.left + width / 2).toBe(rect.x + rect.w / 2);
+        expect(imageComposer.top - (rect.y + rect.h)).toBe(16);
+      }
     }
   });
   it("新增目标避开已有素材，不调整原来的布局", () => {

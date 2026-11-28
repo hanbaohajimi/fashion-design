@@ -7,6 +7,23 @@ import { DraftScopeProvider, usePersistentDraft } from "./use-persistent-draft";
 import { draftRepository, discardWorkspaceDrafts, flushWorkspaceDrafts } from "./draft-repository";
 
 afterEach(cleanup);
+
+it("切图检查点报告写入失败，并用同一份内容成功重试", async () => {
+  const scope = { accountId: crypto.randomUUID(), projectId: "project", editor: "canvas" };
+  const key = JSON.stringify([scope.accountId, scope.projectId, scope.editor, "image-tools:A"]);
+  const hook = renderHook(() => usePersistentDraft({ value: "", baseline: '""', objectKey: "image-tools:A", restore: () => {} }), {
+    wrapper: ({ children }) => <DraftScopeProvider scope={scope}>{children}</DraftScopeProvider>,
+  });
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  const failure = vi.spyOn(draftRepository, "write").mockRejectedValueOnce(new Error("磁盘已满"));
+  try {
+    await act(async () => { await expect(hook.result.current.checkpoint("袖口", '""', true)).rejects.toThrow("磁盘已满"); });
+    expect(await draftRepository.read(key)).toBeUndefined();
+    await act(() => hook.result.current.checkpoint("袖口", '""', true));
+    expect((await draftRepository.read(key))?.value).toBe("袖口");
+    expect(hook.result.current.notice).toBeNull();
+  } finally { failure.mockRestore(); }
+});
 it("草稿准备完成与恢复值同时生效，重新启用时重新等待载入", async () => {
   const scope = { accountId: crypto.randomUUID(), projectId: "project", editor: "assistant" };
   const key = JSON.stringify([scope.accountId, scope.projectId, scope.editor, "conversation"]);
@@ -46,8 +63,9 @@ it("恢复结果提交给React之前，初始化的干净表单刷新不删除�
   const key = JSON.stringify([scope.accountId, scope.projectId, scope.editor, "saved-style"]);
   await draftRepository.write({ key, accountId: scope.accountId, baseline: JSON.stringify("服务器值"), value: "恢复后仍需保留的输入" }, 0);
   // Deliberately hold the owner's React update until after initialization/flush.
-  const hook = renderHook(() => usePersistentDraft({ value: "服务器值", restore: () => undefined, baseline: JSON.stringify("服务器值"), objectKey: "saved-style" }), { wrapper: ({ children }) => <DraftScopeProvider scope={scope}>{children}</DraftScopeProvider> });
-  await waitFor(() => expect(hook.result.current.notice).toContain("已恢复本机草稿"));
+  const restore = vi.fn();
+  const hook = renderHook(() => usePersistentDraft({ value: "服务器值", restore, baseline: JSON.stringify("服务器值"), objectKey: "saved-style" }), { wrapper: ({ children }) => <DraftScopeProvider scope={scope}>{children}</DraftScopeProvider> });
+  await waitFor(() => expect(restore).toHaveBeenCalledWith("恢复后仍需保留的输入"));
   await act(async () => { await flushWorkspaceDrafts(); });
   hook.unmount();
   await flushWorkspaceDrafts();
@@ -94,18 +112,31 @@ it("恢复同基线草稿，切换前刷新写入且不覆盖另一对象", asyn
   await draftRepository.write({ key, accountId: scope.accountId, baseline: JSON.stringify("原值"), value: "恢复的内容" }, 0);
   const view = render(<DraftScopeProvider scope={scope}><Editor id={id} /></DraftScopeProvider>);
   await waitFor(() => expect(screen.getByLabelText("草稿")).toHaveProperty("value", "恢复的内容"));
+  expect(screen.queryByRole("complementary", { name: "本机草稿恢复" })).toBeNull();
   fireEvent.change(screen.getByLabelText("草稿"), { target: { value: "继续编辑" } });
   await act(async () => { await flushWorkspaceDrafts(); });
   view.rerender(<DraftScopeProvider scope={scope}><Editor key="second" id="another" /></DraftScopeProvider>);
   expect((await draftRepository.read(key))?.value).toBe("继续编辑");
 });
+
+it("本机存储不可用时仍显示草稿未保存提示", async () => {
+  const read = vi.spyOn(draftRepository, "read").mockRejectedValueOnce(new Error("storage unavailable"));
+  try {
+    render(<DraftScopeProvider scope={scope}><Editor id={crypto.randomUUID()} /></DraftScopeProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "本机草稿暂未保存" }));
+    expect(screen.getByText("本机草稿暂未保存，当前内容仅保留在本页。")).toBeTruthy();
+  } finally {
+    read.mockRestore();
+  }
+});
+
 it("服务端基线变化时不自动覆盖，可选择服务端版本", async () => {
   const id = crypto.randomUUID();
   await draftRepository.write({ key: JSON.stringify([scope.accountId, scope.projectId, scope.editor, id]), accountId: scope.accountId, baseline: JSON.stringify("旧值"), value: "本机修改" }, 0);
   render(<DraftScopeProvider scope={scope}><Editor id={id} baseline="新服务端版本" /></DraftScopeProvider>);
   await screen.findByText("本机草稿与当前资料存在差异，请核对后继续。");
   expect(screen.getByLabelText("草稿")).toHaveProperty("value", "新服务端版本");
-  fireEvent.click(screen.getByRole("button", { name: "本机草稿状态" }));
+  fireEvent.click(screen.getByRole("button", { name: "核对本机草稿" }));
   fireEvent.click(screen.getByRole("button", { name: "采用服务端版本" }));
   await waitFor(() => expect(screen.queryByText("本机草稿与当前资料存在差异，请核对后继续。")).toBeNull());
 });
@@ -130,7 +161,7 @@ it("冲突副本刷新后仍可读取并选择恢复", async () => {
   await draftRepository.write({ ...input, value: "被保留的冲突副本" }, 0).catch(() => undefined);
   render(<DraftScopeProvider scope={scope}><Editor id={id} /></DraftScopeProvider>);
   await screen.findByText("另一个版本的本机草稿已保留，请核对差异。");
-  fireEvent.click(screen.getByRole("button", { name: "本机草稿状态" }));
+  fireEvent.click(screen.getByRole("button", { name: "核对本机草稿" }));
   fireEvent.click(screen.getByRole("button", { name: "恢复另一份草稿" }));
   await waitFor(() => expect(screen.getByLabelText("草稿")).toHaveProperty("value", "被保留的冲突副本"));
 });

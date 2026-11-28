@@ -6,6 +6,7 @@ import { contrastFailures } from "./review-accessibility";
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { prepareZhiya } from "./zhiya-fixture";
 import { seedCollectionWorkbench } from "./collection-workbench-fixture";
+import { runwayShowFixture } from "../../apps/web/src/modules/runway/runway-test-fixtures";
 
 async function openNavigation(page: Page) {
   const rail = page.getByRole("complementary", { name: "工作区目录" });
@@ -145,11 +146,16 @@ for (const width of [1440, 1366, 1024, 390, 375])
   });
 
 test("工作室经目录离开时保留草稿确认与返回画布", async ({ page }) => {
-  await seedCollectionWorkbench(page, PROJECT, workspaceFixture());
-  await page.goto(`/${PROJECT}/studio?tab=planning`);
-  await page.getByRole("button", { name: /轻薄外套主推款/ }).click();
-  const position = page.getByLabel("位置名称", { exact: true });
-  await position.fill("仍在编辑的系列位置");
+  const show = runwayShowFixture({ projectId: PROJECT, runs: [] });
+  await page.route(`**/api/projects/${PROJECT}/runway/shows?**`, route =>
+    route.fulfill({ json: { items: [show], nextCursor: null } }),
+  );
+  await page.route(`**/api/projects/${PROJECT}/runway/shows/${show.id}`, route =>
+    route.fulfill({ json: show }),
+  );
+  await page.goto(`/${PROJECT}/studio?tab=runway`);
+  const name = page.getByRole("textbox", { name: "服装秀名称", exact: true });
+  await name.fill("仍在编辑的服装秀");
   const navigation = page.getByRole("navigation", {
     name: "工作区导航",
     exact: true,
@@ -157,7 +163,7 @@ test("工作室经目录离开时保留草稿确认与返回画布", async ({ pa
   await navigation.getByRole("link", { name: "项目", exact: true }).click();
   const guard = page.getByRole("dialog", { name: "保留未保存的修改" });
   await guard.getByRole("button", { name: "继续编辑", exact: true }).click();
-  await expect(position).toHaveValue("仍在编辑的系列位置");
+  await expect(name).toHaveValue("仍在编辑的服装秀");
   await navigation.getByRole("link", { name: "项目", exact: true }).click();
   await guard.getByRole("button", { name: "丢弃并离开", exact: true }).click();
   await expect(page).toHaveURL("/projects");

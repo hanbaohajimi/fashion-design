@@ -1,9 +1,16 @@
 import type { ReactNode } from "react";
 
-type WorkspaceIconName = "video" | "image" | "annotate" | "comment" | "remove_background" | "erase" | "resize" | "inpaint" | "variation" | "download" | "share" | "close" | "chevron" | "orient" | "adjust" | "rotate_left" | "flip_horizontal" | "flip_vertical" | "reset" | "text_edit" | "history" | "results" | "new_chat" | "requirements" | "settings" | "review" | "skills" | "delegation";
+type WorkspaceIconName = "video" | "image" | "annotate" | "comment" | "pin_comment" | "remove_background" | "erase" | "resize" | "inpaint" | "variation" | "download" | "share" | "close" | "chevron" | "orient" | "adjust" | "rotate_left" | "flip_horizontal" | "flip_vertical" | "reset" | "text_edit" | "history" | "results" | "new_chat" | "requirements" | "settings" | "review" | "delegation";
 
-export type AssistantIconName = "enhance" | WorkspaceIconName | "add" | "send" | "stop" | "dock" | "float" | "more" | "minimize" | "back" | "compare" | "expand" | "skill_card" | "mention" | "microphone" | "palette" | "fabric" | "functions" | "connections" | "save" | "frame" | "reference" | "tasks" | "collapse" | "spinner" | "group_objects" | "ungroup_objects";
+export type AssistantIconName = "enhance" | WorkspaceIconName | "add" | "send" | "stop" | "dock" | "float" | "more" | "minimize" | "back" | "compare" | "expand" | "mention" | "microphone" | "palette" | "fabric" | "functions" | "connections" | "save" | "frame" | "reference" | "tasks" | "collapse" | "spinner" | "group_objects" | "ungroup_objects" | "markup_pen" | "markup_pointer" | "markup_shapes" | "markup_grip" | "undo" | "redo" | "download_image";
 const paths: Record<AssistantIconName | "check" | "warning", ReactNode> = {
+  markup_pen: <path d="M2 16c5-6 10-13 13-13 3 0-2 7-5 11-4 6-1 7 3 3l3-3c3-3 4-2 2 2-2 5 0 6 4 1" />,
+  pin_comment: <><path d="M8 3H6a3 3 0 0 0-3 3v2m9-5h3a3 3 0 0 1 3 3v1M3 12v3a3 3 0 0 0 3 3h2" /><path d="m10.5 10 10 3.6-4.4 2.1-1.8 4.8Z" /></>,
+  markup_pointer: <path d="m4 3 15.8 6.5a1.1 1.1 0 0 1-.1 2.1l-6.4 2-3.1 6.5a1.2 1.2 0 0 1-2.2-.2L3 4.3A1 1 0 0 1 4 3Z" />,
+  markup_shapes: <><path d="M8.1 15.1a7 7 0 1 1 7-7" /><rect x="9" y="9" width="12" height="12" rx="2.4" /></>,
+  markup_grip: <>{[6, 12, 18].map(y => <g key={y} fill="currentColor" stroke="none"><circle cx="8" cy={y} r="1.5" /><circle cx="15" cy={y} r="1.5" /></g>)}</>,
+  undo: <path d="m8 3-5 5 5 5M4 8h9a6.5 6.5 0 0 1 0 13H8" />,
+  redo: <path d="m16 3 5 5-5 5m4-5h-9a6.5 6.5 0 0 0 0 13h5" />,
   check: <path d="m5 12 4 4L19 6" />,
   warning: <><path d="m12 3 10 18H2Z" /><path d="M12 9v5m0 3v.01" /></>,
   video: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m10 8 6 4-6 4Z" /></>,
@@ -32,14 +39,12 @@ const paths: Record<AssistantIconName | "check" | "warning", ReactNode> = {
   back: <path d="m11 5-7 7 7 7M4 12h16" />,
   compare: <><rect x="3" y="5" width="7" height="14" rx="1.5" /><rect x="14" y="5" width="7" height="14" rx="1.5" /></>,
   expand: <path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" />,
-  skill_card: <><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M7 12h6M7 16h9" /><path d="m18 2 1.5 3.5L23 7l-3.5 1.5L18 12l-1.5-3.5L13 7l3.5-1.5Z" /></>,
   history: <><path d="M3 4v5h5M3 9a9 9 0 1 1 0 7" /><path d="M12 7v5l3 2" /></>,
   results: <><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 9h8M8 13h5M8 17h3" /></>,
   new_chat: <><path d="M14 4H5a2 2 0 0 0-2 2v15l5-4h11a2 2 0 0 0 2-2v-4M18 2v6m-3-3h6" /></>,
   requirements: <><path d="M9 5h11M9 12h11M9 19h11M3 5l1 1 2-3M3 12l1 1 2-3M3 19l1 1 2-3" /></>,
   settings: <><path d="M4 7h9m4 0h3M4 17h3m4 0h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></>,
   review: <><circle cx="12" cy="12" r="9" /><path d="m8 12 2.5 2.5L16.5 9" /></>,
-  skills: <><path d="M12 3v4M12 17v4M3 12h4M17 12h4" /><circle cx="12" cy="12" r="4" /><path d="m5.6 5.6 2.8 2.8m7.2 7.2 2.8 2.8m0-12.8-2.8 2.8m-7.2 7.2-2.8 2.8" /></>,
   delegation: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3 2M4 4l-1.5 1.5M20 4l1.5 1.5" /></>,
   text_edit: <><path d="M4 5V3h16v2M12 3v18M8 21h8" /></>,
   image: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8" cy="8" r="1" /><path d="m3 17 5-5 4 4 3-3 6 6" /></>,
@@ -51,6 +56,7 @@ const paths: Record<AssistantIconName | "check" | "warning", ReactNode> = {
   inpaint: <><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3" /><path d="m8 14 6-6 2 2-6 6H8Z" /></>,
   variation: <><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
   download: <><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" /></>,
+  download_image: <path d="M12 4v11m-4-4 4 4 4-4M5 19h14" />,
   share: <><path d="M12 16V3m-5 5 5-5 5 5M5 13v8h14v-8" /></>,
   close: <path d="m6 6 12 12M18 6 6 18" />,
   chevron: <path d="m6 9 6 6 6-6" />,

@@ -46,7 +46,7 @@ export function imageEditTemporaryKeys(taskId: string, request: AiGenerationRequ
   const prefix = `image-edit/${taskId}`;
   if (request.imageEdit?.intent === "outpaint") return [`${prefix}/mask.png`, `${prefix}/input.png`];
   if (request.taskType === "inpaint") return [`${prefix}/inpaint-source.png`, `${prefix}/inpaint-mask.png`];
-  if (request.imageEdit?.intent === "feedback") return [`${prefix}/annotations.png`];
+  if (request.imageEdit?.intent === "feedback" || request.imageEdit?.intent === "markup") return [`${prefix}/annotations.png`];
   return [];
 }
 
@@ -269,6 +269,14 @@ export async function finishImageEdit(
   source?: Buffer,
   mask?: Buffer,
 ): Promise<Buffer> {
+  if (request.imageEdit?.intent === "reframe") {
+    const { image, width, height } = await openUprightImage(bytes, IMAGE_DECODE_OPTIONS);
+    // Providers may round an output edge by a pixel. A different composition must be regenerated.
+    const expectedWidth = height * request.width / request.height;
+    if (Math.abs(width - expectedWidth) > Math.max(1, request.width / request.height))
+      throw new ImageEditValidationError("IMAGE_EDIT_INVALID_RESULT", "模型返回的画幅与所选比例不同，请重试调整画幅");
+    return image.resize(request.width, request.height, { fit: "cover" }).png().toBuffer();
+  }
   if (request.imageEdit?.intent === "remove_background") {
     const metadata = await sharp(bytes, IMAGE_DECODE_OPTIONS).metadata();
     if (!metadata.hasAlpha)

@@ -12,7 +12,7 @@ import { seedCollectionWorkbench } from "./collection-workbench-fixture";
 const output = "output/canvas-all-functions";
 const fittingRoomPath = `/fitting-room?projectId=${PROJECT}&fromProjectId=${PROJECT}`;
 const entries = [
-  { panel: "planning", title: "系列工作台", field: "位置名称" },
+  { panel: "planning", title: "系列工作台", field: "面料关键词，以逗号或换行分隔" },
   { panel: "runway", title: "服装秀", field: "服装秀名称" },
 ] as const;
 
@@ -54,9 +54,8 @@ test("画布内打开服装秀目录后，Tab 在最上层目录内往返", asyn
   await setup(page);
   await loadZhiya(page);
   await openCanvasFunction(page, "服装秀");
-  const menu = page.getByRole("button", { name: "服装秀菜单" });
-  await menu.click();
-  await page.getByRole("button", { name: "全部服装秀", exact: true }).click();
+  const trigger = page.getByRole("button", { name: "全部服装秀", exact: true });
+  await trigger.click();
   const directory = page.getByRole("dialog", { name: "全部服装秀", exact: true });
   const last = directory.getByRole("button", { name: "庭院亚麻秀", exact: true });
   const first = directory.getByRole("button").first();
@@ -67,17 +66,13 @@ test("画布内打开服装秀目录后，Tab 在最上层目录内往返", asyn
   await expect(last).toBeFocused();
   await last.press("Escape");
   await expect(directory).toBeHidden();
-  await expect(menu).toBeFocused();
+  await expect(trigger).toBeFocused();
 });
 
 async function edit(
   panel: (typeof entries)[number],
   dialog: Locator,
 ) {
-  if (panel.panel === "planning") {
-    await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-    await dialog.getByRole("button", { name: /轻薄外套主推款/ }).click();
-  }
   const field = dialog.getByRole("textbox", {
     name: panel.field,
     exact: true,
@@ -141,7 +136,7 @@ for (const width of [1440, 390])
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
       await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
-      expect(state.mutations).toEqual([]);
+      expect(state.mutations).toEqual(panel.panel === "planning" ? ["PATCH /api/collections/collection-1/dna"] : []);
       expect(state.errors).toEqual([]);
     });
   }
@@ -180,7 +175,7 @@ test("系列工作台资料读取失败后可在原画布重试", async ({ page 
   await dialog
     .getByRole("button", { name: "重新读取资料", exact: true })
     .click();
-  await expect(dialog.getByRole("tab", { name: "款式规划", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("tab", { name: "设计方向", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await openCanvasFunction(page, "系列工作台");
@@ -318,16 +313,9 @@ test("只读项目的新增面板沿用编辑权限", async ({ page }) => {
   for (const panel of entries) {
     await openCanvasFunction(page, panel.title);
     const dialog = page.getByRole("dialog", { name: panel.title, exact: true });
-    if (panel.panel === "planning") {
-      await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-      await expect(
-        dialog.getByRole("button", { name: "新增计划位置", exact: true }),
-      ).toBeDisabled();
-    } else {
-      await expect(
-        dialog.getByRole("textbox", { name: panel.field, exact: true }),
-      ).toBeDisabled();
-    }
+    await expect(
+      dialog.getByRole("textbox", { name: panel.field, exact: true }),
+    ).toBeDisabled();
     await dialog.getByRole("button", { name: "返回画布", exact: true }).click();
     await expect(dialog).toBeHidden();
   }

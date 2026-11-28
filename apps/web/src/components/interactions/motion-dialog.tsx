@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { WarmTooltipGroup } from "../WarmTooltip";
 import { useAnimatedPresence } from "./use-animated-presence";
 import { motionEase, motionTime } from "./motion-policy";
 import styles from "../ui.module.css";
@@ -188,5 +189,5 @@ export function MotionDialog({ open = true, label, children, onClose, onAfterClo
       if (!first || !last) { event.preventDefault(); event.currentTarget.focus(); }
       else if (!event.currentTarget.contains(document.activeElement) || document.activeElement === event.currentTarget || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
     }}
-  >{presence.present || keepMounted ? children : null}</dialog>;
+  >{presence.present || keepMounted ? <WarmTooltipGroup>{children}</WarmTooltipGroup> : null}</dialog>;
 }

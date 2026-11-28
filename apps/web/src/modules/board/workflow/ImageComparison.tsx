@@ -24,6 +24,8 @@ export function ImageComparison({
   onRestore,
   history: historyView = false,
   compactHeader = false,
+  readOnly = false,
+  backLabel,
   busy = false,
 }: {
   readonly current: ComparisonImage;
@@ -35,6 +37,8 @@ export function ImageComparison({
   readonly onRestore?: (assetId: string) => void;
   readonly history?: boolean;
   readonly compactHeader?: boolean;
+  readonly readOnly?: boolean;
+  readonly backLabel?: string;
   readonly busy?: boolean;
 }) {
   const [localId, setLocalId] = useState(choices[0]?.id);
@@ -63,7 +67,7 @@ export function ImageComparison({
     >
       <header className={styles.heading}>
         <button ref={back} disabled={busy} onClick={onClose} type="button">
-          {history ? "返回版本历史" : "返回图片"}
+          {backLabel ?? (history ? "返回版本历史" : "返回图片")}
         </button>
         {!compactHeader ? <h2>{history ? "对比历史版本" : "比较方案"}</h2> : null}
         <label className={styles.zoom}>
@@ -163,7 +167,7 @@ export function ImageComparison({
                 onAnnotation={noop}
                 onPoint={noop}
               />
-              {(!history || onRestore || onOpen) && (kind === "current" || onRestore || onOpen) ? <footer className={styles.action}>
+              {!readOnly && (!history || onRestore || onOpen) && (kind === "current" || onRestore || onOpen) ? <footer className={styles.action}>
                 {kind === "comparison" && onRestore ? (
                   <button
                     className={styles.primary}

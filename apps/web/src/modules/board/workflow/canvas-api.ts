@@ -51,7 +51,7 @@ async function request<T>(
       code?: string;
     };
     throw new CanvasApiError(
-      value.message ?? "白板操作未完成，请重试",
+      value.message ?? (method === "GET" ? "暂时无法读取画布。" : method === "PATCH" ? "暂时无法保存画布。" : "暂时无法更新画布。"),
       response.status,
       value.code,
     );
@@ -60,8 +60,8 @@ async function request<T>(
 }
 export const initializeCanvas = (projectId: string) =>
   request<CanvasDocumentView>(projectId, "/initialize", "POST");
-export const fetchCanvas = (projectId: string) =>
-  request<CanvasDocumentView>(projectId, "", "GET");
+export const fetchCanvas = (projectId: string, signal?: AbortSignal) =>
+  request<CanvasDocumentView>(projectId, "", "GET", undefined, signal);
 export const saveCanvas = (projectId: string, input: CanvasSave) =>
   request<CanvasDocumentView>(projectId, "", "PATCH", input);
 export const runCanvasCommand = (projectId: string, input: CanvasCommand, signal?: AbortSignal) =>

@@ -192,17 +192,16 @@ describe("persistent workflow collaboration", () => {
     expect(h.generation.createFromAgent).not.toHaveBeenCalled();
   });
 
-  it("analyzes one multi-candidate execution only once and initializes a conversation with no earlier messages", async () => {
+  it("keeps legacy canvas observations out of the transcript even when linked to an empty conversation", async () => {
     const h = await harness();
     const { event, execution } = await executionEvent(h);
     h.model.generateJson.mockImplementation(async (request) => request.parse(planningReply("根据两个候选确认袖型")));
     expect(await h.assistant.observeExecution(event.id)).toBe("completed");
     expect(await h.assistant.observeExecution(event.id)).toBe("completed");
     expect(h.model.generateJson).toHaveBeenCalledOnce();
-    const messages = await h.assistant.messages(h.user.id, h.conversation.id, { limit: 50 });
-    expect(messages.items.filter((item) => item.origin === "execution_result")).toHaveLength(1);
-    expect(messages.items.filter((item) => item.origin === "background_analysis")).toHaveLength(1);
-    expect(messages.items.every((item) => item.executionId === execution.id)).toBe(true);
+    const stored = await prisma.agentMessage.findMany({ where: { conversationId: h.conversation.id, executionId: execution.id } });
+    expect(stored.map((item) => item.origin).sort()).toEqual(["background_analysis", "execution_result"]);
+    expect(await h.assistant.messages(h.user.id, h.conversation.id, { limit: 50 })).toEqual({ items: [], nextCursor: null });
     expect(await prisma.agentTurn.count({ where: { sourceEventId: event.id } })).toBe(1);
     expect(h.generation.createFromAgent).not.toHaveBeenCalled();
   });

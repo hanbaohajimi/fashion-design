@@ -201,25 +201,16 @@ export function FabricFlipCard({
             type="button"
           >
             <span className={styles.heading}>
-              <span
-                className={styles.name}
-                title={details?.name || "未命名面料"}
-              >
-                {details?.name || "未命名面料"}
-              </span>
+              <span className={styles.name}>{details?.name || "未命名面料"}</span>
               {details?.code ? (
-                <span className={styles.code} title={details.code}>
-                  {details.code}
-                </span>
+                <span className={styles.code}>{details.code}</span>
               ) : null}
               <span className={styles.meta}>
                 <span className={styles.scope}>
                   {fabric.scope === "preset" ? "系统内置" : "用户上传"}
                 </span>
                 {details?.category ? (
-                  <span className={styles.category} title={details.category}>
-                    {details.category}
-                  </span>
+                  <span className={styles.category}>{details.category}</span>
                 ) : null}
               </span>
             </span>

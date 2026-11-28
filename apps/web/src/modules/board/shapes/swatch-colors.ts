@@ -60,7 +60,7 @@ export function swatchGrid(count: number, width: number, height: number) {
 }
 
 // ---------------------------------------------------------------------------
-// Hex / HSL conversion
+// HEX normalization
 // ---------------------------------------------------------------------------
 const HEX_PATTERN = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
@@ -79,110 +79,6 @@ export function normalizeSwatchHex(value: string): string | null {
           .join("")
       : body;
   return `#${full.toLowerCase()}`;
-}
-
-function hexToRgb(hex: string): readonly [number, number, number] | null {
-  const normalized = normalizeSwatchHex(hex);
-  if (!normalized) {
-    return null;
-  }
-  return [
-    parseInt(normalized.slice(1, 3), 16),
-    parseInt(normalized.slice(3, 5), 16),
-    parseInt(normalized.slice(5, 7), 16),
-  ] as const;
-}
-
-function rgbToHsl(
-  red: number,
-  green: number,
-  blue: number,
-): readonly [number, number, number] {
-  const r = red / 255;
-  const g = green / 255;
-  const b = blue / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const lightness = (max + min) / 2;
-  const delta = max - min;
-
-  if (delta === 0) {
-    return [0, 0, lightness] as const;
-  }
-
-  const saturation =
-    lightness > 0.5 ? delta / (2 - max - min) : delta / (max + min);
-
-  let hue: number;
-  if (max === r) {
-    hue = ((g - b) / delta + (g < b ? 6 : 0)) * 60;
-  } else if (max === g) {
-    hue = ((b - r) / delta + 2) * 60;
-  } else {
-    hue = ((r - g) / delta + 4) * 60;
-  }
-
-  return [hue, saturation, lightness] as const;
-}
-
-function hslToHex(hue: number, saturation: number, lightness: number): string {
-  const h = ((hue % 360) + 360) % 360;
-  const s = Math.max(0, Math.min(1, saturation));
-  const l = Math.max(0, Math.min(1, lightness));
-
-  const chroma = (1 - Math.abs(2 * l - 1)) * s;
-  const secondary = chroma * (1 - Math.abs(((h / 60) % 2) - 1));
-  const offset = l - chroma / 2;
-
-  let red = 0;
-  let green = 0;
-  let blue = 0;
-  if (h < 60) {
-    red = chroma;
-    green = secondary;
-  } else if (h < 120) {
-    red = secondary;
-    green = chroma;
-  } else if (h < 180) {
-    green = chroma;
-    blue = secondary;
-  } else if (h < 240) {
-    green = secondary;
-    blue = chroma;
-  } else if (h < 300) {
-    red = secondary;
-    blue = chroma;
-  } else {
-    red = chroma;
-    blue = secondary;
-  }
-
-  const toHex = (channel: number): string =>
-    Math.round((channel + offset) * 255)
-      .toString(16)
-      .padStart(2, "0");
-
-  return `#${toHex(red)}${toHex(green)}${toHex(blue)}`;
-}
-
-/**
- * Derives the next tone in a harmonious ramp from the last entry: a small hue
- * rotation plus a lightness step away from the current value. Keeps generated
- * palettes usable instead of scattering random colours across the card.
- */
-export function deriveNextSwatchColor(baseHex: string): string {
-  const rgb = hexToRgb(baseHex);
-  if (!rgb) {
-    return "#c3b49c";
-  }
-  const [hue, saturation, lightness] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
-  const nextHue = hue + 7;
-  const nextSaturation = Math.max(0.06, Math.min(0.7, saturation * 0.93));
-  const nextLightness =
-    lightness > 0.52
-      ? Math.max(0.3, lightness - 0.14)
-      : Math.min(0.8, lightness + 0.14);
-  return hslToHex(nextHue, nextSaturation, nextLightness);
 }
 
 // ---------------------------------------------------------------------------

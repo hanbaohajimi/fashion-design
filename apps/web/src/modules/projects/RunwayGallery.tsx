@@ -10,6 +10,7 @@ import {
 import { lookImage, lookNumber, looks, packshot, wrapLook } from "./lookbook-data";
 import { createLookbookScene, type RunwayView } from "./lookbook-scene";
 import s from "./runway-gallery.module.css";
+import { TooltipButton } from "../../components/WarmTooltip";
 
 function watchMotion(notify: () => void) {
   const media = matchMedia("(prefers-reduced-motion: reduce)");
@@ -266,7 +267,7 @@ export function RunwayGallery() {
       </div>
       {view === "focus" ? <>
         <div className={s.detailHead}><h2>{lookNumber(active)}. <em>{look.name}</em></h2>
-          <button ref={closeButton} className={s.close} type="button" aria-label="关闭款式单" onClick={(event) => closeLook(event.detail === 0)}>×</button></div>
+          <TooltipButton ref={closeButton} className={s.close} type="button" aria-label="关闭款式单" onClick={(event) => closeLook(event.detail === 0)}>×</TooltipButton></div>
         <Receipt index={active} selected={selected} onSelect={setSelected} />
         <p className={s.detailHint}>点选编号查看单品</p>
       </> : <>
@@ -277,8 +278,8 @@ export function RunwayGallery() {
         </div>
         {view === "ring" && <div className={s.dock}>
           <div className={s.caption}><div><span>{lookNumber(active)} / 09</span>
-            {!reduced && <button className={s.play} type="button" aria-label={playing ? "暂停自动换款" : "播放自动换款"}
-              onClick={() => setPlaying(!playing)}>{playing ? "Ⅱ" : "▷"}</button>}</div>
+            {!reduced && <TooltipButton className={s.play} type="button" aria-label={playing ? "暂停自动换款" : "播放自动换款"}
+              onClick={() => setPlaying(!playing)}>{playing ? "Ⅱ" : "▷"}</TooltipButton>}</div>
             <h2 key={active}>{look.name}</h2></div>
           <div className={s.pieces} key={look.name} aria-label="当前造型的单品">
             {look.pieces.map((piece, item) => <button className={s.piece} key={piece.english} type="button" data-return-focus={`piece-${item}`} aria-label={`查看${piece.name}`}

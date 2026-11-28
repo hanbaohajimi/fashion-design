@@ -2,7 +2,6 @@ import { mkdir } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import {
   elementBox,
-  hit,
   loadZhiya,
   openZhiya,
   prepareZhiya,
@@ -70,14 +69,12 @@ for (const width of [1440, 390, 320]) {
       )
       .toBe(0);
     if (process.env.CREATIVE_START_DEMO) await page.waitForTimeout(1800);
-    await page.getByRole("button", { name: "常用技能", exact: true }).click();
-    await page.getByRole("group", { name: "常用技能选项" }).getByRole("button", { name: /整理设计方向/ }).click();
-    await expect(input).toHaveValue(/整理当前项目的设计目标/);
+    await page.getByRole("button", { name: "设计一件服装", exact: true }).click();
+    await expect(input).toHaveValue(/设计一件秋冬通勤风衣/);
     if (process.env.CREATIVE_START_DEMO) await page.waitForTimeout(1800);
     await expect(
       page.getByRole("button", { name: "设计一件服装", exact: true }),
     ).toBeDisabled();
-    await expect(page.getByRole("group", { name: "常用技能选项" })).toBeHidden();
     await input.click();
     await input.fill("保留这份尚未发送的中文设计草稿");
     await expect(input).toHaveValue("保留这份尚未发送的中文设计草稿");
@@ -101,7 +98,7 @@ for (const width of [1440, 390, 320]) {
       ]),
     ).toEqual([2, 6]);
     await input.fill("");
-    await expect(page.getByRole("button", { name: "常用技能", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "添加素材", exact: true })).toBeEnabled();
     await page.screenshot({
       path: `output/playwright/creative-start/assistant-${width}.png`,
     });
@@ -124,10 +121,12 @@ test("起步区上传与草图入口可用，退出后仍为原白板", async ({
   expect((await chooser).isMultiple()).toBe(true);
   await welcome.getByRole("button", { name: "绘制草图", exact: true }).click();
   const sketch = page.getByRole("dialog", {
-    name: "绘制廓形草图",
+    name: "绘制草图",
     exact: true,
   });
   await expect(sketch).toBeVisible();
+  await expect(sketch.getByLabel("草图画布", { exact: true })).toBeVisible();
+  await expect(sketch.getByRole("textbox", { name: "素材名称", exact: true })).toHaveValue("草图");
   await expect(
     page.getByRole("button", { name: "展开工作区目录", exact: true }),
   ).toBeHidden();
@@ -169,47 +168,6 @@ test("已有方案可一键准备设计审阅上下文且不自动发送", async
   await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("通勤外套 2");
   await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("通勤外套 3");
   expect(state.mutations).toEqual([]);
-  expect(state.errors).toEqual([]);
-});
-
-test("常用技能可以载入建议并保留当前草稿，不自动发送", async ({ page }) => {
-  const state = await prepareZhiya(page, { count: 0, realClock: true });
-  let remoteSkills: Record<string, unknown>[] = [];
-  await page.route("**/api/projects/atelier-visual/assistant-skills", async (route) => {
-    if (route.request().method() === "GET") {
-      await route.fulfill({ json: remoteSkills });
-      return;
-    }
-    const body = route.request().postDataJSON() as Record<string, string>;
-    const skill = {
-      id: "remote-skill-1",
-      ownerId: "visual-designer",
-      workspaceId: null,
-      scope: body.scope ?? "PERSONAL",
-      name: body.name,
-      description: body.description,
-      prompt: body.prompt,
-      createdAt: "2026-11-11T00:00:00.000Z",
-      updatedAt: "2026-11-11T00:00:00.000Z",
-    };
-    remoteSkills = [skill];
-    await route.fulfill({ json: skill });
-  });
-  await loadZhiya(page);
-  await openZhiya(page);
-
-  await page.getByRole("button", { name: "常用技能", exact: true }).click();
-  const skills = page.getByRole("group", { name: "常用技能选项", exact: true });
-  await expect(skills).toBeVisible();
-  await skills.getByRole("button", { name: /整理设计方向/u }).click();
-  const input = page.getByRole("textbox", { name: "描述设计需求", exact: true });
-  await expect(input).toHaveValue(/整理当前项目的设计目标/u);
-
-  await page.getByRole("button", { name: "常用技能", exact: true }).click();
-  await expect(skills.getByRole("button", { name: /整理设计方向/u })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(input).toHaveValue(/整理当前项目的设计目标/u);
-  expect(state.mutations.filter((path) => !path.includes("/assistant-skills"))).toEqual([]);
   expect(state.errors).toEqual([]);
 });
 

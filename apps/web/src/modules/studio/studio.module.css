@@ -214,12 +214,6 @@
 .section:has(.chapterForm) {
   gap: var(--space-3);
 }
-.section:has(.planningGrid) {
-  gap: var(--space-3);
-}
-.section:has(.planningGrid) > .summary {
-  padding: 0;
-}
 .section h2 {
   margin: 0;
   font-size: var(--text-module-title);
@@ -277,21 +271,6 @@
   background: var(--color-selection-bg);
   color: var(--color-selection-ink);
   border-color: var(--color-selection-border);
-}
-.slotEditor {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-4);
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-paper);
-}
-.slotEditor > h3 {
-  margin: 0;
-}
-.slotEditor > button {
-  justify-self: start;
 }
 .toolbar [aria-pressed="true"] {
   background: var(--color-selection-bg);
@@ -719,30 +698,6 @@
 }
 .recordVisual > .assetImage {
   height: 280px;
-}
-.planningGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--space-4);
-}
-.planningCard {
-  display: grid;
-  align-content: start;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-paper);
-  text-align: left;
-  color: var(--color-ink);
-  cursor: pointer;
-}
-.planningCard[aria-pressed="true"] {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
-.planningCard .assetImage {
-  height: 180px;
 }
 .reviewWorkspace {
   display: grid;
@@ -1452,9 +1407,6 @@
 .taskStage p {
   padding: var(--space-5);
 }
-.slotEditor[hidden] {
-  display: none;
-}
 .reviewImage {
   min-height: 440px;
 }
@@ -1803,105 +1755,6 @@
   background: transparent;
   padding: 0;
 }
-.planningStart {
-  display: grid;
-  grid-template-columns: minmax(220px, 380px) minmax(0, 560px);
-  gap: 40px;
-  align-items: center;
-  padding: 32px;
-  background: var(--color-paper);
-  border-radius: 8px;
-}
-.planningStart .assetImage {
-  height: 360px;
-  background: var(--image-stage-background);
-}
-.planningStart h3 {
-  margin: 0 0 12px;
-  font-size: 24px;
-}
-.planningStart p {
-  line-height: 1.8;
-  margin: 0 0 24px;
-  color: var(--color-ink-secondary);
-}
-.planningSection {
-  border-radius: var(--radius-xl);
-  container-type: inline-size;
-}
-.planningSection .surfaceHeading {
-  margin: 0;
-}
-.planningSection .surfaceTitle h2 {
-  font-size: var(--text-xl);
-}
-.planningWorkspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-4);
-}
-.planningWorkspace[data-editing]:has(.planningGrid:not(:empty)) {
-  grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr);
-}
-.planningWorkspace > label {
-  grid-column: 1 / -1;
-  max-width: 420px;
-}
-.planningGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
-  gap: var(--space-4);
-}
-.planningGrid:empty {
-  display: none;
-}
-.planningCard {
-  min-width: 0;
-  border: var(--border-hairline) solid var(--color-border);
-  padding: var(--space-3);
-  overflow-wrap: anywhere;
-}
-.planningCard .assetImage {
-  height: clamp(144px, 24cqw, 228px);
-}
-.planningWorkspace[data-editing] .planningGrid:not(:empty) {
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  max-height: min(50dvh, 480px);
-  padding: var(--space-1);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.planningWorkspace[data-editing] .planningCard {
-  grid-template-columns: 48px minmax(0, 1fr);
-  align-content: center;
-  column-gap: var(--space-3);
-  row-gap: var(--space-1);
-  background: var(--surface-1);
-}
-.planningWorkspace[data-editing] .planningCard[aria-pressed="true"] {
-  background: var(--color-action-subtle);
-  outline-offset: -2px;
-}
-.planningWorkspace[data-editing] .planningCard .assetImage {
-  grid-area: 1 / 1 / span 3;
-  height: 64px;
-}
-.planningWorkspace[data-editing] .planningCard > :not(.assetImage) {
-  grid-column: 2;
-}
-@container (max-width: 660px) {
-  .planningWorkspace[data-editing]:has(.planningGrid:not(:empty)) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .planningWorkspace[data-editing] .planningGrid:not(:empty) {
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: min(100%, 246px);
-    max-height: none;
-  }
-}
 .reviewTarget {
   display: grid;
   grid-template-columns: 180px minmax(0, 1fr);
@@ -2141,16 +1994,8 @@
   }
   .styleForm [data-studio-settings] .formGrid,
   .reviewTarget,
-  .planningStart,
   .taskContent > fieldset.form {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .planningStart {
-    padding: 20px;
-    gap: 20px;
-  }
-  .planningStart .assetImage {
-    height: 280px;
   }
   .sampleIssues {
     padding: 16px !important;
@@ -2160,10 +2005,6 @@
     grid-column: auto;
     grid-row: auto;
   }
-}
-.currentPosition {
-  color: var(--color-action);
-  font-weight: var(--font-semibold);
 }
 .history article {
   padding-block: var(--space-4);
@@ -2196,22 +2037,6 @@
   text-align: left;
 }
 
-.slotImageField { display: grid; gap: 8px; min-width: 0; }
-.slotImageField h4 { margin: 0; font-size: 14px; font-weight: 600; }
-.slotImageRow {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 12px;
-  padding: 12px; border: var(--border-hairline) solid var(--color-divider);
-  border-radius: var(--radius-md); background: var(--color-paper);
-}
-.slotImagePreview {
-  width: 76px; height: 96px; padding: 0; overflow: hidden;
-  background: var(--image-stage-background); border: 0; border-radius: 6px; cursor: zoom-in;
-}
-.slotImagePreview > * { display: block; width: 100%; height: 100%; object-fit: contain; }
-.slotImagePreview:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
-.slotImageInfo { flex: 1; min-width: min(100%, 160px); display: grid; gap: 7px; font-size: 14px; overflow-wrap: anywhere; }
-.slotImageInfo > :is(small, span) { color: var(--color-ink-secondary); }
-.slotImageActions { display: flex; flex-wrap: wrap; gap: 6px; }
 .styleContinuation {
   display: flex;
   flex-wrap: wrap;

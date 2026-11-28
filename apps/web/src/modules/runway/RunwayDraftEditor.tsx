@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useRef } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useRef } from "react";
 import {
   type RunwayDraft,
   type RunwayShowView,
@@ -21,6 +21,7 @@ import {
 import { useStudioAssetName } from "../studio/studio-object-context";
 import { draftLabels, type ShowDraft } from "./runway-draft-recovery";
 import { useRunwayDraftSave } from "./use-runway-draft-save";
+import { RunwayProgress } from "./RunwayProgress";
 import {
   RUNWAY_REFERENCE_LABELS,
   type RunwayReferenceKind,
@@ -38,7 +39,8 @@ export function RunwayDraftEditor({
   requestedReference,
   onReferenceRequested,
   onSavedShow,
-  musicAvailable = false,
+  busy = false,
+  production,
 }: StudioPanelProps & {
   readonly data: StudioSummary;
   readonly existing?: RunwayShowView | undefined;
@@ -46,8 +48,10 @@ export function RunwayDraftEditor({
   readonly requestedReference?: RunwayReferenceKind | undefined;
   readonly onReferenceRequested?: (() => void) | undefined;
   readonly onSavedShow: (show: RunwayShowView) => void;
-  readonly musicAvailable?: boolean;
+  readonly busy?: boolean;
+  readonly production?: { ready: boolean; pending: boolean; blockedByRun: boolean; onStart: () => void };
 }) {
+  const id = useId();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -67,6 +71,7 @@ export function RunwayDraftEditor({
       draft: existing?.draft ?? {
         prompt: "",
         modelCount: 6,
+        // Keep the local baseline used by drafts saved before music became the default.
         withMusic: false,
         inputs: [],
       },
@@ -78,6 +83,18 @@ export function RunwayDraftEditor({
   const saving = useRunwayDraftSave(projectId, existing, form, onSavedShow);
   const draft = saving.value;
   const assetName = useStudioAssetName();
+  const disabled = !canEdit || busy || form.busy;
+  const ready = form.recovery.ready && saving.ready;
+  const saved = Boolean(existing && !form.dirty && !saving.pending && !saving.retainedHere && !saving.stale);
+  const canStart = Boolean(ready && saved && production?.ready && !production.pending && !production.blockedByRun);
+  let nextAction = saved ? "需求已保存" : "请先保存秀场需求";
+  if (!ready) nextAction = "正在读取草稿…";
+  else if (form.busy) nextAction = "正在保存需求…";
+  else if (saving.pending) nextAction = "先确认原创建请求";
+  else if (saving.stale) nextAction = "合并最新版本后再保存";
+  else if (production?.pending) nextAction = "制作回执待确认";
+  else if (production?.blockedByRun) nextAction = "本轮制作进行中，可返回查看进度";
+  else if (canStart) nextAction = "需求已保存，可开始准备素材";
   const pickReference = async (kind: RunwayReferenceKind) => {
     form.setError(null);
     try {
@@ -111,15 +128,15 @@ export function RunwayDraftEditor({
     void pickReference(kind);
   });
   useEffect(() => {
-    if (requestedReference && canEdit && onPickReference && form.recovery.ready)
+    if (requestedReference && !disabled && onPickReference && form.recovery.ready)
       pickRequestedReference(requestedReference);
-  }, [requestedReference, canEdit, onPickReference, form.recovery.ready]);
+  }, [requestedReference, disabled, onPickReference, form.recovery.ready]);
 
-  const fieldText = (value: string | number | boolean | RunwayDraft["inputs"]) => {
+  const fieldText = (value: string | number | RunwayDraft["inputs"]) => {
     if (Array.isArray(value)) return value.map(input => input.sourceType === "asset"
       ? data.assets.some(asset => asset.id === input.sourceId) ? assetName(input.sourceId) : `画布素材 ${input.sourceId}`
       : `${input.sourceType === "file" ? "上传文件" : "历史参考"} ${input.sourceId}`).join("、") || "无";
-    return typeof value === "boolean" ? value ? "开启" : "关闭" : String(value) || "空";
+    return String(value) || "空";
   };
   return (
     <form
@@ -127,9 +144,16 @@ export function RunwayDraftEditor({
       aria-label="服装秀需求与素材"
       onSubmit={(event) => {
         event.preventDefault();
-        if (canEdit) void saving.save();
+        if (!disabled) void saving.save();
       }}
     >
+      <div className={styles.draftHeading}>
+        <RunwayProgress />
+        <div className={styles.stepTitle}>
+          <h3>{canEdit ? "准备秀场需求" : "秀场需求与素材"}</h3>
+          {canEdit && <p>写下这场秀要呈现的服装、场景和走秀方式。</p>}
+        </div>
+      </div>
       <div className={styles.specification}>
         <div className={styles.formGrid}>
           <Field label="服装秀名称">
@@ -138,7 +162,7 @@ export function RunwayDraftEditor({
               required
               maxLength={200}
               value={draft.title}
-              disabled={!canEdit || form.busy}
+              disabled={disabled}
               onChange={(event) =>
                 setDraft((current) => ({
                   ...current,
@@ -155,7 +179,7 @@ export function RunwayDraftEditor({
               min={1}
               step={1}
               value={draft.draft.modelCount}
-              disabled={!canEdit || form.busy}
+              disabled={disabled}
               onChange={(event) =>
                 setDraft((current) => ({
                   ...current,
@@ -171,12 +195,12 @@ export function RunwayDraftEditor({
         <Field label="秀场需求">
           <Textarea
             aria-label="秀场需求"
-            placeholder="描述服装、场景或走秀动作"
+            placeholder="在有自然光的庭院里展示亚麻外套和褶裙。模特慢步前进，在秀道尽头转身。"
             required
             maxLength={8000}
             rows={5}
             value={draft.draft.prompt}
-            disabled={!canEdit || form.busy}
+            disabled={disabled}
             onChange={(event) =>
               setDraft((current) => ({
                 ...current,
@@ -185,88 +209,74 @@ export function RunwayDraftEditor({
             }
           />
         </Field>
-        <label className={styles.checkbox}>
-          <input
-            type="checkbox"
-            checked={draft.draft.withMusic}
-            disabled={(!musicAvailable && !draft.draft.withMusic) || !canEdit || form.busy}
-            onChange={(event) =>
-              setDraft((current) => ({
-                ...current,
-                draft: { ...current.draft, withMusic: event.target.checked },
-              }))
-            }
-          />
-          生成背景音乐{musicAvailable ? "" : "（暂不可用）"}
-        </label>
       </div>
       <fieldset
-        className={styles.sourcePicker}
-        disabled={!canEdit || form.busy || !form.recovery.ready}
+        className={styles.references}
+        disabled={disabled || !form.recovery.ready}
       >
-        <legend>{canEdit ? "画布参考图（选填）" : "参考图"}</legend>
-        {canEdit ? (
-          <div className={styles.sourceActions}>
-            {Object.entries(RUNWAY_REFERENCE_LABELS).map(([kind, label]) => (
-              <Button
-                key={kind}
-                type="button"
-                data-runway-reference={kind}
-                disabled={!onPickReference}
-                onClick={() => void pickReference(kind as RunwayReferenceKind)}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-        ) : null}
-        {!canEdit && !draft.draft.inputs.length ? (
-          <p className={styles.muted}>未添加参考图</p>
-        ) : null}
-        <ul className={styles.sourceList}>
-          {draft.draft.inputs.map((input, index) => {
-            const asset = data.assets.find(
-              (item) => input.sourceType === "asset" && item.id === input.sourceId,
-            );
-            const label = input.sourceType === "style_revision"
-              ? "历史参考图，请从画布重新选择"
-              : asset ? assetName(asset.id) : RUNWAY_REFERENCE_LABELS[input.kind];
-            const url = input.sourceType === "asset"
-              ? asset?.thumbnailUrl ?? asset?.url ?? `/api/design-assets/${encodeURIComponent(input.sourceId)}/content`
-              : input.sourceType === "file" ? `/api/files/${encodeURIComponent(input.sourceId)}/content` : undefined;
-            return (
-              <li key={`${input.kind}:${input.sourceType}:${input.sourceId}`}>
-                <span className={styles.sourceImage}>
-                  <ImagePreview src={url} alt={label} />
-                </span>
-                <span>
-                  <strong>{label}</strong>
-                  {label !== RUNWAY_REFERENCE_LABELS[input.kind] ? <small>{RUNWAY_REFERENCE_LABELS[input.kind]}</small> : null}
-                </span>
-                {canEdit ? (
-                  <Button
-                    size="small"
-                    disabled={form.busy}
-                    aria-label={`移除素材 ${index + 1}`}
-                    onClick={() =>
-                      setDraft((current) => ({
-                        ...current,
-                        draft: {
-                          ...current.draft,
-                          inputs: current.draft.inputs.filter(
-                            (_, at) => at !== index,
-                          ),
-                        },
-                      }))
-                    }
-                  >
-                    移除
-                  </Button>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        <legend>{canEdit ? <>画布参考图 <span>选填</span></> : "参考图"}</legend>
+        {canEdit ? <p>可以从画布选图，留空的类别会按需求生成。</p> :
+          !draft.draft.inputs.length && <p>未添加参考图</p>}
+        {(Object.keys(RUNWAY_REFERENCE_LABELS) as RunwayReferenceKind[]).map((kind) => {
+          const label = RUNWAY_REFERENCE_LABELS[kind];
+          const inputs = draft.draft.inputs.flatMap((input, index) => input.kind === kind ? [{ input, index }] : []);
+          if (!canEdit && !inputs.length) return null;
+          const details = inputs.length ? `已选 ${inputs.length} 张` : kind === "background" ? "全场共用一张" : "可选多张";
+          const action = inputs.length ? kind === "background" ? "替换图片" : "添加图片" : "选图";
+          return (
+            <div key={kind} className={styles.referenceRow}>
+              {canEdit ? (
+                <Button
+                  className={styles.referenceChoice}
+                  variant="ghost"
+                  aria-label={label}
+                  aria-describedby={`${id}-${kind}-action ${id}-${kind}-details`}
+                  data-runway-reference={kind}
+                  disabled={!onPickReference}
+                  onClick={() => void pickReference(kind)}
+                >
+                  <span className={styles.referenceLabel}>
+                    <strong>{label}</strong>
+                    <small id={`${id}-${kind}-details`}>{details}</small>
+                  </span>
+                  <span id={`${id}-${kind}-action`} className={styles.referenceAction}>{action}</span>
+                </Button>
+              ) : <strong>{label}</strong>}
+              {inputs.length > 0 && (
+                <ul className={`${styles.sourceList} ${styles.referenceList}`}>
+                  {inputs.map(({ input, index }) => {
+                    const asset = input.sourceType === "asset" ? data.assets.find(item => item.id === input.sourceId) : undefined;
+                    const name = input.sourceType === "style_revision"
+                      ? "历史参考图，请从画布重新选择" : asset ? assetName(asset.id) : label;
+                    const url = input.sourceType === "asset"
+                      ? asset?.thumbnailUrl ?? asset?.url ?? `/api/design-assets/${encodeURIComponent(input.sourceId)}/content`
+                      : input.sourceType === "file" ? `/api/files/${encodeURIComponent(input.sourceId)}/content` : undefined;
+                    return (
+                      <li key={`${input.kind}:${input.sourceType}:${input.sourceId}`}>
+                        <span className={styles.sourceImage}><ImagePreview src={url} alt={name} /></span>
+                        <span id={`${id}-reference-${index}`}><strong>{name}</strong></span>
+                        {canEdit && (
+                          <Button
+                            size="small"
+                            variant="ghost"
+                            aria-label={`移除素材 ${index + 1}`}
+                            aria-describedby={`${id}-reference-${index}`}
+                            onClick={() => setDraft(current => ({
+                              ...current,
+                              draft: { ...current.draft, inputs: current.draft.inputs.filter((_, at) => at !== index) },
+                            }))}
+                          >
+                            移除
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          );
+        })}
       </fieldset>
       {form.error ? (
         <div className={styles.formError}>
@@ -312,17 +322,21 @@ export function RunwayDraftEditor({
       </section> : null}
       {canEdit ? (
         <footer className={styles.draftActions} data-guide="studio-actions">
-          <span role="status">
-            {form.dirty ? "修改未保存" : existing ? "需求已保存" : null}
-          </span>
-          <Button
-            type="submit"
-            variant={form.dirty || !existing ? "primary" : "secondary"}
-            loading={form.busy}
-            disabled={!form.recovery.ready || !saving.ready || saving.stale || saving.archived}
-          >
-            {saving.pending ? "确认原创建请求" : saving.retainedHere ? "保存到已创建作品" : "保存需求"}
-          </Button>
+          <span id={`${id}-next`} role="status">{nextAction}</span>
+          <div className={styles.toolbar}>
+            <Button
+              type="submit"
+              variant={saved ? "secondary" : "primary"}
+              loading={form.busy}
+              disabled={disabled || !ready || saving.stale || saving.archived}
+            >
+              {saving.pending ? "确认原创建请求" : saving.retainedHere ? "保存到已创建作品" : "保存需求"}
+            </Button>
+            {production && <Button variant="primary" aria-describedby={`${id}-next`}
+              loading={busy && production.pending} disabled={disabled || !canStart} onClick={production.onStart}>
+              开始制作服装秀
+            </Button>}
+          </div>
         </footer>
       ) : null}
     </form>

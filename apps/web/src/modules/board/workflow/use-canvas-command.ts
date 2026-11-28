@@ -19,7 +19,8 @@ export function useCanvasCommand(projectId: string, objectKey: string) {
     let active = true;
     current.current = null;
     ready.current = (async () => {
-      const record = key ? await draftRepository.read<CanvasCommand>(key) : await Promise.resolve(undefined);
+      const record = key ? await draftRepository.read<CanvasCommand>(key)
+        .catch(() => draftRepository.memory<CanvasCommand>(key)) : undefined;
       if (!active) return;
       const parsed = canvasCommandSchema.safeParse(record?.value);
       current.current = parsed.success ? parsed.data : null;

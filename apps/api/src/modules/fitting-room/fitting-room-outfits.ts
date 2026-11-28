@@ -4,8 +4,9 @@ import {
   type WardrobeOutfitSnapshot, type WardrobeTryOn,
 } from "@fashion/db";
 import {
-  FITTING_ROOM_ORIGIN, fittingSelectionContent, outfitSaveSchema,
-  type FittingFrontCreate, type FittingItemAdd, type OutfitView, type OutfitSnapshotView,
+  FITTING_ROOM_ORBIT_VERSION, FITTING_ROOM_ORIGIN, fittingSelectionContent, outfitSaveSchema,
+  type FittingCompletedTryOn, type FittingFrontCreate, type FittingFrontLookup, type FittingItemAdd,
+  type FittingTryOnSelection, type OutfitView, type OutfitSnapshotView,
   type OutfitSnapshotItem, type WardrobeRevisionView, type WardrobeItemView, type WardrobeTryOnView,
 } from "@fashion/shared";
 import {
@@ -32,6 +33,14 @@ type OutfitRecord = WardrobeOutfit & { snapshots: WardrobeOutfitSnapshot[] };
 type RevisionPayload = Pick<WardrobeRevisionView,
   "name" | "category" | "display" | "anchor" | "reviewed" | "sourceKind" | "generatedCompletion">;
 type SnapshotPayload = { name: string; items: OutfitSnapshotItem[]; prompt: string; layeringConfirmed: boolean };
+
+function tryOnSelection(modelId: string, snapshot: SnapshotPayload): FittingTryOnSelection {
+  return {
+    modelId,
+    items: snapshot.items.map(({ id, layer, wearNote }) => ({ revisionId: id, layer, wearNote })),
+    layeringConfirmed: snapshot.layeringConfirmed,
+  };
+}
 
 @Injectable()
 export class FittingRoomOutfits implements OnModuleInit, OnModuleDestroy {
@@ -77,7 +86,7 @@ export class FittingRoomOutfits implements OnModuleInit, OnModuleDestroy {
 
   async fittingCatalog(userId: string, projectId: string) {
     const permission = await this.access.require(userId, projectId);
-    const [items, outfits] = await Promise.all([
+    const [items, outfits, recent, lastCompletedTryOn] = await Promise.all([
       this.db.wardrobeItem.findMany({
         where: { projectId, origin: FITTING_ROOM_ORIGIN, archived: false },
         include: { revisions: { orderBy: { version: "desc" } } },
@@ -88,12 +97,56 @@ export class FittingRoomOutfits implements OnModuleInit, OnModuleDestroy {
         include: { snapshots: { orderBy: { version: "desc" } } },
         orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
       }),
+      this.db.wardrobeTryOn.findFirst({
+        where: { projectId, userId, snapshot: { outfit: { projectId, origin: FITTING_ROOM_ORIGIN, fittingSignature: { not: null } } } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { modelAssetId: true, snapshot: { select: { payload: true } } },
+      }),
+      this.completedTryOn(userId, projectId),
     ]);
+    const snapshot = recent?.snapshot.payload as SnapshotPayload | undefined;
     return {
       canEdit: permission.capabilities.edit && !permission.archived,
       items: items.map(item => this.itemView(item)),
       outfits: outfits.map(outfit => this.outfitView(outfit)),
+      ...(recent && snapshot ? { lastTryOn: tryOnSelection(recent.modelAssetId, snapshot) } : {}),
+      ...(lastCompletedTryOn ? { lastCompletedTryOn } : {}),
     };
+  }
+
+  async completedTryOn(userId: string, projectId: string, matching?: FittingFrontLookup): Promise<FittingCompletedTryOn | undefined> {
+    const selection = matching ? Prisma.sql`
+      AND trial.model_asset_id = ${matching.modelAssetId} AND outfit.fitting_signature = ${matching.selectionHash}
+    ` : Prisma.empty;
+    const [saved] = await this.db.$queryRaw<{
+      tryOnId: string; orbitId: string; modelId: string; payload: SnapshotPayload;
+    }[]>`
+      SELECT trial.id AS "tryOnId", orbit.id AS "orbitId", trial.model_asset_id AS "modelId", snapshot.payload
+      FROM fitting_orbits orbit
+      JOIN wardrobe_tryons trial ON trial.id = orbit.try_on_id AND trial.project_id = orbit.project_id
+      JOIN wardrobe_outfit_snapshots snapshot ON snapshot.id = trial.snapshot_id
+      JOIN wardrobe_outfits outfit ON outfit.id = snapshot.outfit_id AND outfit.project_id = orbit.project_id
+      JOIN generation_tasks task ON task.id = trial.task_id AND task.project_id = orbit.project_id AND task.status = 'SUCCEEDED'
+      JOIN design_assets front ON front.id = orbit.front_asset_id AND front.project_id = orbit.project_id
+        AND front.generation_task_id = task.id AND front.archived_at IS NULL
+      JOIN design_assets model ON model.id = trial.model_asset_id AND model.project_id = orbit.project_id AND model.archived_at IS NULL
+      WHERE orbit.project_id = ${projectId} AND trial.user_id = ${userId} AND trial.error IS NULL
+        AND orbit.status = 'ready' AND orbit.version = ${FITTING_ROOM_ORBIT_VERSION} AND orbit.manifest IS NOT NULL
+        AND outfit.origin = ${FITTING_ROOM_ORIGIN} AND outfit.fitting_signature IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements(snapshot.payload -> 'items') AS entry(item)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM wardrobe_revisions revision JOIN wardrobe_items garment ON garment.id = revision.item_id
+            WHERE revision.id = entry.item ->> 'id' AND garment.project_id = ${projectId}
+              AND garment.origin = ${FITTING_ROOM_ORIGIN} AND NOT garment.archived
+          )
+        )
+        ${selection}
+      ORDER BY orbit.created_at DESC, orbit.id DESC LIMIT 1
+    `;
+    return saved ? {
+      tryOnId: saved.tryOnId, orbitId: saved.orbitId, selection: tryOnSelection(saved.modelId, saved.payload),
+    } : undefined;
   }
 
   async addFittingItem(userId: string, projectId: string, sourceAssetId: string, input: FittingItemAdd) {

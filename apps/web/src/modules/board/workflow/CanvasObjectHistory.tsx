@@ -7,6 +7,7 @@ import { DesignPathPanel } from "../generation/DesignPathPanel";
 import { VersionTimeline } from "../generation/VersionTimeline";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import styles from "./canvas-object-history.module.css";
+import { TooltipButton } from "../../../components/WarmTooltip";
 
 export interface CanvasHistoryTarget { assetId: string; nodeId: string | null; title: string }
 
@@ -21,7 +22,7 @@ export function CanvasObjectHistory({ target, onClose, onOpenWorkspace }: {
   return createPortal(<Dialog label="对象历史" onClose={onClose} className={`${styles.dialog} ${comparing ? styles.comparing : ""}`}>
     <header className={styles.header}>
       <div><h2>对象历史</h2><p title={target.title}>{target.title}</p></div>
-      <button type="button" aria-label="关闭对象历史" onClick={onClose}><WorkspaceIcon name="close" /></button>
+      <TooltipButton type="button" aria-label="关闭对象历史" onClick={onClose}><WorkspaceIcon name="close" /></TooltipButton>
     </header>
     <div hidden={comparing} className={styles.views} role="group" aria-label="历史查看方式">
       <button type="button" aria-pressed={!path} onClick={() => setPath(false)}>图片版本</button>

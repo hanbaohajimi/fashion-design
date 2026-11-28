@@ -75,7 +75,7 @@ test("画布完全释放导航占位，开合保留视野与聊天草稿，菜�
 });
 
 
-test("资料和画布分别记忆，表单草稿、离开保护、图片聚焦和断网提示保留", async ({ page }) => {
+test("资料和画布分别记忆，保留方向编辑、图片聚焦和断网提示", async ({ page }) => {
   await prepareZhiya(page);
   const data = workspaceFixture();
   await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
@@ -83,12 +83,11 @@ test("资料和画布分别记忆，表单草稿、离开保护、图片聚焦�
   await page.goto(`/${PROJECT}/studio?tab=planning`);
   const rail = page.getByRole("complementary", { name: "工作区目录", exact: true });
   await expect(rail).toBeVisible();
-  await page.getByRole("button", { name: /轻薄外套主推款/ }).click();
-  const input = page.getByLabel("位置名称", { exact: true });
-  await expect(input).toHaveValue("轻薄外套主推款");
-  await input.fill("待继续完善的款式位置");
+  const input = page.getByRole("textbox", { name: /面料关键词/ });
+  await expect(input).toHaveValue("哑光棉尼龙");
+  await input.fill("轻薄斜纹");
   await page.getByRole("button", { name: "收起工作区目录", exact: true }).click();
-  await expect(input).toHaveValue("待继续完善的款式位置");
+  await expect(input).toHaveValue("轻薄斜纹");
   await expect(page.locator("[data-archive-navigation]")).toHaveCSS("visibility", "hidden");
   await expectDirectoryBesideTitle(page);
   await page.screenshot({ path: "output/playwright/workspace-chrome/studio-collapsed.png" });
@@ -96,12 +95,7 @@ test("资料和画布分别记忆，表单草稿、离开保护、图片聚焦�
   await expect(page.getByRole("status", { name: "网络已断开，已加载的内容仍可查看" })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.getByRole("button", { name: "展开工作区目录", exact: true }).click();
-  await rail.getByRole("link", { name: "项目", exact: true }).click();
-  const guard = page.getByRole("dialog", { name: "保留未保存的修改" });
-  await guard.getByRole("button", { name: "继续编辑", exact: true }).click();
-  await expect(input).toHaveValue("待继续完善的款式位置");
   await page.getByRole("button", { name: "返回画布", exact: true }).click();
-  await guard.getByRole("button", { name: "丢弃并离开", exact: true }).click();
   await expect(workspaceCanvas(page)).toBeVisible();
   await expect(rail).toBeHidden();
   const art = await elementBox(page.getByRole("group", { name: "通勤外套 1", exact: true }));

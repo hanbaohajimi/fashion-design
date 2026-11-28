@@ -273,7 +273,7 @@ class Providers:
                     {"type": "text", "text": VIDEO},
                     {"type": "image_url", "role": "first_frame", "image_url": {"url": self.inline_image(image)}},
                 ],
-                "resolution": "720p", "ratio": "adaptive", "duration": 5,
+                "resolution": self.settings.video_resolution, "ratio": "adaptive", "duration": 5,
                 "generate_audio": False, "watermark": False,
             })
             task_id = result.get("id")

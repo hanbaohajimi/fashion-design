@@ -111,9 +111,20 @@ it("查看旧成片时仍检查同场的待确认制作，避免错误提供归�
   vi.mocked(fetchRunwayShow).mockResolvedValue(runwayShowFixture({ runs: [runwayRunFixture(), older] }));
   render(<RunwayWorkspace {...workspaceProps()} initialShowId="show-1" initialRunId={older.id} />);
   await screen.findByRole("heading", { name: "成片" });
-  fireEvent.click(screen.getByRole("button", { name: "服装秀菜单" }));
-  expect(screen.getByRole("button", { name: "编辑制作需求" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "编辑下一轮需求" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "查看未结束的制作" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "服装秀菜单" })).toBeNull();
   expect(screen.queryByRole("button", { name: "归档服装秀" })).toBeNull();
+});
+
+it("从作品打开时优先回到待确认的制作，即使列表第一条已经完成", async () => {
+  const finished = runwayRunFixture({ id: "finished", status: "SUCCEEDED", stage: "finished", pendingInput: null });
+  vi.mocked(fetchRunwayShow).mockResolvedValue(runwayShowFixture({ runs: [finished, runwayRunFixture()] }));
+  render(<RunwayWorkspace {...workspaceProps()} initialShowId="show-1" />);
+  await screen.findByRole("heading", { name: "确认出场搭配" });
+  expect(screen.getByRole("button", { name: "新建服装秀" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "全部服装秀" })).toBeTruthy();
+  expect(actOnRunway).not.toHaveBeenCalled();
 });
 
 it("能力重新启用时，嵌入面板恢复设计师后来选中的作品", async () => {
@@ -142,13 +153,11 @@ it("从旧成片可回到尚未结束的历史模拟记录并主动停止，之�
   vi.mocked(cancelRunway).mockResolvedValue({ ...historic, status: "CANCELED", pendingInput: null, version: historic.version + 1 });
   render(<RunwayWorkspace {...workspaceProps()} initialShowId="show-1" initialRunId={finished.id} />);
   await screen.findByRole("heading", { name: "成片" });
-  const menu = screen.getByRole("button", { name: "服装秀菜单" });
-  fireEvent.click(menu);
   fireEvent.click(screen.getByRole("button", { name: "查看未结束的制作" }));
   fireEvent.click(await screen.findByRole("button", { name: "停止未结束的记录" }));
   await waitFor(() => expect(cancelRunway).toHaveBeenCalledWith("project-1", historic, expect.any(String)));
   await waitFor(() => expect(screen.queryByRole("button", { name: "停止未结束的记录" })).toBeNull());
-  fireEvent.click(menu);
+  fireEvent.click(screen.getByRole("button", { name: "服装秀菜单" }));
   expect(screen.getByRole("button", { name: "归档服装秀" })).toBeTruthy();
   expect(actOnRunway).not.toHaveBeenCalled();
 });
@@ -179,6 +188,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 function deferred<T>() {
@@ -599,9 +609,9 @@ it("does not roll back a newer action result when an older refresh resolves late
   await screen.findByLabelText("模特 1 的服装");
   act(() => vi.mocked(watchRunway).mock.calls.at(-1)?.[3]());
   fireEvent.click(screen.getByRole("button", { name: "确认搭配，开始试衣" }));
-  await screen.findByText("等待执行", { exact: true });
+  await screen.findByRole("heading", { name: "正在准备试衣" });
   await act(async () => refresh.resolve(runwayRunFixture({ version: 3 })));
-  expect(screen.getByText("等待执行", { exact: true })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "正在准备试衣" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "确认搭配，开始试衣" })).toBeNull();
 });
 
@@ -652,6 +662,97 @@ it("reads the final movie when its event arrives before an in-flight progress re
   expect(screen.getByLabelText("服装秀成片").getAttribute("src")).toBe(movie.contentUrl);
   expect(screen.queryByRole("button", { name: "重试连接" })).toBeNull();
   expect(fetchRunwayRun).toHaveBeenCalledTimes(2);
+});
+
+it("进度连接没有消息时自动重试，并显示已准备好的素材", async () => {
+  vi.useFakeTimers();
+  const queued = runwayRunFixture({ status: "QUEUED", stage: "prepare", pendingInput: null, media: [] });
+  const ready = runwayRunFixture({
+    stage: "prepare",
+    version: queued.version + 1,
+    pendingInput: {
+      kind: "confirm", stage: "prepare", interruptId: "prepare-review",
+      message: "核对候选图片", mediaIds: ["model-a", "cloth-a"],
+    },
+  });
+  vi.mocked(fetchRunwayShow).mockResolvedValue(runwayShowFixture({ runs: [queued] }));
+  vi.mocked(fetchRunwayRun).mockRejectedValueOnce(new Error("进度暂时无法读取。")).mockResolvedValue(ready);
+
+  const view = render(<RunwayWorkspace {...workspaceProps()} initialShowId="show-1" initialRunId="run-1" />);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByText("等待执行", { exact: true })).toBeTruthy();
+  expect(watchRunway).toHaveBeenCalledTimes(1);
+  expect(fetchRunwayRun).not.toHaveBeenCalled();
+
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(screen.getByText("进度暂时无法读取。")).toBeTruthy();
+
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(screen.getByRole("heading", { name: "核对素材" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "确认素材，进入配对" })).toBeTruthy();
+  expect(screen.queryByText("进度暂时无法读取。")).toBeNull();
+  expect(fetchRunwayRun).toHaveBeenCalledTimes(2);
+
+  view.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(fetchRunwayRun).toHaveBeenCalledTimes(2);
+});
+
+it("素材确认提交后说明正在准备搭配，并在没有实时消息时自动进入搭配", async () => {
+  vi.useFakeTimers();
+  const reviewing = runwayRunFixture({
+    stage: "prepare",
+    pendingInput: {
+      kind: "confirm", stage: "prepare", interruptId: "prepare-review",
+      message: "核对候选图片", mediaIds: ["model-a", "cloth-a"],
+    },
+  });
+  const accepted = { ...reviewing, status: "QUEUED" as const, version: reviewing.version + 1 };
+  const pairing = runwayRunFixture({
+    version: accepted.version + 1,
+    state: { ...reviewing.state, approvedStages: ["prepare"] },
+  });
+  const submission = deferred<typeof accepted>();
+  vi.mocked(fetchRunwayShow).mockResolvedValue(runwayShowFixture({ runs: [reviewing] }));
+  vi.mocked(actOnRunway).mockReturnValue(submission.promise);
+  vi.mocked(fetchRunwayRun).mockResolvedValue(pairing);
+
+  render(<RunwayWorkspace {...workspaceProps()} initialShowId="show-1" initialRunId="run-1" />);
+  await act(() => vi.advanceTimersByTimeAsync(3_001));
+  expect(fetchRunwayRun).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "确认素材，进入配对" }));
+  expect(screen.getByText("正在提交确认…")).toBeTruthy();
+  await act(async () => submission.resolve(accepted));
+  expect(screen.getByRole("heading", { name: "正在准备搭配" })).toBeTruthy();
+  expect(screen.getByText("确认已提交", { exact: true })).toBeTruthy();
+  expect(screen.queryByText("等待执行", { exact: true })).toBeNull();
+
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(screen.getByRole("heading", { name: "确认出场搭配" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "确认搭配，开始试衣" })).toBeTruthy();
+  expect(fetchRunwayRun).toHaveBeenCalledTimes(1);
+  expect(actOnRunway).toHaveBeenCalledTimes(1);
+});
+
+it("试衣进度先到达时，迟到的搭配确认回执不会覆盖新阶段", async () => {
+  const reviewing = runwayRunFixture();
+  const accepted = { ...reviewing, status: "QUEUED" as const, version: reviewing.version + 1 };
+  const tryon = runwayRunFixture({ status: "RUNNING", stage: "tryon", pendingInput: null, version: accepted.version + 1 });
+  const submission = deferred<typeof accepted>();
+  vi.mocked(actOnRunway).mockReturnValue(submission.promise);
+  vi.mocked(fetchRunwayRun).mockResolvedValue(tryon);
+  render(<RunwayWorkspace {...workspaceProps()} initialShowId="show-1" initialRunId="run-1" />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "确认搭配，开始试衣" }));
+  expect(screen.getByText("正在提交确认…")).toBeTruthy();
+  act(() => vi.mocked(watchRunway).mock.calls.at(-1)?.[3]());
+  await screen.findByRole("heading", { name: "试衣核对" });
+  expect(screen.queryByText("正在提交确认…")).toBeNull();
+
+  await act(async () => submission.resolve(accepted));
+  expect(screen.getByRole("heading", { name: "试衣核对" })).toBeTruthy();
+  expect(screen.queryByText("确认已提交", { exact: true })).toBeNull();
 });
 
 it("offers an inline reconnect only after progress fails", async () => {

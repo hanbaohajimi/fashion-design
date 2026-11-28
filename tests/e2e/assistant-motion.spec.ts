@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
+import sharp from "../../apps/worker/node_modules/sharp";
 import {
   emptyCanvasCreationDraft,
   type CanvasCreation,
@@ -12,6 +13,7 @@ import {
 } from "./zhiya-fixture";
 import { useCanvasPhotograph } from "./canvas-photo-fixture";
 import { mockVoice } from "./assistant-voice-fixture";
+import { canvasAction } from "./canvas-workspace-controls";
 import { NOW, PROJECT } from "../visual/fixtures";
 
 test.setTimeout(90_000);
@@ -448,9 +450,35 @@ test("生成阶段替换绘画视频，真实结果到达才进行清晰显现",
   const run = item.runs[0];
   if (!run) throw new Error("生成夹具缺少执行记录");
   run.status = "running";
-  await expect(page.locator('[data-refine-status="generating"]')).toBeVisible({
-    timeout: 15000,
-  });
+  const generating = page.locator('[data-refine-status="generating"]');
+  await expect(generating).toBeVisible({ timeout: 15000 });
+  await expect(generating.getByText("正在生成", { exact: true })).toBeVisible();
+  const originalWidth = (await elementBox(generating)).width;
+  for (const zoom of ["initial", "zoomed-out"]) {
+    if (zoom === "zoomed-out") {
+      await canvasAction(page, "缩小画布");
+      await expect.poll(async () => (await elementBox(generating)).width).toBeLessThan(originalWidth);
+    }
+    const image = await generating.screenshot({
+      animations: "disabled",
+      path: `output/assistant-motion/screenshots/generation-${zoom}.png`,
+    });
+    const { data, info: { width, height, channels } } = await sharp(image)
+      .raw().toBuffer({ resolveWithObject: true });
+    const row = Math.floor(height / 2) * width * channels;
+    const column = Math.floor(width / 2) * channels;
+    // Sample along the center lines, away from the status chip and corners.
+    for (const [length, step, start] of [[width, channels, row], [height, width * channels, column]] as const) {
+      let largestColorJump = 0;
+      for (let pixel = Math.floor(length / 6); pixel < Math.floor(length * 5 / 6); pixel++) {
+        const previous = start + pixel * step;
+        const next = previous + 4 * step;
+        for (let channel = 0; channel < 3; channel++)
+          largestColorJump = Math.max(largestColorJump, Math.abs(data.readUInt8(next + channel) - data.readUInt8(previous + channel)));
+      }
+      expect(largestColorJump, `生成占位背景在 ${zoom} 时应连续`).toBeLessThanOrEqual(2);
+    }
+  }
   const result = {
     nodeId: "frame-result",
     assetId: "frame-asset",

@@ -11,7 +11,7 @@ export function emptyCreationPosition(occupied: readonly ScreenRect[], preferred
   return { x: Math.max(preferred.x, ...occupied.map((box) => box.x + box.w)) + 100, y: preferred.y };
 }
 
-/** UI stays in screen pixels; a short viewport uses a bottom composer. */
+/** The image composer follows the artwork in screen coordinates. */
 export function creationOverlayLayout(rect: ScreenRect, viewport: { w: number; h: number }) {
   const margin = 20;
   const width = Math.max(280, Math.min(660, viewport.w - margin * 2));
@@ -25,6 +25,7 @@ export function creationOverlayLayout(rect: ScreenRect, viewport: { w: number; h
   return {
     x, width, compact, toolbarX, toolbarWidth,
     toolbarY: Math.max(topClearance, Math.min(rect.y - 78, viewport.h - composerHeight - 140)),
+    imageComposer: { left: rect.x + (rect.w - width) / 2, top: rect.y + rect.h + 16 },
     composerBottom,
     composerY: compact ? Math.max(80, composerBottom - composerHeight) : Math.max(100, Math.min(rect.y + rect.h + 16, composerBottom - composerHeight)),
   };

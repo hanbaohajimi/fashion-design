@@ -34,12 +34,13 @@ API 和 Worker 的运行包需要包含 `packages/ai/assets/modnet/` 与对应�
 
 | 配置 | 用途 |
 | --- | --- |
-| `AMUX_API_KEY`、`AMUX_IMAGE_MODEL`、`AMUX_CLAUDE_MODEL` | 沿用平台的正面试穿和视觉分析供应配置，视频使用 `alibaba/wan3.0-video`。 |
-| `FITTING_ROOM_PROVIDER_MEDIA_ORIGIN` | 供应商可以访问的 HTTPS 源站。将 `GET` 和 `HEAD` 的 `/api/fitting-room/provider-input/:id` 转发至对应 API 路由，保留查询参数。 |
+| `ARK_API_KEY` | 用于正面试穿和首选的 Seedance 360° 视频生成。 |
+| `AMUX_API_KEY`、`AMUX_CLAUDE_MODEL` | 用于转台视觉分析。配置 HTTPS 素材入口后，方舟明确返回真人肖像审核拒绝时调用 `alibaba/wan3.0-video`。 |
+| `FITTING_ROOM_PROVIDER_MEDIA_ORIGIN` | Windows 本地开发可设为 `auto`。`pnpm dev` 与 `pnpm local:start` 会为本地 API 启动 Cloudflare 临时 HTTPS 入口。部署填写供应商可以访问的固定 HTTPS 源站，并将 `GET` 和 `HEAD` 的 `/api/fitting-room/provider-input/:id` 转发至对应 API 路由，保留查询参数。 |
 | `FITTING_ROOM_PROVIDER_MEDIA_SECRET` | API 和 Worker 使用同一随机密钥，长度至少 32 个字符。签名绑定任务和具体正面图，自提交时起至多有效一小时。 |
 | `FITTING_ROOM_PROVIDER_OUTPUT_ORIGINS` | 视频产物的额外 HTTPS 来源白名单。Amux 的同域 HTTPS CDN 按适配器默认规则读取。 |
 | `FITTING_ROOM_FFMPEG`、`FITTING_ROOM_FFPROBE` | Worker PATH 中的 `ffmpeg`、`ffprobe`，或配置实际二进制路径。 |
 
-Wan 接收同一正面图作为首尾帧，720P、自适应画幅、10 秒、关闭音频。配置 HTTPS 源站时只将签名读取路径经代理暴露给供应商，MinIO 的原桶和帧图集继续鉴权。生产代理保留 no-store，并避免记录签名查询值。参考[创建任务](https://amux.ai/api-reference/videos/wan3-0-video-task)和[查询任务](https://amux.ai/api-reference/videos/wan3-0-video-task-retrieve)。
+Wan 复用同一张私有正面图的签名地址作为首尾帧，以 720P、自适应画幅、10 秒和关闭音频提交。Worker 记录 Wan 任务 ID，沿用视频查询和转台处理逻辑。反向代理只转发签名读取路径，保留 `no-store`，避免记录签名查询值。Windows 本地入口退出后会重连，后续任务读取更新后的域名。连接日志位于 `output/local-start/fitting-media-<API端口>.log`。Cloudflare 临时入口仅用于开发。参考 [Cloudflare 临时隧道](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)、[创建任务](https://amux.ai/api-reference/videos/wan3-0-video-task)和[查询任务](https://amux.ai/api-reference/videos/wan3-0-video-task-retrieve)。
 
 本轮验收结果见[验收记录](ACCEPTANCE.md)。

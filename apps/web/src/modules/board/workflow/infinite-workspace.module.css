@@ -22,7 +22,6 @@
   z-index: 300;
   pointer-events: none;
 }
-.selectionBar,
 .drawingSettings {
   position: absolute;
   left: 16px;
@@ -35,7 +34,6 @@
 .railExtras {
   display: flex;
   align-items: center;
-  gap: 2px;
   flex-shrink: 0;
   margin-inline-start: 6px;
   padding-inline-start: 6px;
@@ -43,20 +41,13 @@
 }
 .assistantEntry {
   position: absolute;
-  /* Absolute positioning starts inside the tool rail's border. */
   inset-inline-start: calc(100% + var(--tool-rail-border-width) + var(--space-3));
-  inset-block-start: calc(-1 * var(--tool-rail-border-width));
-  block-size: calc(100% + 2 * var(--tool-rail-border-width));
-  aspect-ratio: 1;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  width: max-content;
 }
-.assistantEntry > [data-warm-tooltip-trigger] {
-  inline-size: 100%;
-  block-size: 100%;
-}
-:is(.railExtras, .assistantEntry) > [data-warm-tooltip-trigger] > button,
-.railExtras summary,
-.selectionBar button,
-.selectionBar summary,
+.railExtras > [data-warm-tooltip-trigger] > button,
 .drawingSettings button,
 .status button {
   display: inline-flex;
@@ -75,19 +66,7 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.assistantEntry > [data-warm-tooltip-trigger] > button {
-  inline-size: 100%;
-  block-size: 100%;
-  padding: 0;
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: 50%;
-  background: var(--color-paper);
-  box-shadow: var(--shadow-ui);
-}
 .railExtras > [data-warm-tooltip-trigger] > button:hover:not(:disabled),
-.assistantEntry > [data-warm-tooltip-trigger] > button[aria-expanded="false"]:hover:not(:disabled),
-.selectionBar button:hover:not(:disabled),
-.selectionBar summary:hover,
 .drawingSettings button:hover:not(:disabled),
 .status button:hover {
   background: var(--color-surface);
@@ -95,10 +74,6 @@
 .drawingSettings button[aria-pressed="true"],
 .railExtras > [data-warm-tooltip-trigger] > button[aria-expanded="true"] {
   background: var(--color-navigation-selected);
-  color: var(--color-action);
-}
-.assistantEntry > [data-warm-tooltip-trigger] > button[aria-expanded="true"] {
-  background: var(--color-action-subtle);
   color: var(--color-action);
 }
 .controls button:disabled {
@@ -116,25 +91,8 @@
   font-weight: 600;
   color: var(--color-action);
 }
-.railExtras > [data-warm-tooltip-trigger] > button,
-.railExtras summary { width: 44px; height: 44px; padding: 0; border-radius: 10px; }
-:is(.railExtras, .assistantEntry) svg[data-bottom-toolbar-icon] { width: 22px; height: 22px; }
-.selectionBar {
-  top: calc(116px + env(safe-area-inset-top, 0px));
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 4px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.selectionCount {
-  flex-shrink: 0;
-  padding: 0 8px;
-  color: var(--color-ink-secondary);
-  font-size: 12px;
-  white-space: nowrap;
-}
+.railExtras > [data-warm-tooltip-trigger] > button { width: 44px; height: 44px; padding: 0; border-radius: 10px; }
+.railExtras svg[data-bottom-toolbar-icon] { width: 22px; height: 22px; }
 .drawingSettings {
   top: calc(116px + env(safe-area-inset-top, 0px));
   display: flex;
@@ -142,9 +100,6 @@
   flex-wrap: wrap;
   gap: 16px;
   padding: 10px 12px;
-}
-.drawingSettings[data-with-selection="true"] {
-  top: calc(172px + env(safe-area-inset-top, 0px));
 }
 .drawingSettings fieldset {
   border: 0;
@@ -237,34 +192,22 @@
 }
 .status[data-actionable="true"] {
   bottom: 84px;
+  gap: 4px 8px;
+  padding-inline: 12px;
   border: var(--border-hairline) solid var(--color-border);
+  font-size: 13px;
+  line-height: 1.5;
 }
 @media (max-width: 640px) {
-  .selectionBar,
   .drawingSettings {
     left: 8px;
     max-width: calc(100% - 16px);
   }
   .railExtras > [data-warm-tooltip-trigger] > button,
   .railExtras summary,
-  .selectionBar button,
-  .selectionBar summary,
   .drawingSettings button {
     min-height: 44px;
     min-width: 44px;
-  }
-  .selectionBar,
-  .drawingSettings {
-    top: calc(116px + env(safe-area-inset-top, 0px));
-  }
-  .drawingSettings[data-with-selection="true"] {
-    top: calc(176px + env(safe-area-inset-top, 0px));
-  }
-  .selectionBar {
-    gap: 0;
-  }
-  .selectionCount {
-    padding: 0 4px;
   }
   .drawingSettings {
     gap: 8px 16px;

@@ -123,7 +123,7 @@ function StudioWorkspaceContent({ projectId, initialTab }: StudioWorkspaceProps)
             <StudioAssetNames data={data}>
               <div className={styles.body} key={`${tab}:${showId ?? ""}:${runId ?? ""}:${panelVersion}`}>
                 {tab === "planning" ? (
-                  <CollectionWorkbench {...editorProps} data={data} initialTab="planning" />
+                  <CollectionWorkbench {...editorProps} data={data} />
                 ) : (
                   <DraftScopeProvider scope={{ accountId: session?.user.id ?? "", projectId, editor: "studio:runway" }}>
                     <RunwayWorkspace {...editorProps} data={data} initialShowId={showId}

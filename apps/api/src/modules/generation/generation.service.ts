@@ -906,7 +906,7 @@ function replaceProviderSource(request: AiGenerationRequest, source: string): vo
 
 function assertImageInputLimit(request: AiGenerationRequest): void {
   // Feedback preparation adds a numbered copy beside the unchanged source.
-  const reservedImages = request.taskType === "i2i" && request.imageEdit?.intent === "feedback" ? 1 : 0;
+  const reservedImages = request.taskType === "i2i" && (request.imageEdit?.intent === "feedback" || request.imageEdit?.intent === "markup") ? 1 : 0;
   const message = generationImageInputLimitError(request, reservedImages);
   if (message) throw new BadRequestException({ code: "INVALID_REQUEST", message });
 }

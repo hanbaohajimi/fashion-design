@@ -7,6 +7,7 @@ import { privateRequestSignal } from "../auth/private-fetch";
 import { StudioApiError } from "../studio/studio-api";
 import type { useStudioForm } from "../studio/use-studio-form";
 import { fetchRunwayShow, saveRunwayShow } from "./runway-api";
+import { RUNWAY_NEW_SHOW_WITH_MUSIC } from "./runway-ui";
 import {
   beginCreate, boundDraft, clearCreate, finishBoundDraft, keepBoundDraft, mergeShowDraft, readCreateReceipt, retainLaterEdits, sameDraft, showDraft,
   type CreateReceipt, type MergeChoices, type ShowDraft,
@@ -55,10 +56,11 @@ export function useRunwayDraftSave(projectId: string, existing: RunwayShowView |
   // request still contains the exact fields the user explicitly submitted.
   const prior = pending?.input ?? base;
   const raw = form.draft;
-  const value = useMemo<ShowDraft>(() => typeof raw.title === "string" && typeof raw.draft.prompt === "string" ? raw : {
+  const withMusic = base ? raw.draft.withMusic : pending?.input.draft.withMusic ?? RUNWAY_NEW_SHOW_WITH_MUSIC;
+  const value = useMemo<ShowDraft>(() => ({
     title: raw.title ?? prior?.title ?? "",
-    draft: { ...raw.draft, prompt: raw.draft.prompt ?? prior?.draft.prompt ?? "" },
-  }, [raw, prior]);
+    draft: { ...raw.draft, prompt: raw.draft.prompt ?? prior?.draft.prompt ?? "", withMusic },
+  }), [raw, prior, withMusic]);
   useLayoutEffect(() => {
     if (scope && retainedHere && base) keepBoundDraft(scope, { show: base, value, conflict: retainedHere.conflict });
   }, [scope, retainedHere, base, value]);
@@ -105,7 +107,7 @@ export function useRunwayDraftSave(projectId: string, existing: RunwayShowView |
     let rebound: RunwayShowView | undefined;
     let localConflict = false;
     const account = privateRequestSignal();
-    const confirmed = await form.submit(async (key, context) => {
+    const confirmed = await form.submit(async (key, isActive) => {
       let receipt = pending;
       const current = { title: value.title.trim(), draft: parsed.data ?? value.draft };
       if (!base && !receipt) {
@@ -115,7 +117,7 @@ export function useRunwayDraftSave(projectId: string, existing: RunwayShowView |
         if (receipt.input.requestKey !== newKey) throw new Error("有一条尚未核实的创建请求，请先确认原创建请求。");
       }
       account.throwIfAborted();
-      if (!form.isMounted() || context && !context.isActive()) throw new Error("已离开当前作品。");
+      if (!isActive()) throw new Error("已离开当前作品。");
       let saved: RunwayShowView;
       try {
         saved = await saveRunwayShow(projectId, receipt ? showDraft(receipt.input) : current, receipt?.input.requestKey ?? key, base);
@@ -128,7 +130,7 @@ export function useRunwayDraftSave(projectId: string, existing: RunwayShowView |
         throw error;
       }
       account.throwIfAborted();
-      if (!form.isMounted() || context && !context.isActive()) throw new Error("已离开当前作品。");
+      if (!isActive()) throw new Error("已离开当前作品。");
       if (!saved.id || saved.projectId !== projectId || (base && saved.id !== base.id)) throw new Error("未取得当前作品的保存回执，请重试原请求。");
       if (receipt) {
         if (form.dirty && !sameDraft(receipt.input, current)) {

@@ -1,3 +1,4 @@
+import { chooseAdvancedImageTool, expectImageFact } from "./image-workspace-controls";
 import { expect, test, type Page } from "@playwright/test";
 import { prepareImageEditing } from "./image-editing-fixture";
 import { prepareImageOrientation } from "./image-orientation-fixture";
@@ -5,6 +6,7 @@ import { prepareZhiya, loadZhiya, openZhiya } from "./zhiya-fixture";
 import { imageToolEntries } from "../../apps/web/src/modules/board/workflow/image-tool-entry";
 import { PROJECT } from "../visual/fixtures";
 import { openCanvasFunction } from "./canvas-function-navigation";
+import { canvasAction } from "./canvas-workspace-controls";
 
 test.setTimeout(70_000);
 const workspace = (page: Page) => page.getByRole("dialog", { name: "图片工作区", exact: true }).filter({ visible: true });
@@ -28,27 +30,40 @@ for (const width of [1440, 960]) test(`${width}px 单击只选图，双击图片
   await state.open();
   for (const entry of imageToolEntries) {
     const tools = workspace(page).getByRole("navigation", { name: "图片工具" });
+    if (entry.action === "remove_background") {
+      await tools.getByRole("button", { name: entry.label, exact: true }).click();
+      await expect(workspace(page).getByRole("button", { name: "查看编辑结果" })).toBeVisible();
+      expect(state.commands).toHaveLength(1);
+      expect(state.commands[0]?.parameters.intent).toBe("remove_background");
+      continue;
+    }
     if (entry.action === "crop" || entry.action === "outpaint") {
-      await tools.getByRole("button", { name: "调整大小", exact: true }).click();
+      await chooseAdvancedImageTool(tools, "精确尺寸与裁剪");
       await workspace(page).getByRole("radio", {
         name: entry.action === "crop" ? "裁剪" : "AI 扩图",
         exact: true,
       }).click();
+    } else if (entry.action === "orient" || entry.action === "adjust") {
+      await chooseAdvancedImageTool(tools, entry.label);
     } else {
       await tools.getByRole("button", { name: entry.label, exact: true }).click();
     }
-    if (entry.action === "inpaint" || entry.action === "erase") await expect(workspace(page).getByRole("tabpanel", { name: "局部重绘", exact: true })).toBeVisible();
+    if (entry.action === "inpaint" || entry.action === "erase") {
+      await expect(workspace(page).getByRole(entry.action === "inpaint" ? "form" : "region", { name: `${entry.label}工具`, exact: true })).toBeVisible();
+      await expect(tools).toBeVisible();
+    }
     else if (entry.action === "crop") await expect(workspace(page).getByRole("button", { name: "裁剪比例", exact: true })).toBeVisible();
-    else await expect(workspace(page).getByRole("complementary", { name: "图片工具参数" }).getByRole("heading", { name: entry.action === "outpaint" ? "AI 扩图" : entry.label, exact: true })).toBeVisible();
-    await workspace(page).getByRole("button", {
-      name: entry.action === "inpaint" || entry.action === "erase" ? "返回图片" : "收起工具",
-      exact: true,
-    }).click();
+    else {
+      await expect(workspace(page).getByRole("toolbar", { name: "图片工具参数" })).toBeVisible();
+      await expect(workspace(page).getByRole("complementary", { name: "图片工具参数" })).toHaveCount(0);
+    }
+    if (entry.action === "erase") await tools.getByRole("button", { name: "退出擦除" }).click();
+    else await workspace(page).getByRole("button", { name: "收起工具", exact: true }).click();
     await expect(workspace(page)).toHaveAttribute("data-canvas-image-tool", "view");
   }
   await workspace(page).getByRole("button", { name: "关闭图片工作区" }).click();
   await expect(workspace(page)).toHaveCount(0);
-  expect(state.commands).toEqual([]); expect(state.masks).toEqual([]); expect(state.errors).toEqual([]);
+  expect(state.commands).toHaveLength(1); expect(state.masks).toEqual([]); expect(state.errors).toEqual([]);
   expect(state.mutations).toEqual([]);
 });
 
@@ -89,15 +104,13 @@ test("只读图片可预览和读历史，不显示编辑、分享或恢复入�
   const bounds = await image.boundingBox();
   if (!bounds) throw new Error("只读图片不可见");
   await page.mouse.dblclick(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-  await expect(workspace(page)).toContainText("仅查看");
+  await expectImageFact(workspace(page), "仅查看");
   await expect(workspace(page).getByRole("navigation", { name: "图片工具", exact: true })).toBeHidden();
-  await workspace(page).getByRole("button", { name: "导出", exact: true }).click();
-  await expect(workspace(page).getByRole("button", { name: "下载图片", exact: true })).toBeVisible();
+  await expect(workspace(page).getByRole("button", { name: "下载图片", exact: true })).toBeEnabled();
   await expect(workspace(page).getByRole("button", { name: "分享链接", exact: true })).toHaveCount(0);
   await expect(workspace(page).getByRole("link", { name: "保存为款式", exact: true })).toHaveCount(0);
-  await workspace(page).getByRole("button", { name: "版本与对比", exact: true }).click();
-  await workspace(page).getByRole("button", { name: "版本历史", exact: true }).click();
-  await expect(workspace(page).getByRole("button", { name: /恢复此版|恢复为新版本/ })).toHaveCount(0);
+  await workspace(page).getByRole("button", { name: "设计过程", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "设计过程", exact: true }).getByRole("button", { name: /恢复此版|恢复为新版本/ })).toHaveCount(0);
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });
 
@@ -122,7 +135,10 @@ test("全部功能支持键盘，单图保持简洁且多选可以分组", async
   await objects.getByRole("button", { name: "选择 藏蓝通勤外套", exact: true }).click();
   await objects.getByRole("button", { name: "选择 参考素材 1", exact: true }).click({ modifiers: ["Shift"] });
   await objects.getByRole("button", { name: "关闭画布对象" }).click();
-  await expect(toolbar(page)).toHaveCount(0); await expect(page.getByRole("button", { name: "分组", exact: true })).toBeEnabled();
+  await expect(toolbar(page)).toHaveCount(0);
+  await canvasAction(page, "分组");
+  await openCanvasFunction(page, "画布对象");
+  await expect(objects.getByRole("button", { name: "选择 分组", exact: true })).toHaveAttribute("aria-pressed", "true");
   expect(state.commands).toEqual([]); expect(state.errors).toEqual([]);
 });
 
@@ -134,7 +150,7 @@ test("进入编辑后撤销权限立即回到查看，已有方向草稿不提�
   state.replaceGraph({ ...graph, revision: graph.revision + 1 });
   const response = page.waitForResponse(response => response.url().includes(`/api/projects/${PROJECT}/workflow/sync`));
   await page.evaluate(() => window.dispatchEvent(new Event("fashion-workflow:refresh"))); await response;
-  await expect(workspace(page)).toContainText("仅查看");
+  await expectImageFact(workspace(page), "仅查看");
   await expect(workspace(page).getByRole("button", { name: "保存为新版本", exact: true })).toHaveCount(0);
   await expect(workspace(page).getByRole("button", { name: "关闭图片工作区" })).toBeEnabled();
   const restricted = state.getGraph();
@@ -204,26 +220,26 @@ test("中文组合输入期间Escape不退出工具或关闭图片，正常Escap
   expect(state.commands).toEqual([]); expect(state.errors).toEqual([]);
 });
 
-test("局部重绘回执未知时快捷入口回到原操作，不跳到新的编辑", async ({ page }) => {
-  const state = await prepareImageEditing(page); await select(page); await openTool(page, "局部重绘");
-  await workspace(page).getByLabel("局部重绘说明").fill("调整袖口，保留面料和衣身");
-  await workspace(page).getByRole("button", { name: "标记中央区域", exact: true }).click();
+test("局部修改回执未知时快捷入口回到原操作，不跳到新的编辑", async ({ page }) => {
+  const state = await prepareImageEditing(page); await select(page); await openTool(page, "局部修改");
+  await workspace(page).getByLabel("局部修改说明").fill("调整袖口，保留面料和衣身");
+  await workspace(page).getByLabel("画面标记", { exact: true }).click();
   state.loseNextResponse();
-  await workspace(page).getByRole("button", { name: "提交局部重绘" }).click();
-  await expect(workspace(page).getByRole("button", { name: "重试局部重绘" })).toBeVisible();
-  await workspace(page).getByRole("button", { name: "返回图片", exact: true }).click();
-  await workspace(page).getByRole("button", { name: "旋转与翻转", exact: true }).click();
-  await expect(workspace(page).getByRole("button", { name: "重试局部重绘" })).toBeVisible();
-  await expect(workspace(page).getByRole("heading", { name: "旋转与翻转", exact: true })).toHaveCount(0);
+  await workspace(page).getByRole("button", { name: "发送修改" }).click();
+  await expect(workspace(page).getByRole("button", { name: "重试局部修改" })).toBeVisible();
+  await workspace(page).getByRole("button", { name: "收起工具", exact: true }).click();
+  await chooseAdvancedImageTool(workspace(page), "旋转与翻转");
+  await expect(workspace(page).getByRole("button", { name: "重试局部修改" })).toBeVisible();
+  await expect(workspace(page).getByRole("group", { name: "方向调整参数", exact: true })).toHaveCount(0);
   await workspace(page).getByRole("button", { name: "关闭图片工作区" }).click();
   await openTool(page, "色彩与明暗");
   await expect(workspace(page)).toContainText("请先继续原操作");
-  await expect(workspace(page).getByRole("button", { name: "重试局部重绘" })).toBeVisible();
-  await expect(workspace(page).getByRole("heading", { name: "色彩与明暗", exact: true })).toHaveCount(0);
+  await expect(workspace(page).getByRole("button", { name: "重试局部修改" })).toBeVisible();
+  await expect(workspace(page).getByRole("group", { name: "色彩调整参数", exact: true })).toHaveCount(0);
   expect(state.commands).toHaveLength(1); expect(state.errors).toEqual([]);
 });
 
-test("双击刚上传的参考图时关联编辑资产，重复双击只登记一次", async ({ page }) => {
+test("上传参考图可直接在白板改名，随后双击图片只关联一次编辑资产", async ({ page }) => {
   const state = await prepareZhiya(page, { count: 1, realClock: true });
   const node = state.graph.nodes[0];
   if (!node) throw new Error("缺少参考图");
@@ -242,13 +258,29 @@ test("双击刚上传的参考图时关联编辑资产，重复双击只登记�
   });
   await page.route(`**/api/projects/${PROJECT}/canvas/commands`, route => {
     const command = route.request().postDataJSON();
-    expect(command).toMatchObject({ type: "update_material", nodeId: node.id, payload: { assetId: "look-0" } });
-    attached++;
-    node.payload.assetId = "look-0";
+    if (command.type === "rename_image") {
+      expect(command).toMatchObject({ nodeId: node.id, fileId: "uploaded-look", expectedTitle: node.title, title: "外套版型参考" });
+      node.title = command.title;
+      node.payload.artworkNameEdited = true;
+    } else {
+      expect(command).toMatchObject({ type: "update_material", nodeId: node.id, payload: { assetId: "look-0", artworkNameEdited: true } });
+      attached++;
+      node.payload.assetId = "look-0";
+    }
     state.graph.revision++;
     return route.fulfill({ json: { nodeId: node.id, graph: state.graph, canvas: state.getCanvasDocument() } });
   });
   await loadZhiya(page);
+  const nameButton = page.getByRole("button", { name: `重命名作品 ${node.title}`, exact: true });
+  await nameButton.hover();
+  await expect(nameButton).not.toHaveAttribute("data-warm-tooltip-trigger");
+  await expect(nameButton).not.toHaveAttribute("title");
+  await nameButton.dblclick();
+  const input = page.locator("[data-image-caption]").getByRole("textbox", { name: "作品名", exact: true });
+  await input.fill("外套版型参考");
+  await input.press("Enter");
+  await expect(page.getByRole("button", { name: "重命名作品 外套版型参考", exact: true })).toBeVisible();
+  expect(imported).toBe(0);
   const image = page.getByRole("group", { name: node.title, exact: true });
   await select(page, node.title);
   const bounds = await image.boundingBox();
@@ -260,6 +292,7 @@ test("双击刚上传的参考图时关联编辑资产，重复双击只登记�
   await page.mouse.dblclick(x, y);
   release();
   await expect(workspace(page)).toBeVisible();
+  await expect(workspace(page).getByRole("button", { name: "作品名：外套版型参考" })).toBeVisible();
   expect(imported).toBe(1);
   expect(attached).toBe(1);
   expect(state.errors).toEqual([]);
@@ -270,8 +303,8 @@ test("冷启动恢复草稿后执行明确入口，原方向草稿继续保留",
   await workspace(page).getByRole("button", { name: "向右旋转 90 度" }).click();
   await workspace(page).getByRole("button", { name: "关闭图片工作区" }).click();
   await page.reload(); await select(page); await openTool(page, "色彩与明暗");
-  await expect(workspace(page).getByRole("heading", { name: "色彩与明暗", exact: true })).toBeVisible();
-  await workspace(page).getByRole("button", { name: "旋转与翻转", exact: true }).click();
+  await expect(workspace(page).getByRole("group", { name: "色彩调整参数", exact: true })).toBeVisible();
+  await chooseAdvancedImageTool(workspace(page), "旋转与翻转");
   await expect(workspace(page).getByLabel("旋转角度", { exact: true })).toHaveValue("90");
   expect(state.commands).toEqual([]);
   await workspace(page).getByRole("button", { name: "保存为新版本", exact: true }).click();
@@ -285,17 +318,18 @@ test("冷启动恢复草稿后执行明确入口，原方向草稿继续保留",
 test("放弃修改后重开和刷新均不会恢复方向草稿", async ({ page }) => {
   const state = await prepareImageOrientation(page);
   await state.open();
-  await workspace(page).getByRole("button", { name: "旋转与翻转", exact: true }).click();
+  await chooseAdvancedImageTool(workspace(page), "旋转与翻转");
   await workspace(page).getByRole("button", { name: "向右旋转 90 度" }).click();
   await workspace(page).getByRole("button", { name: "关闭图片工作区" }).click();
   await state.open();
   await expect(workspace(page).getByLabel("旋转角度", { exact: true })).toHaveValue("90");
+  await workspace(page).getByRole("button", { name: "图片信息", exact: true }).click();
   await page.getByRole("button", { name: "放弃修改", exact: true }).click();
-  await workspace(page).getByRole("button", { name: "旋转与翻转", exact: true }).click();
+  await chooseAdvancedImageTool(workspace(page), "旋转与翻转");
   await expect(workspace(page).getByLabel("旋转角度", { exact: true })).toHaveValue("0");
   await page.reload();
   await state.open();
-  await workspace(page).getByRole("button", { name: "旋转与翻转", exact: true }).click();
+  await chooseAdvancedImageTool(workspace(page), "旋转与翻转");
   await expect(workspace(page).getByLabel("旋转角度", { exact: true })).toHaveValue("0");
   expect(state.commands).toHaveLength(0);
 });

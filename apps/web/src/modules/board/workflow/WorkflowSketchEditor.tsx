@@ -88,7 +88,7 @@ export function WorkflowSketchEditor({
     () => restored?.document ?? initial(),
   );
   const [title, setTitle] = useState(
-    restored?.title ?? node?.title ?? "廓形草图",
+    restored?.title ?? node?.title ?? "草图",
   );
   const [color, setColor] = useState("#45423D");
   const [brush, setBrush] = useState(1.05);
@@ -282,13 +282,13 @@ export function WorkflowSketchEditor({
   return (
     <EmbeddedEditor
       embedded={embedded}
-      label="绘制廓形草图"
+      label="绘制草图"
       className={styles.sketchDialog}
       returnFocusSelector="[data-material-trigger]"
       onClose={close}
     >
       <header className={styles.header}>
-        <div><h2>廓形草图</h2></div>
+        <div><h2>草图</h2></div>
         <Button disabled={saving} onClick={close}>
           关闭
         </Button>
@@ -314,7 +314,7 @@ export function WorkflowSketchEditor({
           style={{ overflow: "auto", maxHeight: "65vh" }}
         >
           <canvas
-            aria-label="廓形草图画布"
+            aria-label="草图画布"
             ref={canvas}
             width={doc.width}
             height={doc.height}
@@ -395,7 +395,7 @@ export function WorkflowSketchEditor({
           <div role="radiogroup" aria-label="画笔颜色">
               {["#45423D", "#706B63", "#243441", "#415f8c", "#a66a50"].map(
                 (c) => (
-                  <Button key={c} role="radio" aria-checked={color === c} aria-label={`画笔颜色 ${c}`} onClick={() => setColor(c)}>
+                  <Button key={c} role="radio" aria-checked={color === c} aria-label={`画笔颜色 ${c}`} title={`画笔颜色 ${c}`} onClick={() => setColor(c)}>
                     <span aria-hidden="true" style={{ display: "inline-block", width: 20, height: 20, backgroundColor: c, borderRadius: 4 }} />
                   </Button>
                 ),

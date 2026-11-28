@@ -6,7 +6,8 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import type { INestApplication } from "@nestjs/common";
 import type { Request, Response, NextFunction } from "express";
-import type { LibraryAsset } from "@fashion/shared";
+import type { CanvasDocumentView, CanvasSave, LibraryAsset } from "@fashion/shared";
+import { CanvasService } from "../canvas/canvas.service";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { S3FileStorage } from "../files/storage.service";
 import { AssetLibraryService } from "./asset-library.service";
@@ -280,6 +281,93 @@ async function allPages(options: Partial<AssetQuery>) {
   return result;
 }
 describe("跨项目资产库真实数据库与存储", () => {
+  it("删掉草图的最后一处画布摆放后从资产库移除，撤销后恢复原文件和评级", async () => {
+    const canvas = new CanvasService(prisma, new ProjectAccessPolicy(prisma));
+    const origin = await prisma.project.create({ data: { wsId: workspace, name: "绘制草图" } });
+    const shared = await prisma.project.create({ data: { wsId: workspace, name: "复用草图" } });
+    const title = "白板草图.png";
+    const key = `integration/asset-library/${randomUUID()}/sketch.png`;
+    const file = await prisma.fileAsset.create({ data: {
+      ownerId: owner, originalName: title, mimeType: "image/png", sizeBytes: bytes.length,
+      sha256: randomUUID(), objectKey: key, status: "READY",
+    } });
+    const http = request(app.getHttpServer());
+    const list = async () => (await http.get("/assets").query({ q: title }).expect(200)).body;
+    const asset = { id: `file:${file.id}`, title, rating: 4 };
+    const sketch = {
+      kind: "asset", type: "sketch", title: "白板草图", x: 0, y: 0,
+      payload: { fileAssetId: file.id, canvasStrokeVersion: { color: "black" } },
+    };
+    const save = (document: CanvasDocumentView, bindings: CanvasSave["bindings"]) => canvas.save(owner, document.projectId, {
+      mutationId: randomUUID(), baseRevision: document.revision, bindings,
+      snapshot: { store: Object.fromEntries(bindings.map(({ shapeId, nodeId }) => [shapeId, {
+        id: shapeId, typeName: "shape", type: "draw", meta: { canvasNodeId: nodeId },
+      }])) },
+    });
+    try {
+      await storage.uploadBuffer(key, bytes, "image/png", createHash("sha256").update(bytes).digest("base64"));
+      for (const projectId of [origin.id, shared.id]) {
+        await prisma.workflowGraph.create({ data: { projectId, nodes: { create: { ...sketch, id: randomUUID() } } } });
+      }
+      expect(await list()).toMatchObject({ items: [{ id: asset.id, rating: null }], counts: { image: 1 } });
+      const originDocument = await canvas.initialize(owner, origin.id);
+      const sharedDocument = await canvas.initialize(owner, shared.id);
+      const { shapeId, nodeId } = required(originDocument.bindings[0]);
+      const original = required(sharedDocument.bindings[0]);
+      const fork = await prisma.workflowNode.create({ data: {
+        ...sketch, id: randomUUID(), projectId: shared.id, payload: { ...sketch.payload, sourceNodeId: original.nodeId },
+      } });
+      const copy = { shapeId: "shape:sketch-copy", nodeId };
+      const reused = { shapeId: original.shapeId, nodeId: fork.id };
+      const withCopy = await save(originDocument, [{ shapeId, nodeId }, copy]);
+      const withShared = await save(sharedDocument, [reused]);
+      await http.patch(`/assets/file/${file.id}/rating`).send({ rating: 4 }).expect(200);
+
+      const afterFirstRemoval = await save(withCopy, [copy]);
+      expect(await list()).toMatchObject({ items: [{ ...asset, projects: expect.arrayContaining([
+        expect.objectContaining({ id: origin.id }), expect.objectContaining({ id: shared.id }),
+      ]) }] });
+      await save(afterFirstRemoval, []);
+      expect(await list()).toMatchObject({ items: [{ ...asset, projects: [{ id: shared.id }] }] });
+
+      const afterLastRemoval = await save(withShared, []);
+      expect(await list()).toEqual({ items: [], counts: { all: 0, image: 0, video: 0, audio: 0, document: 0 }, nextCursor: null });
+      await http.get(`/assets/file/${file.id}/download`).expect(404);
+
+      await save(afterLastRemoval, [reused]);
+      expect(await list()).toMatchObject({ items: [{ ...asset, projects: [{ id: shared.id }] }], counts: { image: 1 } });
+      const download = await http.get(`/assets/file/${file.id}/download`).expect(200);
+      expect(Buffer.from(await (await fetch(download.body.url)).arrayBuffer())).toEqual(bytes);
+    } finally {
+      await storage.delete(key);
+      await prisma.project.deleteMany({ where: { id: { in: [origin.id, shared.id] } } });
+      await prisma.fileAsset.delete({ where: { id: file.id } });
+    }
+  });
+  it("独立加入项目的参考图在画布摆放移除后仍可在资产库查到", async () => {
+    const reference = await prisma.project.create({ data: { wsId: workspace, name: "独立参考" } });
+    const title = "助手独立参考.png";
+    const file = await prisma.fileAsset.create({ data: {
+      ownerId: owner, originalName: title, mimeType: "image/png", sizeBytes: bytes.length,
+      sha256: randomUUID(), objectKey: `integration/record-only/${randomUUID()}`, status: "READY",
+    } });
+    try {
+      const nodeId = randomUUID();
+      await prisma.workflowGraph.create({ data: { projectId: reference.id, nodes: { create: {
+        id: nodeId, kind: "asset", type: "reference_image", title, x: 0, y: 0,
+        payload: { fileAssetId: file.id, canvasPlacement: "manual" },
+      } } } });
+      await prisma.canvasObjectBinding.create({ data: {
+        projectId: reference.id, nodeId, shapeId: "shape:removed-reference", removedAt: at,
+      } });
+      expect(await service.list(owner, query({ q: title }))).toMatchObject({
+        items: [{ id: `file:${file.id}`, projects: [{ id: reference.id }] }], counts: { image: 1 },
+      });
+    } finally {
+      await prisma.project.delete({ where: { id: reference.id } });
+      await prisma.fileAsset.delete({ where: { id: file.id } });
+    }
+  });
   it("对象读取期间删除项目后拒绝签发资产库预览，也不改写导出记录", async () => {
     const isolated = await prisma.project.create({ data: { wsId: workspace, name: "交付中删除的项目" } });
     const job = await prisma.exportJob.create({ data: { projectId: isolated.id, userId: owner, format: "PNG", quality: "STANDARD",

@@ -1,3 +1,5 @@
+import { groupRetiredCanvasFrameRecord } from "@fashion/shared";
+
 export interface DraftRecord<T = unknown> {
   key: string;
   accountId: string;
@@ -144,7 +146,11 @@ export function sameDraftBaseline(left: string, right: string) {
         if (document && typeof document === "object" && "store" in document && "schema" in document) {
           // Canvas selection/camera changes do not create unsaved artwork. Store
           // record order can also change when tldraw reloads the same document.
-          return JSON.stringify(document, (_key, item: unknown) =>
+          const store = document.store;
+          const records = store && typeof store === "object" && !Array.isArray(store)
+            ? Object.fromEntries(Object.entries(store).map(([id, record]) => [id, groupRetiredCanvasFrameRecord(record)]))
+            : store;
+          return JSON.stringify({ ...document, store: records }, (_key, item: unknown) =>
             item && typeof item === "object" && !Array.isArray(item)
               ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
               : item);

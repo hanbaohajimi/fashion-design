@@ -2,10 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import type { StudioSummary } from "@fashion/shared";
-import {
-  CollectionDrawer,
-  type CollectionTab,
-} from "../board/generation/CollectionDrawer";
+import { CollectionDrawer } from "../board/generation/CollectionDrawer";
 import { WorkflowProjectPanels } from "../board/workflow/WorkflowProjectPanels";
 import { flushWorkspaceDrafts } from "../../components/drafts/draft-repository";
 import { Button, Notice, Skeleton } from "../../components/ui";
@@ -14,11 +11,11 @@ import { rememberedSeries, rememberSeries } from "./collection-view-preference";
 import { BoardProjectContext } from "../board/board-context";
 import type { CollectionDetail } from "../board/generation/collection-types";
 
-/** A single selected series owns its direction, planning and generated looks. */
+/** A single selected series owns its direction and generated looks. */
 type WorkbenchProps = {
   projectId: string; data: StudioSummary; canEdit: boolean; active?: boolean;
-  initialCollectionId?: string | undefined; initialTab?: CollectionTab; sourceAssetId?: string | undefined;
-  onDirty: (dirty: boolean) => void; beforeChange: () => Promise<boolean>;
+  initialCollectionId?: string | undefined; sourceAssetId?: string | undefined;
+  beforeChange: () => Promise<boolean>;
   onCollection?: ((id: string) => void) | undefined; onRecord?: ((id: string) => void | Promise<void>) | undefined;
   onSaved?: (() => Promise<unknown>) | undefined;
 };
@@ -39,9 +36,7 @@ function CollectionSession({
   data,
   canEdit,
   initialCollectionId,
-  initialTab = "dna",
   sourceAssetId,
-  onDirty,
   beforeChange,
   onCollection,
   onRecord,
@@ -50,10 +45,7 @@ function CollectionSession({
   const [collectionId, setCollectionId] = useState<string | null>(() => {
     if (initialCollectionId) return initialCollectionId;
     if (sourceAssetId || (canEdit && rememberedSeries(accountId, projectId, "creating"))) return null;
-    const planned = data.slots[0]?.currentRevision.payload;
-    const plannedId = planned && "collectionId" in planned ? planned.collectionId : undefined;
-    const last = rememberedSeries(accountId, projectId, "opened");
-    return last ?? (initialTab === "planning" && plannedId && data.collections.some(item => item.id === plannedId) ? plannedId : null)
+    return rememberedSeries(accountId, projectId, "opened")
       ?? data.collections[0]?.id ?? null;
   });
   const [query, setQuery] = useState("");
@@ -90,9 +82,6 @@ function CollectionSession({
             initialDetail={admission}
             collectionId={collectionId}
             canEdit={canEdit}
-            initialTab={initialTab}
-            onDirty={onDirty}
-            onPlanningSaved={onSaved}
             onCollectionRenamed={() => { void onSaved?.().catch(() => undefined); }}
             onClose={() => void switchCollection()}
             onRecord={onRecord ? () => onRecord(collectionId) : undefined}

@@ -76,9 +76,14 @@ test("试衣审片按真实模特服装配对看原图，退出对照后才确�
 
 test("分镜版本变化保留逐图修改文字，明确核对并重选才能提交新审核轮次", async ({ page }) => {
   const actions = await seedReview(page, "storyboard", true);
-  await page.getByRole("button", { name: "修改这张图", exact: true }).first().click();
+  const edit = page.getByRole("button", { name: "修改这张图", exact: true }).first();
   const draft = page.getByRole("textbox", { name: "图片修改要求" });
   const submit = page.getByRole("button", { name: "生成修改版本" });
+  await edit.click();
+  await expect(draft).toBeFocused();
+  await page.getByRole("button", { name: "取消修改" }).click();
+  await expect(edit).toBeFocused();
+  await edit.press("Enter");
   await draft.fill("保留袖口滚边，缩小人物在镜头中的占比");
   await submit.click();
   await expect(page.getByText("图片审核版本已变化", { exact: false })).toBeVisible();

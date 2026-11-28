@@ -212,10 +212,11 @@ export interface WorkflowAttempt {
 export async function fetchWorkflowNodeHistory(
   projectId: string,
   nodeId: string,
+  signal?: AbortSignal,
 ): Promise<{ readonly items: readonly WorkflowAttempt[] }> {
   const response = await fetch(
     `${graphUrl(projectId)}/nodes/${encodeURIComponent(nodeId)}/history`,
-    { cache: "no-store", credentials: "include" },
+    { cache: "no-store", credentials: "include", ...(signal ? { signal } : {}) },
   );
   if (!response.ok) throw await responseError(response, "执行历史读取失败");
   return (await response.json()) as { readonly items: readonly WorkflowAttempt[] };

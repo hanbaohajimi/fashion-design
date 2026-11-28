@@ -12,7 +12,7 @@ const pageReceipts = new WeakMap<AbortSignal, Map<string, PageReceipts>>();
 type Role = RunwayDraft["inputs"][number]["kind"];
 const roles = ["model", "cloth", "background"] as const;
 export const draftLabels = {
-  title: "服装秀名称", prompt: "秀场需求", modelCount: "出场人数", withMusic: "背景音乐",
+  title: "服装秀名称", prompt: "秀场需求", modelCount: "出场人数",
   model: "模特参考", cloth: "服装参考", background: "秀场背景",
 } as const;
 export type DraftField = keyof typeof draftLabels;
@@ -23,7 +23,7 @@ export const showDraft = (show: ShowDraft): ShowDraft => ({ title: show.title, d
 function fields(value: ShowDraft) {
   const refs = (role: Role) => value.draft.inputs.filter(item => item.kind === role);
   return { title: value.title, prompt: value.draft.prompt, modelCount: value.draft.modelCount,
-    withMusic: value.draft.withMusic, model: refs("model"), cloth: refs("cloth"), background: refs("background") };
+    model: refs("model"), cloth: refs("cloth"), background: refs("background") };
 }
 function signature(value: ReturnType<typeof fields>[DraftField]) {
   return JSON.stringify(Array.isArray(value) ? value.map(ref => [ref.kind, ref.sourceType, ref.sourceId]) : value);
@@ -42,7 +42,8 @@ export function mergeShowDraft(base: ShowDraft, local: ShowDraft, server: ShowDr
     }
     return ours[key];
   }
-  const title = pick("title"), prompt = pick("prompt"), modelCount = pick("modelCount"), withMusic = pick("withMusic");
+  const title = pick("title"), prompt = pick("prompt"), modelCount = pick("modelCount");
+  const withMusic = local.draft.withMusic === base.draft.withMusic ? server.draft.withMusic : local.draft.withMusic;
   const chosen = { model: pick("model"), cloth: pick("cloth"), background: pick("background") };
   // Preserve the exact input order when one source owns all selected groups.
   // On a mixed merge, preserve the selected order within each role.
@@ -54,7 +55,7 @@ export function mergeShowDraft(base: ShowDraft, local: ShowDraft, server: ShowDr
 
 export function sameDraft(a: ShowDraft, b: ShowDraft) {
   const left = fields(a), right = fields(b);
-  return fieldKeys.every(key => signature(left[key]) === signature(right[key]));
+  return a.draft.withMusic === b.draft.withMusic && fieldKeys.every(key => signature(left[key]) === signature(right[key]));
 }
 
 function receiptKey(scope: DraftScope) {

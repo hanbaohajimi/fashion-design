@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from "./workflow-api";
-import { availableInputPorts, imageNodeSize, lineageOf, nodeImageUrl, nodeSize, nodeSummary, projectWorkflowProposal } from "./workflow-graph";
+import { availableInputPorts, displayNodeTitle, imageNodeSize, lineageOf, nodeImageUrl, nodeSize, nodeSummary, projectWorkflowProposal } from "./workflow-graph";
+import { artworkDisplayTitle } from "../image-display-title";
 
 function node(id: string, kind: WorkflowNode["kind"], type: WorkflowNode["type"]): WorkflowNode {
   return {
@@ -22,6 +23,15 @@ function edge(id: string, sourceNodeId: string, targetNodeId: string, targetPort
 }
 
 describe("workflow graph", () => {
+  it("设计师填写的作品名按原文显示，旧版自动名称沿用生成图标记", () => {
+    const automatic = { ...node("coat", "asset", "candidate"), title: "候选方案 2" };
+    expect(artworkDisplayTitle(automatic)).toBe("生成图 2");
+    for (const title of ["候选方案 2", "AutumnWinter2026LookbookEdition"]) {
+      const renamed = { ...automatic, title, payload: { artworkNameEdited: true } };
+      expect(artworkDisplayTitle(renamed)).toBe(title);
+      expect(displayNodeTitle(renamed)).toBe(title);
+    }
+  });
   it("上传视频保留媒体身份，不请求图片缩略图", () => {
     expect(nodeImageUrl({ payload: { mediaKind: "video", fileAssetId: "video-file", mediaUrl: "/api/files/video-file/content" } })).toBe("");
     expect(nodeImageUrl({ payload: { mediaKind: "audio", fileAssetId: "audio-file" } })).toBe("");

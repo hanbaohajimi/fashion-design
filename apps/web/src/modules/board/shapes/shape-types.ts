@@ -107,7 +107,7 @@ export function createFinalizedSketchImageRecord(
   const title =
     typeof storedTitle === "string" && storedTitle.trim()
       ? storedTitle
-      : frame.props.name || "廓形草图";
+      : frame.props.name || "草图";
 
   return {
     ...frame,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { runwayRequiredAbilities } from "@fashion/shared";
 import type {
   RunwayCapabilities,
@@ -36,8 +36,16 @@ import { RunwayRunPanel } from "./RunwayRunPanel";
 import { RunwayInputSnapshot } from "./RunwayInputSnapshot";
 import { RunwayShowDirectory } from "./RunwayShowDirectory";
 import { matchesRunwayStart, runwayStartReceipts, type RunwayStartIntent } from "./runway-start-receipts";
-import { RUNWAY_STATUS_LABELS, type RunwayReferenceKind, type RunwayReferencePicker } from "./runway-ui";
+import { RUNWAY_NEW_SHOW_WITH_MUSIC, RUNWAY_STATUS_LABELS, type RunwayReferenceKind, type RunwayReferencePicker } from "./runway-ui";
 import styles from "./runway.module.css";
+
+const PROGRESS_FALLBACK_INTERVAL_MS = 3_000;
+const PROGRESS_REVIEW_CHECK_INTERVAL_MS = 15_000;
+const PROGRESS_READ_TIMEOUT_MS = 20_000;
+
+function isUnfinished(run: RunwayRunView) {
+  return run.status === "QUEUED" || run.status === "RUNNING" || run.status === "WAITING_INPUT";
+}
 
 function withRun(show: RunwayShowView | undefined, next: RunwayRunView) {
   if (!show || show.id !== next.showId || show.projectId !== next.projectId) return show;
@@ -92,6 +100,8 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
   const subscription = useRef<{ runId: string; lastEventId: string } | null>(null);
   const selectionEpoch = useRef(0);
   const actionFlight = useRef(false);
+  const startedRunId = useRef<string | null>(null);
+  const runHeading = useRef<HTMLHeadingElement>(null);
   const archiveRequest = useRef<{ signature: string; key: string } | null>(null);
   const mounted = useRef(true);
   const onDirty = props.onDirty;
@@ -108,6 +118,12 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
   const selectedId = selected?.id;
   const runId = run?.id;
   const runStatus = run?.status;
+  useLayoutEffect(() => {
+    if (active && !draftOpen && runId && startedRunId.current === runId && runHeading.current) {
+      startedRunId.current = null;
+      runHeading.current.focus();
+    }
+  }, [active, draftOpen, runId]);
   const editable =
     props.canEdit &&
     Boolean(capabilities?.canEdit) &&
@@ -149,14 +165,15 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
     const recovered = intent && show?.runs.find(item => matchesRunwayStart(item, intent));
     if (show && recovered && intent) receipts.clear(show.id, intent);
     setPendingStart(recovered ? null : intent ?? null);
-    const latest = requested ?? recovered ?? show?.runs.find(item => item.modelSnapshot.mode === "live") ?? show?.runs[0];
+    const live = show?.runs.filter(item => item.modelSnapshot.mode === "live");
+    const runToOpen = requested ?? recovered ?? live?.find(isUnfinished) ?? live?.[0] ?? show?.runs[0];
     setSelected(show);
-    setRun(latest ?? null);
+    setRun(runToOpen ?? null);
     setError(null);
     setProgressError(null);
     setSelectionChanged(false);
-    setDraftOpen(openDraft || !latest);
-    return latest;
+    setDraftOpen(openDraft || !runToOpen);
+    return runToOpen;
   }, [receipts]);
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -315,9 +332,12 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
     try {
       do {
         flight.again = false;
+        const deadline = AbortSignal.timeout(PROGRESS_READ_TIMEOUT_MS);
+        const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
         try {
-          const next = await fetchRunwayRun(props.projectId, runId, signal);
+          const next = await fetchRunwayRun(props.projectId, runId, requestSignal);
           if (!mounted.current || signal?.aborted) return;
+          deadline.throwIfAborted();
           if (next.id !== runId || next.projectId !== props.projectId)
             throw new Error("该制作记录不属于当前项目");
           if (selectionEpoch.current === epoch) setProgressError(null);
@@ -332,8 +352,10 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
         } catch (cause) {
           if (!mounted.current || signal?.aborted || selectionEpoch.current !== epoch) return;
           // An event received during the failed request still needs its own refresh.
-          if (!flight.again)
-            setProgressError(cause instanceof Error ? cause.message : "进度暂时无法读取。");
+          if (!flight.again) {
+            const message = cause instanceof Error ? cause.message : "进度暂时无法读取。";
+            setProgressError(deadline.aborted ? "进度读取超时。" : message);
+          }
         }
       } while (
         flight.again &&
@@ -346,24 +368,54 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
     }
   }, [props.projectId, runId]);
   const watching = Boolean(capabilities?.enabled && runStatus && ["QUEUED", "RUNNING", "WAITING_INPUT"].includes(runStatus));
+  const progressCheckDelay = useEffectEvent(() =>
+    runStatus === "WAITING_INPUT" ? PROGRESS_REVIEW_CHECK_INTERVAL_MS : PROGRESS_FALLBACK_INTERVAL_MS,
+  );
   useEffect(() => {
     if (!active || !runId || !watching) return;
     let controller: AbortController | undefined;
-    const connect = () => {
+    let checkTimer: ReturnType<typeof setTimeout> | undefined;
+    const disconnect = () => {
+      clearTimeout(checkTimer);
       controller?.abort();
+    };
+    const connect = () => {
+      disconnect();
       if (document.hidden) return;
       const resuming = subscription.current?.runId === runId;
       if (!resuming || !subscription.current) subscription.current = { runId, lastEventId: "" };
       controller = new AbortController();
       const { signal } = controller;
-      if (resuming) void refreshRun(signal);
-      void watchRunway(props.projectId, runId, signal, () => void refreshRun(signal), () => {
+      let lastReadAt = Date.now();
+      const scheduleCheck = () => {
+        clearTimeout(checkTimer);
+        checkTimer = setTimeout(() => {
+          if (signal.aborted) return;
+          if (Date.now() - lastReadAt >= progressCheckDelay() && !refreshFlights.current.has(runId)) {
+            syncProgress();
+          } else {
+            scheduleCheck();
+          }
+        }, PROGRESS_FALLBACK_INTERVAL_MS);
+      };
+      const syncProgress = () => {
+        if (signal.aborted) return;
+        lastReadAt = Date.now();
+        scheduleCheck();
+        void refreshRun(signal);
+      };
+      if (resuming) syncProgress();
+      else scheduleCheck();
+      void watchRunway(props.projectId, runId, signal, syncProgress, () => {
         if (!signal.aborted) setProgressError("进度连接中断，正在重新连接。");
       }, subscription.current);
     };
     connect();
     document.addEventListener("visibilitychange", connect);
-    return () => { controller?.abort(); document.removeEventListener("visibilitychange", connect); };
+    return () => {
+      disconnect();
+      document.removeEventListener("visibilitychange", connect);
+    };
   }, [props.projectId, runId, watching, refreshRun, active, connectionVersion]);
   const selectShow = async (id?: string, signal?: AbortSignal): Promise<boolean> => {
     if (signal?.aborted || !(await props.beforeChange()) || signal?.aborted || !mounted.current) return false;
@@ -434,6 +486,7 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
       receipts.clear(selected.id, intent);
       if (!mounted.current || epoch !== selectionEpoch.current) return;
       setPendingStart(null);
+      startedRunId.current = next.id;
       receiveRun(next);
       setDraftOpen(false);
     } catch (cause) {
@@ -463,7 +516,7 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
         <Notice tone="error" action={
           <div className={styles.toolbar}>
             <Button onClick={() => { setLoading(true); setLoadAttempt(value => value + 1); }}>重新加载</Button>
-            {capabilities?.enabled && <Button data-guide="runway-show-menu" onClick={() => setDirectoryOpen(true)}>打开作品目录</Button>}
+            {capabilities?.enabled && <Button data-guide="runway-show-menu" aria-haspopup="dialog" onClick={() => setDirectoryOpen(true)}>打开作品目录</Button>}
           </div>
         }>{loadError ?? "服装秀暂时无法打开"}</Notice>
         {directory}
@@ -479,10 +532,15 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
     );
   const title = selected?.title ?? (editable ? "新建服装秀" : "服装秀");
   const showDraft = !run || draftOpen;
-  const unfinished = selected?.runs.find(item => ["QUEUED", "RUNNING", "WAITING_INPUT"].includes(item.status));
+  const unfinished = selected?.runs.find(isUnfinished);
+  const recentShows = shows.filter(item => item.id !== selectedId).slice(0, 4);
+  const canArchive = editable && selected && (selected.archived || !unfinished);
+  const canEditDraft = editable && selected && run && !selected.archived &&
+    (run.modelSnapshot.mode !== "live" || ["SUCCEEDED", "CANCELED", "FAILED", "NEEDS_ATTENTION"].includes(run.status));
   const canProduce = capabilities.mode === "live" && capabilities.workerOnline;
-  const startReady = canProduce && runwayRequiredAbilities("start", selected?.draft.withMusic ?? false)
-    .every((ability) => capabilities.capabilities[ability] === true);
+  const missingAbility = runwayRequiredAbilities("start", selected?.draft.withMusic ?? RUNWAY_NEW_SHOW_WITH_MUSIC)
+    .find(ability => capabilities.capabilities[ability] !== true);
+  const startReady = canProduce && !missingAbility;
   const switchRun = async (id: string) => {
     const next = selected?.runs.find((item) => item.id === id);
     if (!next || !(await props.beforeChange())) return;
@@ -518,28 +576,28 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
   };
   return (
     <div className={styles.shell}>
-      <StudioPageHeader title={title} titleControl={shows.length > 0 || selected || props.initialNew ? (
+      <StudioPageHeader title={title} titleControl={recentShows.length > 0 || canArchive ? (
         <Menu label="服装秀菜单" align="start" disabled={busy} className={styles.showMenu}
-          guideAnchor="runway-show-menu"
           trigger={<h2>{title}<span aria-hidden="true" className={styles.caret} /></h2>}>
-          {editable && selected && <Button onClick={() => void selectShow()}>新建服装秀</Button>}
-          <Button onClick={() => setDirectoryOpen(true)}>全部服装秀</Button>
-          {shows.filter((item) => item.id !== selectedId).slice(0, 4).map((item) => <Button key={item.id} onClick={() => void selectShow(item.id)}>
+          {recentShows.map(item => <Button key={item.id} onClick={() => void selectShow(item.id)}>
             {item.title}{item.archived ? "（已归档）" : ""}
           </Button>)}
-          {editable && selected && run && !showDraft && !selected.archived &&
-            (run.modelSnapshot.mode !== "live" || ["SUCCEEDED", "CANCELED", "FAILED", "NEEDS_ATTENTION"].includes(run.status)) &&
-            <Button onClick={async () => { if (await props.beforeChange()) setDraftOpen(true); }}>编辑制作需求</Button>}
-          {unfinished && unfinished.id !== runId && <Button onClick={() => void switchRun(unfinished.id)}>查看未结束的制作</Button>}
-          {editable && selected && (selected.archived || !unfinished) && <Button onClick={() => void archive()}>{selected.archived ? "恢复服装秀" : "归档服装秀"}</Button>}
+          {canArchive && <Button onClick={() => void archive()}>{selected.archived ? "恢复服装秀" : "归档服装秀"}</Button>}
         </Menu>) : undefined}
-        actions={run && showDraft ? <Button onClick={async () => { if (await props.beforeChange()) setDraftOpen(false); }}>返回本次制作</Button> : undefined}
+        actions={<>
+          {(shows.length > 0 || selected || props.initialNew) &&
+            <Button size="small" data-guide="runway-show-menu" aria-haspopup="dialog" disabled={busy} onClick={() => setDirectoryOpen(true)}>全部服装秀</Button>}
+          {editable && selected && <Button size="small" disabled={busy} onClick={() => void selectShow()}>新建服装秀</Button>}
+          {run && showDraft && <Button size="small" disabled={busy}
+            onClick={async () => { if (await props.beforeChange()) setDraftOpen(false); }}>返回本次制作</Button>}
+        </>}
       />
       {directory}
       {editable && (showDraft || (run && ["RUNNING", "QUEUED", "WAITING_INPUT", "FAILED", "NEEDS_ATTENTION"].includes(run.status))) &&
         (!canProduce || (showDraft && !startReady)) && <Notice tone="warning">
-          {capabilities.mode !== "live" ? "真实生成尚未启用，可以先保存需求。"
+          {capabilities.mode !== "live" ? showDraft ? "真实生成尚未启用，可以先保存需求。" : "真实生成尚未启用，仍可查看已有成果。"
             : !capabilities.workerOnline ? "制作服务暂时离线，请稍后再试。"
+              : missingAbility === "music" ? "配乐服务暂不可用，可以先保存需求。"
               : "当前需求所需的生成服务暂不可用，可以先保存需求。"}
         </Notice>}
       {error && <Notice tone="error" onClose={() => setError(null)} action={selectionChanged && selected &&
@@ -554,19 +612,24 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
         else void refreshRun();
       }}>重试连接</Button>}>{progressError}</Notice>}
       {selected?.archived && <Notice tone="info">该服装秀已归档。</Notice>}
-      {!editable && !selected ? <EmptyState title="还没有服装秀作品" /> : showDraft ? <>
+      {!editable && !selected ? <EmptyState title="还没有服装秀作品" /> : showDraft ? (
         <RunwayDraftEditor key={`${selected?.id ?? "new"}:${selected?.version ?? 0}`} {...props} onDirty={setDraftDirty}
-          canEdit={editable && !selected?.archived && !busy} musicAvailable={canProduce && capabilities.capabilities.music === true}
+          canEdit={editable && !selected?.archived} busy={busy}
+          production={{ ready: startReady, pending: Boolean(pendingStart),
+            blockedByRun: run?.modelSnapshot.mode === "live" && (run.status === "RUNNING" || run.status === "QUEUED"),
+            onStart: () => void start() }}
           existing={selected} onPickReference={props.onPickReference ?? (props.onPickFromCanvas
             ? (kind) => props.onPickFromCanvas?.(kind, selected?.id ?? null, run?.id ?? null) : undefined)}
           requestedReference={props.requestedReference} onReferenceRequested={props.onReferenceRequested} onSavedShow={onSavedShow} />
-        {editable && selected && !selected.archived && !draftDirty && !pendingStart && <div className={styles.productionActions}>
-          <Button variant="primary" loading={busy} disabled={!startReady || (run?.modelSnapshot.mode === "live" && (run.status === "RUNNING" || run.status === "QUEUED"))}
-            onClick={() => void start()}>开始制作服装秀</Button>
-        </div>}
-      </> : run && (
-        <RunwayRunPanel key={run.id} projectId={props.projectId} run={run} capabilities={capabilities}
+      ) : run && (
+        <RunwayRunPanel key={run.id} projectId={props.projectId} run={run} capabilities={capabilities} headingRef={runHeading}
           canEdit={editable && !selected?.archived && !busy} onRun={receiveRun} onDirty={setImageDirty} onRefresh={() => void refreshRun()}
+          actions={<>
+            {unfinished && unfinished.id !== runId && <Button size="small" disabled={busy}
+              onClick={() => void switchRun(unfinished.id)}>查看未结束的制作</Button>}
+            {canEditDraft && <Button size="small" variant="ghost" disabled={busy}
+              onClick={async () => { if (await props.beforeChange()) setDraftOpen(true); }}>编辑下一轮需求</Button>}
+          </>}
           historyContent={<>
             {selected && selected.runs.length > 1 && <label className={styles.historySelect}>选择制作记录
               <Select searchable value={run.id} disabled={busy} onChange={(event) => void switchRun(event.target.value)}>

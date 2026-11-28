@@ -125,6 +125,8 @@ it.each([
   "create",
   "edit",
   "feedback",
+  "point-comments",
+  "reframe",
   "missing-reference",
   "expired-create",
   "expired-edit",
@@ -172,8 +174,10 @@ it.each([
     const submitted: string[] = [];
     const files = new S3FileStorage();
     const expired = mode.startsWith("expired-");
-    const feedback = mode.endsWith("feedback");
+    const inlineComments = mode === "point-comments";
+    const feedback = mode.endsWith("feedback") || inlineComments;
     const outpaint = mode.endsWith("outpaint");
+    const reframe = mode === "reframe";
     const frame = { width: 1024, height: 1024, left: 128, top: 256 };
     const retrying = mode.startsWith("retry-");
     if (expired) {
@@ -228,7 +232,7 @@ it.each([
     const detailId = crypto.randomUUID();
     const toolId = crypto.randomUUID();
     const constraintId = crypto.randomUUID();
-    const withSource = mode.endsWith("edit") || feedback || outpaint;
+    const withSource = mode.endsWith("edit") || feedback || outpaint || reframe;
     const sourceKey = `integration/generation-references/${id}/source.png`;
     const fabricKey = `integration/generation-references/${id}/fabric.png`;
     const detailKey = `integration/generation-references/${id}/detail.png`;
@@ -240,7 +244,7 @@ it.each([
       makeImage(outpaint ? "rgba(210, 201, 181, 0.5)" : "#d2c9b5"),
       makeImage("#297746"),
       makeImage("#315b98"),
-      makeImage("#db9464"),
+      reframe ? sharp({ create: { width: 800, height: 600, channels: 4, background: "#db9464" } }).png().toBuffer() : makeImage("#db9464"),
     ]);
     const edit = vi
       .fn<(form: FormData) => Promise<unknown>>()
@@ -278,7 +282,7 @@ it.each([
           },
         });
       }
-      if (feedback)
+      if (feedback && !inlineComments)
         await prisma.imageAssetFeedback.create({
           data: {
             assetId: sourceId,
@@ -380,11 +384,14 @@ it.each([
                 ...(feedback
                   ? {
                       intent: "feedback",
-                      feedbackRevision: 1,
-                      commentIds: ["collar"],
+                      ...(inlineComments ? { pointComments: [
+                        { id: "collar", point: { x: .5, y: .25 }, text: "收窄领口" },
+                        { id: "cuff", point: { x: .78, y: .55 }, text: "保留袖口宽度" },
+                      ] } : { feedbackRevision: 1, commentIds: ["collar"] }),
                     }
                   : {}),
                 ...(outpaint ? { intent: "outpaint", outpaint: frame } : {}),
+                ...(reframe ? { intent: "reframe", height: 768, prompt: "将原图重新构图为 4:3 画幅" } : {}),
               },
             },
           },
@@ -551,7 +558,7 @@ it.each([
       if (feedback && !annotation) throw new Error("未生成编号图");
       const expanded = written.get(`image-edit/${taskId}/input.png`);
       if (outpaint && !expanded) throw new Error("未生成扩展画面");
-      const expectedBytes = withSource && !feedback && !outpaint ? [detail, fabric, source] : [
+      const expectedBytes = withSource && !feedback && !outpaint && !reframe ? [detail, fabric, source] : [
         ...(withSource ? [outpaint ? expanded : source] : []),
         ...(annotation ? [annotation] : []),
         detail,
@@ -589,6 +596,13 @@ it.each([
       if (feedback) {
         expect(expectedBytes[1]).not.toEqual(source);
         expect(form.get("prompt")).toContain("意见 1，标记 1");
+        if (inlineComments) {
+          expect(form.get("prompt")).toContain("意见 1，标记 1 (0.500,0.250)：收窄领口");
+          expect(form.get("prompt")).toContain("意见 2，标记 2 (0.780,0.550)：保留袖口宽度");
+          expect(request.imageEdit?.markers).toEqual([
+            { number: 1, point: { x: .5, y: .25 } }, { number: 2, point: { x: .78, y: .55 } },
+          ]);
+        }
         await expect(
           store.get(`image-edit/${taskId}/annotations.png`),
         ).rejects.toMatchObject({ name: "NoSuchKey" });
@@ -607,6 +621,14 @@ it.each([
         expect(asset).toMatchObject({ width: frame.width, height: frame.height });
         expect(await sharp(saved).extract({ left: frame.left, top: frame.top, width: 256, height: 256 }).ensureAlpha().raw().toBuffer()).toEqual(await sharp(source).ensureAlpha().raw().toBuffer());
         expect(await sharp(saved).extract({ left: 0, top: 0, width: 1, height: 1 }).raw().toBuffer()).toEqual(await sharp(output).extract({ left: 0, top: 0, width: 1, height: 1 }).raw().toBuffer());
+      } else if (reframe) {
+        expect(form.get("size")).toBe("1024x768");
+        expect(request.imageEdit?.intent).toBe("reframe");
+        expect(asset).toMatchObject({ width: 1024, height: 768 });
+        expect(await sharp(saved).metadata()).toMatchObject({ width: 1024, height: 768 });
+        const edge = graph.edges.find(item => item.sourceNodeId === toolId);
+        expect(graph.nodes).toContainEqual(expect.objectContaining({ id: edge?.targetNodeId,
+          payload: expect.objectContaining({ assetId: asset.id, parentAssetId: sourceId }) }));
       } else expect(saved).toEqual(output);
       expect(graph.nodes).toContainEqual(
         expect.objectContaining({

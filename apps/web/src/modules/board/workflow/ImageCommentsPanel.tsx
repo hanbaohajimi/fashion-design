@@ -2,6 +2,7 @@
 
 import type { RefObject } from "react";
 import type { ImageFeedback } from "@fashion/shared";
+import { markLabels } from "./use-image-markup";
 import styles from "./image-workspace.module.css";
 
 export interface ImageCommentDraft {
@@ -56,7 +57,7 @@ export function ImageCommentsPanel({
         {feedback.annotations.map((a, i) => <label key={a.id}>
           <input type="checkbox" checked={draft.annotationIds.includes(a.id)}
             onChange={e => onDraft({ annotationIds: e.target.checked ? [...draft.annotationIds, a.id] : draft.annotationIds.filter(id => id !== a.id) })} />
-          标注 {i + 1} · {{ pen: "画笔", rectangle: "矩形", arrow: "箭头", text: "文字" }[a.kind]}
+          标注 {i + 1} · {markLabels[a.kind]}
         </label>)}
       </details> : null}
       <div className={styles.row}>

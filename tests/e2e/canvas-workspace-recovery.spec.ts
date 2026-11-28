@@ -1,5 +1,5 @@
 import { openCanvasFunction } from "./canvas-function-navigation";
-import { canvasAction } from "./canvas-workspace-controls";
+import { canvasAction, canvasZoom } from "./canvas-workspace-controls";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { seedVisualApp, PROJECT, NOW } from "../visual/fixtures";
@@ -12,6 +12,8 @@ import type {
   WorkflowGraph,
   WorkflowNode,
 } from "../../apps/web/src/modules/board/workflow/workflow-api";
+import { generateMaterialAppearance } from "../../apps/web/src/modules/board/shapes/material-appearance";
+import { openZhiya } from "./zhiya-fixture";
 
 function present<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("验证所需的对象、保存回执或可见元素尚未出现");
@@ -310,11 +312,30 @@ test("白板工具栏与功能目录承接现行素材入口", async ({ page }) 
   await page.goto(`/${PROJECT}`);
   const rail = page.getByRole("complementary", { name: "工具条", exact: true });
   await expect(rail).toHaveCount(1);
-  for (const name of ["添加节点", "选择工具", "新建廓形草图", "添加色卡", "打开面料库", "全部功能模块"]) {
+  for (const name of ["添加节点", "选择工具", "新建草图", "添加色卡", "打开面料库", "全部功能模块"]) {
     await expect(rail.getByRole("button", { name, exact: true })).toBeEnabled();
   }
   await expect(page.getByRole("button", { name: "添加灵感便签", exact: true })).toHaveCount(0);
-  await rail.getByRole("button", { name: "添加节点", exact: true }).click();
+  for (const name of ["更多白板操作", "撤销白板操作", "自由手绘"]) {
+    await expect(rail.getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
+  const addNode = rail.getByRole("button", { name: "添加节点", exact: true });
+  await expect(addNode).toHaveAttribute("data-guide", "workspace-materials");
+  const select = rail.getByRole("button", { name: "选择工具", exact: true });
+  await page.mouse.move(0, 0);
+  await expect(addNode).toHaveCSS("background-color", "rgb(157, 210, 255)");
+  await expect(select).toHaveAttribute("aria-pressed", "true");
+  await expect(select).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await select.click();
+  await page.keyboard.press("f");
+  await expect(select).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+Alt+g");
+  await expect(page.locator('.tl-shape[data-shape-type="frame"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await addNode.hover();
+  await expect(addNode).toHaveCSS("background-color", "rgb(141, 201, 250)");
+  await addNode.click();
   const add = page.getByRole("group", { name: "添加节点选项", exact: true });
   for (const name of ["文本", "图片", "视频", "上传", "从已有资源选择"]) await expect(add.getByRole("button", { name, exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
@@ -322,9 +343,15 @@ test("白板工具栏与功能目录承接现行素材入口", async ({ page }) 
   await functions.click();
   const catalog = page.getByRole("dialog", { name: "全部功能模块", exact: true });
   for (const name of ["图片", "工作台", "项目资料", "画布管理"]) await expect(catalog.getByRole("heading", { name, exact: true })).toBeAttached();
-  for (const name of ["图片创作", "系列工作台", "画布对象", "生成文件", "导出画布 PNG"]) await expect(catalog.getByRole("button", { name, exact: true })).toBeAttached();
+  for (const name of ["图片创作", "系列工作台", "画布对象", "生成文件", "导出画布 PNG", "自由手绘"]) await expect(catalog.getByRole("button", { name, exact: true })).toBeAttached();
+  for (const name of ["添加设计素材", "画框", "放入画框", "画布总览"]) await expect(catalog.getByRole("button", { name, exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(functions).toBeFocused();
+  await openCanvasFunction(page, "画布操作说明");
+  const help = page.getByRole("dialog", { name: "工作室使用帮助", exact: true });
+  await expect(help).toContainText("Ctrl+Z");
+  await expect(help).toContainText("Ctrl+Shift+Z");
+  await help.getByRole("button", { name: "关闭画布操作说明", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "返回画布", exact: true }).click();
   await functions.click();
@@ -336,6 +363,41 @@ test("白板工具栏与功能目录承接现行素材入口", async ({ page }) 
   expect(fixture.commands).toHaveLength(0);
   expect(fixture.graphWrites()).toBe(0);
   expect(legacyWrites).toHaveLength(0);
+});
+
+test("底栏打开通用草图并以自定义名称保存绘制内容", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  await page.route("**/api/files/sign-upload", route => route.fulfill({ json: {
+    deduplicated: true,
+    file: { id: "pattern-sketch", status: "READY", thumbnail1024Url: "/visual-garment.svg" },
+  } }));
+  await page.goto(`/${PROJECT}`);
+  await page.getByRole("button", { name: "新建草图", exact: true }).click();
+
+  const sketch = page.getByRole("dialog", { name: "绘制草图", exact: true });
+  await expect(sketch.getByRole("heading", { name: "草图", exact: true })).toBeVisible();
+  const title = sketch.getByRole("textbox", { name: "素材名称", exact: true });
+  await expect(title).toHaveValue("草图");
+  const save = sketch.getByRole("button", { name: "保存到工作流", exact: true });
+  await expect(save).toBeDisabled();
+
+  await title.fill("织纹探索");
+  const paper = present(await sketch.getByLabel("草图画布", { exact: true }).boundingBox());
+  await page.mouse.move(paper.x + 40, paper.y + 48);
+  await page.mouse.down();
+  await page.mouse.move(paper.x + 104, paper.y + 112, { steps: 6 });
+  await page.mouse.up();
+  await save.click();
+  await expect(sketch).toBeHidden();
+  expect(fixture.commands).toEqual([expect.objectContaining({
+    type: "create_material",
+    materialType: "sketch",
+    title: "织纹探索",
+    payload: expect.objectContaining({
+      fileAssetId: "pattern-sketch",
+      sketchDocument: expect.objectContaining({ strokes: expect.arrayContaining([expect.objectContaining({ width: expect.any(Number) })]) }),
+    }),
+  })]);
 });
 
 test("打开工作区只初始化一次并使用该响应展示画布", async ({ page }) => {
@@ -398,15 +460,14 @@ for (const failedLayer of ["project", "document"] as const) {
   });
 }
 
-test("新增色卡回执重试使用原编号，后续颜色更新同步到后台", async ({ page }) => {
+test("新增色卡回执丢失后后台沿用原编号，后续颜色可保存", async ({ page }) => {
   const fixture = await canvasFixture(page, { nodes: [] });
   await page.goto(`/${PROJECT}`);
   fixture.loseMaterialReceipt();
   await page.getByRole("button", { name: "添加色卡", exact: true }).click();
-  await expect(page.getByRole("button", { name: "重试保存", exact: true })).toBeVisible();
-  expect(fixture.commands).toHaveLength(1);
+  await expect.poll(() => fixture.commands.length).toBeGreaterThan(0);
   const mutation = present(fixture.commands[0]).mutationId;
-  await page.getByRole("button", { name: "重试保存", exact: true }).click();
+  await expect(page.getByLabel("画布保存状态", { exact: true })).toHaveCount(0);
   await expect.poll(() => fixture.commands.length).toBe(2);
   expect(present(fixture.commands[1]).mutationId).toBe(mutation);
   expect(fixture.graph().nodes).toHaveLength(1);
@@ -429,6 +490,70 @@ async function openSavedImage(page: Page, fixture: Awaited<ReturnType<typeof can
   await expect.poll(() => fixture.records().some(row => row.id === "shape:canvas-candidate")).toBe(true);
   return image;
 }
+
+test("项目保存不可用时本机草稿保护改动，恢复连接后继续保存", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  await openSavedImage(page, fixture);
+  let serverAvailable = false;
+  await page.route(`**/api/projects/${PROJECT}/canvas`, route =>
+    route.request().method() === "PATCH" && !serverAvailable
+      ? route.fulfill({ status: 503, json: {} }) : route.fallback());
+  const failedSave = page.waitForResponse(response => response.url().endsWith("/canvas") && response.status() === 503);
+  await canvasAction(page, "复制所选对象");
+  await failedSave;
+  await expect.poll(() => page.evaluate(() =>
+    window.dispatchEvent(new Event("beforeunload", { cancelable: true }))
+  )).toBe(true);
+  await expect(page.getByLabel("画布保存状态", { exact: true })).toHaveCount(0);
+  expect(fixture.records().filter(record => record.type === "fashion-image")).toHaveLength(1);
+  serverAvailable = true;
+  await page.reload();
+  await expect.poll(() => fixture.records().filter(record => record.type === "fashion-image").length).toBe(2);
+  await expect(page.getByLabel("画布保存状态", { exact: true })).toHaveCount(0);
+});
+
+test("项目与本机都无法保存时只显示一条风险提示，并可下载副本", async ({ page }) => {
+  const fixture = await canvasFixture(page);
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await openSavedImage(page, fixture);
+  let serverAvailable = false;
+  await page.route(`**/api/projects/${PROJECT}/canvas`, route =>
+    route.request().method() === "PATCH" && !serverAvailable
+      ? route.fulfill({ status: 503, json: {} }) : route.fallback());
+  await page.evaluate(() => {
+    const storage = window.indexedDB;
+    let storageAvailable = false;
+    Object.defineProperty(window, "indexedDB", {
+      configurable: true,
+      get: () => storageAvailable ? storage : undefined,
+    });
+    window.addEventListener("online", () => { storageAvailable = true; }, { once: true });
+  });
+  await canvasAction(page, "复制所选对象");
+  const notice = page.getByRole("status", { name: "画布保存状态", exact: true });
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText("关闭页面可能会丢失最新改动");
+  await expect(page.getByLabel("本机草稿恢复")).toHaveCount(0);
+  await expect(page.getByText("暂时无法保存画布。", { exact: true })).toHaveCount(0);
+  const beforeUnloadAllowed = await page.evaluate(() =>
+    window.dispatchEvent(new Event("beforeunload", { cancelable: true }))
+  );
+  expect(beforeUnloadAllowed).toBe(false);
+  const download = page.waitForEvent("download");
+  const backup = notice.getByRole("button", { name: "下载副本", exact: true });
+  await expect(backup).toBeInViewport({ ratio: 1 });
+  await mkdir("output/playwright/canvas-notices", { recursive: true });
+  await page.screenshot({ path: "output/playwright/canvas-notices/unsaved-draft.png", animations: "disabled" });
+  await backup.click();
+  const content = JSON.parse(await readFile(present(await (await download).path()), "utf8")) as {
+    document: { store: Record<string, { type: string }> };
+  };
+  expect(Object.values(content.document.store).filter(record => record.type === "fashion-image")).toHaveLength(2);
+  serverAvailable = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => fixture.records().filter(record => record.type === "fashion-image").length).toBe(2);
+  await expect(notice).toHaveCount(0);
+});
 
 test("添加色卡保留另一窗口已经保存的图片坐标", async ({ page }) => {
   const fixture = await canvasFixture(page);
@@ -475,12 +600,10 @@ test("两个窗口移动同一素材时保留本机草稿和服务端位置", as
     expect(await xOnCanvas()).toBe(localX);
     expect(fixture.records().find(row => row.type === "fashion-image")?.x).toBe(450);
   } finally { resume(); }
-  await canvasAction(page, "画布总览");
-  const overview = page.getByRole("application", { name: "画布总览导航" });
-  const previousZoom = Number(await overview.getAttribute("data-zoom"));
-  await overview.press("+");
-  await expect.poll(async () => Number(await overview.getAttribute("data-zoom"))).toBeGreaterThan(previousZoom);
-  const reviewZoom = await overview.getAttribute("data-zoom");
+  const previousZoom = await canvasZoom(page);
+  await canvasAction(page, "放大画布");
+  await expect.poll(() => canvasZoom(page)).toBeGreaterThan(previousZoom);
+  const reviewZoom = await canvasZoom(page);
   const download = page.waitForEvent("download");
   await recover.click();
   const exported = await download;
@@ -488,7 +611,7 @@ test("两个窗口移动同一素材时保留本机草稿和服务端位置", as
   const draft = JSON.parse(await readFile(present(await exported.path()), "utf8")) as { document: { store: Record<string, { x: number }> } };
   expect(draft.document.store["shape:canvas-candidate"]?.x).toBe(localX);
   await expect.poll(xOnCanvas).toBe(450);
-  await expect(overview).toHaveAttribute("data-zoom", present(reviewZoom));
+  await expect.poll(() => canvasZoom(page)).toBeCloseTo(reviewZoom);
 });
 
 test("布局回执已经包含其他窗口随后的保存时采用最新位置", async ({ page }) => {
@@ -555,7 +678,7 @@ test("布局超限后删除副本会用新编号保存缩小的快照", async ({
     return route.fallback();
   });
   await canvasAction(page, "复制所选对象");
-  await expect(page.getByRole("button", { name: "重试保存", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "下载副本", exact: true })).toBeVisible();
   expect(rejected.size).toBeGreaterThan(0);
   const count = fixture.saves.length;
   await canvasAction(page, "移除所选摆放");
@@ -588,11 +711,10 @@ test("旧布局回执恢复后继续保存较新的移动，不显示虚假的�
     await page.mouse.move(x + dx, y + 10, { steps: 5 });
     await page.mouse.up();
   };
+  const lostReceipt = page.waitForResponse(response => response.url().endsWith("/canvas") && response.status() === 503);
   await drag(35);
-  await expect(
-    page.getByRole("button", { name: "重试保存", exact: true }),
-  ).toBeVisible();
-  const failed = present(fixture.saves.at(-1));
+  const failed = (await lostReceipt).request().postDataJSON() as CanvasSave;
+  await expect(page.getByLabel("画布保存状态", { exact: true })).toHaveCount(0);
   await drag(45);
   await expect
     .poll(
@@ -662,10 +784,14 @@ test("累计引用记住具体素材副本，刷新后编辑新版本先同步�
   await expect(page.getByRole("button", { name: "重命名颜色 第一版领口", exact: true })).toHaveCount(2);
   await expect.poll(() => fixture.records().filter(record => record.type === "fashion-swatch").length).toBe(2);
   const copyId = present(fixture.records().find(record => record.type === "fashion-swatch" && record.id !== "shape:canvas-brief")).id;
-  await page.getByRole("button", { name: "引用到助手", exact: true }).click();
+  await selectCanvasObject(page, copyId);
+  await openZhiya(page);
   await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("第一版领口");
+  await page.getByRole("button", { name: "添加素材", exact: true }).click();
+  await page.getByRole("button", { name: "添加引用", exact: true }).click();
+  await page.getByRole("dialog", { name: "添加引用", exact: true }).getByRole("button", { name: "使用所选引用", exact: true }).click();
   await selectCanvasObject(page, "shape:canvas-candidate");
-  await page.getByRole("button", { name: "引用选中对象「藏蓝通勤外套」", exact: true }).click();
+  await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("藏蓝通勤外套");
   const input = page.getByRole("textbox", { name: "描述设计需求", exact: true });
   await input.fill("比较色卡要求与外套");
   await page.waitForTimeout(500);
@@ -753,13 +879,13 @@ test("平移视野会恢复，收起助手及切换窄屏保持画布中心且�
     .toBe(Math.round(original.y));
   expect((await centerOffset()).width).toBeCloseTo(original.width, 0);
   await expect(
-    page.getByRole("button", { name: "更多白板操作", exact: true }),
+    page.getByRole("button", { name: "全部功能模块", exact: true }),
   ).toBeInViewport();
-  const more = await page
-    .getByRole("button", { name: "更多白板操作", exact: true })
+  const functions = await page
+    .getByRole("button", { name: "全部功能模块", exact: true })
     .boundingBox();
-  expect(present(more).width).toBeGreaterThanOrEqual(44);
-  expect(present(more).height).toBeGreaterThanOrEqual(44);
+  expect(present(functions).width).toBeGreaterThanOrEqual(44);
+  expect(present(functions).height).toBeGreaterThanOrEqual(44);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -770,11 +896,14 @@ test("平移视野会恢复，收起助手及切换窄屏保持画布中心且�
   expect(fixture.graphWrites()).toBe(0);
 });
 
-test("绘制设置、撤销重做及只整理画框不提前创建草图节点", async ({ page }) => {
+test("绘制与撤销重做只保存笔画，选择后才提交草图节点", async ({ page }) => {
   const fixture = await canvasFixture(page, { nodes: [] });
   let uploads = 0;
-  await page.route("**/api/files/sign-upload", (route) => {
+  let releaseUpload = () => {};
+  const uploadGate = new Promise<void>(resolve => { releaseUpload = resolve; });
+  await page.route("**/api/files/sign-upload", async (route) => {
     uploads++;
+    await uploadGate;
     return route.fulfill({
       json: {
         deduplicated: true,
@@ -819,21 +948,21 @@ test("绘制设置、撤销重做及只整理画框不提前创建草图节点",
       () => fixture.records().filter((record) => record.type === "draw").length,
     )
     .toBe(1);
-  await canvasAction(page, "画框");
-  await page.mouse.move(420, 390);
-  await page.mouse.down();
-  await page.mouse.move(650, 620, { steps: 6 });
-  await page.mouse.up();
-  await expect
-    .poll(() => fixture.records().some((record) => record.type === "frame"))
-    .toBe(true);
-  // Creating a container is layout, not an implicit request to upload its strokes.
   expect(fixture.commands).toHaveLength(0);
   expect(fixture.graph().nodes).toHaveLength(0);
   expect(uploads).toBe(0);
-  // A later explicit selection does freeze the strokes and make them referenceable.
-  await page.getByRole("button", { name: "取消选择", exact: true }).click();
-  await page.mouse.click(530, 500);
+  await openZhiya(page);
+  await page.getByRole("textbox", { name: "描述设计需求", exact: true }).fill("沿用草图的线条");
+  const send = page.getByRole("button", { name: "发送需求", exact: true });
+  await expect(send).toBeEnabled();
+  try {
+    await page.getByRole("button", { name: "选择工具", exact: true }).click();
+    await page.mouse.click(530, 500);
+    await expect(page.getByRole("status").filter({ hasText: "正在准备所选素材" })).toBeVisible();
+    await expect(send).toBeDisabled();
+  } finally {
+    releaseUpload();
+  }
   await expect.poll(() => fixture.graph().nodes[0]?.type).toBe("sketch");
   expect(uploads).toBe(1);
   expect(fixture.graph().nodes[0]?.payload.canvasStrokeVersion).toMatchObject({
@@ -841,16 +970,18 @@ test("绘制设置、撤销重做及只整理画框不提前创建草图节点",
     color: "blue",
     size: "l",
   });
-  // Selection prepares the sketch, but only this explicit action adds it to chat.
-  await expect(page.getByLabel("正在讨论", { exact: true }).getByRole("button", { name: /移除引用/ })).toHaveCount(0);
-  await page.getByRole("button", { name: "引用到助手", exact: true }).click();
   await expect(page.getByLabel("正在讨论", { exact: true })).toContainText(
     "白板草图",
   );
+  await expect(send).toBeEnabled();
 });
 
 test("手绘在素材回执到达前锁定和隐藏，元数据与新版图片投影仍保留状态", async ({ page }) => {
   const fixture = await canvasFixture(page, { nodes: [] });
+  await page.route("**/api/files/new-sketch-version/thumbnail/256", route => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><rect width="600" height="800" fill="#263950"/></svg>',
+  }));
   let uploads = 0;
   await page.route("**/api/files/sign-upload", route => {
     uploads++;
@@ -905,10 +1036,12 @@ test("布局回执丢失期间新增色卡，旧回执不能倒退版本或产�
   const fixture = await canvasFixture(page, { nodes: [] });
   await page.goto(`/${PROJECT}`);
   fixture.loseLayoutReceipt();
-  await canvasAction(page, "画框");
+  const lostReceipt = page.waitForResponse(response => response.url().endsWith("/canvas") && response.status() === 503);
+  await canvasAction(page, "自由手绘");
   await page.mouse.move(420, 390); await page.mouse.down();
   await page.mouse.move(650, 620, { steps: 6 }); await page.mouse.up();
-  await expect(page.getByRole("button", { name: "重试保存", exact: true })).toBeVisible();
+  await lostReceipt;
+  await expect(page.getByLabel("画布保存状态", { exact: true })).toHaveCount(0);
   const original = present(fixture.saves[0]);
   await page.getByRole("button", { name: "添加色卡", exact: true }).click();
   await expect.poll(() => fixture.commands.length).toBe(1);
@@ -925,8 +1058,10 @@ test("色卡素材回执丢失后刷新仍恢复同一操作，不重复创建�
   const fixture = await canvasFixture(page, { nodes: [] });
   await page.goto(`/${PROJECT}`);
   fixture.loseMaterialReceipt();
+  const lostReceipt = page.waitForResponse(response => response.url().endsWith("/canvas/commands") && response.status() === 503);
   await page.getByRole("button", { name: "添加色卡", exact: true }).click();
-  await expect(page.getByRole("button", { name: "重试保存", exact: true })).toBeVisible();
+  await lostReceipt;
+  await expect(page.getByLabel("画布保存状态", { exact: true })).toHaveCount(0);
   const original = present(fixture.commands[0]);
   page.once("dialog", dialog => dialog.accept());
   await page.reload();
@@ -937,12 +1072,72 @@ test("色卡素材回执丢失后刷新仍恢复同一操作，不重复创建�
   await expect(page.getByLabel("画布保存状态", { exact: true })).toBeHidden();
 });
 
+test("新增色卡颜色在圆形色盘上取色，取消不写入，确认保存选中的颜色", async ({ page }) => {
+  const fixture = await canvasFixture(page, {
+    nodes: [material("palette", "swatch", { colors: [{ hex: "#263646", name: "衣身" }] })],
+  });
+  await page.goto(`/${PROJECT}`);
+  const swatch = page.locator('.tl-shape[data-shape-id="shape:canvas-palette"]');
+  const add = swatch.getByRole("button", { name: "添加颜色", exact: true });
+  const dialog = page.getByRole("dialog", { name: "色卡颜色" });
+  const wheel = dialog.getByRole("group", { name: "圆形色盘" });
+  const brightness = dialog.getByRole("slider", { name: "明度" });
+  const hex = dialog.getByRole("textbox", { name: "HEX 色号" });
+  const confirm = dialog.getByRole("button", { name: "添加到色卡" });
+  await add.click();
+  await expect(wheel).toBeFocused();
+  await expect(dialog.getByRole("heading", { name: "添加颜色" })).toBeVisible();
+  await expect(wheel).toHaveCSS("border-radius", "50%");
+  await expect(wheel).toHaveCSS("background-image", /conic-gradient/);
+  await expect(hex).toHaveValue("");
+  await expect(confirm).toBeDisabled();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await hex.fill("#123");
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(add).toBeFocused();
+  expect(fixture.commands).toHaveLength(0);
+  await expect(swatch.locator("[data-swatch-hex]")).toHaveCount(1);
+
+  await add.press("Enter");
+  await expect(hex).toHaveValue("");
+  await expect(confirm).toBeDisabled();
+  await brightness.press("Home");
+  await expect(hex).toHaveValue("");
+  await expect(confirm).toBeDisabled();
+  await brightness.press("End");
+  const bounds = present(await wheel.boundingBox());
+  const centerX = bounds.x + bounds.width / 2;
+  await page.mouse.move(centerX, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(centerX, bounds.y - 12, { steps: 4 });
+  await page.mouse.up();
+  await expect(hex).toHaveValue("#FF0000");
+  await wheel.press("Shift+ArrowDown");
+  await expect(hex).toHaveValue(/^#FF1[9A]1[9A]$/);
+  await wheel.press("Shift+ArrowUp");
+  await expect(hex).toHaveValue("#FF0000");
+  await brightness.press("PageDown");
+  await expect(brightness).toHaveValue("90");
+  await expect(hex).toHaveValue("#E60000");
+  await dialog.getByRole("textbox", { name: "颜色名称" }).fill("朱红");
+  expect(fixture.commands).toHaveLength(0);
+  await mkdir("output/playwright/canvas-colors", { recursive: true });
+  await dialog.screenshot({ path: "output/playwright/canvas-colors/round-color-picker.png", animations: "disabled" });
+  await confirm.click();
+  await expect.poll(() => fixture.graph().nodes[0]?.payload.colors).toEqual([
+    { hex: "#263646", name: "衣身" }, { hex: "#e60000", name: "朱红" },
+  ]);
+  await expect(swatch.getByRole("button", { name: "核对第 2 色 #E60000" })).toBeFocused();
+});
+
 test("多色色卡可以添加和键盘重命名，手机工具菜单可用", async ({ page }) => {
   const fixture = await canvasFixture(page, { nodes: [] });
   await page.goto(`/${PROJECT}`);
   await page.getByRole("button", { name: "添加色卡", exact: true }).click();
   await expect.poll(() => fixture.graph().nodes[0]?.type).toBe("swatch");
   await page.getByRole("button", { name: "添加颜色", exact: true }).click();
+  await page.getByRole("textbox", { name: "HEX 色号" }).fill("#a78c70");
+  await page.getByRole("button", { name: "添加到色卡", exact: true }).click();
   await expect
     .poll(() => (fixture.graph().nodes[0]?.payload.colors as unknown[])?.length)
     .toBe(2);
@@ -1050,7 +1245,12 @@ test("恢复旧宽幅十二色色卡时维持已存宽高，只读也能核对�
   const record = () => fixture.records().find(item => item.type === "fashion-swatch");
   await expect.poll(() => record()?.id).toBeTruthy();
   const existing = present(record());
-  const oldProps = { ...existing.props, w: 1080, h: 180 };
+  const oldProps = {
+    ...existing.props,
+    w: 1080,
+    h: 180,
+    appearance: generateMaterialAppearance("color-card", 12345),
+  };
   fixture.updateRemoteShape(existing.id, { props: oldProps });
   const oldDocument = { ...fixture.document(), canEdit: false };
   await page.route(`**/api/projects/${PROJECT}/canvas/initialize`, route => route.fulfill({ json: oldDocument }));
@@ -1062,6 +1262,11 @@ test("恢复旧宽幅十二色色卡时维持已存宽高，只读也能核对�
   await page.reload();
   const swatch = page.locator(`.tl-shape[data-shape-id="${existing.id}"]`);
   await expect(swatch.locator("[data-swatch-hex]")).toHaveCount(12);
+  const surface = swatch.locator(".tl-html-container");
+  await expect(surface).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(surface).toHaveCSS("background-image", "none");
+  await expect(surface).toHaveCSS("box-shadow", "none");
+  await expect(swatch.locator("feTurbulence")).toHaveCount(0);
   const head = present(await swatch.locator("[data-swatch-hex]").first().boundingBox());
   const tail = present(await swatch.locator("[data-swatch-hex]").last().boundingBox());
   expect(tail.y).toBeCloseTo(head.y, 0);
@@ -1152,7 +1357,7 @@ test("只读项目不恢复退役便签，多色色卡显示原内容且不提�
     page.getByRole("button", { name: "添加灵感便签", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "新建廓形草图", exact: true }),
+    page.getByRole("button", { name: "新建草图", exact: true }),
   ).toBeDisabled();
   expect(fixture.saves).toHaveLength(0);
   expect(fixture.commands).toHaveLength(0);

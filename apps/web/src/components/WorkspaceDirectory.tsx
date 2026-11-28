@@ -6,6 +6,7 @@ import { BRAND_NAME } from "../brand";
 import { BrandLockup } from "./BrandLockup";
 import { Dialog } from "./ui";
 import { useWorkspaceChrome } from "./WorkspaceChrome";
+import { TooltipButton } from "./WarmTooltip";
 import { WorkspaceToolIcon } from "../modules/projects/WorkspaceToolIcon";
 import styles from "./archive-navigation.module.css";
 
@@ -19,7 +20,7 @@ export type ArchiveSection =
 export function WorkspaceDirectoryToggle() {
   const { open, setOpen, compact, focused } = useWorkspaceChrome();
   return (
-    <button
+    <TooltipButton
       id="workspace-navigation-toggle"
       className={`${styles.toggle} ${styles.reopen}`}
       type="button"
@@ -39,7 +40,7 @@ export function WorkspaceDirectoryToggle() {
       }}
     >
       <BrandLockup tone="color" size={36} showText={false} alt="" />
-    </button>
+    </TooltipButton>
   );
 }
 
@@ -106,7 +107,7 @@ export function ArchiveNavigation({
         >
           <BrandLockup tone="color" size={44} />
         </Link>
-        <button
+        <TooltipButton
           className={styles.toggle}
           type="button"
           aria-label="收起工作区目录"
@@ -123,7 +124,7 @@ export function ArchiveNavigation({
           >
             <path d="m15 5-7 7 7 7" />
           </svg>
-        </button>
+        </TooltipButton>
       </div>
       <nav
         aria-label="工作区导航"

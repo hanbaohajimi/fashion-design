@@ -44,8 +44,19 @@ test.describe("本地视频缓冲反馈", () => {
       return player.top >= frame.top - 1 && player.bottom <= frame.bottom + 1 &&
         player.left >= frame.left - 1 && player.right <= frame.right + 1;
     })).toBe(true);
+    await video.evaluate(async element => {
+      if (element.paused) return;
+      const paused = new Promise(resolve => element.addEventListener("pause", resolve, { once: true }));
+      element.pause();
+      await paused;
+    });
     await video.evaluate(element => {
-      Object.defineProperty(element, "readyState", { configurable: true, get: () => 1 });
+      // Keep the simulated buffering state stable after the real short clip has been played.
+      Object.defineProperties(element, {
+        paused: { configurable: true, get: () => false },
+        ended: { configurable: true, get: () => false },
+        readyState: { configurable: true, get: () => 1 },
+      });
       element.dispatchEvent(new Event("waiting"));
     });
     await expect(page.getByText("视频正在缓冲", { exact: true })).toBeVisible();
@@ -55,7 +66,7 @@ test.describe("本地视频缓冲反馈", () => {
     await page.screenshot({ path: "output/ui-motion/video-buffering-high-contrast.png" });
     await page.emulateMedia({ forcedColors: "none" });
     await video.evaluate(element => {
-      Reflect.deleteProperty(element, "readyState");
+      for (const property of ["paused", "ended", "readyState"]) Reflect.deleteProperty(element, property);
       element.dispatchEvent(new Event("playing"));
     });
     await expect(page.getByText("视频正在缓冲")).not.toBeVisible();
@@ -76,6 +87,8 @@ async function prepare(
   });
   let run = runwayRunFixture();
   let shows = empty ? [] : [runwayShowFixture()];
+  const creates: ReturnType<typeof runwayCreateShowSchema.parse>[] = [];
+  const starts: { requestKey: string; expectedVersion: number }[] = [];
   const actions: RunwayAction[] = [];
   const unexpected: string[] = [];
   await page.route("**/api/**", async (route) => {
@@ -137,6 +150,7 @@ async function prepare(
       });
     if (path === `${base}/shows` && method === "POST") {
       const body = runwayCreateShowSchema.parse(request.postDataJSON());
+      creates.push(body);
       const show = runwayShowFixture({
         title: body.title,
         draft: body.draft,
@@ -146,7 +160,7 @@ async function prepare(
       return route.fulfill({ status: 201, json: show });
     }
     if (path === `${base}/shows/show-1/runs`) {
-      runwayStartSchema.parse(request.postDataJSON());
+      starts.push(runwayStartSchema.parse(request.postDataJSON()));
       run = runwayRunFixture({
         status: "QUEUED",
         stage: "prepare",
@@ -169,7 +183,6 @@ async function prepare(
         ...run,
         status: "QUEUED",
         version: run.version + 1,
-        pendingInput: null,
       };
       shows = shows.map((show) => ({
         ...show,
@@ -189,7 +202,7 @@ async function prepare(
   await page.route("**/images/*.png", (route) =>
     route.fulfill({ contentType: "image/svg+xml", body: image }),
   );
-  return { actions, unexpected };
+  return { actions, creates, starts, unexpected };
 }
 
 test("服装秀深链优先于 assetId，配对提交媒体 ID 并在刷新后恢复", async ({
@@ -216,10 +229,11 @@ test("服装秀深链优先于 assetId，配对提交媒体 ID 并在刷新后�
       { modelMediaId: "model-b", clothMediaId: "cloth-b" },
     ],
   });
-  await expect(page.getByText("等待执行", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "正在准备试衣", exact: true })).toBeVisible();
+  await expect(page.getByText("确认已提交", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "庭院亚麻秀" })).toBeVisible();
-  await expect(page.getByText("等待执行", { exact: true })).toBeVisible();
+  await expect(page.getByText("操作已提交", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "制作记录" })).toBeVisible();
   expect(state.unexpected).toEqual([]);
 });
@@ -378,9 +392,20 @@ test("新服装秀草稿丢回执后重开不自动创建，确认时沿用原�
 
 test("服装秀从文字需求起步，保存与执行分开", async ({ page }) => {
   const state = await prepare(page, { empty: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/project-1/studio?tab=runway");
   await expect(page.getByRole("heading", { name: "新建服装秀" })).toBeVisible();
   await expect(page.getByRole("button", { name: "新建服装秀" })).toHaveCount(0);
+  const flow = page.getByRole("list", { name: "服装秀制作流程" });
+  const current = flow.locator('[aria-current="step"]');
+  const start = page.getByRole("button", { name: "开始制作服装秀" });
+  const save = page.getByRole("button", { name: "保存需求" });
+  await expect(flow.getByRole("listitem")).toHaveCount(6);
+  await expect(current).toContainText("准备需求");
+  await expect(start).toBeVisible();
+  await expect(start).toBeDisabled();
+  await expect(save).toBeEnabled();
+  await expect(page.getByRole("form", { name: "服装秀需求与素材" }).getByRole("checkbox")).toHaveCount(0);
   await page.screenshot({ path: "output/playwright/runway-draft-desktop.png" });
   for (const name of ["模特", "服装", "秀场背景"]) {
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
@@ -389,15 +414,26 @@ test("服装秀从文字需求起步，保存与执行分开", async ({ page }) 
     .getByLabel("秀场需求", { exact: true })
     .fill("保留褶线夹克细节，在清晨庭院中进行两人走秀");
   await page.getByLabel("出场人数", { exact: true }).fill("2");
-  await page.getByRole("button", { name: "保存需求" }).click();
-  await expect(
-    page.getByRole("button", { name: "开始制作服装秀" }),
-  ).toBeVisible();
+  await save.click();
+  await expect(start).toBeEnabled();
+  expect(state.creates.map(({ draft }) => draft.withMusic)).toEqual([true]);
+  expect(state.starts).toEqual([]);
+  await expect(current).toContainText("准备需求");
   await expect(
     page.getByRole("region", { name: "服装秀制作进度" }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "开始制作服装秀" }).click();
+  await page.setViewportSize({ width: 880, height: 800 });
+  const people = page.getByLabel("出场人数", { exact: true });
+  await people.fill("3");
+  await expect(start).toBeDisabled();
+  await people.fill("2");
+  await expect(start).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await start.press("Enter");
+  await expect(page.getByRole("heading", { name: "模特、服装与背景", exact: true })).toBeFocused();
+  await expect(current).toHaveAttribute("data-stage", "prepare");
   await expect(page.getByText("等待执行", { exact: true })).toBeVisible();
+  expect(state.starts).toHaveLength(1);
   expect(state.unexpected).toEqual([]);
 });
 

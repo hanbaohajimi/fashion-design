@@ -5,7 +5,7 @@ import { discardWorkspaceDrafts } from "../../../components/drafts/draft-reposit
 import { WorkspaceSplit } from "../../../components/WorkspaceSplit";
 import { PageStatus } from "../../../components/PageStatus";
 import { useFeatureGuide } from "../../../components/feature-guide/FeatureGuideProvider";
-import { locateCanvasMaterial, visibleCanvasShapes } from "./canvas-visibility";
+import { locateCanvasMaterial } from "./canvas-visibility";
 import { selectedMaterialShapes, visibleGeneratedFilePlacements } from "./canvas-placements";
 import { RUNWAY_REFERENCE_LABELS, type RunwayReferenceKind, type RunwayReferencePicker } from "../../runway/runway-ui";
 import type { RunwayEntry } from "./CanvasProjectWorkspace";
@@ -21,7 +21,7 @@ import { InfiniteWorkspace, type InfiniteWorkspaceHandle } from "./InfiniteWorks
 import { fetchCanvas, initializeCanvas, prepareCanvasImageAsset, runCanvasCommand } from "./canvas-api";
 import { useCanvasCommand } from "./use-canvas-command";
 import { useCanvasNavigationGuard } from "./use-canvas-navigation-guard";
-import { CanvasAction } from "./CanvasAction";
+import { DesignAssistantEntry } from "../assistant-orb/DesignAssistantEntry";
 import { CanvasPanelHeader } from "./CanvasPanelHeader";
 import panelStyles from "./canvas-panel.module.css";
 import { canvasMaterialTypeSchema, workflowInputPorts, workflowToolKeySchema, type CanvasDocumentView } from "@fashion/shared";
@@ -53,7 +53,6 @@ import controls from "../../../components/ui.module.css";
 import {
   getWorkflowToolCatalog,
   getWorkflowToolContract,
-  type WorkflowToolKey,
 } from "@fashion/shared";
 import {
   useCallback,
@@ -62,55 +61,39 @@ import {
   useRef,
   useState,
 } from "react";
-import { type Editor, type TLShapeId, useValue } from "tldraw";
+import { isEqual, type Editor, type TLShapeId, useValue } from "tldraw";
 
 import { fetchProject } from "../../projects/projects-api";
 import { peekProjectIntake } from "../../projects/project-intake";
-import {
-  createAgentConversation,
-} from "../agent/agent-api";
 import { BoardProjectContext } from "../board-context";
 import { CollectionDrawer } from "../generation/CollectionDrawer";
 import { userFacingError } from "../../../components/user-facing-error";
 import { BoardSkeleton } from "../BoardSkeleton";
-import { WorkflowAssetWorkspace } from "./WorkflowAssetWorkspace";
+import { WorkflowAssetWorkspace, type ImageWorkspaceTool } from "./WorkflowAssetWorkspace";
 import { WorkflowSketchEditor } from "./WorkflowSketchEditor";
 import {
   type WorkflowAssetType,
   type WorkflowGraph,
   type WorkflowNode,
   type WorkflowOperation,
-  type WorkflowToolType,
   WorkflowApiError,
   fetchWorkflow,
 } from "./workflow-api";
 import { displayNodeTitle, isWorkflowImageAsset, lineageOf, nodeSize } from "./workflow-graph";
 import styles from "./workflow-canvas.module.css";
 import { WorkflowAssistantPanel, type WorkflowAssistantDraftRequest } from "./WorkflowAssistantPanel";
+import type { CanvasDraftSelection } from "./discussion-references";
 import { NodeDetails, ToolSettings } from "./WorkflowNodeDetails";
 import {
   WorkflowMaterialEntry,
   WorkflowFabricDialog,
 } from "./WorkflowMaterialDialogs";
 import { useSerialPolling } from "../../use-serial-polling";
+import { TooltipButton } from "../../../components/WarmTooltip";
 
 interface WorkflowCanvasProps {
   readonly projectId: string;
 }
-
-type MenuTab = "assets" | "tools";
-
-const ASSET_OPTIONS: readonly {
-  type: WorkflowAssetType;
-  title: string;
-  hint: string;
-}[] = [
-  { type: "reference_text", title: "文字素材", hint: "设计需求、参考资料与备注" },
-  { type: "reference_image", title: "上传图片", hint: "廓形、服装或灵感图" },
-  { type: "swatch", title: "色彩参考", hint: "色号与配色说明" },
-  { type: "sketch", title: "廓形草图", hint: "上传已绘制的草图" },
-  { type: "fabric", title: "面料库", hint: "引用现有面料记录" },
-];
 
 const CREATIVE_STARTER_PROMPTS: Readonly<Record<string, string>> = {
   collection:
@@ -176,36 +159,18 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
   const [intakePrompt] = useState(() => readProjectPrompt(projectId));
   const [starterPrompt] = useState(() => intakePrompt ?? readCreativeStarterPrompt());
   const [graph, setGraph] = useState<WorkflowGraph | null>(null);
-  const [activeConversationId, setActiveConversationId] = useState<
-    string | null
-  >(null);
   const [assistantFocusRequest, setAssistantFocusRequest] = useState(0);
   const [assistantFocusInput, setAssistantFocusInput] = useState(false);
   const assistantPointer = useRef("mouse");
-  const [referenceRequest, setReferenceRequest] = useState<{
-    nodeId?: string;
-    nodeIds?: string[];
-    nonce: number;
-    instances?: Readonly<Record<string, readonly string[]>>;
-    conversationId?: string | null;
-    notice?: string;
-    onConsumed?: () => void;
-  } | null>(null);
+  const [canvasSelection, setCanvasSelection] = useState<CanvasDraftSelection | null>(null);
   const [assistantDraftRequest, setAssistantDraftRequest] = useState<WorkflowAssistantDraftRequest | null>(null);
-  const [referencesPreparing, setReferencesPreparing] = useState(false);
-  const referenceFlight = useRef(false);
   const intakePromptOpened = useRef(false);
-  const referenceConversation = useRef(activeConversationId);
   const canvasHandle = useRef<InfiniteWorkspaceHandle | null>(null);
   const openShortcut = useCallback(async (entryId: string, requestId: string) => {
     const handle = canvasHandle.current;
     if (!handle) throw new Error("画布尚未就绪，请稍后重试。");
     await handle.openFunction(entryId, requestId);
     if (canvasHandle.current?.editor !== handle.editor) throw new Error("工作区已切换，请回到原项目继续。");
-  }, []);
-  const changeAssistantConversation = useCallback((id: string | null) => {
-    referenceConversation.current = id;
-    setActiveConversationId(id);
   }, []);
   const [sourceEditor, setSourceEditor] = useState<Editor | null>(null);
   const sourceReadOnly = useValue("canvas-image-tool-permission", () => sourceEditor?.getIsReadonly() ?? true, [sourceEditor]);
@@ -262,7 +227,6 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
   const [manualTool, setManualTool] = useState<{ node: WorkflowNode; inputs: string[]; instances: Readonly<Record<string, readonly string[]>> } | null>(null);
   const manualCommand = useCanvasCommand(projectId, "manual-tool-command");
   const [retryingManual, setRetryingManual] = useState(false);
-  const executionConversation = useRef<Promise<string> | null>(null);
   const graphRef = useRef<WorkflowGraph | null>(null);
   const imageOpenRequests = useRef(new Map<TLShapeId, symbol>());
   const assistantDraftSequence = useRef(0);
@@ -270,9 +234,8 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
   const [projectName, setProjectName] = useState("设计项目");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focusedCreationId, setFocusedCreationId] = useState<string | null>(null);
-  const [menuTab, setMenuTab] = useState<MenuTab | null>(null);
-  const [draftType, setDraftType] = useState<WorkflowAssetType | null>(null);
-  const [fabricLibraryTrigger, setFabricLibraryTrigger] = useState<string | null>(null);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [fabricLibrary, setFabricLibrary] = useState<{ returnFocusSelector: string | undefined } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [sketchOpen, setSketchOpen] = useState(false);
   const [collectionId, setCollectionId] = useState<string | null>(null);
@@ -290,23 +253,13 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
   }, [projectId]);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailOrigin, setDetailOrigin] = useState<DetailOrigin | null>(null);
+  const [imageVisits, setImageVisits] = useState<Record<string, ImageWorkspaceTool | null>>({});
   const [detailSessions, setDetailSessions] = useState<string[]>([]);
   const [detailEpochs, setDetailEpochs] = useState<Record<string, number>>({});
   const [assetHistoryRequest, setAssetHistoryRequest] = useState<ImageToolEntryRequest & { nodeId: string } | null>(null);
   const assetHistorySequence = useRef(0);
   const [draftStore] = useState(() => new WorkspaceDraftStore());
   useWorkspaceDraftRevision(draftStore);
-  const detailBaseline = (node: WorkflowNode) =>
-    node.type === "candidate"
-      // Image contents are immutable per asset; permissions gate actions separately.
-      ? JSON.stringify([node.payload.assetId])
-      : JSON.stringify([
-          node.title,
-          node.payload,
-          node.canEditPayload,
-          node.canForkPayload,
-          node.status,
-        ]);
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const inspectedRef = useRef<string | null>(null);
   const detailReturnFocus = useRef<HTMLElement | null>(null);
@@ -323,6 +276,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     canDock,
     setPresentation,
   } = useWorkspaceLayout({ projectId, ...(session ? { accountId: session.user.id } : {}), defaultOpen: false, assistantWindow: true });
+  const watchAssistantSelection = sidebarOpen && !runwayPick;
   const openAssistant = useCallback((focusInput = assistantPointer.current !== "touch") => {
     setAssistantFocusInput(focusInput);
     setSidebarOpen(true);
@@ -401,10 +355,10 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
       .finally(() => { if (initFlight.current === request) initFlight.current = null; });
     return () => { active = false; };
   }, [projectId, canvasInitAttempt]);
-  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const exportFlight = useRef<AbortController | null>(null);
   useEffect(() => () => { exportFlight.current?.abort(); }, [projectId]);
   const [canvasPanelOpen, setCanvasPanelOpen] = useState(false);
@@ -414,15 +368,15 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     generatedFilesOpen && sourceEditor && graph ? visibleGeneratedFilePlacements(sourceEditor, graph) : null,
   [generatedFilesOpen, sourceEditor, graph]);
   useEffect(() => {
-    if (!menuTab) return;
+    if (!toolsMenuOpen) return;
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-workflow-add-menu] > button")?.focus());
+    const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-workflow-tool-menu] > button")?.focus());
     const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Element && !event.target.closest("[data-workflow-add-menu], [data-canvas-menu-trigger]")) setMenuTab(null);
+      if (event.target instanceof Element && !event.target.closest("[data-workflow-tool-menu], [data-canvas-menu-trigger]")) setToolsMenuOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setMenuTab(null);
+        setToolsMenuOpen(false);
         if (trigger?.isConnected) trigger.focus();
         else editorRef.current?.focus();
       }
@@ -434,7 +388,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", escape);
     };
-  }, [menuTab]);
+  }, [toolsMenuOpen]);
   useEffect(() => {
     const update = () => {
       document.documentElement.dataset.pageHidden = String(document.hidden);
@@ -449,13 +403,14 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
   const discardReply = useRef<((accepted: boolean) => void) | null>(null);
   const beforeLeave = useCallback(async () => {
-    await canvasHandle.current?.flushLayout();
+    await canvasHandle.current?.prepareToLeave();
     if (!draftStore.hasDirty()) return Promise.resolve();
     return new Promise<void>((resolve, reject) => {
       discardReply.current = (accepted) => {
         if (accepted) {
           draftStore.clear();
           setDetailSessions([]);
+          setImageVisits({});
           setDetailOpen(false);
           resolve();
         } else reject(new Error("保留未保存的参数"));
@@ -472,8 +427,10 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     setSelectedId(inspectedId);
   };
   const hasUnsavedChanges = useCallback(() => draftStore.hasDirty() || Boolean(canvasHandle.current?.hasUnsaved()), [draftStore]);
-  useCanvasNavigationGuard(beforeLeave, hasUnsavedChanges);
+  const hasUnprotectedChanges = useCallback(() => draftStore.hasDirty() || Boolean(canvasHandle.current?.hasUnprotectedChanges()), [draftStore]);
+  useCanvasNavigationGuard(beforeLeave, hasUnsavedChanges, hasUnprotectedChanges);
   const restoreDetailsFocus = useCallback(() => {
+    setImageVisits({});
     const active = document.activeElement;
     if (document.hidden || active instanceof HTMLElement && active !== document.body && !active.closest('[aria-label="节点详情工作区"]')) return;
     const target = Array.from(
@@ -489,9 +446,11 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
   }, [inspectedId]);
   const closeDetails = useCallback(() => setDetailOpen(false), []);
   const openDetails = useCallback(
-    (id: string) => {
+    (id: string, initialTool?: ImageWorkspaceTool) => {
       const target = graphRef.current?.nodes.find((node) => node.id === id);
       if (!target || target.status === "proposed") return;
+      if (isWorkflowImageAsset(target))
+        setImageVisits(visits => id in visits ? visits : { ...visits, [id]: initialTool ?? null });
       const element = Array.from(
         document.querySelectorAll<HTMLElement>("[data-node-id]"),
       ).find(
@@ -508,7 +467,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
       const bounds = element?.getBoundingClientRect();
       const keyboard =
         document.activeElement?.matches(":focus-visible") ?? false;
-      setDetailOrigin(
+      if (!initialTool) setDetailOrigin(
         bounds
           ? {
               x: bounds.x,
@@ -536,32 +495,14 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
         draftStore.removeOwner(id);
       }
   }, [draftStore, graph, detailSessions, inspectedId]);
-  const setWorkspaceAssetId = (assetId: string) => {
+  const setWorkspaceAssetId = (assetId: string, tool?: ImageWorkspaceTool) => {
     const node = graphRef.current?.nodes.find(
       (item) => item.payload.assetId === assetId,
     );
-    if (node) openDetails(node.id);
+    if (node) openDetails(node.id, tool);
   };
   const pendingCreates = useRef(new Map<string, string>());
   const mutationQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const ensureConversation = async (): Promise<string> => {
-    if (activeConversationId) return activeConversationId;
-    if (!executionConversation.current)
-      executionConversation.current = createAgentConversation(projectId)
-        .then((created) => {
-          setActiveConversationId(created.id);
-          window.dispatchEvent(
-            new CustomEvent("fashion-workflow:conversation", {
-              detail: { id: created.id },
-            }),
-          );
-          return created.id;
-        })
-        .finally(() => {
-          executionConversation.current = null;
-        });
-    return executionConversation.current;
-  };
 
   const commitGraph = useCallback((next: WorkflowGraph) => {
     const previous = graphRef.current;
@@ -610,11 +551,18 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     graphRef.current = next;
     setGraph(next);
   }, []);
+  const refreshImageGraph = useCallback((next: WorkflowGraph, canvas?: CanvasDocumentView) => {
+    commitGraph(next);
+    if (canvas) {
+      try { canvasHandle.current?.applyResult(canvas, graphRef.current ?? next); }
+      catch { /* The canvas owns layout conflict recovery. */ }
+    }
+  }, [commitGraph]);
   useEffect(() => {
     const requests = imageOpenRequests.current;
     return () => requests.clear();
   }, [projectId]);
-  const openPlacedNode = (nodeId: string, imagePlacement?: TLShapeId) => {
+  const openPlacedNode = useCallback((nodeId: string, imagePlacement?: TLShapeId) => {
     const node = graphRef.current?.nodes.find(item => item.id === nodeId);
     if (!node || node.status === "proposed") return;
     const fileId = node.payload.fileAssetId;
@@ -642,7 +590,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     }).finally(() => {
       if (requests.get(imagePlacement) === request) requests.delete(imagePlacement);
     });
-  };
+  }, [commitGraph, openDetails, projectId]);
 
   const graphFlight = useRef<{
     projectId: string;
@@ -696,12 +644,13 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     };
   }, [commitGraph, projectId, loadGraph]);
 
-  const sync = useSerialPolling(
+  const [needsGraphRefresh, setNeedsGraphRefresh] = useState(false);
+  useSerialPolling(
     projectId,
-    Boolean(
+    needsGraphRefresh || Boolean(
       graph?.nodes.some(
         (node) =>
-          node.status === "running" ||
+          node.status === "queued" || node.status === "running" ||
           node.status === "pending",
       ),
     ),
@@ -710,14 +659,13 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
       const next = await loadGraph(signal);
       signal.throwIfAborted();
       commitGraph(next);
+      setNeedsGraphRefresh(false);
     },
   );
 
   useEffect(() => {
     const refresh = () => {
-      void reload().catch((cause: unknown) =>
-        setError(cause instanceof Error ? cause.message : "工作流刷新失败"),
-      );
+      void reload().catch(() => setNeedsGraphRefresh(true));
     };
     window.addEventListener("fashion-workflow:refresh", refresh);
     return () =>
@@ -757,7 +705,6 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
           }
           commitGraph(next);
           mutationPackets.current.delete(key);
-          setNotice("设计路径已保存");
           setError(null);
           return next;
         } catch (cause) {
@@ -771,11 +718,17 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     [commitGraph, enqueue, projectId, reload],
   );
 
-  const selected = graph?.nodes.find((node) => node.id === selectedId) ?? null;
   const inspected =
     graph?.nodes.find((node) => node.id === inspectedId) ?? null;
   const focusedEditor = sketchOpen || detailOpen && inspected?.type === "candidate";
   useWorkspaceFocusMode(Boolean(focusedEditor));
+  useLayoutEffect(() => {
+    if (!detailOpen || !sourceEditor) return;
+    // tldraw registers editing shortcuts on document.body, outside the inert canvas.
+    const menuId = "workflow-detail-workspace";
+    sourceEditor.menus.addOpenMenu(menuId);
+    return () => { sourceEditor.menus.deleteOpenMenu(menuId); };
+  }, [detailOpen, sourceEditor]);
 
   const addMaterial = useCallback(
     async (
@@ -814,8 +767,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
         commitGraph(response.graph);
         pendingCreates.current.delete(createKey);
         setSelectedId(response.nodeId);
-        setMenuTab(null);
-        setDraftType(null);
+        setToolsMenuOpen(false);
         requestAnimationFrame(() => {
           canvasHandle.current?.locate(response.nodeId);
           editorRef.current?.zoomToSelection(motionOptions());
@@ -831,41 +783,22 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     [commitGraph, projectId, selectedId],
   );
 
-  const handleAssetOption = (type: WorkflowAssetType, returnFocusSelector = "[data-material-trigger]") => {
+  const openFabricLibrary = (returnFocusSelector?: string) => {
     if (sourceReadOnly) return;
-    if (type === "sketch") {
-      setSketchOpen(true);
-      setMenuTab(null);
-      return;
-    }
-    if (type === "reference_image") {
-      setDraftType(type);
-      window.dispatchEvent(new Event("fashion:upload-images"));
-      return;
-    }
-    if (type === "fabric") {
-      setFabricLibraryTrigger(returnFocusSelector);
-      setMenuTab(null);
-      return;
-    }
-    setDraftType(type);
-    setMenuTab(null);
+    setFabricLibrary({ returnFocusSelector });
+    setToolsMenuOpen(false);
   };
 
   const exportCanvas = async (shapeIds: TLShapeId[]) => {
     if (exportFlight.current) return;
     const editor = editorRef.current;
     if (!editor) return;
-    setExportOpen(false);
-    if (shapeIds.length === 0) {
-      setError("当前没有可导出的可见对象");
-      return;
-    }
+    if (shapeIds.length === 0) return;
     const controller = new AbortController();
     exportFlight.current = controller;
     const signal = privateRequestSignal(controller.signal);
     setExporting(true);
-    setError(null);
+    setExportError(null);
     try {
       const rendered = await renderCanvasExport(editor, shapeIds, {
         background: true,
@@ -880,8 +813,9 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
       link.href = url;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      setExportOpen(false);
     } catch (cause) {
-      if (!signal.aborted) setError(cause instanceof Error ? cause.message : "画布导出失败");
+      if (!signal.aborted) setExportError(userFacingError(cause, "暂时无法导出这次选择。"));
     } finally {
       if (exportFlight.current === controller) {
         exportFlight.current = null;
@@ -942,7 +876,6 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
       }}
       path={lineageOf(graph, sessionNode.id)}
       projectId={projectId}
-      onEnsureConversation={ensureConversation}
       onGraphChange={commitGraph}
       onSavePayload={async (nodeId, payload) => {
         await mutate([{ type: "update_node", nodeId, payload }]);
@@ -1001,9 +934,6 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
             </div>
             {session ? <CanvasShortcutEntry key={`${session.user.id}:${projectId}`} accountId={session.user.id} projectId={projectId}
               canvasReady={Boolean(sourceEditor) && !canvasInitializing && !canvasInitError} functionsReady={functionsReady} onOpen={openShortcut} /> : null}
-            {sync.error ? <div className={styles.canvasSyncNotice} role="status">
-              <span>画布同步异常：{sync.error}</span><Button onClick={sync.retry}>重试同步</Button>
-            </div> : null}
             {runwayPick ? (
               <section className={styles.runwayPicker} aria-label="服装秀选图" data-runway-picker tabIndex={-1}>
                 <div>
@@ -1026,14 +956,15 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                 </Button>
               </section>
             ) : null}
-            {layoutMode === "mobile" && !sidebarOpen && !focusedEditor ? <div className={styles.canvasAssistantEntry}><CanvasAction
-              data-canvas-assistant-entry
-              data-guide="workspace-assistant"
-              data-guide-variant="collapsed"
-              label="展开设计助手" icon="comment"
-              type="button"
-              onClick={event => openAssistant(event.detail === 0 || assistantPointer.current !== "touch")}
-            /></div> : null}
+            {layoutMode === "mobile" && !sidebarOpen && !focusedEditor ? (
+              <div className={styles.canvasAssistantEntry}>
+                <DesignAssistantEntry
+                  variant="collapsed"
+                  panelId={ASSISTANT_PANEL_ID}
+                  onClick={event => openAssistant(event.detail === 0 || assistantPointer.current !== "touch")}
+                />
+              </div>
+            ) : null}
             {!focusedEditor && !(layoutMode === "mobile" && sidebarOpen) ? <CanvasSourceRecovery key={projectId} projectId={projectId} graph={graph}
               editor={sourceEditor}
               canPlace={!canvasInitializing && !canvasInitError && !sourceReadOnly}
@@ -1063,28 +994,35 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                       projectId={projectId}
                       graph={graph}
                       loadDocument={loadEditorDocument}
-                      onEnsureConversation={ensureConversation}
-                      mediaActive={!detailOpen && !generatedFilesOpen && !objectHistoryOpen && !collectionId && !helpOpen && !sketchOpen && !menuTab && !projectWorkspace.active && !(layoutMode === "mobile" && canvasPanelOpen)}
+                      mediaActive={!detailOpen && !generatedFilesOpen && !objectHistoryOpen && !collectionId && !helpOpen && !sketchOpen && !toolsMenuOpen && !projectWorkspace.active && !(layoutMode === "mobile" && canvasPanelOpen)}
                       onEditor={(editor) => { editorRef.current = editor; }}
                       onReady={(handle) => { canvasHandle.current = handle; setSourceEditor(handle?.editor ?? null); }}
                       onGraph={commitGraph}
                       onError={setError}
                       onOpen={runwayPick ? () => {} : openPlacedNode}
-                      onAddMaterial={() => setMenuTab("assets")}
+                      onArtworkGraphRefresh={canvasCanEdit && !detailOpen && !runwayPick ? refreshImageGraph : undefined}
                       toolActions={{
                         onFunctionsReady: setFunctionsReady,
                         projectFunctions: canvasProjectFunctions.map(item => ({
                           ...item,
-                          disabled: (item.id === "canvas-export" && exporting) || (item.id === "fabrics" && sourceReadOnly),
+                          disabled: (item.id === "canvas-export" && exporting) || ((item.id === "fabrics" || item.id === "canvas-freehand") && sourceReadOnly),
                         })),
                         onProjectFunction: async (id) => {
                           if (id === "project-fitting-room") {
-                            const opened = await router.push(fittingRoomHref(projectId, { fromProjectId: projectId }));
-                            if (!opened) throw new Error("画布保存尚未完成，请处理后重试打开试衣间。");
+                            await router.push(fittingRoomHref(projectId, { fromProjectId: projectId }));
                             return;
                           }
                           if (id === "fabrics") {
-                            handleAssetOption("fabric", '[data-guide="workspace-functions"]');
+                            openFabricLibrary('[data-guide="workspace-functions"]');
+                            return;
+                          }
+                          if (id === "canvas-freehand") {
+                            const editor = editorRef.current;
+                            if (!editor || editor.getIsReadonly()) return;
+                            editor.setCurrentTool("draw");
+                            requestAnimationFrame(() => {
+                              if (editorRef.current === editor) editor.focus();
+                            });
                             return;
                           }
                           const item = canvasProjectFunctions.find(item => item.id === id);
@@ -1093,9 +1031,8 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                             setProjectWorkspace(current => ({ active: tab, visited: current.visited.includes(tab) ? current.visited : [...current.visited, tab] }));
                           } else if (id === "project-files") setGeneratedFilesOpen(true);
                           else if (id === "canvas-export" && !exporting) {
-                            const editor = editorRef.current;
-                            if (editor && visibleCanvasShapes(editor).length) { setError(null); setExportOpen(true); }
-                            else setError("当前没有可导出的可见对象");
+                            setExportError(null);
+                            setExportOpen(true);
                           }
                           else if (id === "canvas-help") setHelpOpen(true);
                         },
@@ -1122,80 +1059,52 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                           onAssistantLauncher: setAssistantLauncher,
                         }),
                         onStartConversation: openAssistant,
-                        toolsOpen: menuTab === "tools",
+                        toolsOpen: toolsMenuOpen,
                         collectionsOpen: Boolean(collectionId) || projectWorkspace.active === "planning",
                         onOpenCollections: () => setProjectWorkspace(current => ({ active: "planning", visited: current.visited.includes("planning") ? current.visited : [...current.visited, "planning"] })),
-                        onOpenFabrics: () => handleAssetOption("fabric"),
-                        onOpenSketch: () => handleAssetOption("sketch"),
-                        onUpload: () => handleAssetOption("reference_image"),
-                        onUseTools: () => setMenuTab(current => current === "tools" ? null : "tools"),
-                        referencesPreparing,
-                        onReference: () => {
-                          const canvas = canvasHandle.current;
-                          if (!canvas || referenceFlight.current) return;
-                          const conversation = referenceConversation.current;
-                          const focusInput = assistantPointer.current !== "touch";
-                          referenceFlight.current = true;
-                          setReferencesPreparing(true);
-                          const finish = () => {
-                            referenceFlight.current = false;
-                            setReferencesPreparing(false);
-                          };
-                          void canvas.captureReferences().then((selection) => {
-                            if (canvasHandle.current !== canvas || referenceConversation.current !== conversation) { finish(); return; }
-                            setReferenceRequest({ ...selection, conversationId: conversation, nonce: Date.now(), onConsumed: finish });
-                            openAssistant(focusInput);
-                          }).catch((cause: unknown) => {
-                            finish();
-                            if (canvasHandle.current === canvas) setError(cause instanceof Error ? cause.message : "素材尚未准备好，请重试引用。");
-                          });
+                        onOpenFabrics: () => openFabricLibrary(),
+                        onOpenSketch: () => {
+                          if (sourceReadOnly) return;
+                          setSketchOpen(true);
+                          setToolsMenuOpen(false);
                         },
+                        onUpload: () => {
+                          if (!sourceReadOnly) window.dispatchEvent(new Event("fashion:upload-images"));
+                        },
+                        onUseTools: () => setToolsMenuOpen(current => !current),
                       }}
-                      onSelection={(nodeIds) => {
+                      watchAssistantSelection={watchAssistantSelection}
+                      onSelection={(nodeId, references) => {
                         const creationId = canvasHandle.current?.editor.getOnlySelectedShape()?.meta.canvasCreationId;
                         setFocusedCreationId(typeof creationId === "string" ? creationId : null);
-                        setSelectedId(nodeIds[0] ?? null);
+                        setSelectedId(nodeId);
+                        setCanvasSelection(current => current && isEqual(current, references) ? current : references);
                       }}
                     />}
                 </WorkflowImageInputs>
               </div>
 
-              {menuTab && !sourceReadOnly ? (
+              {toolsMenuOpen && !sourceReadOnly ? (
                 <div className={styles.canvasAddMenu}>
-                    <div className={styles.addPopover} data-workflow-add-menu>
+                    <div className={styles.addPopover} data-workflow-tool-menu>
                       <header>
-                        <strong>
-                          {menuTab === "assets"
-                            ? "添加设计素材"
-                            : "使用设计工具"}
-                        </strong>
-                        <button
+                        <strong>使用设计工具</strong>
+                        <TooltipButton
                           aria-label="关闭菜单"
-                          onClick={() => setMenuTab(null)}
+                          onClick={() => setToolsMenuOpen(false)}
                           type="button"
                         >
                           ×
-                        </button>
+                        </TooltipButton>
                       </header>
-                      {(menuTab === "assets"
-                        ? ASSET_OPTIONS
-                        : TOOL_OPTIONS
-                      ).map((option) => (
+                      {TOOL_OPTIONS.map((option) => (
                         <button
                           key={option.type}
                           onClick={() => {
-                            if (menuTab === "assets")
-                              handleAssetOption(
-                                option.type as WorkflowAssetType,
-                              );
-                            else {
-                              const tool = getWorkflowToolContract(
-                                option.type as WorkflowToolKey,
-                              );
-                              const instances = canvasHandle.current?.selectionInstances() ?? {};
-                              setManualTool({ node: { id: crypto.randomUUID(), kind: "tool", type: option.type as WorkflowToolType, title: option.title, payload: { toolKey: tool.key, toolVersion: tool.version, params: { ...tool.defaults, prompt: "" } }, x: 0, y: 0, status: "ready", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }, inputs: Object.keys(instances), instances });
-                              setMenuTab(null);
-                            }
+                            const tool = getWorkflowToolContract(option.type);
+                            const instances = canvasHandle.current?.selectionInstances() ?? {};
+                            setManualTool({ node: { id: crypto.randomUUID(), kind: "tool", type: option.type, title: option.title, payload: { toolKey: tool.key, toolVersion: tool.version, params: { ...tool.defaults, prompt: "" } }, x: 0, y: 0, status: "ready", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }, inputs: Object.keys(instances), instances });
+                            setToolsMenuOpen(false);
                           }}
                           type="button"
                         >
@@ -1206,27 +1115,26 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                     </div>
                 </div>
               ) : null}
-              {error || notice || manualCommand.pending ? (
+              {error || !manualTool && manualCommand.pending ? (
                 <div
                   aria-live="polite"
-                  className={`${error ? styles.errorNotice : styles.successNotice} ${styles.canvasNotice} ${styles.workspaceNotice}`}
+                  className={`${error ? styles.errorNotice : ""} ${styles.canvasNotice} ${styles.workspaceNotice}`}
                   role={error ? "alert" : "status"}
                 >
-                  {error ? userFacingError(error) : notice ?? "上一次工具操作尚未确认，可继续处理原操作。"}
-                  {manualCommand.pending ? <Button disabled={retryingManual} onClick={() => {
+                  {error ? userFacingError(error) : "上一次工具操作尚未确认。"}
+                  {!manualTool && manualCommand.pending ? <Button disabled={retryingManual} onClick={() => {
                     setRetryingManual(true);
-                    void manualCommand.execute().then(result => { commitGraph(result.graph); setManualTool(null); setError(null); setNotice("原操作已恢复"); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "恢复未完成")).finally(() => setRetryingManual(false));
+                    void manualCommand.execute().then(result => { commitGraph(result.graph); setError(null); }).catch((cause: unknown) => setError(userFacingError(cause, "暂时无法确认上一次操作。"))).finally(() => setRetryingManual(false));
                   }}>{retryingManual ? "正在恢复…" : "重试原工具操作"}</Button> : null}
-                  <button
+                  <TooltipButton
                     aria-label="关闭提示"
                     onClick={() => {
                       setError(null);
-                      setNotice(null);
                     }}
                     type="button"
                   >
                     ×
-                  </button>
+                  </TooltipButton>
                 </div>
               ) : null}
             </div>
@@ -1252,7 +1160,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
             {manualTool ? <WorkflowDetailWorkspace open title={manualTool.node.title} status="ready" origin={null} dirty={false} onClose={() => setManualTool(null)}>
               <ToolSettings key={manualTool.node.id} draftMode readOnly={false} node={manualTool.node} graph={graph} projectId={projectId} referenceNodeIds={manualTool.inputs}
                 inputs={manualTool.inputs.length || (manualTool.node.type === "generate_design" ? 1 : 0)}
-                onGraphChange={commitGraph} onEnsureConversation={ensureConversation} setError={setError}
+                onGraphChange={commitGraph} setError={setError}
                 onSavePayload={async (_id, payload) => { setManualTool((current) => current ? { ...current, node: { ...current.node, payload } } : current); }}
                 onExecute={async () => {
                   await canvasHandle.current?.flush();
@@ -1264,7 +1172,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                     const port = node ? workflowInputPorts(node.type, toolKey)[0] : undefined;
                     return port ? [{ nodeId: id, port }] : [];
                   });
-                  const result = await manualCommand.execute({ type: "run_tool", mutationId: manualTool.node.id, toolKey, title: manualTool.node.title, parameters, inputs, conversationId: await ensureConversation() });
+                  const result = await manualCommand.execute({ type: "run_tool", mutationId: manualTool.node.id, toolKey, title: manualTool.node.title, parameters, inputs });
                   commitGraph(result.graph); setManualTool(null);
                 }} />
             </WorkflowDetailWorkspace> : null}
@@ -1281,7 +1189,6 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
               {detailSessions.map((id) => {
                 const sessionNode = graph.nodes.find((node) => node.id === id);
                 if (!sessionNode) return null;
-                const baseline = detailBaseline(sessionNode);
                 const dirty = draftStore.ownerDirty(id);
                 const conflict = draftStore.ownerConflict(id);
                 const editable = !sourceReadOnly && (
@@ -1291,6 +1198,10 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                 const imageAssetId = !editSketch && isWorkflowImageAsset(sessionNode)
                   ? sessionNode.payload.assetId
                   : null;
+                // Image drafts belong to immutable pixels, even when the artwork is renamed.
+                const baseline = imageAssetId
+                  ? JSON.stringify([imageAssetId])
+                  : JSON.stringify([sessionNode.title, sessionNode.payload, sessionNode.canEditPayload, sessionNode.canForkPayload, sessionNode.status]);
                 const discard = async () => {
                   await discardWorkspaceDrafts(key => {
                     const [accountId, draftProjectId, , objectKey] = JSON.parse(key) as string[];
@@ -1405,6 +1316,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                               <WorkflowAssetWorkspace
                                 embedded
                                 assetId={imageAssetId}
+                                current={sessionNode}
                                 entryRequest={assetHistoryRequest?.nodeId === id && assetHistoryRequest.assetId === imageAssetId ? assetHistoryRequest : undefined}
                                 active={detailOpen && inspectedId === id}
                                 canEdit={!conflict && imageEditable}
@@ -1414,7 +1326,10 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                                   discard,
                                 } : undefined}
                                 open
+                                visitedThisOpening={id in imageVisits}
+                                initialTool={imageVisits[id] ?? undefined}
                                 projectId={projectId}
+                                edges={graph.edges}
                                 tasks={graph.nodes.filter(
                                   (node) =>
                                     node.kind === "tool" &&
@@ -1426,15 +1341,15 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                                     ),
                                 )}
                                 candidates={graph.nodes.filter(isWorkflowImageAsset)}
+                                swatches={graph.nodes.filter(node => node.type === "swatch")}
                                 onSelectAsset={setWorkspaceAssetId}
                                 onRestoredAsset={({ graph: restoredGraph, assetId }) => {
                                   commitGraph(restoredGraph);
                                   setWorkspaceAssetId(assetId);
                                 }}
                                 onClose={closeSession}
-                                onEnsureConversation={ensureConversation}
                                 onPrepareAssistantFeedback={prepareAssistantFeedback}
-                                onGraphRefresh={commitGraph}
+                                onGraphRefresh={refreshImageGraph}
                               />
                             </BoardProjectContext.Provider>
                           </>
@@ -1523,8 +1438,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                   handle.applyResult(result.canvas, result.graph);
                   await handle.flushLayout(); signal.throwIfAborted();
                 }}
-                referenceRequest={referenceRequest}
-                referencesPreparing={referencesPreparing}
+                canvasSelection={watchAssistantSelection ? canvasSelection : null}
                 onExecution={() => window.dispatchEvent(new Event("fashion-creations:refresh"))}
                 onBeforeSend={async (ids, instances) => {
                   const canvas = canvasHandle.current;
@@ -1557,25 +1471,8 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                     setWorkspaceAssetId(node.payload.assetId);
                   else openDetails(nodeId);
                 }}
-                onConversationChange={changeAssistantConversation}
-                onAddMaterial={() => {
-                  if (sourceReadOnly) return;
-                  setMobileView("canvas");
-                  if (layoutMode === "mobile" || layoutMode === "overlay") setSidebarOpen(false);
-                  setMenuTab("assets");
-                  requestAnimationFrame(() =>
-                    document
-                      .querySelector<HTMLElement>(
-                        "[data-workflow-add-menu] > button",
-                      )
-                      ?.focus(),
-                  );
-                }}
                 onGraphChange={commitGraph}
-                onNotice={setNotice}
-                onError={setError}
                 projectId={projectId}
-                selected={selected}
                 onLocate={(nodeId) => {
                   if (layoutMode === "mobile" || layoutMode === "overlay") { setMobileView("canvas"); setSidebarOpen(false); }
                   canvasHandle.current?.locate(nodeId);
@@ -1606,27 +1503,10 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
               </div>
             </div>
           </Dialog>
-        {draftType &&
-        draftType !== "reference_image" &&
-        draftType !== "sketch" ? (
-          <WorkflowMaterialEntry
-            key={draftType}
-            type={draftType}
-            initialTitle={
-              ASSET_OPTIONS.find((item) => item.type === draftType)?.title ??
-              "参考素材"
-            }
-            busy={busy}
-            onClose={() => setDraftType(null)}
-            onAdd={async (title, payload) => {
-              await addMaterial(draftType, title, payload);
-            }}
-          />
-        ) : null}
-        {fabricLibraryTrigger ? (
+        {fabricLibrary ? (
           <WorkflowFabricDialog
-            returnFocusSelector={fabricLibraryTrigger}
-            onClose={() => setFabricLibraryTrigger(null)}
+            returnFocusSelector={fabricLibrary.returnFocusSelector}
+            onClose={() => setFabricLibrary(null)}
             onOpenLibrary={async () => {
               const params = new URLSearchParams({ from: "board", boardId: projectId });
               const opened = await router.push(`/fabrics?${params}`);
@@ -1639,22 +1519,23 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                 text: "",
                 ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
               });
-              setFabricLibraryTrigger(null);
+              setFabricLibrary(null);
             }}
           />
         ) : null}
-        {exportOpen && sourceEditor ? <CanvasExportDialog editor={sourceEditor} onClose={() => setExportOpen(false)} onExport={ids => void exportCanvas(ids)} /> : null}
+        {exportOpen && sourceEditor ? <CanvasExportDialog editor={sourceEditor} busy={exporting} error={exportError} onClose={() => setExportOpen(false)} onExport={ids => void exportCanvas(ids)} /> : null}
           <Dialog open={helpOpen} label="工作室使用帮助" onClose={() => setHelpOpen(false)}
             returnFocusSelector='[data-guide="workspace-functions"]' className={`${panelStyles.picker} ${panelStyles.help}`}>
             <div className={panelStyles.frame}>
               <CanvasPanelHeader title="画布操作说明" closeLabel="关闭画布操作说明" onClose={() => setHelpOpen(false)} />
               <div className={panelStyles.body}>
                 <dl className={panelStyles.helpTopics}>
-                  <div><dt>引用素材</dt><dd>添加图片、草图或面料后，选中对象并点击「引用到助手」。</dd></div>
+                  <div><dt>引用素材</dt><dd>单击或框选画布素材，设计助手会在草稿中显示所选素材。也可以从输入框的「添加引用」选择项目素材。</dd></div>
                   <div><dt>生成与改图</dt><dd>向助手发送明确的生成或修改要求。双击画布中的图片可打开工具与版本历史。</dd></div>
-                  <div><dt>移动与选择</dt><dd>按住空格拖动画布，拖动空白处框选，按住 Shift 加选对象。</dd></div>
+                  <div><dt>移动与选择</dt><dd>按住空格拖动画布，拖动空白处框选，按住 Shift 加选对象。按 <kbd>Shift+1</kbd> 查看全图。</dd></div>
+                  <div><dt>撤销与重做</dt><dd>在画布上按 <kbd>Ctrl+Z</kbd>（Mac <kbd>⌘Z</kbd>）撤销上一步编辑，按 <kbd>Ctrl+Shift+Z</kbd>（Mac <kbd>⌘⇧Z</kbd>）重做。</dd></div>
                   <div><dt>整理画布</dt><dd>在「画布对象」中定位、锁定或隐藏素材。移除摆放后，原作品仍保存在项目里。</dd></div>
-                  <div><dt>查看与导出成果</dt><dd>在「生成文件」中预览和下载项目成果。「导出画布 PNG」可将整张画布、所选对象或一个画框下载到本机。</dd></div>
+                  <div><dt>查看与导出成果</dt><dd>在「生成文件」中预览和下载项目成果。「导出画布 PNG」可将整张画布或所选对象下载到本机。</dd></div>
                 </dl>
               </div>
               <footer className={panelStyles.helpActions}>

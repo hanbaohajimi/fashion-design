@@ -4,7 +4,7 @@ import { elementBox, prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { useCanvasPhotograph } from "./canvas-photo-fixture";
 
 for (const width of [1440, 960]) {
-  test(`${width}px 桌面圆形按钮开合当前对话并保留草稿`, async ({ page }) => {
+  test(`${width}px 桌面珠光助手入口开合当前对话并保留草稿`, async ({ page }) => {
     const hasHistory = width === 960;
     const state = await prepareZhiya(page, { count: 1, history: hasHistory, realClock: true, viewport: { width, height: 900 } });
     await useCanvasPhotograph(page);
@@ -12,9 +12,11 @@ for (const width of [1440, 960]) {
 
     const toolbar = page.getByRole("complementary", { name: "工具条", exact: true });
     const launcher = toolbar.getByRole("button", { name: "设计助手", exact: true });
-    const launcherIcon = launcher.locator('[data-bottom-toolbar-icon="assistant"]');
-    await expect(launcher).toHaveText("");
-    await expect(launcherIcon).toHaveCount(1);
+    const orb = launcher.locator("[data-render-mode]");
+    await expect(launcher).toHaveText("设计助手");
+    await expect(orb).toHaveAttribute("aria-hidden", "true");
+    await expect(orb).toHaveCSS("width", "40px");
+    await expect(orb).toHaveCSS("height", "40px");
     await expect(launcher).toHaveAttribute("aria-expanded", "false");
     await expect(launcher).toBeInViewport({ ratio: 1 });
     const collapsedBackground = await launcher.evaluate(button => getComputedStyle(button).backgroundColor);
@@ -22,21 +24,24 @@ for (const width of [1440, 960]) {
     const toolbarBox = await elementBox(toolbar);
     const gap = launcherBox.x - toolbarBox.x - toolbarBox.width;
     expect(gap).toBeCloseTo(12, 0);
-    expect(launcherBox.y).toBeCloseTo(toolbarBox.y, 0);
-    expect(launcherBox.height).toBeCloseTo(toolbarBox.height, 0);
-    expect(launcherBox.width).toBeCloseTo(toolbarBox.height, 0);
-    await expect(launcher).toHaveCSS("border-radius", "50%");
-    await expect(launcherIcon).toHaveCSS("width", "22px");
-    await expect(launcherIcon).toHaveCSS("height", "22px");
+    expect(launcherBox.y + launcherBox.height / 2).toBeCloseTo(toolbarBox.y + toolbarBox.height / 2, 0);
+    expect(launcherBox.height).toBe(48);
+    expect(launcherBox.width).toBeGreaterThan(launcherBox.height);
+    await expect(launcher).toHaveCSS("gap", "8px");
     await expect(page.locator("[data-zhiya]")).toHaveCount(0);
 
     await mkdir("output/canvas-toolbar", { recursive: true });
     await page.screenshot({ path: `output/canvas-toolbar/desktop-assistant-closed-${width}.png`, animations: "disabled" });
     if (width === 1440) {
+      await page.screenshot({
+        path: "output/canvas-toolbar/assistant-orb-toolbar.png",
+        clip: { x: toolbarBox.x - 16, y: toolbarBox.y - 12, width: launcherBox.x + launcherBox.width - toolbarBox.x + 32, height: toolbarBox.height + 24 },
+      });
       await launcher.click();
     } else {
       await launcher.focus();
-      await expect(page.getByRole("tooltip")).toHaveText("设计助手");
+      expect(await launcher.evaluate(button => button.closest("[data-warm-tooltip-trigger], [title]") === null)).toBe(true);
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
       await launcher.press("Enter");
     }
     const assistant = page.locator("#workflow-design-assistant");
@@ -48,9 +53,9 @@ for (const width of [1440, 960]) {
     await expect(input).toBeFocused();
     await expect(launcher).toHaveAttribute("aria-expanded", "true");
     expect(await elementBox(launcher)).toEqual(launcherBox);
-    const selectedBackground = "rgb(238, 243, 232)";
     await page.mouse.move(0, 0);
-    await expect(launcher).toHaveCSS("background-color", selectedBackground);
+    await expect(launcher).not.toHaveCSS("background-color", collapsedBackground);
+    const selectedBackground = await launcher.evaluate(button => getComputedStyle(button).backgroundColor);
     await page.screenshot({ path: `output/canvas-toolbar/desktop-assistant-open-${width}.png`, animations: "disabled" });
     await launcher.hover();
     await expect(launcher).toHaveCSS("background-color", selectedBackground);
@@ -62,7 +67,7 @@ for (const width of [1440, 960]) {
     await expect(launcher).toHaveAttribute("aria-expanded", "false");
     await page.mouse.move(0, 0);
     await expect(launcher).toHaveCSS("background-color", collapsedBackground);
-    await launcher.press("Enter");
+    await launcher.press("Space");
     await expect(input).toBeFocused();
     await expect(input).toHaveValue("保留这份尚未发送的设计草稿");
     if (hasHistory) await expect(existingReply).toBeVisible();
@@ -122,8 +127,8 @@ test("图标提示支持悬停快速切换、键盘立即显示与Escape关闭",
   await prepare(page);
   await page.getByRole("button", { name: "全部功能模块", exact: true }).hover();
   await expect(page.getByRole("tooltip")).toHaveText("全部功能模块");
-  await page.getByRole("button", { name: "更多白板操作", exact: true }).hover();
-  await expect(page.getByRole("tooltip")).toHaveText("更多白板操作", { timeout: 300 });
+  await page.getByRole("button", { name: "打开面料库", exact: true }).hover();
+  await expect(page.getByRole("tooltip")).toHaveText("面料素材库", { timeout: 300 });
   await page.screenshot({ path: "output/canvas-toolbar/warm-tooltip.png", animations: "disabled" });
   await page.keyboard.press("Escape"); await expect(page.getByRole("tooltip")).toHaveCount(0);
   await page.mouse.move(900, 700);

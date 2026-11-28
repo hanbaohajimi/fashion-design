@@ -13,14 +13,17 @@ import { runwayShowFixture } from "./runway-test-fixtures";
 import { beginCreate, clearCreate, mergeShowDraft, readCreateReceipt, type ShowDraft } from "./runway-draft-recovery";
 
 vi.mock("./runway-api", () => ({ fetchRunwayShow: vi.fn(), saveRunwayShow: vi.fn() }));
-beforeEach(() => { vi.resetAllMocks(); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const scope = (accountId: string) => ({ accountId, projectId: "project-1", editor: "studio:runway" });
 function mount(accountId: string, existing?: RunwayShowView) {
   const saved = vi.fn();
   const view = render(<DraftScopeProvider scope={scope(accountId)}>
-    <RunwayDraftEditor projectId="project-1" data={studioFixture()} existing={existing} canEdit musicAvailable
+    <RunwayDraftEditor projectId="project-1" data={studioFixture()} existing={existing} canEdit
       onDirty={vi.fn()} onSaved={vi.fn()} beforeChange={vi.fn()} onSavedShow={saved}
       onPickReference={(_, apply) => apply(["asset-front"])} />
   </DraftScopeProvider>);
@@ -28,6 +31,39 @@ function mount(accountId: string, existing?: RunwayShowView) {
 }
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name, { exact: true }), { target: { value } });
+
+it("恢复旧的未提交新秀草稿，首次保存时使用默认配乐", async () => {
+  const owner = scope("previous-runway-draft");
+  const key = JSON.stringify([owner.accountId, owner.projectId, owner.editor, "new"]);
+  const baseline: ShowDraft = { title: "新服装秀", draft: { prompt: "", modelCount: 6, withMusic: false, inputs: [] } };
+  const draft = { ...baseline, draft: { ...baseline.draft, prompt: "在庭院依次展示六套造型" } };
+  await draftRepository.write({ key, accountId: owner.accountId, baseline: JSON.stringify(baseline), value: draft }, 0);
+  vi.mocked(saveRunwayShow).mockImplementation(async (_id, value) => runwayShowFixture({ ...value, runs: [] }));
+  const view = mount(owner.accountId);
+
+  await waitFor(() => expect((screen.getByLabelText("秀场需求") as HTMLTextAreaElement).value).toBe(draft.draft.prompt));
+  await waitFor(() => expect(button("保存需求").disabled).toBe(false));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(button("保存需求"));
+  await waitFor(() => expect(view.saved).toHaveBeenCalledOnce());
+  expect(vi.mocked(saveRunwayShow).mock.calls[0]?.[1]).toEqual({ ...draft, draft: { ...draft.draft, withMusic: true } });
+});
+
+it("确认旧创建回执时，沿用原请求中的无配乐参数", async () => {
+  const owner = scope("previous-runway-receipt");
+  const draft = { ...runwayShowFixture().draft, withMusic: false };
+  await beginCreate(owner, { title: "旧的创建请求", draft, requestKey: "previous-create" });
+  vi.mocked(saveRunwayShow).mockImplementation(async (_id, value) => runwayShowFixture({ ...value, runs: [] }));
+  const view = mount(owner.accountId);
+
+  const confirm = await screen.findByRole("button", { name: "确认原创建请求" });
+  change("服装秀名称", "旧的创建请求");
+  change("秀场需求", draft.prompt);
+  change("出场人数", String(draft.modelCount));
+  fireEvent.click(confirm);
+  await waitFor(() => expect(view.saved).toHaveBeenCalledOnce());
+  expect(saveRunwayShow).toHaveBeenCalledWith(owner.projectId, { title: "旧的创建请求", draft }, "previous-create", undefined);
+});
 
 it("同类素材冲突区分来源类型和顺序，保留另一方未冲突的素材修改", () => {
   const base = runwayShowFixture({ runs: [] });

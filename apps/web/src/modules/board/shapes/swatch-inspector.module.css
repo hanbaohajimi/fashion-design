@@ -1,11 +1,99 @@
-.dialog { width: min(420px, calc(100vw - 32px)); }
-.fields { display: grid; grid-template-columns: minmax(72px, .6fr) minmax(0, 1fr); gap: 16px; }
-.sample { position: relative; min-height: 108px; border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); }
-.sample input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.sample input:disabled { cursor: default; }
-.sample:focus-within { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
-.inputs { display: grid; gap: 8px; }
-.inputs input { width: 100%; }
-.inputs input:first-child { font-variant-numeric: tabular-nums; }
-.invalid { color: var(--color-error); font-size: 12px; }
-.utilities { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+
+.picker {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.colorWheel {
+  position: relative;
+  justify-self: center;
+  width: min(100%, clamp(128px, 36vh, 224px));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    linear-gradient(rgb(0 0 0 / var(--picker-shade)), rgb(0 0 0 / var(--picker-shade))),
+    radial-gradient(circle closest-side, white, rgb(255 255 255 / 0)),
+    conic-gradient(in srgb, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  cursor: crosshair;
+  forced-color-adjust: none;
+  touch-action: none;
+  user-select: none;
+}
+
+.colorWheel:focus-visible,
+.brightness input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 3px;
+}
+
+.colorMarker {
+  position: absolute;
+  top: var(--picker-y);
+  left: var(--picker-x);
+  width: 14px;
+  height: 14px;
+  border: 2px solid white;
+  border-radius: 50%;
+  outline: 1px solid black;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.brightness {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  row-gap: var(--space-1);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+
+.brightnessValue {
+  color: var(--color-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.brightness input {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: var(--control-height-compact);
+  margin: 0;
+  border-radius: var(--radius-sm);
+  accent-color: var(--color-action);
+  cursor: pointer;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.fields input {
+  width: 100%;
+  min-width: 0;
+}
+
+.hex {
+  font-variant-numeric: tabular-nums;
+}
+
+.sample {
+  width: var(--control-height);
+  height: var(--control-height);
+  margin-top: calc(1.5em + var(--space-2));
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+  forced-color-adjust: none;
+}
+
+.utilities {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}

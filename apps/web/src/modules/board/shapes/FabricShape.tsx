@@ -2,6 +2,7 @@ import { BaseBoxShapeUtil, Rectangle2d, type RecordProps, T, useEditor, useSvgEx
 import { useState } from "react";
 import { FABRIC_SHAPE_TYPE, type FabricShape } from "./shape-types";
 import { CanvasImageSurface } from "./CanvasImageSurface";
+import { imageDisplayTitle } from "../image-display-title";
 import { imageContentBounds } from "./image-presentation";
 import { preparedCanvasImage } from "../workflow/canvas-export-images";
 import { readCanvasImageDimensions } from "../workflow/canvas-image-sizing";
@@ -33,7 +34,7 @@ function FabricShapeContent({ shape }: { readonly shape: FabricShape }) {
   const exporting = Boolean(useSvgExportContext());
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
-  return <CanvasImageSurface shapeId={shape.id} title={shape.props.title || "面料图片"} bounds={fabricBounds(shape)}
+  return <CanvasImageSurface shapeId={shape.id} title={imageDisplayTitle(shape.props.title || "面料图片")} bounds={fabricBounds(shape)}
     pixelWidth={shape.props.pixelWidth} pixelHeight={shape.props.pixelHeight}
     nodeId={typeof shape.meta.canvasNodeId === "string" ? shape.meta.canvasNodeId : undefined}>
     {shape.props.thumbnailUrl && !failed ? (

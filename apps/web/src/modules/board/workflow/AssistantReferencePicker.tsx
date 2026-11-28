@@ -17,15 +17,13 @@ interface PickerProps {
   readonly graph: WorkflowGraph;
   readonly selectedIds: readonly string[];
   readonly onApply: (ids: readonly string[]) => void;
-  readonly onAddMaterial: () => void;
   readonly onClose: () => void;
-  readonly onAfterClose?: (() => void) | undefined;
 }
 
 const PAGE_SIZE = 40;
 type Preview = { pictures: PreviewPicture[]; index: number; origin: HTMLButtonElement; keyboard: boolean };
 
-export function AssistantReferencePicker({ open = true, onAfterClose, ...props }: PickerProps) {
+export function AssistantReferencePicker({ open = true, ...props }: PickerProps) {
   // MotionDialog mounts this content only while visible, including its closing transition.
   const [wasOpen, setWasOpen] = useState(open);
   const [session, setSession] = useState(0);
@@ -33,13 +31,13 @@ export function AssistantReferencePicker({ open = true, onAfterClose, ...props }
     setWasOpen(open);
     if (open) setSession(session + 1);
   }
-  return <Dialog open={open} label="添加引用" onClose={props.onClose} onAfterClose={onAfterClose}
+  return <Dialog open={open} label="添加引用" onClose={props.onClose}
     returnFocusSelector="#workflow-design-assistant [data-guide='workspace-reference']" className={ui.referencePicker}>
     <ReferencePickerContents key={session} {...props} />
   </Dialog>;
 }
 
-function ReferencePickerContents({ graph, selectedIds, onApply, onAddMaterial, onClose }: PickerProps) {
+function ReferencePickerContents({ graph, selectedIds, onApply, onClose }: PickerProps) {
   const [ids, setIds] = useState(() => [...new Set(selectedIds)]);
   const [query, setQuery] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
@@ -123,7 +121,7 @@ function ReferencePickerContents({ graph, selectedIds, onApply, onAddMaterial, o
           onChange={event => toggle(node.id, event.target.checked)} />
         <AssistantReferencePreview node={node} lazy />
         <span className={ui.referenceCaptionText}>
-          <strong title={label}>{label}</strong>
+          <strong>{label}</strong>
           <small>{type}{number !== undefined && <span className={ui.pickerOrdinal} id={description + "-order"}>已选第 {number} 项</span>}</small>
           {detail && <span className={ui.referenceDetail} id={description}>{referenceExcerpt(detail, selectedOnly ? [] : words)}</span>}
         </span>
@@ -166,7 +164,6 @@ function ReferencePickerContents({ graph, selectedIds, onApply, onAddMaterial, o
       </div>
     </div>
     <footer className={ui.pickerFooter}>
-      <Button onClick={onAddMaterial}>去添加素材</Button>
       <Button variant="primary" disabled={selected.length > MAX_ASSISTANT_REFERENCES}
         onClick={() => onApply(selected.map(entry => entry.node.id))}>使用所选引用</Button>
     </footer>

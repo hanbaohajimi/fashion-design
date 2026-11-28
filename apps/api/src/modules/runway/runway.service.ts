@@ -1,4 +1,4 @@
-import { amuxClaudeClientConfigFromEnv, ARK_IMAGE_MODEL, ARK_VIDEO_MODEL } from "@fashion/ai";
+import { amuxClaudeClientConfigFromEnv, ARK_IMAGE_MODEL } from "@fashion/ai";
 import {
   Prisma,
   type PrismaClient,
@@ -105,7 +105,7 @@ function runwayProviderMode(): RunwayCapabilities["mode"] {
   return null;
 }
 function runwayMusicEnabled(): boolean {
-  return ["true", "1", "yes"].includes(process.env.RUNWAY_MUSIC_ENABLED?.trim().toLowerCase() ?? "");
+  return ["true", "1", "yes"].includes((process.env.RUNWAY_MUSIC_ENABLED || "true").trim().toLowerCase());
 }
 const mediaStage: Record<string, RunwayStage> = {
   model: "prepare",
@@ -988,7 +988,8 @@ export class RunwayService {
       imageModel: ARK_IMAGE_MODEL,
       visionModel: process.env.RUNWAY_VISION_MODEL || "gpt-4o",
       videoProvider: "ark",
-      videoModel: ARK_VIDEO_MODEL,
+      videoModel: "doubao-seedance-2-5-260628",
+      videoResolution: "1080p",
       musicProvider: musicEnabled ? musicProvider : null,
       musicModel: musicEnabled ? musicModel : null,
       ...(musicEnabled && musicProvider === "volcengine"

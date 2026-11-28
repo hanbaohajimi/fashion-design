@@ -4,6 +4,7 @@ import { prepareNodeEntry } from "./node-entry-fixture";
 import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
 import { PROJECT } from "../visual/fixtures";
 import { generatedVideoBytes } from "./generated-media-fixture";
+import { openCanvasFunction } from "./canvas-function-navigation";
 
 test.setTimeout(90000);
 async function add(page: Page, kind: "文本" | "图片" | "视频") {
@@ -12,6 +13,43 @@ async function add(page: Page, kind: "文本" | "图片" | "视频") {
   if ((page.viewportSize()?.width ?? 0) >= 768) expect(await menu.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
   await page.getByRole("group", { name: "添加节点选项", exact: true }).getByRole("button", { name: kind, exact: true }).click();
 }
+
+test("窄桌面创作记录读取失败不挡住项目菜单，打开历史时就地反馈", async ({ page }) => {
+  test.setTimeout(30_000);
+  const state = await prepareNodeEntry(page, 1024);
+  await loadZhiya(page);
+  await add(page, "图片");
+  await expect.poll(() => state.items.length).toBe(1);
+  const id = state.items[0]?.id;
+  await expect.poll(() => state.saves.some(save => JSON.stringify(save.snapshot).includes(String(id)))).toBe(true);
+  let recordsAvailable = false;
+  await page.route(`**/api/projects/${PROJECT}/canvas/creations`, route =>
+    route.request().method() === "GET" && !recordsAvailable
+      ? route.fulfill({ status: 503, json: { message: "后台创作记录读取失败" } }) : route.fallback());
+  const failedRead = page.waitForResponse(response => response.url().endsWith("/canvas/creations") && response.status() === 503);
+  await page.reload();
+  await failedRead;
+  const project = page.getByRole("button", { name: "项目菜单", exact: true });
+  await project.click();
+  await expect(page.getByRole("button", { name: "全部项目", exact: true })).toBeVisible();
+  await expect(page.getByText("后台创作记录读取失败", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("暂时无法查看创作记录。", { exact: true })).toHaveCount(0);
+  await project.click();
+  const node = page.locator(`[data-creation-id="${id}"]`);
+  await expect(node).toBeVisible();
+  const bounds = await node.boundingBox();
+  if (!bounds) throw new Error("图片节点缺少画布坐标");
+  await page.mouse.click(bounds.x + 16, bounds.y + 16);
+  await openCanvasFunction(page, "创作历史");
+  const history = page.getByRole("dialog", { name: "创作历史", exact: true });
+  await expect(history.getByRole("status")).toHaveText("暂时无法查看创作记录。");
+  await expect(history.getByRole("button", { name: "关闭", exact: true })).toBeInViewport({ ratio: 1 });
+  await mkdir("output/playwright/canvas-notices", { recursive: true });
+  await page.screenshot({ path: "output/playwright/canvas-notices/creation-history.png", animations: "disabled" });
+  recordsAvailable = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(history).toContainText("这个节点还没有创作记录。");
+});
 
 test("建项时的第一条消息原样进入助手草稿并由用户发送", async ({ page }) => {
   await prepareZhiya(page, { count: 0, realClock: true });

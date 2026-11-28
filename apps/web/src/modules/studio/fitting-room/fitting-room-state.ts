@@ -11,13 +11,19 @@ export const fittingCategories: Record<WardrobeCategory, string> = {
 };
 
 /** Omitting default view settings preserves the baseline of existing IndexedDB drafts. */
-export function storedFittingDraft({ grade, framing, ...selection }: FittingDraft) {
-  return { ...selection, ...(grade === "daylight" ? {} : { grade }), ...(framing === "full" ? {} : { framing }) };
+export function storedFittingDraft({ grade, framing, ...selection }: FittingDraft, retainEmpty = false) {
+  return {
+    ...selection,
+    ...(grade === "daylight" ? {} : { grade }),
+    ...(framing === "full" ? {} : { framing }),
+    // Keep an intentional empty selection distinct from a missing draft.
+    ...(retainEmpty && !selection.items.length ? { keepEmpty: true } : {}),
+  };
 }
 
-export function fittingDraftFrom(value: unknown): FittingDraft {
-  const draft = fittingDraftSchema.safeParse(value);
-  return draft.success ? draft.data : emptyFittingDraft;
+export function fittingDraftFrom(value: unknown): FittingDraft | undefined {
+  const draft = fittingDraftSchema.strip().safeParse(value);
+  return draft.success ? draft.data : undefined;
 }
 
 export function categoriesConflict(first: WardrobeCategory, second: WardrobeCategory) {

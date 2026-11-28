@@ -39,7 +39,7 @@ import type {
 } from "./workflow-runtime.schemas";
 import { compileWorkflowProposal, compileWorkflowAction, workflowActionFingerprint, type WorkflowAction, type WorkflowToolPlan } from "./workflow-planner";
 import { WorkflowCoordinator } from "./workflow-coordinator";
-import { buildImageFeedbackRequest } from "./image-feedback";
+import { buildImageFeedbackRequest, buildPointCommentRequest } from "./image-feedback";
 
 import { WORKFLOW_RUNTIME_DB } from "./workflow-runtime.tokens";
 export { WORKFLOW_RUNTIME_DB } from "./workflow-runtime.tokens";
@@ -492,6 +492,8 @@ export class WorkflowRuntimeService {
       if (!tool) continue;
       const operations: Operation[] = [];
       if (task.status === "succeeded") {
+        const parentAssetId = text(object(snapshot.request).parentAssetId);
+        const lineage = parentAssetId ? { parentAssetId } : {};
         const images = object(task.output).images;
         if (Array.isArray(images)) for (const [index, value] of images.entries()) {
           const image = object(value);
@@ -502,13 +504,13 @@ export class WorkflowRuntimeService {
           const independentReference = matchingNodes.find((node) => !graph.edges.some((edge) => edge.targetNodeId === node.id));
           if (independentReference) {
             operations.push({ type: "add_edge", edge: { id: randomUUID(), sourceNodeId: tool.id, targetNodeId: independentReference.id, sourcePort: "out", targetPort: "source" } });
-            operations.push({ type: "update_node", nodeId: independentReference.id, status: "completed", payload: { ...object(independentReference.payload), generationTaskId: task.id, attemptId: attempt.id, executionId: attempt.executionId } });
+            operations.push({ type: "update_node", nodeId: independentReference.id, status: "completed", payload: { ...object(independentReference.payload), ...lineage, generationTaskId: task.id, attemptId: attempt.id, executionId: attempt.executionId } });
             continue;
           }
           const outputId = stableMutationId(`workflow:output:${attempt.id}:${assetId}`);
           const existingOutputs = graph.edges.filter((edge) => edge.sourceNodeId === tool.id).length + operations.filter((operation) => operation.type === "add_node").length;
           const outputPosition = availableNodePosition(graph, operations, { kind: "asset", type: "candidate" }, tool.x + 340, tool.y + existingOutputs * 350);
-          operations.push({ type: "add_node", node: { id: outputId, kind: "asset", type: "candidate", title: `生成图 ${String.fromCharCode(65 + existingOutputs + index)}`, payload: { assetId, imageUrl: `/api/design-assets/${encodeURIComponent(assetId)}/content`, thumbnailUrl: `/api/design-assets/${encodeURIComponent(assetId)}/thumbnail`, generationTaskId: task.id, attemptId: attempt.id, executionId: attempt.executionId, width: image.width, height: image.height, ...creationPlacement(tool.payload) }, ...outputPosition, status: "completed" } });
+          operations.push({ type: "add_node", node: { id: outputId, kind: "asset", type: "candidate", title: `生成图 ${String.fromCharCode(65 + existingOutputs + index)}`, payload: { assetId, ...lineage, imageUrl: `/api/design-assets/${encodeURIComponent(assetId)}/content`, thumbnailUrl: `/api/design-assets/${encodeURIComponent(assetId)}/thumbnail`, generationTaskId: task.id, attemptId: attempt.id, executionId: attempt.executionId, width: image.width, height: image.height, ...creationPlacement(tool.payload) }, ...outputPosition, status: "completed" } });
           operations.push({ type: "add_edge", edge: { id: stableMutationId(`workflow:output-edge:${attempt.id}:${assetId}`), sourceNodeId: tool.id, targetNodeId: outputId, sourcePort: "out", targetPort: "source" } });
         }
       }
@@ -742,7 +744,7 @@ export class WorkflowRuntimeService {
       try { prompt += `\n${imageTextEditPrompt(params.textEdits)}`; }
       catch { throw new BadRequestException("文字修改内容或区域不合法，请检查文案长度和选区"); }
     }
-    let annotations: unknown[] | undefined;
+    let annotations: unknown[] | undefined = params.intent === "markup" && Array.isArray(params.annotations) ? params.annotations : undefined;
     let markers: ReturnType<typeof buildImageFeedbackRequest>["markers"] | undefined;
     if (params.intent === "outpaint") {
       const frame = object(params.outpaint);
@@ -752,17 +754,15 @@ export class WorkflowRuntimeService {
     }
     if (params.intent === "feedback") {
       if (!sourceAsset) throw new BadRequestException("按意见修改需要原图");
-      const saved = await this.database.imageAssetFeedback.findUnique({ where: { assetId: sourceAsset.id } });
-      if (!saved || saved.revision !== params.feedbackRevision) throw new ConflictException("标注已更新，请重新保存并提交");
-      const feedback = imageFeedbackSchema.parse({ ...object(saved.data), revision: saved.revision });
-      const selection = buildImageFeedbackRequest(feedback, params.commentIds);
+      const selection = params.pointComments !== undefined ? buildPointCommentRequest(params.pointComments)
+        : await this.savedFeedbackRequest(sourceAsset.id, params.feedbackRevision, params.commentIds);
       annotations = selection.annotations;
       markers = selection.markers;
       prompt += selection.instructions;
     }
     if (prompt.length > 4_000) throw new BadRequestException("工具提示词与已连接文字超过 4000 字符，请缩短本轮描述或参考文字；系统不会静默截掉设计要求");
-    const reservedImages = params.intent === "feedback" ? 1 : 0;
-    if (references.length + reservedImages > 16) throw new BadRequestException(`本次图片输入超过上限（含原图${params.intent === "feedback" ? "和标记图" : ""}最多 16 张），请明确减少参考图后再执行；系统不会静默忽略参考`);
+    const reservedImages = params.intent === "feedback" || params.intent === "markup" ? 1 : 0;
+    if (references.length + reservedImages > 16) throw new BadRequestException(`本次图片输入超过上限（含原图${reservedImages ? "和标记图" : ""}最多 16 张），请明确减少参考图后再执行；系统不会静默忽略参考`);
     const base = { projectId, shapeIds: [], referencePolicy: "instruction", prompt, negativePrompt: text(params.negativePrompt), width: params.width, height: params.height, quality: params.quality, outputFormat: "png",
       ...(params.intent && params.intent !== "edit" ? { imageEdit: { intent: params.intent, ...(params.outpaint ? { outpaint: params.outpaint } : {}), ...(annotations ? { annotations } : {}), ...(markers ? { markers } : {}) } } : {}),
       ...(params.intent === "remove_background" ? { background: "transparent" } : {}) };
@@ -783,6 +783,13 @@ export class WorkflowRuntimeService {
     return generationCreateRequestSchema.parse(sourceAsset
       ? { ...base, taskType: "i2i", parentAssetId: sourceAsset.id, referenceImageUrl: sourceAsset.url, referenceImages: references }
       : { ...base, taskType: "t2i", referenceImages: references });
+  }
+
+  private async savedFeedbackRequest(assetId: string, revision: unknown, commentIds: unknown) {
+    const saved = await this.database.imageAssetFeedback.findUnique({ where: { assetId } });
+    if (!saved || saved.revision !== revision) throw new ConflictException("标注已更新，请重新保存并提交");
+    const feedback = imageFeedbackSchema.parse({ ...object(saved.data), revision: saved.revision });
+    return buildImageFeedbackRequest(feedback, commentIds);
   }
 
   private async resolveLegacyMask(userId: string, projectId: string, url: string) {

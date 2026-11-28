@@ -1,12 +1,14 @@
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { prepareZhiya, loadZhiya } from "./zhiya-fixture";
+import { elementBox, prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { seedCollectionWorkbench } from "./collection-workbench-fixture";
 import { useCanvasPhotograph } from "./canvas-photo-fixture";
 import { workspaceFixture } from "../visual/workspace-fixture";
-import { PROJECT } from "../visual/fixtures";
+import { NOW, PROJECT } from "../visual/fixtures";
 import { chooseValue, valueControl } from "./choice-control";
+import { emptyCanvasCreationDraft, type CanvasCreation } from "../../packages/shared/src/canvas-creations";
+import { prepareNodeEntry } from "./node-entry-fixture";
 
 const output = "output/collection-workbench";
 async function setup(page: Page, width = 1440) {
@@ -18,11 +20,8 @@ async function setup(page: Page, width = 1440) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await useCanvasPhotograph(page);
   const data = workspaceFixture();
-  let fail = false;
   await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-    fail
-      ? route.fulfill({ status: 503, json: { message: "模拟规划读取失败" } })
-      : route.fulfill({ json: data }),
+    route.fulfill({ json: data }),
   );
   const collections = await seedCollectionWorkbench(page, PROJECT, data);
   await mkdir(output, { recursive: true });
@@ -30,102 +29,131 @@ async function setup(page: Page, width = 1440) {
     ...state,
     data,
     collections,
-    setFail: (value: boolean) => {
-      fail = value;
-    },
   };
 }
 
-for (const width of [1440, 390]) {
-  test(`${width}px统一入口，三个分区共享系列并在切换和重开后保留草稿`, async ({
-    page,
-  }) => {
+test("选中已有系列结果可在图下修改并生成新节点", async ({ page }) => {
+  const state = await prepareNodeEntry(page);
+  state.setCanvasDocument({ ...state.getCanvasDocument(), bindings: [] });
+  const id = "collection-creation";
+  const title = "系列企划｜通勤配色";
+  const draft = emptyCanvasCreationDraft();
+  const result = {
+    nodeId: "material-0",
+    assetId: "look-0",
+    title,
+    imageUrl: "/visual-garment.svg",
+    text: null,
+    width: 1536,
+    height: 1024,
+  };
+  const item: CanvasCreation = {
+    id,
+    projectId: PROJECT,
+    title,
+    module: "collections",
+    draft,
+    revision: 1,
+    position: null,
+    currentResult: result,
+    currentResultNodeId: result.nodeId,
+    resource: { kind: "collection", id: "collection-1" },
+    runs: [{
+      id: "collection-run",
+      creationId: id,
+      executionId: null,
+      toolNodeId: null,
+      conversationId: null,
+      status: "completed",
+      draft,
+      inputSnapshot: [],
+      results: [result],
+      error: null,
+      createdAt: NOW,
+    }],
+    removed: false,
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  state.items.push(structuredClone(item));
+  await loadZhiya(page);
+  const node = page.getByRole("group", { name: title, exact: true });
+  const image = node.getByRole("img", { name: title, exact: true });
+  await expect(image).toBeVisible();
+  const { x, y, width, height } = await elementBox(image);
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(node.locator('[data-selected="true"]')).toBeVisible();
+  await expect(image).toBeVisible();
+  await expect(page.getByText(title, { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "打开工作界面", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "查看成果", exact: true })).toHaveCount(0);
+
+  const composer = page.getByRole("region", { name: "图片创作框", exact: true });
+  await expect(composer.getByRole("button", { name: `图1 原图 ${title}`, exact: true })).toBeVisible();
+  await expect(composer.getByRole("button", { name: "生成参数", exact: true })).toContainText("1536×1024");
+  await expect.poll(async () => {
+    const currentImage = await elementBox(image);
+    return (await elementBox(composer)).y - currentImage.y - currentImage.height;
+  }).toBeGreaterThanOrEqual(0);
+  const submit = composer.getByRole("button", { name: "修改图片", exact: true });
+  await expect(submit).toBeDisabled();
+  expect(state.imageCalls()).toBe(0);
+
+  const prompt = "把短风衣改成炭灰色，保留半裙和面料";
+  await composer.getByRole("textbox", { name: "本次创作要求" }).fill(prompt);
+  await submit.click();
+  await expect.poll(() => state.items.length).toBe(2);
+  await expect.poll(() => state.imageCalls()).toBe(1);
+  const edit = state.items[1];
+  expect(edit?.module).toBe("image");
+  expect(edit?.runs[0]?.draft).toMatchObject({
+    prompt,
+    basedOnInputId: result.nodeId,
+    inputs: [{ id: result.nodeId, nodeId: result.nodeId, assetId: result.assetId, creationId: id }],
+    parameters: { width: result.width, height: result.height },
+  });
+  expect(state.items[0]).toEqual(item);
+  await expect(page.getByRole("img", { name: "图片修改", exact: true })).toBeVisible();
+  expect(state.errors).toEqual([]);
+});
+
+for (const width of [1440, 832]) {
+  test(`${width}px 系列工作台只有设计方向和系列扩展，重开保留当前系列和分区`, async ({ page }) => {
     const state = await setup(page, width);
     await loadZhiya(page);
-    await page
-      .getByRole("button", { name: "全部功能模块", exact: true })
-      .click();
-    const catalog = page.getByRole("dialog", {
-      name: "全部功能模块",
-      exact: true,
-    });
-    await expect(
-      catalog.getByRole("button", { name: "系列规划", exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      catalog.getByRole("button", { name: "款式档案", exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      catalog.getByRole("button", { name: "商品展示", exact: true }),
-    ).toHaveCount(0);
+    await page.getByRole("button", { name: "全部功能模块", exact: true }).click();
+    const catalog = page.getByRole("dialog", { name: "全部功能模块", exact: true });
+    await expect(catalog.getByRole("button", { name: "系列规划", exact: true })).toHaveCount(0);
+    await expect(catalog.getByRole("button", { name: "款式档案", exact: true })).toHaveCount(0);
+    await expect(catalog.getByRole("button", { name: "商品展示", exact: true })).toHaveCount(0);
     await catalog.getByRole("searchbox", { name: "搜索功能" }).fill("系列规划");
-    await catalog
-      .getByRole("button", { name: "系列工作台", exact: true })
-      .click();
-    const dialog = page.getByRole("dialog", {
-      name: "系列工作台",
-      exact: true,
-    });
-    for (const name of ["设计方向", "款式规划", "系列扩展"])
-      await expect(
-        dialog.getByRole("tab", { name, exact: true }),
-      ).toBeVisible();
-    await expect(
-      dialog.getByText("城市漫步 · 秋冬", { exact: true }).first(),
-    ).toBeVisible();
-    await page.screenshot({
-      path: `${output}/direction-${width}.png`,
-      animations: "disabled",
-    });
-    await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-    await dialog.getByRole("button", { name: /轻薄外套主推款/ }).click();
-    const name = dialog.getByRole("textbox", { name: "位置名称", exact: true });
-    await name.fill("合并后的规划草稿");
-    const identity = await name.elementHandle();
-    await dialog.getByRole("tab", { name: "系列扩展", exact: true }).click();
-    await expect(
-      dialog.getByRole("button", { name: "生成", exact: true }),
-    ).toBeVisible();
-    await expect(
-      dialog.getByRole("button", { name: "导出 PDF", exact: true }),
-    ).toBeVisible();
-    await page.screenshot({
-      path: `${output}/looks-${width}.png`,
-      animations: "disabled",
-    });
-    await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-    await expect(name).toHaveValue("合并后的规划草稿");
-    expect(await identity?.evaluate((element) => element.isConnected)).toBe(
-      true,
-    );
+    await catalog.getByRole("button", { name: "系列工作台", exact: true }).click();
+
+    const dialog = page.getByRole("dialog", { name: "系列工作台", exact: true });
+    const tabs = dialog.getByRole("tablist", { name: "系列工作区" });
+    const direction = tabs.getByRole("tab", { name: "设计方向", exact: true });
+    const looks = tabs.getByRole("tab", { name: "系列扩展", exact: true });
+    const title = dialog.getByRole("heading", { name: "城市漫步 · 秋冬", exact: true });
+    await expect(tabs.getByRole("tab")).toHaveText(["设计方向", "系列扩展"]);
+    await expect(direction).toHaveAttribute("aria-selected", "true");
+    await expect(title).toBeVisible();
+    await page.screenshot({ path: `${output}/direction-${width}.png`, animations: "disabled" });
+
+    await looks.click();
+    await expect(title).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "生成", exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "导出 PDF", exact: true })).toBeVisible();
+    await page.screenshot({ path: `${output}/looks-${width}.png`, animations: "disabled" });
+
     await dialog.getByRole("button", { name: "返回画布", exact: true }).click();
     await expect(dialog).toBeHidden();
     await openCanvasFunction(page, "系列工作台");
-    await expect(name).toHaveValue("合并后的规划草稿");
-    await page.screenshot({
-      path: `${output}/planning-${width}.png`,
-      animations: "disabled",
-    });
-    expect(
-      await dialog.evaluate(
-        (element) => element.scrollWidth <= element.clientWidth,
-      ),
-    ).toBe(true);
-    if (width < 768)
-      expect(
-        await name.evaluate((element) =>
-          Number.parseFloat(getComputedStyle(element).fontSize),
-        ),
-      ).toBeGreaterThanOrEqual(16);
+    await expect(looks).toHaveAttribute("aria-selected", "true");
+    await expect(title).toBeVisible();
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
     expect(state.mutations).toEqual([]);
     expect(state.errors).toEqual([]);
-    await name.scrollIntoViewIfNeeded();
-    const inputBox = await name.boundingBox();
-    const tabsBox = await dialog.getByRole("tablist", { name: "系列工作区" }).boundingBox();
-    if (!inputBox || !tabsBox) throw new Error("无法读取规划表单和标签栏位置");
-    expect(inputBox.y).toBeGreaterThanOrEqual(tabsBox.y + tabsBox.height);
-    await page.screenshot({ path: `${output}/planning-editor-${width}.png`, animations: "disabled" });
   });
 }
 
@@ -310,139 +338,40 @@ test("重新打开系列时自动读取已受理的非默认扩展款，不查�
   expect(unrelatedReads).toBe(0);
 });
 
-test("切换系列只显示对应位置，切回原系列恢复未保存内容", async ({ page }) => {
+test("切换系列后在同一工作台显示所选系列的设计方向", async ({ page }) => {
   const state = await setup(page);
   state.data.collections.push({ id: "collection-2", name: "海岸系列" });
-  const first = state.data.slots[0];
-  if (!first) throw new Error("缺少首个系列位置");
-  const second = structuredClone(first);
-  second.id = "slot-second";
-  Object.assign(second.currentRevision.payload, {
-    name: "海岸衬衫",
-    collectionId: "collection-2",
-  });
-  state.data.slots.push(second);
   await loadZhiya(page);
   await openCanvasFunction(page, "系列工作台");
   const dialog = page.getByRole("dialog", { name: "系列工作台", exact: true });
-  await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-  await dialog.getByRole("button", { name: /轻薄外套主推款/ }).click();
-  await dialog.getByLabel("位置名称", { exact: true }).fill("城市系列待继续");
+  await expect(dialog.getByRole("heading", { name: "城市漫步 · 秋冬", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "切换系列", exact: true }).click();
-  await page
-    .getByRole("button", { name: "保留草稿并切换", exact: true })
-    .click();
   await dialog.getByRole("button", { name: "海岸系列", exact: true }).click();
-  await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-  await expect(
-    dialog.getByRole("button", { name: /轻薄外套主推款/ }),
-  ).toHaveCount(0);
-  await dialog.getByRole("button", { name: /海岸衬衫/ }).click();
-  await expect(dialog.getByLabel("位置名称", { exact: true })).toHaveValue(
-    "海岸衬衫",
-  );
+  await expect(dialog.getByRole("heading", { name: "海岸系列", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("tab", { name: "设计方向", exact: true })).toHaveAttribute("aria-selected", "true");
   await dialog.getByRole("button", { name: "切换系列", exact: true }).click();
-  await dialog
-    .getByRole("button", { name: "城市漫步 · 秋冬", exact: true })
-    .click();
-  await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-  await dialog.getByRole("button", { name: /轻薄外套主推款/ }).click();
-  await expect(dialog.getByLabel("位置名称", { exact: true })).toHaveValue(
-    "城市系列待继续",
-  );
+  await dialog.getByRole("button", { name: "城市漫步 · 秋冬", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "城市漫步 · 秋冬", exact: true })).toBeVisible();
   expect(state.mutations).toEqual([]);
   expect(state.errors).toEqual([]);
 });
-
-test("规划保存失败可重试，原文档身份与关联图片保持且旧列表不撤回保存结果", async ({
-  page,
-}) => {
-  const state = await setup(page);
-  const requests: Record<string, unknown>[] = [];
-  await page.route(`**/api/projects/${PROJECT}/studio/documents`, (route) => {
-    const input = route.request().postDataJSON();
-    requests.push(input);
-    if (requests.length === 1)
-      return route.fulfill({
-        status: 503,
-        json: { message: "模拟规划保存失败" },
-      });
-    const first = state.data.slots[0];
-    if (!first) throw new Error("缺少待保存的系列位置");
-    const saved = structuredClone(first);
-    saved.version = 2;
-    saved.currentRevision = {
-      ...saved.currentRevision,
-      id: "slot-r2",
-      revision: 2,
-      payload: input.payload,
-    };
-    saved.revisions.push(saved.currentRevision);
-    return route.fulfill({ json: saved });
-  });
-  await loadZhiya(page);
-  await openCanvasFunction(page, "系列工作台");
-  const dialog = page.getByRole("dialog", { name: "系列工作台", exact: true });
-  await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-  await dialog.getByRole("button", { name: /轻薄外套主推款/ }).click();
-  await dialog.getByLabel("位置名称", { exact: true }).fill("已确认的主推款");
-  await dialog.getByRole("button", { name: "保存修订", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("模拟规划保存失败");
-  await expect(dialog.getByLabel("位置名称", { exact: true })).toHaveValue(
-    "已确认的主推款",
-  );
-  await dialog.getByRole("button", { name: "保存修订", exact: true }).click();
-  await expect(
-    dialog.getByRole("button", { name: /已确认的主推款/ }),
-  ).toBeVisible();
-  expect(requests).toHaveLength(2);
-  expect(requests[1]).toEqual(requests[0]);
-  expect(requests[1]).toMatchObject({
-    documentId: "collection_slot",
-    expectedVersion: 1,
-    type: "COLLECTION_SLOT",
-    payload: {
-      name: "已确认的主推款",
-      collectionId: "collection-1",
-      assetId: "asset-front",
-    },
-  });
-  await dialog.getByRole("tab", { name: "设计方向", exact: true }).click();
-  await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-  await expect(dialog.getByLabel("位置名称", { exact: true })).toHaveValue(
-    "已确认的主推款",
-  );
-  expect(state.errors).toEqual([]);
-});
-
-test("旧规划链接进入合并工作台，保留规划记录与只读权限", async ({ page }) => {
+test("旧规划链接打开设计方向并保留只读权限", async ({ page }) => {
   const state = await setup(page);
   state.data.capabilities.edit = false;
   state.data.role = "VIEWER";
   await page.goto(`/${PROJECT}/studio?tab=planning`);
-  await expect(
-    page.getByRole("tab", { name: "款式规划", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("button", { name: /轻薄外套主推款/ }).click();
-  await expect(page.getByLabel("位置名称", { exact: true })).toHaveValue(
-    "轻薄外套主推款",
-  );
-  await expect(page.getByLabel("位置名称", { exact: true })).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: "新增计划位置", exact: true }),
-  ).toBeDisabled();
-  await page.getByRole("tab", { name: "系列扩展", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "生成", exact: true }),
-  ).toBeDisabled();
+  const tabs = page.getByRole("tablist", { name: "系列工作区" });
+  await expect(tabs.getByRole("tab")).toHaveText(["设计方向", "系列扩展"]);
+  await expect(tabs.getByRole("tab", { name: "设计方向", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("textbox", { name: /面料关键词/ })).toBeDisabled();
+  await tabs.getByRole("tab", { name: "系列扩展", exact: true }).click();
+  await expect(page.getByRole("button", { name: "生成", exact: true })).toBeDisabled();
   await expect(page).toHaveURL(/tab=planning/);
   expect(state.mutations).toEqual([]);
   expect(state.errors).toEqual([]);
 });
 
-test("空系列保留从已有核心图创建的能力，创建后直接安排位置", async ({
-  page,
-}) => {
+test("空系列可从已有核心图创建并进入设计方向", async ({ page }) => {
   const state = await setup(page);
   state.data.collections = [];
   state.data.slots = [];
@@ -450,43 +379,10 @@ test("空系列保留从已有核心图创建的能力，创建后直接安排�
   await openCanvasFunction(page, "系列工作台");
   const dialog = page.getByRole("dialog", { name: "系列工作台", exact: true });
   await expect(dialog.getByRole("button", { name: "选择本机图片" })).toBeVisible();
-  await dialog
-    .getByRole("button", { name: "建立系列", exact: true })
-    .click();
-  await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-  await dialog
-    .getByRole("button", { name: "新增计划位置", exact: true })
-    .click();
-  await expect(dialog.getByLabel("位置名称", { exact: true })).toHaveValue("");
+  await dialog.getByRole("button", { name: "建立系列", exact: true }).click();
+  await expect(dialog.getByRole("tab", { name: "设计方向", exact: true })).toHaveAttribute("aria-selected", "true");
   expect(state.collections.writes).toEqual([
     { path: "/api/collections", body: { heroAssetId: "asset-front", projectId: PROJECT } },
   ]);
-  expect(state.errors).toEqual([]);
-});
-
-test("规划读取失败保留系列方向与扩展，可在当前分区重试", async ({ page }) => {
-  const state = await setup(page);
-  await loadZhiya(page);
-  await openCanvasFunction(page, "系列工作台");
-  const dialog = page.getByRole("dialog", { name: "系列工作台", exact: true });
-  await expect(
-    dialog.getByRole("tab", { name: "设计方向", exact: true }),
-  ).toBeVisible();
-  state.setFail(true);
-  await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("模拟规划读取失败");
-  await dialog.getByRole("tab", { name: "系列扩展", exact: true }).click();
-  await expect(
-    dialog.getByRole("button", { name: "生成", exact: true }),
-  ).toBeVisible();
-  await dialog.getByRole("tab", { name: "款式规划", exact: true }).click();
-  state.setFail(false);
-  await dialog
-    .getByRole("button", { name: "重新读取规划", exact: true })
-    .click();
-  await expect(
-    dialog.getByRole("button", { name: /轻薄外套主推款/ }),
-  ).toBeVisible();
-  expect(state.mutations).toEqual([]);
   expect(state.errors).toEqual([]);
 });

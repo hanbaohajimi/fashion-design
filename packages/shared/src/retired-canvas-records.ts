@@ -23,6 +23,24 @@ export function isRetiredTrendShape(value: unknown): boolean {
     (typeof props.url === "string" && props.url.startsWith("/api/boards/trend-assets/"));
 }
 
+/** Keep the container's identity and transform so its children stay in place. */
+export function retiredCanvasFrameGroup<Meta extends JsonObject>({ type, props, meta }: {
+  type: unknown;
+  props: unknown;
+  meta: Meta;
+}) {
+  if (type !== "fashion-frame" && (type !== "frame" || meta.fashionSketch === true)) return undefined;
+  const name = type === "frame" ? object(props).name : object(props).title;
+  return { type: "group" as const, props: {}, meta: { ...meta, canvasGroupName: typeof name === "string" ? name : "" } };
+}
+
+export function groupRetiredCanvasFrameRecord<T>(value: T) {
+  const shape = object(value);
+  if (shape.typeName !== "shape") return value;
+  const group = retiredCanvasFrameGroup({ type: shape.type, props: shape.props, meta: object(shape.meta) });
+  return group ? { ...shape, ...group } : value;
+}
+
 /** Discard retired objects from saved layouts and browser drafts. */
 export function sanitizeCanvasRecords(
   snapshot: JsonObject,
@@ -49,7 +67,7 @@ export function sanitizeCanvasRecords(
     if (record.type === "fashion-image") {
       return { ...record, props: { ...withoutMaterialPurpose(object(record.props)), role: "reference" } };
     }
-    return value;
+    return groupRetiredCanvasFrameRecord(value);
   };
   const stores = [object(object(snapshot.document).store), object(snapshot.store)];
   const cleaned = stores.map(store => Object.fromEntries(Object.entries(store).map(([id, value]) => [id, cleanRecord(value)]).filter(([, value]) => value !== null)));

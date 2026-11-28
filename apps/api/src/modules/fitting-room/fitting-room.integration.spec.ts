@@ -1,6 +1,6 @@
 import { fittingOrbitInputUrl } from "@fashion/ai";
 import { prisma } from "@fashion/db";
-import { FITTING_ROOM_ORIGIN, fittingOrbitFrameKey, type FittingFrontCreate } from "@fashion/shared";
+import { FITTING_ROOM_ATLAS_VERSION, FITTING_ROOM_ORIGIN, fittingOrbitFrameKey, type FittingFrontCreate } from "@fashion/shared";
 import sharp from "sharp";
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -212,7 +212,7 @@ describe("试衣间项目和私有素材集成", () => {
     });
     const body: FittingFrontCreate = {
       requestKey: randomUUID(), modelAssetId: images.defaultModel(project).id, name: "展示搭配",
-      layeringConfirmed: false, items: [{ revisionId: item.currentRevision.id, layer: 0, wearNote: "" }],
+      layeringConfirmed: false, items: [{ revisionId: item.currentRevision.id, layer: 2, wearNote: "敞开穿" }],
     };
     const [a, parallel] = await Promise.all([room.createFront(owner, project, body),
       room.createFront(owner, project, { ...body, requestKey: randomUUID() })]);
@@ -239,6 +239,13 @@ describe("试衣间项目和私有素材集成", () => {
     const [orbit, same] = await Promise.all([room.createOrbit(owner, project, orbitBody),
       room.createOrbit(owner, project, { ...orbitBody, requestKey: randomUUID() })]);
     expect(orbit.id).toBe(same.id);
+    const { lastTryOn } = await room.summary(owner, project);
+    expect(lastTryOn).toEqual({ modelId: body.modelAssetId, items: body.items, layeringConfirmed: false });
+    if (!lastTryOn) throw new Error("项目未返回上次试穿的搭配");
+    const resumed = await room.front(owner, project, { modelAssetId: lastTryOn.modelId, selectionHash: retry.selectionHash });
+    expect(resumed).toMatchObject({ id: retry.id, results: [{ assetId: result.id }], orbit: { id: orbit.id } });
+    expect((await room.summary(owner, second)).lastTryOn).toBeUndefined();
+    await expect(room.summary(outsider, project)).rejects.toThrow("无权访问");
     await expect(room.createOrbit(owner, project, { ...orbitBody, requestKey: randomUUID(), tryOnId: different.id })).rejects.toThrow("尚不可用");
     await expect(room.player(outsider, project, orbit.id)).rejects.toThrow("无权访问");
     const row = await prisma.fittingOrbit.update({
@@ -265,22 +272,57 @@ describe("试衣间项目和私有素材集成", () => {
     const keyPrefix = "fitting-room/orbits/" + orbit.id;
     await storage.uploadBuffer(keyPrefix + "/0.webp", sheet, "image/webp", createHash("sha256").update(sheet).digest("base64"));
     await prisma.fittingOrbit.update({ where: { id: orbit.id }, data: { status: "ready", manifest: grid } });
+    const completed = { tryOnId: retry.id, orbitId: orbit.id, selection: lastTryOn };
+    const lookup = { modelAssetId: lastTryOn.modelId, selectionHash: retry.selectionHash };
+    expect((await room.summary(owner, project)).lastCompletedTryOn).toEqual(completed);
+    expect((await room.summary(owner, second)).lastCompletedTryOn).toBeUndefined();
+    expect(await room.front(owner, project, lookup)).toMatchObject({ id: afterFailure.id, completedTryOn: completed });
+    expect(await room.front(owner, project, { ...lookup, tryOnId: retry.id })).toMatchObject({
+      id: retry.id, status: "ready", results: [{ assetId: result.id }], orbit: { id: orbit.id, status: "ready" },
+    });
+    expect(await room.front(owner, project, { ...lookup, modelAssetId: newModel.id, tryOnId: retry.id })).toBeNull();
     const upgraded = await room.playerImage(owner, project, orbit.id, "0");
     expect(await sharp(upgraded.bytes).metadata()).toMatchObject({ width: 320, height: 480, hasAlpha: true });
     await expect(room.playerImage(outsider, project, orbit.id, "0")).rejects.toThrow("无权访问");
-    expect((await room.player(owner, project, orbit.id)).sheets[0]).toContain("?scene=");
+    const legacyPlayer = await room.player(owner, project, orbit.id);
+    expect(legacyPlayer.sheets[0]).toContain("?scene=");
+    expect(legacyPlayer.upgrading).toBeUndefined();
     expect((await images.readObject(keyPrefix + "/0.webp")).bytes.equals(sheet)).toBe(true);
     await prisma.fittingOrbit.update({ where: { id: orbit.id }, data: { videoKey: keyPrefix + "/source.mp4" } });
     expect((await room.player(owner, project, orbit.id)).upgrading).toBe(true);
     expect(queue.upgradeOrbit).toHaveBeenCalledWith(orbit.id);
     const atlasId = randomUUID();
     await expect(room.playerImage(owner, project, orbit.id, "0", atlasId)).rejects.toThrow("找不到");
-    await storage.uploadBuffer(fittingOrbitFrameKey(orbit.id, "0", atlasId), upgraded.bytes, "image/webp", createHash("sha256").update(upgraded.bytes).digest("base64"));
-    await prisma.fittingOrbit.update({ where: { id: orbit.id }, data: { manifest: { ...grid, foreground: "modnet-v1", atlasVersion: 2, atlasId, previousAtlas: "white" } } });
-    const refreshed = await room.player(owner, project, orbit.id);
-    expect(refreshed.sheets[0]).toContain(atlasId);
-    expect(refreshed.upgrading).toBeUndefined();
+    await storage.uploadBuffer(fittingOrbitFrameKey(orbit.id, "0", atlasId, 2), upgraded.bytes, "image/webp", createHash("sha256").update(upgraded.bytes).digest("base64"));
+    const previousManifest = { ...grid, foreground: "modnet-v1", atlasVersion: 2, atlasId, previousAtlas: "white" };
+    await prisma.fittingOrbit.update({ where: { id: orbit.id }, data: { manifest: previousManifest } });
+    expect(await room.player(owner, project, orbit.id)).toMatchObject({ atlasVersion: 2, upgrading: true });
     expect((await room.playerImage(owner, project, orbit.id, "0", atlasId)).bytes.equals(upgraded.bytes)).toBe(true);
+
+    const hdAtlasId = randomUUID();
+    const hdGrid = { ...grid, frameWidth: 320, frameHeight: 480, columns: 1, sheetCount: 2 };
+    const hd = await sharp(upgraded.bytes).resize(320, 960, { fit: "fill" }).webp().toBuffer();
+    await storage.uploadBuffer(fittingOrbitFrameKey(orbit.id, "0", hdAtlasId, 3), hd, "image/webp", createHash("sha256").update(hd).digest("base64"));
+    const previousHd = { ...hdGrid, foreground: "modnet-v1", atlasVersion: 3, atlasId: hdAtlasId, previousManifest };
+    await prisma.fittingOrbit.update({ where: { id: orbit.id }, data: { manifest: previousHd } });
+    expect(await room.player(owner, project, orbit.id)).toMatchObject({ atlasVersion: 3, upgrading: true });
+
+    const correctedAtlasId = randomUUID();
+    const corrected = await sharp(hd).flop().webp().toBuffer();
+    await storage.uploadBuffer(fittingOrbitFrameKey(orbit.id, "0", correctedAtlasId), corrected, "image/webp",
+      createHash("sha256").update(corrected).digest("base64"));
+    await prisma.fittingOrbit.update({ where: { id: orbit.id }, data: { manifest: {
+      ...hdGrid, foreground: "modnet-v1", atlasVersion: FITTING_ROOM_ATLAS_VERSION, atlasId: correctedAtlasId,
+      previousManifest: previousHd,
+    } } });
+    const refreshed = await room.player(owner, project, orbit.id);
+    expect(refreshed.sheets[0]).toContain(correctedAtlasId);
+    expect(refreshed).toMatchObject(hdGrid);
+    expect(refreshed.upgrading).toBeUndefined();
+    expect((await room.playerImage(owner, project, orbit.id, "0")).bytes.equals(corrected)).toBe(true);
+    expect((await room.playerImage(owner, project, orbit.id, "0", hdAtlasId)).bytes.equals(hd)).toBe(true);
+    expect((await room.playerImage(owner, project, orbit.id, "0", atlasId)).bytes.equals(upgraded.bytes)).toBe(true);
+    await expect(room.playerImage(owner, project, orbit.id, "1", atlasId)).rejects.toThrow("找不到这一组");
     expect((await room.playerImage(owner, project, orbit.id, "0", "white")).bytes.equals(upgraded.bytes)).toBe(true);
     await expect(room.playerImage(outsider, project, orbit.id, "0", atlasId)).rejects.toThrow("无权访问");
   });

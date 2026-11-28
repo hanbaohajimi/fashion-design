@@ -13,13 +13,27 @@ export function assetLibraryCte(userId: string): Prisma.Sql {
     LEFT JOIN design_steps ds ON ds.output_asset_id = a.id LEFT JOIN generation_tasks gt ON gt.id = a.generation_task_id
     WHERE (ds.tool IS NULL OR ds.tool NOT IN ('wardrobe-material-mask', 'wardrobe-material-detail', 'wardrobe-correction-guide'))
       AND NOT COALESCE((gt.compiled_prompt->'notes') @> '["wardrobe-material-alpha-probe:v1"]'::jsonb, false)
+  ), visible_file_nodes AS (
+    SELECT n.project_id, n.payload->>'fileAssetId' AS file_id, n.payload->>'fabricId' AS fabric_id
+    FROM workflow_nodes n JOIN readable_projects p ON p.id = n.project_id
+    WHERE (n.payload->>'fileAssetId' IS NOT NULL OR n.payload->>'fabricId' IS NOT NULL)
+      AND (
+        n.payload->>'canvasPlacement' = 'manual'
+        OR COALESCE((
+          SELECT bool_or(b.node_id = n.id AND b.removed_at IS NULL)
+          FROM canvas_object_bindings b
+          -- Include the default shape slot for legacy nodes; a fork may already occupy it.
+          WHERE b.project_id = n.project_id
+            AND (b.node_id = n.id OR b.shape_id = 'shape:canvas-' || n.id)
+        ), true)
+      )
   ), file_projects AS (
     SELECT source_file_id AS file_id, project_id FROM visible_assets WHERE source_file_id IS NOT NULL AND archived_at IS NULL
     UNION SELECT COALESCE(b.file_asset_id, b.record#>>'{props,fileId}'), b.project_id
       FROM board_elements b JOIN readable_projects p ON p.id = b.project_id WHERE b.deleted_at IS NULL
-    UNION SELECT n.payload->>'fileAssetId', n.project_id FROM workflow_nodes n JOIN readable_projects p ON p.id = n.project_id
+    UNION SELECT file_id, project_id FROM visible_file_nodes WHERE file_id IS NOT NULL
     UNION SELECT unnest(d.reference_file_ids), c.project_id FROM collection_dna d JOIN collections c ON c.id = d.collection_id JOIN readable_projects p ON p.id = c.project_id
-    UNION SELECT f.main_file_id, n.project_id FROM workflow_nodes n JOIN readable_projects p ON p.id = n.project_id JOIN fabrics f ON f.id = n.payload->>'fabricId'
+    UNION SELECT f.main_file_id, n.project_id FROM visible_file_nodes n JOIN fabrics f ON f.id = n.fabric_id
     UNION SELECT f.main_file_id, b.project_id FROM board_elements b JOIN readable_projects p ON p.id = b.project_id JOIN fabrics f ON f.id = b.record#>>'{props,fabricId}' WHERE b.deleted_at IS NULL
   ), library AS (
     SELECT 'asset'::text AS domain, a.id AS resource_id, 'image'::text AS kind,

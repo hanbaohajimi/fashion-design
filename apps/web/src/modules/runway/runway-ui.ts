@@ -12,6 +12,8 @@ export type RunwayReferencePicker = (
   onPick: (assetIds: readonly string[]) => void,
 ) => void | Promise<void>;
 
+export const RUNWAY_NEW_SHOW_WITH_MUSIC = true;
+
 export const RUNWAY_REFERENCE_LABELS: Record<RunwayReferenceKind, string> = {
   model: "模特",
   cloth: "服装",
@@ -37,11 +39,19 @@ export const RUNWAY_STATUS_LABELS: Record<RunwayStatus, string> = {
   NEEDS_ATTENTION: "制作结果待确认",
   CANCELED: "已停止后续制作",
 };
-export const RUNWAY_REVIEWS: Partial<Record<RunwayStage, { step: number; title: string; confirm: string }>> = {
-  prepare: { step: 1, title: "核对素材", confirm: "确认素材，进入配对" },
-  pairing: { step: 2, title: "确认出场搭配", confirm: "确认搭配，开始试衣" },
-  tryon: { step: 3, title: "核对试衣", confirm: "确认试衣，生成分镜" },
-  storyboard: { step: 4, title: "核对分镜", confirm: "确认分镜，生成视频" },
+export const RUNWAY_REVIEWS: Partial<Record<RunwayStage, { title: string; instruction: string; confirm: string }>> = {
+  prepare: {
+    title: "核对素材", instruction: "检查模特、服装和秀场背景。需要调整时可修改单张图片。", confirm: "确认素材，进入配对",
+  },
+  pairing: {
+    title: "确认出场搭配", instruction: "勾选要出场的模特，点击每组的服装图可以换装。", confirm: "确认搭配，开始试衣",
+  },
+  tryon: {
+    title: "核对试衣", instruction: "检查服装的上身效果。点击试衣图可对照对应的模特和服装原图。", confirm: "确认试衣，生成分镜",
+  },
+  storyboard: {
+    title: "核对分镜", instruction: "检查走秀画面。点击分镜图可对照对应的试衣图和秀场背景。", confirm: "确认分镜，生成视频",
+  },
 };
 export const RUNWAY_MEDIA_LABELS: Record<RunwayMediaView["kind"], string> = {
   model: "模特", cloth: "服装", background: "秀场背景", tryon: "试衣", storyboard: "分镜",

@@ -1,4 +1,5 @@
 import { canvasAction } from "./canvas-workspace-controls";
+import { openZhiya } from "./zhiya-fixture";
 import { expect, test } from "@playwright/test";
 import { seedVisualApp, PROJECT, NOW } from "../visual/fixtures";
 import type {
@@ -8,7 +9,7 @@ import type {
 } from "../../packages/shared/src/canvas-workspace";
 import type { WorkflowGraph } from "../../apps/web/src/modules/board/workflow/workflow-api";
 
-test("自由白板保持选择与引用独立、整理容器与只读流程", async ({ page, context }) => {
+test("自由白板同步引用、整理容器与只读流程", async ({ page, context }) => {
   test.setTimeout(90_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await seedVisualApp(page);
@@ -139,8 +140,8 @@ test("自由白板保持选择与引用独立、整理容器与只读流程", as
   );
   const references = page.getByLabel("正在讨论", { exact: true }).locator("[data-assistant-reference-id]");
   const addReference = async () => {
+    await openZhiya(page);
     const add = page.getByRole("button", { name: "添加素材", exact: true });
-    if (!(await add.isVisible())) await page.getByRole("button", { name: "设计助手", exact: true }).click();
     await add.click();
     await page.getByRole("button", { name: "添加引用", exact: true }).click();
     const picker = page.getByRole("dialog", { name: "添加引用", exact: true });
@@ -149,8 +150,9 @@ test("自由白板保持选择与引用独立、整理容器与只读流程", as
     await expect(picker).toBeHidden();
   };
   await expect(page.getByRole("toolbar", { name: "常用图片工具", exact: true })).toHaveCount(0);
-  await expect(references).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  await openZhiya(page);
+  await expect(references).toHaveCount(1);
+  await page.mouse.click(12, 150);
   await expect(references).toHaveCount(0);
   await addReference();
   await expect(references).toHaveCount(1);
@@ -184,22 +186,23 @@ test("自由白板保持选择与引用独立、整理容器与只读流程", as
   await expect.poll(() => document.bindings.filter(binding => binding.nodeId === "candidate" && !binding.removed).length).toBe(2);
   await expect(references).toHaveCount(1);
   expect(commands).toHaveLength(0);
-  await page.getByLabel("正在讨论", { exact: true }).getByRole("button", { name: /移除/ }).click();
+  await references.first().getByRole("button", { name: "藏蓝通勤外套", exact: true }).hover();
+  await references.first().getByRole("button", { name: "移除引用 藏蓝通勤外套", exact: true }).click();
   await expect(references).toHaveCount(0);
   const copiedBounds = await image.last().boundingBox();
   if (!copiedBounds) throw new Error("复制的图片不可见");
-  await page.keyboard.press("Escape");
+  await page.mouse.click(12, 150);
   await page.mouse.click(copiedBounds.x + copiedBounds.width / 2, copiedBounds.y + copiedBounds.height / 2);
-  await expect(references).toHaveCount(0);
+  await expect(references).toHaveCount(1);
   await addReference();
   await expect(references).toHaveCount(1);
   await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("藏蓝通勤外套");
   await page.getByRole("button", { name: "选择工具", exact: true }).click();
   await page.keyboard.press("Control+a");
-  await page.getByRole("button", { name: "分组", exact: true }).click();
+  await canvasAction(page, "分组");
   await expect.poll(() => Object.values((document.snapshot.document as { store?: Record<string, { type?: string }> } | undefined)?.store ?? {}).some(record => record.type === "group")).toBe(true);
   await expect(page.getByLabel("正在讨论", { exact: true }).getByRole("button", { name: /移除/ })).toHaveCount(1);
-  await page.getByRole("button", { name: "解除分组", exact: true }).click();
+  await canvasAction(page, "解除分组");
   await page.getByRole("button", { name: "添加色卡", exact: true }).click();
   await expect.poll(() => commands.length).toBe(1);
   await expect.poll(() => saves.length).toBeGreaterThan(0);
@@ -256,7 +259,7 @@ test("自由白板保持选择与引用独立、整理容器与只读流程", as
   await page.mouse.move(5, 350);
   await page.screenshot({ path: "output/playwright/canvas-workspace-mobile.png", fullPage: true });
   expect(errors).toEqual([]);
-  // Selection alone preserves references; exceeding the limit disables the explicit action.
+  // The reference limit blocks submission while canvas layout stays actionable.
   const beforeLimit = commands.length;
   const extras: WorkflowGraph["nodes"] = Array.from({ length: 17 }, (_, index) => ({ id: `extra-${index}`, kind: "asset", type: "candidate", title: `参考 ${index}`, payload: { assetId: `extra-asset-${index}`, imageUrl: "/visual-garment.svg" }, status: "ready", x: 0, y: 0, createdAt: NOW, updatedAt: NOW }));
   graph = { ...graph, nodes: [...graph.nodes, ...extras] };
@@ -266,18 +269,23 @@ test("自由白板保持选择与引用独立、整理容器与只读流程", as
   await canvasAction(page, "查看全图");
   const firstImage = image.first();
   await expect(firstImage).toBeVisible();
+  await openZhiya(page);
+  await page.mouse.click(12, 150);
   await expect(references).toHaveCount(1);
+  await page.getByRole("textbox", { name: "描述设计需求", exact: true }).fill("比较所选参考的版型");
+  const send = page.getByRole("button", { name: "发送需求", exact: true });
+  await expect(send).toBeEnabled();
   // A note can legitimately overlap an image. Focus the canvas tool instead of
   // clicking through the note's textarea, where Ctrl+A selects its text.
   await page.getByRole("button", { name: "选择工具", exact: true }).click();
   await page.keyboard.press("Control+a");
-  await expect(page.getByRole("button", { name: "引用到助手", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "引用到助手", exact: true })).toHaveAccessibleDescription("助手一次最多引用 16 项");
+  const limit = page.getByRole("status").filter({ hasText: /当前引用 \d+ 项，最多 16 项/ });
+  await expect(limit).toBeVisible();
+  await expect(send).toBeDisabled();
   await expect(references).toHaveCount(1);
   const beforeArrange = saves.length;
   await canvasAction(page, "左对齐");
   await expect.poll(() => saves.length).toBeGreaterThan(beforeArrange);
-  await expect(page.getByRole("alert").filter({ hasText: "每次最多引用 16 项" })).toHaveCount(0);
   expect(commands).toHaveLength(beforeLimit);
   expect(assistantRequests).toEqual([]);
 });

@@ -1,5 +1,5 @@
 import { prisma } from "@fashion/db";
-import { createCanvasCreationSchema } from "@fashion/shared";
+import { canvasCommandSchema, createCanvasCreationSchema } from "@fashion/shared";
 import { describe, expect, it, vi } from "vitest";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { WorkflowsService } from "../workflows/workflows.service";
@@ -36,6 +36,84 @@ async function fixture() {
   return { user, project };
 }
 describe("independent canvas persistence", () => {
+  it("作品重命名同步已有摆放，保留图片、同批结果和执行历史", async () => {
+    const { user, project } = await fixture();
+    const assetId = crypto.randomUUID();
+    const nodeId = crypto.randomUUID();
+    const siblingId = crypto.randomUUID();
+    const title = "雾蓝风衣 · 正面";
+    try {
+      await prisma.designAsset.create({ data: { id: assetId, rootAssetId: assetId, projectId: project.id, operation: "GENERATED", url: "s3://test/coat.png" } });
+      await prisma.workflowGraph.create({ data: { projectId: project.id, nodes: { create: [
+        { id: nodeId, kind: "asset", type: "candidate", title: "生成图 A", status: "completed", payload: { assetId }, x: 24, y: 56 },
+        { id: siblingId, kind: "asset", type: "candidate", title: "生成图 B", status: "completed", payload: { assetId }, x: 360, y: 56 },
+      ] } } });
+      const snapshot = { inputNodeIds: [nodeId], inputs: [{ title: "生成图 A", assetId }] };
+      const execution = await prisma.workflowExecution.create({ data: { projectId: project.id, userId: user.id, toolNodeId: "past-tool",
+        executionKey: crypto.randomUUID(), status: "completed", requestSnapshot: snapshot } });
+      await canvas.initialize(user.id, project.id);
+      const placed = await commands.execute(user.id, project.id, { type: "place_canvas_material", nodeId, placement: "canvas", mutationId: crypto.randomUUID() });
+      expect(placed.canvas.bindings.filter(binding => binding.nodeId === nodeId)).toHaveLength(2);
+      const command = { type: "rename_image" as const, mutationId: crypto.randomUUID(), assetId, nodeId, expectedTitle: "生成图 A", title };
+      for (const invalid of [{ title: "  " }, { title: "名".repeat(201) }, { payload: { assetId: siblingId } }]) {
+        expect(canvasCommandSchema.safeParse({ ...command, ...invalid }).success).toBe(false);
+      }
+      expect(canvasCommandSchema.parse({ ...command, title: `  ${title}  ` })).toMatchObject({ title });
+      const saved = await commands.execute(user.id, project.id, command);
+      const replay = await commands.execute(user.id, project.id, command);
+      expect(replay.graph.revision).toBe(saved.graph.revision);
+      expect(saved.graph.revision).toBe(placed.graph.revision + 1);
+      expect(saved.nodeId).toBe(nodeId);
+      expect(saved.graph.nodes).toHaveLength(2);
+      expect(saved.graph.nodes.find(node => node.id === nodeId)).toMatchObject({ title, status: "completed", x: 24, y: 56, payload: { assetId, artworkNameEdited: true } });
+      expect(saved.graph.nodes.find(node => node.id === siblingId)?.title).toBe("生成图 B");
+      expect(saved.canvas).toEqual(placed.canvas);
+      expect((await prisma.workflowExecution.findUniqueOrThrow({ where: { id: execution.id } })).requestSnapshot).toEqual(snapshot);
+      await expect(commands.execute(user.id, project.id, { ...command, mutationId: crypto.randomUUID(), title: "过期的名称" })).rejects.toMatchObject({ status: 409 });
+      await expect(commands.execute(user.id, project.id, { ...command, mutationId: crypto.randomUUID(), assetId: siblingId })).rejects.toMatchObject({ status: 400 });
+      await prisma.project.update({ where: { id: project.id }, data: { archived: true } });
+      await expect(commands.execute(user.id, project.id, { ...command, mutationId: crypto.randomUUID(), title: "只读" })).rejects.toMatchObject({ status: 403 });
+      expect((await workflows.get(user.id, project.id)).nodes.find(node => node.id === nodeId)?.title).toBe(title);
+    } finally { await prisma.user.delete({ where: { id: user.id } }); }
+  });
+
+  it("白板已上传的参考图可用同一命令改名，无需创建图片版本", async () => {
+    const { user, project } = await fixture();
+    const nodeId = crypto.randomUUID();
+    const originalName = "外套原始参考.png";
+    try {
+      const file = await prisma.fileAsset.create({ data: {
+        ownerId: user.id,
+        originalName,
+        mimeType: "image/png",
+        sizeBytes: 100,
+        sha256: "0".repeat(64),
+        objectKey: `canvas-test/${nodeId}.png`,
+        status: "READY",
+      } });
+      const payload = { fileAssetId: file.id, width: 600, height: 800 };
+      await prisma.workflowGraph.create({ data: { projectId: project.id, nodes: { create: {
+        id: nodeId, kind: "asset", type: "reference_image", status: "ready",
+        title: originalName, payload, x: 60, y: 80,
+      } } } });
+      const before = await canvas.initialize(user.id, project.id);
+      const update = {
+        type: "rename_image" as const, nodeId, mutationId: crypto.randomUUID(),
+        expectedTitle: originalName, title: "外套版型参考",
+      };
+      expect(canvasCommandSchema.safeParse(update).success).toBe(false);
+      expect(canvasCommandSchema.safeParse({ ...update, assetId: file.id, fileId: file.id }).success).toBe(false);
+      await expect(commands.execute(user.id, project.id, { ...update, fileId: "different-file" })).rejects.toMatchObject({ status: 400 });
+      const renamed = await commands.execute(user.id, project.id, { ...update, fileId: file.id });
+      expect(renamed.graph.nodes.find(node => node.id === nodeId)).toMatchObject({
+        title: update.title, payload: { ...payload, artworkNameEdited: true }, x: 60, y: 80,
+      });
+      expect(renamed.canvas.bindings).toEqual(before.bindings);
+      expect(await prisma.designAsset.count({ where: { projectId: project.id } })).toBe(0);
+      expect((await prisma.fileAsset.findUniqueOrThrow({ where: { id: file.id } })).originalName).toBe(originalName);
+    } finally { await prisma.user.delete({ where: { id: user.id } }); }
+  });
+
   it("keeps bindings and references for existing text material", async () => {
     const { user, project } = await fixture();
     const legacyId = crypto.randomUUID();

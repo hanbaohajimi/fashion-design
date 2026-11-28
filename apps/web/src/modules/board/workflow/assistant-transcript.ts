@@ -54,14 +54,17 @@ function facts(message: WorkflowMessageView) {
   };
 }
 
-/** Projected rows never mutate or discard the stored transcript. Identity comes from receipts. */
+/** Group the conversation's receipts by execution identity. */
 export function assistantTranscript(
   messages: readonly WorkflowMessageView[],
   conversationId = "",
 ) {
-  const factsById = new Map(
-    messages.map((message) => [message.id, facts(message)]),
-  );
+  const entries = messages.flatMap((message) => {
+    const data = facts(message);
+    if (message.role === "assistant" &&
+      (data.activity?.event === "module_saved" || data.activity?.event === "adopted")) return [];
+    return [{ message, ...data }];
+  });
   const runExecutions = new Map<string, Set<string>>();
   const runKey = (
     message: WorkflowMessageView,
@@ -70,38 +73,16 @@ export function assistantTranscript(
     activity?.runId
       ? `${message.conversationId ?? conversationId}:run:${activity.creationId}:${activity.runId}`
       : null;
-  for (const message of messages) {
-    const key = runKey(message, factsById.get(message.id)?.activity ?? null);
+  for (const { message, activity } of entries) {
+    const key = runKey(message, activity);
     if (!key || !message.executionId) continue;
     const ids = runExecutions.get(key) ?? new Set<string>();
     ids.add(message.executionId);
     runExecutions.set(key, ids);
   }
   const rows: AssistantTranscriptRow[] = [];
-  const records: WorkflowMessageView[] = [];
   const groups = new Map<string, AssistantTask>();
-  for (const message of messages) {
-    const { activity, progress, result } =
-      factsById.get(message.id) ?? facts(message);
-    const routine =
-      activity &&
-      ["module_saved", "adopted"].includes(activity.event) &&
-      !activity.task &&
-      !progress &&
-      !result &&
-      ![
-        "preparing",
-        "queued",
-        "running",
-        "failed",
-        "partial_failed",
-        "canceled",
-        "unconfirmed",
-      ].includes(activity.status ?? "");
-    if (message.role === "assistant" && routine) {
-      records.push(message);
-      continue;
-    }
+  for (const { message, activity, progress, result } of entries) {
     const taskMessage =
       message.role === "assistant" &&
       message.kind !== "clarify" &&
@@ -168,7 +149,6 @@ export function assistantTranscript(
   return {
     rows: rows.filter(row => row.kind === "message" ||
       !isActiveAssistantTask(row.task) || Boolean(row.task.progress?.cancelTaskIds.length)),
-    records,
   };
 }
 

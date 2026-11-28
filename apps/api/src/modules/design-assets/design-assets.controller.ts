@@ -79,7 +79,9 @@ export class DesignAssetsController {
   async path(
     @CurrentUser() user: AuthenticatedUser,
     @Param("id") assetId: string,
+    @Query("scope") scope?: string,
   ) {
+    if (scope === "versions") return this.assets.designProcess(user.userId, assetId);
     return this.assets.path(user.userId, assetId);
   }
 

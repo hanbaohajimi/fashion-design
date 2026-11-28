@@ -58,7 +58,6 @@ export function NodeDetails({
   projectId,
   onGraphChange,
   onSavePayload,
-  onEnsureConversation,
   setError,
   onDirtyChange,
 }: {
@@ -76,7 +75,6 @@ export function NodeDetails({
     nodeId: string,
     payload: Readonly<Record<string, unknown>>,
   ) => Promise<void>;
-  readonly onEnsureConversation: () => Promise<string>;
   readonly setError: (message: string | null) => void;
 }) {
   const [toolDirty, setToolDirty] = useState(false);
@@ -183,7 +181,6 @@ export function NodeDetails({
           key={node.id}
           onDirtyChange={setToolDirty}
           node={node}
-          onEnsureConversation={onEnsureConversation}
           onGraphChange={onGraphChange}
           onSavePayload={onSavePayload}
           projectId={projectId}
@@ -333,7 +330,6 @@ export function ToolSettings({
   node,
   onGraphChange,
   onSavePayload,
-  onEnsureConversation,
   projectId,
   setError,
   onExecute,
@@ -355,7 +351,6 @@ export function ToolSettings({
   ) => Promise<void>;
   readonly projectId: string;
   readonly setError: (message: string | null) => void;
-  readonly onEnsureConversation: () => Promise<string>;
 }) {
   const original = toolDraft(node);
   const [draft, setDraft] = useState<ToolDraft>(original);
@@ -482,11 +477,7 @@ export function ToolSettings({
     setExecuting(true);
     try {
       if (onExecute) { await onExecute(); return; }
-      const next = await executeWorkflowNode(
-        projectId,
-        node.id,
-        await onEnsureConversation(),
-      );
+      const next = await executeWorkflowNode(projectId, node.id);
       onGraphChange(next);
       window.dispatchEvent(new Event("fashion-workflow:refresh"));
     } catch (cause) {

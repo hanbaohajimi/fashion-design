@@ -1,8 +1,29 @@
 import { z } from "zod";
+import { isWorkflowInputPort } from "./workflow-connections";
 import { workflowToolKeySchema } from "./workflow-tools";
 
 const id = z.string().trim().min(1).max(200);
 const payload = z.record(z.string(), z.unknown());
+export const artworkNameSchema = z.string().trim().min(1, "请输入作品名。").max(200, "作品名最多 200 个字符。");
+
+export type ArtworkImageIdentity = { assetId: string } | { fileId: string };
+
+export function artworkImageIdentity(node: {
+  readonly kind: string;
+  readonly type: string;
+  readonly status: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+}): ArtworkImageIdentity | null {
+  if (node.kind !== "asset" || node.status === "proposed" || !isWorkflowInputPort(node.type, "edit_design", "source")) {
+    return null;
+  }
+  const { assetId, fileAssetId } = node.payload;
+  if (typeof assetId === "string" && assetId) return { assetId };
+  if (node.type === "reference_image" && typeof fileAssetId === "string" && fileAssetId) {
+    return { fileId: fileAssetId };
+  }
+  return null;
+}
 
 /** An explicitly cleared body takes precedence over older brief fields. */
 export function canvasTextBody(payload: Readonly<Record<string, unknown>>): string {
@@ -107,6 +128,15 @@ export const canvasCommandSchema = z.discriminatedUnion("type", [
       shapeId: id.optional(),
     })
     .strict(),
+  z.object({
+    ...common,
+    type: z.literal("rename_image"),
+    nodeId: id,
+    assetId: id.optional(),
+    fileId: id.optional(),
+    expectedTitle: z.string().max(200),
+    title: artworkNameSchema,
+  }).strict().refine(({ assetId, fileId }) => Boolean(assetId) !== Boolean(fileId), "请选择一张图片。"),
   z
     .object({
       ...common,

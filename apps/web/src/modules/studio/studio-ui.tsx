@@ -174,7 +174,6 @@ export function AssetPicker({
           <button
             aria-label={"选择图片 " + byId.get(asset.id)?.number}
             data-picker-choice={asset.id}
-            title={nameOf(asset.id)}
             aria-pressed={ids.includes(asset.id)}
             className={styles.assetButton}
             disabled={disabled}

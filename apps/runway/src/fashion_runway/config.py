@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
 SEEDREAM_MODEL = "doubao-seedream-5-5-261028"
-SEEDANCE_MODEL = "doubao-seedance-2-5-flash-261115"
+SEEDANCE_MODEL = "doubao-seedance-2-5-260628"
 AMUX_TEXT_MODEL = "anthropic/claude-opus-5-5"
 VOLC_MUSIC_MODEL = "v5.0"
 SEED_AUDIO_MODEL = "seed-audio-1.0"
@@ -140,7 +140,7 @@ class Settings:
             request_timeout=float(get("RUNWAY_REQUEST_TIMEOUT_SECONDS", "180")),
             ark_key=get("ARK_API_KEY", "").strip(),
             video_model=SEEDANCE_MODEL,
-            music_enabled=boolean(os.getenv("RUNWAY_MUSIC_ENABLED")),
+            music_enabled=boolean(get("RUNWAY_MUSIC_ENABLED"), True),
             legacy_llm_key=get("RUNWAY_LLM_API_KEY", ""),
             legacy_image_key=get("RUNWAY_IMAGE_API_KEY", ""),
             legacy_llm_base_url=get("RUNWAY_LLM_BASE_URL", "https://openrouter.ai/api/v1"),
@@ -161,9 +161,14 @@ class Settings:
                 "video": bool(self.ark_key), "music": self.music_enabled and self.music_configured(),
                 "vision": bool(self.vision_key)}
 
+    @property
+    def video_resolution(self) -> str:
+        return "1080p" if self.video_model == SEEDANCE_MODEL else "720p"
+
     def model_snapshot(self, *, include_music=False) -> dict:
         return {"mode": self.mode, "llm": self.llm_model, "image": self.image_model,
                 "video": self.video_req_key if self.legacy else self.video_model,
+                "videoResolution": None if self.legacy else self.video_resolution,
                 "music": self.music_model if self.music_enabled or include_music else None,
                 "musicProvider": self.music_provider,
                 "vision": self.vision_model}

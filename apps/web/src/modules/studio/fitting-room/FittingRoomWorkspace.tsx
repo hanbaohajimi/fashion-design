@@ -5,14 +5,14 @@ import {
   FITTING_ROOM_ATLAS_VERSION, FITTING_ROOM_ORBIT_ACTIVE, type FittingFrontCreate, type FittingFrontView,
   type FittingModelBind, type FittingProjectImage, type OutfitView, type WardrobeCategory, type WardrobeRevisionView,
 } from "@fashion/shared";
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button, Dialog, DialogHeading, DialogBody, DialogFooter, Field, ImagePreview, Input, Menu, Notice, Skeleton, TabPanel, Tabs } from "../../../components/ui";
 import { DraftScopeProvider, usePersistentDraft } from "../../../components/drafts/use-persistent-draft";
 import { userFacingError } from "../../../components/user-facing-error";
 import { FittingMediaPicker, type CropRegion } from "./FittingMediaPicker";
 import { FittingModelShelf } from "./FittingModelShelf";
 import { FittingFrontStage, type StagePin } from "./FittingFrontStage";
-import { fittingHistory, initialHistory } from "./fitting-room-history";
+import { fittingHistory, initialHistory, type FittingHistoryAction } from "./fitting-room-history";
 import { FittingCategoryBar, FittingFilterControls, FittingSceneTint, FittingViewControls, sceneGrade } from "./FittingSceneControls";
 import { categoryGroup, FittingIcon, type CategoryGroup } from "./FittingIcon";
 import { FittingTurntable } from "./FittingTurntable";
@@ -56,13 +56,34 @@ function FittingRoomEditor({
   const tabsId = useId();
   const queryClient = useQueryClient();
   const summaryKey = useMemo(() => ["fitting-room", accountId, projectId] as const, [accountId, projectId]);
-  const [history, dispatch] = useReducer(fittingHistory, initialHistory);
+  const summary = useQuery({ queryKey: summaryKey, staleTime: 0,
+    queryFn: ({ signal }) => fittingRoomApi.summary(projectId, signal) });
+  const room = summary.data;
+  const lastTryOn = room?.lastTryOn;
+  const lastCompleted = room?.lastCompletedTryOn;
+  const startingHistory = useMemo(() => {
+    const selection = lastCompleted?.selection ?? lastTryOn;
+    return selection ? {
+      ...initialHistory,
+      present: { ...emptyFittingDraft, ...selection, tryOnId: lastCompleted?.tryOnId },
+    } : initialHistory;
+  }, [lastTryOn, lastCompleted]);
+  const [localHistory, setLocalHistory] = useState<typeof initialHistory | null>(null);
+  const history = localHistory ?? startingHistory;
+  const dispatch = useCallback((action: FittingHistoryAction) => setLocalHistory(current => {
+    const source = current ?? startingHistory;
+    const next = fittingHistory(source, action);
+    return next === source ? current : next;
+  }), [startingHistory]);
   const draft = history.present;
   const setDraft = (update: (value: FittingDraft) => FittingDraft) => dispatch({ kind: "edit", update });
-  const stored = useMemo(() => storedFittingDraft(draft), [draft]);
+  const localDraft = localHistory?.present;
+  const stored = useMemo(() => storedFittingDraft(localDraft ?? emptyFittingDraft, Boolean(localDraft)), [localDraft]);
   const recovery = usePersistentDraft({
-    value: stored, baseline, restore: value => dispatch({ kind: "restore", draft: fittingDraftFrom(value) }),
-    notifyOnRestore: false,
+    value: stored, baseline, restore: value => {
+      const draft = fittingDraftFrom(value);
+      if (draft) dispatch({ kind: "restore", draft });
+    },
   });
   const { ready, checkpoint } = recovery;
   // Each button commits a discrete choice. Persist it even if the very next action is refresh.
@@ -82,9 +103,6 @@ function FittingRoomEditor({
   const upload = useRef<AbortController | null>(null);
   useEffect(() => () => upload.current?.abort(), []);
 
-  const summary = useQuery({ queryKey: summaryKey,
-    queryFn: ({ signal }) => fittingRoomApi.summary(projectId, signal) });
-  const room = summary.data;
   const canEdit = Boolean(room?.canEdit && parentCanEdit && recovery.ready);
   const catalog = room?.items ?? [];
   const revisions = new Map(catalog.flatMap(item => item.revisions).map(item => [item.id, item]));
@@ -105,13 +123,18 @@ function FittingRoomEditor({
   const content = fittingSelection(draft.items);
   const signature = useQuery({ queryKey: ["fitting-selection", content], enabled: fullSelection && recovery.ready,
     queryFn: () => fittingSelectionHash(content), staleTime: Infinity });
-  const frontKey = useMemo(() => ["fitting-front", accountId, projectId, model?.id, signature.data] as const,
-    [accountId, projectId, model?.id, signature.data]);
   const selectionHash = signature.data;
+  const combinationKey = ["fitting-front", accountId, projectId, model?.id, selectionHash] as const;
+  const frontKey = draft.tryOnId ? [...combinationKey, draft.tryOnId] as const : combinationKey;
   const frontLookup = useQuery({
     queryKey: frontKey,
+    staleTime: 0,
     enabled: Boolean(fullSelection && recovery.ready && model?.id && signature.data),
-    queryFn: model && selectionHash ? ({ signal }) => fittingRoomApi.front(projectId, model.id, selectionHash, signal) : skipToken,
+    queryFn: model && selectionHash ? async ({ signal }) => {
+      const lookup = { modelAssetId: model.id, selectionHash };
+      const result = await fittingRoomApi.front(projectId, { ...lookup, tryOnId: draft.tryOnId }, signal);
+      return draft.tryOnId && result?.orbit?.status !== "ready" ? fittingRoomApi.front(projectId, lookup, signal) : result;
+    } : skipToken,
     refetchInterval: query => {
       const front = query.state.data;
       return isFitting(front) || isOrbitPending(front?.orbit?.status) ||
@@ -122,6 +145,12 @@ function FittingRoomEditor({
   const front = fullSelection && model ? frontLookup.data : null;
   const asset = front?.status === "ready" ? front.results[0] : undefined;
   const orbit = front?.orbit;
+  const savedTryOn = front?.completedTryOn ?? lastCompleted;
+  const readyOrbitId = orbit?.status === "ready" ? orbit.id : undefined;
+  const lastCompletedOrbitId = lastCompleted?.orbitId;
+  useEffect(() => {
+    if (readyOrbitId && readyOrbitId !== lastCompletedOrbitId) void queryClient.invalidateQueries({ queryKey: summaryKey });
+  }, [lastCompletedOrbitId, queryClient, readyOrbitId, summaryKey]);
   const showReference = view?.kind === "reference" && view.id === asset?.assetId;
   const inOrbit = Boolean(viewer && viewer === orbit?.id && orbit.status === "ready" && asset);
   const player = useQuery({
@@ -174,7 +203,7 @@ function FittingRoomEditor({
   }
   function updateItems(items: FittingDraft["items"], keepLayering = draft.layeringConfirmed) {
     setView(null);
-    setDraft(current => ({ ...current, items: orderFittingItems(items), layeringConfirmed: keepLayering }));
+    setDraft(current => ({ ...current, items: orderFittingItems(items), layeringConfirmed: keepLayering, tryOnId: undefined }));
   }
   function addToDraft(revision: WardrobeRevisionView, replace: string[], layered = false) {
     const items = draft.items.filter(entry => !replace.includes(entry.revisionId));
@@ -204,11 +233,11 @@ function FittingRoomEditor({
     updateItems(items);
   }
   function pickSet(outfit: OutfitView) {
+    const items = outfit.currentSnapshot.items.map(item => ({ revisionId: item.id, layer: item.layer, wearNote: item.wearNote }));
     setView(null);
     setDraft(current => ({ ...current, name: outfit.name, outfit: { id: outfit.id, version: outfit.version },
       layeringConfirmed: outfit.currentSnapshot.layeringConfirmed,
-      items: orderFittingItems(outfit.currentSnapshot.items.map(item =>
-        ({ revisionId: item.id, layer: item.layer, wearNote: item.wearNote }))) }));
+      items, tryOnId: fittingSelection(items) === fittingSelection(current.items) ? current.tryOnId : undefined }));
     setTab("outfit");
   }
   function addSource(source: FittingProjectImage, name: string, category: WardrobeCategory, region?: CropRegion) {
@@ -228,7 +257,7 @@ function FittingRoomEditor({
     const bound = await fittingRoomApi.bindModel(projectId, { ...body, requestKey: key("bind", body) });
     queryClient.setQueryData(boundKey(bound.id), bound);
     setView(null);
-    setDraft(current => ({ ...current, modelId: bound.id }));
+    setDraft(current => ({ ...current, modelId: bound.id, tryOnId: current.modelId === bound.id ? current.tryOnId : undefined }));
     if (selection.kind === "account") void queryClient.invalidateQueries({ queryKey: ["fitting-models", accountId] });
     setTab("outfit");
     closePicker();
@@ -277,15 +306,21 @@ function FittingRoomEditor({
     setNotice(null);
   }
   function tryOn(retryOf?: string) {
-    if (!model || !fullSelection) return;
+    if (!model || !fullSelection || !selectionHash) return;
     report(exclusive("front", async () => {
+      const latestFront = draft.tryOnId && retryOf ? await queryClient.fetchQuery({
+        queryKey: combinationKey, staleTime: 0,
+        queryFn: ({ signal }) => fittingRoomApi.front(projectId, { modelAssetId: model.id, selectionHash }, signal),
+      }) : null;
+      const previousId = latestFront?.id ?? retryOf;
       const body: Omit<FittingFrontCreate, "requestKey"> = {
         modelAssetId: model.id, name: draft.name, items: draft.items, layeringConfirmed: draft.layeringConfirmed,
-        ...(retryOf ? { retryOf } : {}),
+        ...(previousId ? { retryOf: previousId } : {}),
       };
       const result = await fittingRoomApi.tryOn(projectId, { ...body, requestKey: key("front", body) });
-      queryClient.setQueryData(frontKey, result);
-      void queryClient.invalidateQueries({ queryKey: frontKey });
+      queryClient.setQueryData(combinationKey, result);
+      if (draft.tryOnId) setDraft(current => current.tryOnId === draft.tryOnId ? { ...current, tryOnId: undefined } : current);
+      void queryClient.invalidateQueries({ queryKey: combinationKey, exact: true });
     }));
   }
   function generateOrbit() {
@@ -333,6 +368,18 @@ function FittingRoomEditor({
     else tryOn(failedFront ? front.id : undefined);
   }
 
+  function openSavedTryOn() {
+    if (!savedTryOn) return;
+    const { selection, tryOnId, orbitId } = savedTryOn;
+    setDraft(current => ({
+      ...current, ...selection, tryOnId,
+      ...(fittingSelection(selection.items) === fittingSelection(current.items) ? {} : { outfit: null, name: emptyFittingDraft.name }),
+    }));
+    setView({ kind: "orbit", id: orbitId });
+    setTab("outfit");
+    setNotice(null);
+  }
+
   const allowUndo = !busy && history.past.length > 0;
   const allowRedo = !busy && history.future.length > 0;
   const travel = useCallback((kind: "undo" | "redo") => {
@@ -340,7 +387,7 @@ function FittingRoomEditor({
     setView(null);
     setNotice(null);
     dispatch({ kind });
-  }, [allowUndo, allowRedo]);
+  }, [allowUndo, allowRedo, dispatch]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing || event.repeat ||
@@ -396,7 +443,7 @@ function FittingRoomEditor({
                 <ImagePreview src={revision.url} alt="" revealOnLoad={false} />
                 <div><span>{String(index + 1).padStart(2, "0")} / {fittingCategories[revision.category]}</span><strong>{revision.name}</strong></div>
               </button>
-              {canEdit ? <Menu label={"调整 " + revision.name} trigger={<span aria-hidden="true">···</span>}>
+              {canEdit ? <Menu label={"调整 " + revision.name} tooltip trigger={<span aria-hidden="true">···</span>}>
                 <Button disabled={index === 0} onClick={() => moveItem(index, -1)}>向内一层</Button>
                 <Button disabled={index === draft.items.length - 1} onClick={() => moveItem(index, 1)}>向外一层</Button>
                 <Button onClick={() => updateItems(draft.items.filter(item => item.revisionId !== revision.id))}>移除单品</Button>
@@ -465,6 +512,10 @@ function FittingRoomEditor({
               对比模特参考图
             </button>}
           </div>}
+          {savedTryOn && !readyOrbitId && draft.tryOnId !== savedTryOn.tryOnId ? <button type="button"
+            className={styles.compare} disabled={Boolean(busy)} onClick={openSavedTryOn}>
+            查看已有 360° 展示
+          </button> : null}
           <Button variant="primary" className={styles.primary} onClick={mainAction}
             disabled={inOrbit || orbit?.status === "ready" && !isFitting(front) ? false
               : !canEdit || Boolean(busy) || Boolean(draft.items.length && (

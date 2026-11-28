@@ -43,6 +43,7 @@ import {
   type AssetFilters,
 } from "./asset-library-api";
 import styles from "./assets.module.css";
+import { TooltipButton } from "../../components/WarmTooltip";
 
 const AssetExport = dynamic(() => import("../board/generation/ExportModal").then(module => module.ExportModal));
 
@@ -579,7 +580,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                       </span>
                       {expiry(asset) ? <span className={styles.expiredBadge}>{expiry(asset)}</span> : null}
                     </span>
-                    <span className={styles.cardTitle} title={asset.title}>{asset.title}</span>
+                    <span className={styles.cardTitle}>{asset.title}</span>
                   </button>
                   <div className={styles.cardInfo}>
                     <p
@@ -838,11 +839,11 @@ function AssetContent({ asset, onInspect }: {
     : undefined;
   if (asset.kind === "image") {
     return (
-      <button type="button" className={styles.inspectImage} aria-label={`放大查看 ${asset.title}`}
+      <TooltipButton type="button" className={styles.inspectImage} aria-label={`放大查看 ${asset.title}`}
         title="放大查看" onClick={(event) => onInspect(event.currentTarget, event.detail === 0)}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img key={attempt} src={src} alt={asset.title} onError={() => setFailed(true)} />
-      </button>
+      </TooltipButton>
     );
   }
   if (asset.kind === "video")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   runwayActionStage,
   runwayRequiredAbilities,
@@ -33,11 +33,27 @@ const deliveryErrors = new Map([
   ["RUNWAY_DELIVERY_STORAGE_UNAVAILABLE", "暂时无法读取成片文件。文件服务恢复后，可以重新核验这份成片。"],
 ]);
 
+const nextReview: Partial<Record<RunwayStage, string>> = {
+  prepare: "素材就绪后会自动显示，可以核对或修改单张图片。",
+  pairing: "接下来为出场模特选择服装。",
+  tryon: "试衣图生成后，可以逐套核对服装的上身效果。",
+  storyboard: "分镜图生成后，可以逐张核对走秀画面。",
+};
+
+const reviewTransitions: Partial<Record<RunwayStage, { title: string; guidance: string }>> = {
+  prepare: { title: "正在准备搭配", guidance: "素材确认已提交。搭配就绪后会自动显示。" },
+  pairing: { title: "正在准备试衣", guidance: "搭配确认已提交。试衣图完成后会自动显示。" },
+  tryon: { title: "正在准备分镜", guidance: "试衣确认已提交。分镜图完成后会自动显示。" },
+  storyboard: { title: "正在准备成片", guidance: "分镜确认已提交。接下来会生成并拼接走秀镜头。" },
+};
+
 export function RunwayRunPanel({
   projectId,
   run,
   canEdit,
   capabilities,
+  actions,
+  headingRef,
   historyContent,
   onRun,
   onDirty,
@@ -47,6 +63,8 @@ export function RunwayRunPanel({
   run: RunwayRunView;
   canEdit: boolean;
   capabilities: RunwayCapabilities;
+  actions?: ReactNode;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
   historyContent?: ReactNode;
   onRun: (run: RunwayRunView) => void;
   onDirty: (dirty: boolean) => void;
@@ -54,9 +72,16 @@ export function RunwayRunPanel({
 }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reviewSubmission, setReviewSubmission] = useState<{ phase: "submitting" | "queued"; version: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rejectedRun, setRejectedRun] = useState<RunwayRunView | null>(null);
-  const [edit, setEdit] = useState<{ id: string; interruptId: string; version: number; label: string } | null>(null);
+  const [edit, setEdit] = useState<{
+    id: string;
+    interruptId: string;
+    version: number;
+    label: string;
+    trigger: HTMLButtonElement;
+  } | null>(null);
   const editingId = edit?.id;
   const [shot, setShot] = useState<ReviewedShot | null>(null);
   const [pairingDirty, setPairingDirty] = useState(false);
@@ -64,6 +89,27 @@ export function RunwayRunPanel({
   const packet = useRef<{ signature: string; requestKey: string } | null>(null);
   const flight = useRef(false);
   const mounted = useRef(true);
+  const localHeadingRef = useRef<HTMLHeadingElement>(null);
+  const heading = headingRef ?? localHeadingRef;
+  const focusAfterAction = useRef<number | null>(null);
+  const editForm = useRef<HTMLFormElement>(null);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (edit) {
+      editTrigger.current = edit.trigger;
+      editForm.current?.querySelector("textarea")?.focus();
+    } else if (editTrigger.current) {
+      if (editTrigger.current.isConnected) editTrigger.current.focus();
+      else heading.current?.focus();
+      editTrigger.current = null;
+    }
+  }, [edit, heading]);
+  useLayoutEffect(() => {
+    if (focusAfterAction.current === run.version) {
+      focusAfterAction.current = null;
+      heading.current?.focus();
+    }
+  }, [run.version, heading]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -74,23 +120,35 @@ export function RunwayRunPanel({
     onDirty(Boolean(instruction.trim()) || pairingDirty);
     return () => onDirty(false);
   }, [instruction, pairingDirty, onDirty]);
-  const submit = async (signature: string, operation: (key: string) => Promise<RunwayRunView>) => {
+  const submit = async (
+    signature: string,
+    operation: (key: string) => Promise<RunwayRunView>,
+    confirmingReview = false,
+  ) => {
     if (flight.current) return;
     flight.current = true;
     setBusy(true);
+    setReviewSubmission(confirmingReview ? { phase: "submitting", version: run.version } : null);
     setError(null);
     if (packet.current?.signature !== signature)
       packet.current = { signature, requestKey: crypto.randomUUID() };
     try {
       const next = await operation(packet.current.requestKey);
       if (!mounted.current) return;
+      const queuedConfirmation = confirmingReview && next.id === run.id && next.stage === run.stage &&
+        next.status === "QUEUED" && next.version > run.version;
+      setReviewSubmission(queuedConfirmation ? { phase: "queued", version: next.version } : null);
+      if (next.id === run.id && next.version > run.version && (next.stage !== run.stage || next.status !== run.status))
+        focusAfterAction.current = next.version;
       onRun(next);
       packet.current = null;
       setHistoryOpen(false);
+      editTrigger.current = null;
       setEdit(null);
       setInstruction("");
     } catch (cause) {
       if (!mounted.current) return;
+      setReviewSubmission(null);
       if (cause instanceof StudioApiError && cause.status === 409) {
         setRejectedRun(run);
         setError(instruction.trim() ? "制作进度已变化，请重新核对。当前修改要求已保留。" : "制作进度已变化，请重新核对当前版本。");
@@ -104,8 +162,10 @@ export function RunwayRunPanel({
     }
   };
   const action = (value: Omit<RunwayAction, "requestKey" | "expectedVersion">) => {
-    void submit(JSON.stringify([run.id, run.version, value]), (requestKey) =>
-      actOnRunway(projectId, run.id, { ...value, expectedVersion: run.version, requestKey }),
+    void submit(
+      JSON.stringify([run.id, run.version, value]),
+      (requestKey) => actOnRunway(projectId, run.id, { ...value, expectedVersion: run.version, requestKey }),
+      value.kind === "confirm" || value.kind === "pair",
     );
   };
 
@@ -120,12 +180,28 @@ export function RunwayRunPanel({
   const active = run.status === "QUEUED" || run.status === "RUNNING";
   const failed = run.status === "FAILED" || run.status === "NEEDS_ATTENTION";
   const complete = run.status === "SUCCEEDED";
-  const pending =
-    run.status === "WAITING_INPUT" && run.pendingInput?.stage === run.stage ? run.pendingInput : null;
+  const pending = run.status === "WAITING_INPUT" && run.pendingInput?.stage === run.stage &&
+    run.pendingInput.kind === (run.stage === "pairing" ? "pair" : "confirm") ? run.pendingInput : null;
   const canAct = (kind: RunwayAction["kind"]) =>
     canEdit && !busy && rejectedRun !== run && !run.cancelRequestedAt && !active && ready(runwayActionStage(run.stage, kind));
   const review = pending ? RUNWAY_REVIEWS[run.stage] : undefined;
   const step = run.stage;
+  const currentSubmission = reviewSubmission?.version === run.version ? reviewSubmission : null;
+  const submittingReview = currentSubmission?.phase === "submitting";
+  const queuedReview = run.status === "QUEUED" && !run.cancelRequestedAt && currentSubmission?.phase === "queued"
+    ? reviewTransitions[step] : undefined;
+  let guidance: string | undefined;
+  if (live && run.status === "CANCELED") guidance = "可在制作记录中查看已生成的成果。";
+  else if (live && !run.cancelRequestedAt) {
+    if (submittingReview) guidance = "正在提交确认…";
+    else if (queuedReview) guidance = queuedReview.guidance;
+    else if (review) guidance = !canEdit && (step === "prepare" || step === "pairing")
+      ? "可查看本轮待确认的素材。" : review.instruction;
+    else if (run.status === "QUEUED" && run.pendingInput?.stage === step) guidance = "操作已提交，制作进度会自动更新。";
+    else if (run.status === "QUEUED" && step === "prepare") guidance = "制作已排队。素材就绪后会自动显示。";
+    else if (active) guidance = nextReview[step] ?? "成片生成后，可以在这里预览和下载。";
+    else if (run.status === "WAITING_INPUT") guidance = "正在同步本轮待确认内容。";
+  }
   const hasVideoSource = (item: RunwayMediaView) => item.mimeType.startsWith("video/") && Boolean(item.contentUrl);
   const silent = stageMedia(run, "silent_video").filter(hasVideoSource).at(-1);
   const silentDelivery = !run.inputSnapshot.withMusic || run.state.keepSilent === true;
@@ -163,13 +239,17 @@ export function RunwayRunPanel({
   const canStop = canEdit && rejectedRun !== run && !run.cancelRequestedAt && ["QUEUED", "RUNNING", "WAITING_INPUT"].includes(run.status);
   return (
     <section className={styles.execution} aria-label="服装秀制作进度" aria-busy={busy}>
+      {live && <RunwayProgress run={run} confirmationSubmitted={Boolean(queuedReview)}
+        hasFinalMovie={Boolean(finalOutput)} silentDecision={musicDisabled && Boolean(silent)} />}
       <header className={styles.executionHeader}>
         <div className={styles.stepTitle}>
-          <h3>
-            {!live ? "历史制作记录" : (review?.title ?? (complete ? "成片" : RUNWAY_STAGE_LABELS[run.stage]))}
+          <h3 ref={heading} tabIndex={-1}>
+            {!live ? "历史制作记录" : (queuedReview?.title ?? review?.title ?? (complete ? "成片" : RUNWAY_STAGE_LABELS[step]))}
           </h3>
+          {guidance && <p role="status">{guidance}</p>}
         </div>
         <div className={styles.toolbar}>
+          {actions}
           {canStop && (
             <Button
               size="small"
@@ -187,7 +267,6 @@ export function RunwayRunPanel({
           </Button>
         </div>
       </header>
-      {live && <RunwayProgress run={run} hasFinalMovie={Boolean(finalOutput)} silentDecision={musicDisabled && Boolean(silent)} />}
       {run.cancelRequestedAt && run.status !== "CANCELED" && !complete && (
         <Notice tone="warning">正在停止制作，已开始的镜头可能仍会完成。</Notice>
       )}
@@ -277,7 +356,8 @@ export function RunwayRunPanel({
                 .flatMap((item, slot) => item ? [{ media: item, slot }] : []);
               if (!media.length) return null;
               return (
-                <div className={styles.gallery} key={kind}>
+                <div className={styles.gallery} key={kind} data-kind={kind}>
+                  {step === "prepare" && <h4>{RUNWAY_MEDIA_LABELS[kind]} <span>{media.length} 张</span></h4>}
                   {media.map(({ media: item, slot }) => {
                     const label = RUNWAY_MEDIA_LABELS[kind] + " " + (slot + 1);
                     const image = item.mimeType.startsWith("image/");
@@ -308,8 +388,8 @@ export function RunwayRunPanel({
                               size="small"
                               variant="ghost"
                               disabled={!canAct("edit") || editingAllowed}
-                              onClick={() => {
-                                setEdit({ id: item.id, label, interruptId: pending.interruptId, version: run.version });
+                              onClick={event => {
+                                setEdit({ id: item.id, label, interruptId: pending.interruptId, version: run.version, trigger: event.currentTarget });
                                 if (!editingId) setInstruction("");
                               }}
                             >
@@ -327,6 +407,8 @@ export function RunwayRunPanel({
             onUpdate={currentShot ? () => inspect(currentShot.media, currentShot.slot) : undefined} />}
           {edit && (
             <form
+              ref={editForm}
+              aria-label={`修改${edit.label}`}
               className={styles.imageEdit}
               onSubmit={(event) => {
                 event.preventDefault();
@@ -379,9 +461,10 @@ export function RunwayRunPanel({
           )}
           {canEdit && pending?.kind === "confirm" && review && !editingId && (
             <footer className={styles.actionBar}>
-              {reviewShots && <span>制作版本 {run.version}{reviewShots.complete ? `，本轮 ${reviewShots.rows.length} 张图` : ""}</span>}
+              {reviewShots?.complete && <span>本轮共 {reviewShots.rows.length} 张图</span>}
               <Button
                 variant="primary"
+                loading={submittingReview}
                 disabled={!canAct("confirm") || Boolean(reviewShots && !reviewShots.complete)}
                 onClick={() => action({ kind: "confirm", interruptId: pending.interruptId })}
               >

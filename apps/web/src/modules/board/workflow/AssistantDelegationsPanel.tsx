@@ -19,6 +19,7 @@ import {
 } from "./assistant-delegations-api";
 import ui from "./assistant-context.module.css";
 import { WorkspaceIcon } from "./WorkspaceIcon";
+import { TooltipButton } from "../../../components/WarmTooltip";
 
 const cadenceLabels: Record<AssistantDelegationCadence, string> = {
   DAILY: "每天",
@@ -189,14 +190,14 @@ export function AssistantDelegationsPanel({
           <strong>设计委托</strong>
           <span>让助手在你离开时继续研究、复盘或整理下一步。</span>
         </div>
-        <button
+        <TooltipButton
           aria-label="关闭设计委托"
-          className={ui.skillsClose}
+          className={ui.panelClose}
           onClick={onClose}
           type="button"
         >
           <WorkspaceIcon name="close" />
-        </button>
+        </TooltipButton>
       </header>
       {!conversationId && allowCreate ? (
         <p className={ui.delegationsEmpty}>先新建或选择持续设计对话，委托才知道要把结果写回哪条创作主线。</p>

@@ -1,3 +1,4 @@
+import { chooseAdvancedImageTool } from "./image-workspace-controls";
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { prepareImageEditing } from "./image-editing-fixture";
@@ -58,9 +59,7 @@ test("100 个白板对象下扩图拖动的帧间隔", async ({ page, browser },
   const state = await prepareImageEditing(page, 1440, 900, 100);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  await workspace
-    .getByRole("button", { name: "调整大小", exact: true })
-    .click();
+  await chooseAdvancedImageTool(workspace, "精确尺寸与裁剪");
   await workspace.getByRole("radio", { name: "AI 扩图", exact: true }).click();
   expect(
     await page.evaluate(() =>
@@ -130,9 +129,7 @@ test("100 个白板对象下扩图边界调整的帧间隔", async ({
   const state = await prepareImageEditing(page, 1440, 900, 100);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  await workspace
-    .getByRole("button", { name: "调整大小", exact: true })
-    .click();
+  await chooseAdvancedImageTool(workspace, "精确尺寸与裁剪");
   await workspace.getByRole("radio", { name: "AI 扩图", exact: true }).click();
   await page.waitForTimeout(1500);
   const measured = sample(page);

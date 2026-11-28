@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Project } from "./project-types";
 import styles from "./project-motion.module.css";
+import { TooltipButton } from "../../components/WarmTooltip";
 
 type Phase = "ready" | "restoring" | "error";
 export const ARCHIVE_UNDO_MS = 4000;
@@ -59,7 +60,7 @@ export function ArchiveUndoNotice({ count, phase, revision, onUndo, onDismiss }:
     <button type="button" disabled={phase === "restoring"} onClick={onUndo}>
       {phase === "error" ? "重试恢复" : "撤销"}
     </button>
-    <button type="button" disabled={phase === "restoring"} aria-label="关闭归档提示" onClick={onDismiss}>×</button>
+    <TooltipButton type="button" disabled={phase === "restoring"} aria-label="关闭归档提示" onClick={onDismiss}>×</TooltipButton>
     {phase === "error" ? <small>归档仍然保留，也可稍后在已归档项目中恢复。</small> : null}
     {phase === "ready" ? <span className={styles.undoTime} ref={line} aria-hidden="true" /> : null}
   </div>;

@@ -1,5 +1,5 @@
 import type {
-  FittingAccountModel, FittingBoundModel, FittingFrontCreate, FittingFrontView, FittingImageView,
+  FittingAccountModel, FittingBoundModel, FittingFrontCreate, FittingFrontLookup, FittingFrontView, FittingImageView,
   FittingItemAdd, FittingModelBind, FittingModelSave, FittingOrbitCreate, FittingOrbitPlayerData,
   FittingOrbitView, FittingPage, FittingProjectImage, FittingRoomSummary, OutfitSaveInput, OutfitView,
   WardrobeItemView,
@@ -42,8 +42,8 @@ export const fittingRoomApi = {
   bindModel: (project: string, body: FittingModelBind) => send<FittingBoundModel>(`${base(project)}/models/bind`, body),
   boundModel: (project: string, id: string, signal: AbortSignal) =>
     read<FittingBoundModel>(`${base(project)}/models/${encodeURIComponent(id)}`, signal),
-  async front(project: string, modelAssetId: string, selectionHash: string, signal: AbortSignal): Promise<FittingFrontView | null> {
-    const query = new URLSearchParams({ modelAssetId, selectionHash });
+  async front(project: string, { modelAssetId, selectionHash, tryOnId }: FittingFrontLookup, signal: AbortSignal): Promise<FittingFrontView | null> {
+    const query = new URLSearchParams({ modelAssetId, selectionHash, ...(tryOnId ? { tryOnId } : {}) });
     const response = await privateFetch(`${base(project)}/front?${query}`, { cache: "no-store", signal });
     if (!response.ok) throw new Error(await readErrorMessage(response, "试穿记录读取失败，请重试。"));
     const text = await response.text();

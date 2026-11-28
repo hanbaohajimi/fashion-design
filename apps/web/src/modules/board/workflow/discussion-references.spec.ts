@@ -7,6 +7,7 @@ import {
   insertDraftMention,
   removeReferenceMentions,
   resolveDraftReferences,
+  syncCanvasDraftReferences,
 } from "./discussion-references";
 
 const nodes = [
@@ -51,6 +52,47 @@ describe("composer references", () => {
   });
   it("keeps a historical material reference when its canvas placement is absent", () => {
     expect(resolveReferenceInstances(["a"], { a: ["removed"] }, new Map())).toEqual({ nodeIds: ["a"], instances: { a: ["removed"] } });
+  });
+  it("preserves the numbered original when the selection moves to another image", () => {
+    const draft = { prompt: "保留图 1 的版型", referencedIds: ["a"], canvasReferenceIds: ["a"], instances: { a: ["original"] } };
+    expect(syncCanvasDraftReferences(nodes, draft, ["a"], { nodeIds: ["b"], instances: { b: ["new"] }, unresolvedCount: 0 }, 0)).toEqual({
+      prompt: "保留图 1 的版型",
+      referencedIds: ["a", "b"],
+      canvasReferenceIds: ["b"],
+      instances: { a: ["original"], b: ["new"] },
+      total: 2,
+    });
+  });
+  it("drops unmentioned canvas references, keeps manual placements, and renumbers the original material", () => {
+    const draft = {
+      prompt: "保留图  2 的版型",
+      referencedIds: ["a", "b", "c"],
+      canvasReferenceIds: ["a", "b"],
+      instances: { a: ["a-shape"], b: ["b-shape"], c: ["c-original"] },
+    };
+    expect(syncCanvasDraftReferences(nodes, draft, ["a", "b", "c"], { nodeIds: ["c"], instances: { c: ["c-copy"] }, unresolvedCount: 0 }, 0)).toEqual({
+      prompt: "保留图  1 的版型",
+      referencedIds: ["b", "c"],
+      canvasReferenceIds: [],
+      instances: { b: ["b-shape"], c: ["c-original"] },
+      total: 2,
+    });
+  });
+  it("counts distinct selections together with named references and pending images", () => {
+    const many = Array.from({ length: 17 }, (_, index) => ({ id: `n${index}`, title: `素材${index}` }));
+    const draft = { prompt: "参考 @素材1", referencedIds: ["n0"], canvasReferenceIds: [], instances: {} };
+    const selection = { nodeIds: many.slice(2, 15).map(node => node.id), instances: {}, unresolvedCount: 1 };
+    expect(syncCanvasDraftReferences(many, draft, ["n0", "n1"], selection, 1).total).toBe(17);
+    expect(syncCanvasDraftReferences(many, draft, ["n0", "n1"], selection, 0).total).toBe(16);
+  });
+  it("retains an unavailable original for explicit recovery before its number can be reused", () => {
+    const draft = { prompt: "比较图 1 和图 2", referencedIds: ["gone", "a"], canvasReferenceIds: ["gone", "a"], instances: {} };
+    expect(syncCanvasDraftReferences(nodes, draft, ["a"], { nodeIds: ["b"], instances: {}, unresolvedCount: 0 }, 0)).toMatchObject({
+      prompt: draft.prompt,
+      referencedIds: ["gone", "a", "b"],
+      canvasReferenceIds: ["b"],
+      total: 3,
+    });
   });
   it("matches the longest exact title, merges selected references and ignores deleted nodes", () => {
     expect(

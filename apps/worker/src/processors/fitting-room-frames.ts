@@ -10,7 +10,9 @@ import { z } from "zod";
 import { frameAt, IncompleteOrbitError, matchPublishedViews, measureOrbitMotion, motionFrameIndex, silhouetteAnchors } from "./fitting-orbit-motion";
 
 const exec = promisify(execFile);
-const defaultGrid = { frameWidth: 384, frameHeight: 576, frameCount: 144, columns: 4, rows: 3 };
+const defaultFrameCount = 144;
+const atlasColumns = 2;
+const atlasRows = 2;
 const white = { r: 255, g: 255, b: 255 };
 const decisionSchema = z.object({
   complete: z.boolean(),
@@ -61,13 +63,23 @@ async function calibrate(client: AmuxClaudeJsonClient, frames: string[]) {
   return validateOrbitAnchors(result, count).map(index => frameAt(sampled, index));
 }
 
+export function fittingOrbitFrameSize(width: number, height: number) {
+  const scale = Math.min(1, 1024 / width, 1536 / height);
+  return { frameWidth: Math.round(width * scale), frameHeight: Math.round(height * scale) };
+}
+
+async function extractFrames(input: string, output: string, filters: string, count: number) {
+  await exec(process.env.FITTING_ROOM_FFMPEG || "ffmpeg", [
+    "-nostdin", "-v", "error", "-threads", "2", "-i", input, "-an", "-sn", "-filter_threads", "2",
+    "-vf", `fps=30,${filters},setsar=1`, "-fps_mode", "passthrough", "-frames:v", String(count), output,
+  ], { timeout: 120_000, windowsHide: true });
+}
+
 export async function prepareFittingOrbit(
   video: Buffer,
   calibration: AmuxClaudeJsonClient | { manifest: FittingOrbitManifest; publishedViews: () => Promise<Buffer[]> },
   store: (name: string, bytes: Buffer) => Promise<void>,
 ): Promise<FittingOrbitManifest> {
-  const grid = "manifest" in calibration ? calibration.manifest : defaultGrid;
-  const { frameWidth: width, frameHeight: height, frameCount: outputFrames, columns, rows } = grid;
   const directory = await mkdtemp(join(tmpdir(), "senzhi-orbit-"));
   try {
     const input = join(directory, "orbit.mp4");
@@ -84,28 +96,40 @@ export async function prepareFittingOrbit(
         Math.max(track.width, track.height) > 3840 || probe.format.duration < 5 || probe.format.duration > 13) {
       throw new IncompleteOrbitError();
     }
-    await exec(process.env.FITTING_ROOM_FFMPEG || "ffmpeg", [
-      "-nostdin", "-v", "error", "-threads", "2", "-i", input, "-an", "-sn", "-filter_threads", "2",
-      "-vf", `fps=30,scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1`,
-      "-frames:v", "390", join(directory, "frame-%04d.png"),
-    ], { timeout: 120_000, windowsHide: true });
-    const frames = (await readdir(directory)).filter(name => /^frame-\d{4}\.png$/u.test(name))
+    // Calibrate motion on small frames and decode only the published angles at full detail.
+    await extractFrames(input, join(directory, "sample-%04d.png"),
+      "scale=384:576:force_original_aspect_ratio=decrease,pad=384:576:(ow-iw)/2:(oh-ih)/2:color=white", 390);
+    const frames = (await readdir(directory)).filter(name => /^sample-\d{4}\.png$/u.test(name))
       .sort().map(name => join(directory, name));
     if (frames.length < 40) throw new IncompleteOrbitError();
     // New videos still need semantic validation. Published videos already passed that check.
     const approved = "generateJson" in calibration ? await calibrate(calibration, frames) : undefined;
     const motion = await measureOrbitMotion(frames);
-    const knots = silhouetteAnchors(motion.progress, motion.spans) ?? approved ??
-      ("publishedViews" in calibration ? await matchPublishedViews(motion.images, await calibration.publishedViews()) : undefined);
+    const knots = "publishedViews" in calibration
+      ? await matchPublishedViews(motion.images, await calibration.publishedViews())
+      : silhouetteAnchors(motion.progress, motion.spans) ?? approved;
     if (!knots) throw new IncompleteOrbitError();
-    const ordered = Array.from({ length: outputFrames }, (_, angle) =>
-      frameAt(frames, motionFrameIndex(motion.progress, knots, angle, outputFrames)));
-    const capacity = columns * rows;
+    const outputFrames = "manifest" in calibration ? calibration.manifest.frameCount : defaultFrameCount;
+    const ordered = Array.from({ length: outputFrames }, (_, angle) => motionFrameIndex(motion.progress, knots, angle, outputFrames));
+    const chosen = [...new Set(ordered)].sort((a, b) => a - b);
+    const { frameWidth, frameHeight } = fittingOrbitFrameSize(track.width, track.height);
+    const select = chosen.map(index => `eq(n,${index})`).join("+");
+    await extractFrames(input, join(directory, "display-%04d.png"),
+      `select='${select}',scale=${frameWidth}:${frameHeight}:flags=lanczos`, chosen.length);
+    const display = (await readdir(directory)).filter(name => /^display-\d{4}\.png$/u.test(name)).sort();
+    if (display.length !== chosen.length) throw new Error("转台抽帧数量与选定角度不符");
+    const displayByIndex = new Map(chosen.map((sourceIndex, index) => [sourceIndex, frameAt(display, index)]));
+
+    const capacity = atlasColumns * atlasRows;
     const sheetCount = Math.ceil(outputFrames / capacity);
-    const manifest: FittingOrbitManifest = { frameWidth: width, frameHeight: height, columns, rows,
+    const manifest: FittingOrbitManifest = { frameWidth, frameHeight, columns: atlasColumns, rows: atlasRows,
       frameCount: outputFrames, sheetCount, foreground: FITTING_ROOM_FIGURE_VERSION };
     async function* orderedFrames() {
-      for (const path of ordered) yield await readFile(path);
+      for (const sourceIndex of ordered) {
+        const path = displayByIndex.get(sourceIndex);
+        if (!path) throw new Error("找不到选定角度的高清帧");
+        yield await readFile(join(directory, path));
+      }
     }
     let index = 0;
     const tiles: Buffer[] = [];

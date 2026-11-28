@@ -1,5 +1,6 @@
 import type { ComponentPropsWithRef } from "react";
 import styles from "./ui.module.css";
+import { TooltipButton } from "./WarmTooltip";
 
 export function SearchField({
   className,
@@ -31,7 +32,7 @@ export function SearchField({
         data-clear-control={Boolean(onClear) || undefined}
       />
       {onClear && input.value ? (
-        <button type="button" aria-label={clearLabel} onClick={onClear}>
+        <TooltipButton type="button" aria-label={clearLabel} onClick={onClear}>
           <svg
             aria-hidden="true"
             width="16"
@@ -44,7 +45,7 @@ export function SearchField({
           >
             <path d="m4 4 8 8m0-8-8 8" />
           </svg>
-        </button>
+        </TooltipButton>
       ) : null}
     </div>
   );

@@ -112,6 +112,17 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("服装秀操作契约", () => {
+  it.each([
+    [undefined, true],
+    ["", true],
+    ["false", false],
+  ] as const)("配乐环境配置为 %s 时，API 报告配乐能力为 %s", async (setting, music) => {
+    const { service } = fixture();
+    vi.stubEnv("RUNWAY_MUSIC_ENABLED", setting);
+    await expect(service.capabilities("owner-a", "project-a")).resolves.toMatchObject({
+      capabilities: { music, video: true },
+    });
+  });
   it("API 切换为真实模式后，旧模拟执行器不能冒充当前就绪能力", async () => {
     const { service, database } = fixture();
     vi.stubEnv("RUNWAY_PROVIDER_MODE", " LIVE ");
@@ -167,7 +178,7 @@ describe("服装秀操作契约", () => {
     });
     expect(database.runwayWorkerHeartbeat.findFirst).not.toHaveBeenCalled();
   });
-  it("拒绝不完整配对和空白修改，草稿默认关闭配乐", () => {
+  it("拒绝不完整配对和空白修改，并兼容未记录配乐的旧数据", () => {
     expect(
       runwayActionSchema.safeParse({
         kind: "edit",
@@ -434,6 +445,13 @@ describe("输入素材私有快照", () => {
         requestKey: "start",
         expectedVersion: 1,
       });
+      expect(database.runwayRun.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          modelSnapshot: expect.objectContaining({
+            videoProvider: "ark", videoModel: "doubao-seedance-2-5-260628", videoResolution: "1080p",
+          }),
+        }),
+      }));
       expect(storage.copy).toHaveBeenCalledWith(
         kind === "file" ? "uploads/original.png" : "generated/look.png",
         expect.stringMatching(/^runway\/project-a\/[^/]+\/inputs\//),

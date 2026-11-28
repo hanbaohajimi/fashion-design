@@ -62,11 +62,30 @@ class MediaTools:
     def compose(self, paths: list[Path], destination: Path, check=lambda: None) -> None:
         if not paths:
             raise ValueError("NO_VIDEO_SEGMENTS")
+        sizes = []
+        for path in paths:
+            check()
+            metadata = self.probe(path)
+            width, height = metadata["width"], metadata["height"]
+            if not width or not height:
+                raise ValueError("INVALID_VIDEO_DIMENSIONS")
+            sizes.append((width, height))
+        width, height = max(sizes, key=lambda size: size[0] * size[1])
+        width += width % 2
+        height += height % 2
+        video_filter = (
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        )
         normalized = []
         for index, path in enumerate(paths):
             check()
             target = destination.parent / f"normalized-{index}.mp4"
-            run_tool([self.settings.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(path), "-an", "-vf", "scale=720:1080:force_original_aspect_ratio=decrease,pad=720:1080:(ow-iw)/2:(oh-ih)/2,setsar=1", "-r", "24", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(target)])
+            run_tool([
+                self.settings.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
+                "-map", "0:v:0", "-vf", video_filter, "-r", "24", "-c:v", "libx264",
+                "-crf", "17", "-pix_fmt", "yuv420p", str(target),
+            ])
             normalized.append(target)
         manifest = destination.parent / "concat.txt"
         # Only UUID-generated filenames in our private cache, never user text.

@@ -1,5 +1,5 @@
 "use client";
-import { assistantCanvasEnvelopeSchema, type AssistantCanvasEnvelope, type AssistantCanvasObservation, creationActivitySchema, missingReferenceMark, renumberDiscussion } from "@fashion/shared";
+import { assistantCanvasEnvelopeSchema, type AssistantCanvasEnvelope, type AssistantCanvasObservation, missingReferenceMark, renumberDiscussion } from "@fashion/shared";
 import { clearProjectIntake } from "../../projects/project-intake";
 import { AssistantActionFeedback } from "./AssistantActionFeedback";
 import { canvasActionFeedback, followsUserRequest } from "./assistant-action-feedback";
@@ -21,6 +21,7 @@ import { AssistantDelegationsPanel } from "./AssistantDelegationsPanel";
 import { executionRecoveryCopy } from "./execution-recovery-copy";
 import { AssistantReferencePreview, referenceLabel, referenceTypeLabel } from "./AssistantReferencePreview";
 import { Button, Notice, Skeleton, Menu, Tooltip, Dialog } from "../../../components/ui";
+import { TooltipButton, WarmTooltipGroup } from "../../../components/WarmTooltip";
 import { StreamingReply, useAssistantStream, assistantPhaseLabel } from "../../../components/StreamingReply";
 import type { AssistantStreamEvent } from "@fashion/shared";
 import prose from "../../../components/reading.module.css";
@@ -34,16 +35,6 @@ import { AssistantResultGallery } from "./AssistantResultGallery";
 import { AssistantResultViewer } from "./AssistantResultViewer";
 import { AssistantStopGeneration } from "./AssistantStopGeneration";
 import { WorkspaceIcon } from "./WorkspaceIcon";
-import {
-  BUILT_IN_ASSISTANT_SKILLS,
-  mergeAssistantSkills,
-  readAssistantSkills,
-  writeAssistantSkills,
-  type AssistantSkill,
-} from "./assistant-skills";
-import {
-  fetchAssistantSkills,
-} from "./assistant-skills-api";
 import { resultImageNode } from "./assistant-result-data";
 import { workflowExecutionResultSchema, workflowExecutionProgressSchema, type WorkflowResultImage } from "@fashion/shared";
 import type { AssistantImageImportResult } from "./assistant-image-uploads";
@@ -71,6 +62,8 @@ import {
   retainReferenceInstances,
   resolveDraftReferences,
   removeReferenceMentions,
+  syncCanvasDraftReferences,
+  type CanvasDraftSelection,
   type CanvasReferenceSelection,
   type ReferenceInstances,
 } from "./discussion-references";
@@ -97,10 +90,9 @@ import {
   fetchWorkflowToolCatalog,
   updateWorkflowAgentSettings,
   type WorkflowGraph,
-  type WorkflowNode,
   type WorkflowProposal,
 } from "./workflow-api";
-import { displayNodeTitle, nodeImageUrl } from "./workflow-graph";
+import { nodeImageUrl } from "./workflow-graph";
 import styles from "./workflow-canvas.module.css";
 
 export interface WorkflowAssistantDraftRequest {
@@ -115,26 +107,13 @@ export interface WorkflowAssistantDraftRequest {
 interface Props {
   readonly graph: WorkflowGraph;
   readonly projectId: string;
-  readonly selected: WorkflowNode | null;
   readonly focusedCreationId?: string | null;
   readonly onGraphChange: (graph: WorkflowGraph) => void;
-  readonly onNotice: (message: string | null) => void;
-  readonly onError: (message: string | null) => void;
   readonly onLocate: (nodeId: string) => void;
   readonly onVisitReference?: (nodeId: string, instances?: readonly string[]) => boolean;
   readonly onOpenResult: (nodeId: string) => void;
-  readonly onAddMaterial: () => void;
   readonly focusRequest?: number;
-  readonly referenceRequest?: {
-    readonly nodeId?: string;
-    readonly nodeIds?: string[];
-    readonly nonce: number;
-    readonly instances?: ReferenceInstances;
-    readonly conversationId?: string | null;
-    readonly notice?: string;
-    readonly onConsumed?: () => void;
-  } | null;
-  readonly referencesPreparing?: boolean;
+  readonly canvasSelection: CanvasDraftSelection | null;
   readonly onBeforeSend?: (ids: readonly string[], instances: ReferenceInstances) => Promise<CanvasReferenceSelection & Partial<AssistantCreationContext>>;
   readonly onBeforeEnhance?: (ids: readonly string[], instances: ReferenceInstances) => Promise<CanvasReferenceSelection>;
   readonly onExecuteCanvasAction?: ((value: AssistantCanvasEnvelope) => Promise<WorkflowMessageView>) | undefined;
@@ -145,7 +124,6 @@ interface Props {
   readonly onImageImported?: (result: AssistantImageImportResult, signal: AbortSignal) => Promise<void>;
   readonly referencePlacement?: ReferencePlacementActions;
   readonly onOpenGeneratedFiles?: () => void;
-  readonly onConversationChange?: (conversationId: string | null) => void;
   readonly starterPrompt?: string | null;
   readonly assistantDraftRequest?: WorkflowAssistantDraftRequest | null;
 }
@@ -155,37 +133,34 @@ type ConversationDraft = {
   referencedIds: readonly string[];
   adjustment: WorkflowProposal | null;
   referenceInstances?: ReferenceInstances;
+  canvasReferenceIds?: readonly string[];
 };
+const emptyConversationDraft = JSON.stringify({ prompt: "", referencedIds: [], adjustment: null });
+const emptyReferenceInstances: ReferenceInstances = {};
+function conversationDraftSnapshot({ prompt, referencedIds, adjustment, referenceInstances, canvasReferenceIds }: ConversationDraft): ConversationDraft {
+  const instances = retainReferenceInstances(referenceInstances ?? {}, referencedIds);
+  const selectedIds = canvasReferenceIds?.filter(id => referencedIds.includes(id));
+  return {
+    prompt, referencedIds, adjustment,
+    ...(Object.keys(instances).length ? { referenceInstances: instances } : {}),
+    ...(selectedIds?.length ? { canvasReferenceIds: selectedIds } : {}),
+  };
+}
 type LocalSubmission = { conversationId: string; clientRequestId: string; content: string; phase: "sending" | "uncertain" };
 const messageDisplayKey = (conversationId: string, message: Pick<WorkflowMessageView, "role" | "clientRequestId" | "id">) =>
   message.role === "user" && message.clientRequestId ? `request:${conversationId}:${message.clientRequestId}` : message.id;
 
-function readPersonalSkills(accountId: string): AssistantSkill[] {
-  if (typeof window === "undefined" || !accountId) return [];
-  try {
-    return readAssistantSkills(window.localStorage, accountId);
-  } catch {
-    return [];
-  }
-}
-
 export function WorkflowAssistantPanel({
   graph,
   projectId,
-  selected,
   focusedCreationId,
   onGraphChange,
-  onNotice,
-  onError,
   onLocate,
   onVisitReference,
-  onConversationChange,
   starterPrompt = null,
   onOpenResult,
-  onAddMaterial,
   focusRequest = 0,
-  referenceRequest,
-  referencesPreparing = false,
+  canvasSelection,
   onBeforeSend,
   onBeforeEnhance,
   onExecuteCanvasAction,
@@ -217,7 +192,6 @@ export function WorkflowAssistantPanel({
   const [conversationId, setConversationId] = useState("");
   const [messages, setMessages] = useState<readonly WorkflowMessageView[]>([]);
   const presented = useMemo(() => assistantTranscript(messages, conversationId), [messages, conversationId]);
-  const [activityHistoryId, setActivityHistoryId] = useState<string | null>(null);
   const streaming = useAssistantStream(conversationId);
   const receiveStream = (targetId: string, event: AssistantStreamEvent) => {
     if (activeId.current !== targetId) return;
@@ -260,15 +234,19 @@ export function WorkflowAssistantPanel({
   const executionFlight = useRef(false);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const focusedRequest = useRef(0);
-  const [agentVersion, setAgentVersion] = useState<1 | 2>(2);
+  const [agentVersion, setAgentVersion] = useState<1 | 2 | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [referencedIds, setReferencedIds] = useState<readonly string[]>([]);
   const [referenceInstances, setReferenceInstances] = useState<ReferenceInstances>({});
-  const draftInstances = useMemo(() => retainReferenceInstances(referenceInstances, referencedIds), [referenceInstances, referencedIds]);
-  const instanceDraft = Object.keys(draftInstances).length ? { referenceInstances: draftInstances } : {};
+  const [canvasReferenceIds, setCanvasReferenceIds] = useState<readonly string[]>([]);
+  const [appliedCanvasSelection, setAppliedCanvasSelection] = useState<CanvasDraftSelection | null>(null);
+  const draftValue = useMemo(() => conversationDraftSnapshot({ prompt, referencedIds, adjustment, referenceInstances, canvasReferenceIds }),
+    [prompt, referencedIds, adjustment, referenceInstances, canvasReferenceIds]);
+  const draftInstances = draftValue.referenceInstances ?? emptyReferenceInstances;
   useEffect(() => {
     setReferenceInstances(current => Object.keys(current).every(id => referencedIds.includes(id)) ? current : retainReferenceInstances(current, referencedIds));
+    setCanvasReferenceIds(current => current.every(id => referencedIds.includes(id)) ? current : current.filter(id => referencedIds.includes(id)));
   }, [referencedIds]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -279,68 +257,14 @@ export function WorkflowAssistantPanel({
   const [correctionError, setCorrectionError] = useState<string | null>(null);
   const [resultIndexOpen, setResultIndexOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [addingMaterial, setAddingMaterial] = useState(false);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [composerError, onError] = useState<string | null>(null);
   const [conversationError, setConversationError] = useState<string | null>(
     null,
   );
   const [conversationReload, setConversationReload] = useState(0);
   const [historyTasksOpen, setHistoryTasksOpen] = useState(false);
-  const [pendingSkill, setPendingSkill] = useState<AssistantSkill | null>(null);
-  const [skillError, setSkillError] = useState<string | null>(null);
   const accountId = session?.user.id ?? "";
-  const [skillState, setSkillState] = useState<{
-    readonly accountId: string;
-    readonly projectId: string;
-    readonly items: readonly AssistantSkill[];
-  }>(() => {
-    if (typeof window === "undefined" || !accountId) {
-      return { accountId, projectId, items: [] };
-    }
-    return {
-      accountId,
-      projectId,
-      items: readPersonalSkills(accountId),
-    };
-  });
-  const personalSkills = useMemo(() => {
-    if (skillState.accountId === accountId && skillState.projectId === projectId) return skillState.items;
-    return readPersonalSkills(accountId);
-  }, [accountId, projectId, skillState]);
-  useEffect(() => {
-    if (!accountId || skillState.accountId !== accountId || skillState.projectId !== projectId) return;
-    try { writeAssistantSkills(window.localStorage, accountId, skillState.items); } catch { /* Storage is optional. */ }
-  }, [accountId, projectId, skillState]);
-  useEffect(() => {
-    if (!accountId) return;
-    const controller = new AbortController();
-    let active = true;
-    void fetchAssistantSkills(projectId, controller.signal)
-      .then((remote) => {
-        if (!active) return;
-        setSkillState(current => ({
-          accountId, projectId,
-          items: mergeAssistantSkills(remote, current.accountId === accountId && current.projectId === projectId ? current.items : readPersonalSkills(accountId)),
-        }));
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [accountId, projectId]);
-  const commitAssistantSkill = (skill: AssistantSkill, mode: "append" | "replace") => {
-    const current = composerInput.current?.value ?? prompt;
-    const value = mode === "append" && current.trim() ? `${current}\n\n${skill.prompt}` : skill.prompt;
-    if (value.length > MAX_AGENT_MESSAGE_LENGTH) { setSkillError("载入后将超出输入上限，请先精简草稿或选择替换。"); return; }
-    setPrompt(value); setPendingSkill(null); setDraftNotice(null); setSkillError(null);
-    requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }));
-  };
-  const applyAssistantSkill = (skill: AssistantSkill) => {
-    setSkillError(null);
-    if ((composerInput.current?.value ?? prompt).trim()) setPendingSkill(skill);
-    else commitAssistantSkill(skill, "replace");
-  };
   const activeId = useRef(conversationId);
   const starterPromptPending = useRef(Boolean(starterPrompt));
   const initializedMessages = useRef("");
@@ -367,27 +291,39 @@ export function WorkflowAssistantPanel({
       message.origin !== "execution_result",
   );
   const collaborationReadOnly = agentVersion === 1;
+  const assistantReferenceNodes = useMemo(() => graph.nodes.filter(node => node.type !== "media"), [graph.nodes]);
+  const draftReferences = useMemo(() => resolveDraftReferences(assistantReferenceNodes, prompt, referencedIds), [assistantReferenceNodes, prompt, referencedIds]);
+  const missingReferenceIds = referencedIds.filter(id => !assistantReferenceNodes.some(node => node.id === id));
+  const discussionIds = useMemo(
+    () => draftReferences.ids.length
+      ? draftReferences.ids
+      : (context?.focusNodeIds ?? []).filter(id => assistantReferenceNodes.some(node => node.id === id)),
+    [assistantReferenceNodes, context?.focusNodeIds, draftReferences.ids],
+  );
   useEffect(() => {
-    draftStore.current.set(`${projectId}:${conversationId}`, {
-      prompt,
-      referencedIds,
-      adjustment,
-      ...(Object.keys(draftInstances).length ? { referenceInstances: draftInstances } : {}),
-    });
-  }, [projectId, conversationId, prompt, referencedIds, adjustment, draftInstances]);
+    draftStore.current.set(`${projectId}:${conversationId}`, draftValue);
+  }, [projectId, conversationId, draftValue]);
+  const hasAuthoredDraft = Boolean(prompt.trim() || adjustment ||
+    referencedIds.some(id => !canvasReferenceIds.includes(id)));
   const localDraft = usePersistentDraft<ConversationDraft>({
-    value: { prompt, referencedIds, adjustment, ...instanceDraft },
-    baseline: JSON.stringify({ prompt: "", referencedIds: [], adjustment: null }),
+    value: draftValue,
+    baseline: emptyConversationDraft,
     objectKey: `assistant:${conversationId || "new"}`,
     enabled: !loading,
-    restore: (draft) => { setPrompt(draft.prompt); setReferencedIds(draft.referencedIds); setAdjustment(draft.adjustment); setReferenceInstances(draft.referenceInstances ?? {}); },
+    reportStorageFailure: hasAuthoredDraft,
+    restore: (draft) => {
+      setPrompt(draft.prompt);
+      setReferencedIds(draft.referencedIds);
+      setAdjustment(draft.adjustment);
+      setReferenceInstances(draft.referenceInstances ?? {});
+      setCanvasReferenceIds(draft.canvasReferenceIds ?? []);
+    },
   });
   const uploadEnabled = canUploadReferences && Boolean(onPrepareImageImport && onImageImported) && !collaborationReadOnly && !loading && localDraft.ready && !sending && !contextSaving;
-  const assistantReferenceNodes = useMemo(() => graph.nodes.filter(node => node.type !== "media"), [graph.nodes]);
   const uploads = useAssistantImageUploads({ accountId: session?.user.id ?? "", projectId, editor: draftScope?.editor ?? "workspace", conversationId }, {
     enabled: uploadEnabled,
-    slots: MAX_ASSISTANT_REFERENCES - resolveDraftReferences(assistantReferenceNodes, prompt, referencedIds.filter(id => assistantReferenceNodes.some(node => node.id === id))).ids.length,
-    checkpointDraft: () => localDraft.checkpoint({ prompt, referencedIds, adjustment, ...instanceDraft }, JSON.stringify({ prompt: "", referencedIds: [], adjustment: null })),
+    slots: MAX_ASSISTANT_REFERENCES - draftReferences.ids.length - missingReferenceIds.length,
+    checkpointDraft: () => localDraft.checkpoint(draftValue, emptyConversationDraft),
     beforeImport: async signal => {
       if (!onPrepareImageImport) throw new Error("当前白板尚未准备好，请稍后继续。");
       return onPrepareImageImport(signal);
@@ -403,8 +339,10 @@ export function WorkflowAssistantPanel({
       if (next.error) throw new Error(next.error);
       const shapes = result.canvas.bindings.filter(binding => binding.nodeId === result.nodeId && !binding.removed).map(binding => binding.shapeId);
       const instances = { ...draftInstances, ...(shapes.length ? { [result.nodeId]: shapes } : {}) };
+      const selectedIds = canvasReferenceIds.filter(id => id !== result.nodeId);
       setReferencedIds(next.ids); setReferenceInstances(instances);
-      await localDraft.checkpoint({ prompt, referencedIds: next.ids, adjustment, ...(Object.keys(instances).length ? { referenceInstances: instances } : {}) }, JSON.stringify({ prompt: "", referencedIds: [], adjustment: null }));
+      setCanvasReferenceIds(selectedIds);
+      await localDraft.checkpoint(conversationDraftSnapshot({ ...draftValue, referencedIds: next.ids, referenceInstances: instances, canvasReferenceIds: selectedIds }), emptyConversationDraft);
       signal.throwIfAborted();
       if (draftScope) {
         const saved = await draftRepository.read<ConversationDraft>(JSON.stringify([draftScope.accountId, projectId, draftScope.editor, `assistant:${conversationId || "new"}`]));
@@ -415,6 +353,27 @@ export function WorkflowAssistantPanel({
     },
   });
   const imagesPending = Boolean(session?.user.id) && !uploads.ready || uploads.items.length > 0 || Boolean(uploads.error);
+  const incomingCanvasSelection = agentVersion === 2 && canvasSelection !== appliedCanvasSelection ? canvasSelection : null;
+  const nextCanvasDraft = useMemo(() => incomingCanvasSelection && syncCanvasDraftReferences(
+    assistantReferenceNodes,
+    { prompt, referencedIds, canvasReferenceIds, instances: draftInstances },
+    discussionIds,
+    incomingCanvasSelection,
+    uploads.items.length,
+  ), [assistantReferenceNodes, canvasReferenceIds, discussionIds, draftInstances, incomingCanvasSelection, prompt, referencedIds, uploads.items.length]);
+  const canvasLimitExceeded = (nextCanvasDraft?.total ?? 0) > MAX_ASSISTANT_REFERENCES;
+  const canvasSelectionPending = Boolean(incomingCanvasSelection);
+  useEffect(() => {
+    if (!incomingCanvasSelection || !nextCanvasDraft || incomingCanvasSelection.error || incomingCanvasSelection.unresolvedCount ||
+        canvasLimitExceeded || !localDraft.ready || loading || sending || contextSaving || assistantDraftRequest ||
+        voiceBusy || pickerOpen || imagesPending || (conversationId && !context)) return;
+    setAppliedCanvasSelection(incomingCanvasSelection);
+    setPrompt(nextCanvasDraft.prompt);
+    setReferencedIds(nextCanvasDraft.referencedIds);
+    setCanvasReferenceIds(nextCanvasDraft.canvasReferenceIds);
+    setReferenceInstances(nextCanvasDraft.instances);
+  }, [assistantDraftRequest, canvasLimitExceeded, context, contextSaving, conversationId, imagesPending, incomingCanvasSelection,
+    loading, localDraft.ready, nextCanvasDraft, pickerOpen, sending, voiceBusy]);
   useEffect(() => {
     const reset = () => setImagesDragging(false);
     window.addEventListener("dragend", reset); window.addEventListener("blur", reset);
@@ -426,8 +385,8 @@ export function WorkflowAssistantPanel({
       focusedRequest.current = focusRequest;
     }
   }, [focusRequest, loading, localDraft.ready]);
-  const addReferences = useCallback(
-    (incoming: readonly string[], focusInput: boolean, instances: ReferenceInstances = {}) => {
+  const addReference = useCallback(
+    (id: string) => {
       if (collaborationReadOnly) {
         onError("请先打开可编辑的设计对话再引用素材。");
         return false;
@@ -436,49 +395,22 @@ export function WorkflowAssistantPanel({
         onError("正在提交当前内容，请完成后再添加引用。");
         return false;
       }
-      const mediaIds = incoming.filter(id => graph.nodes.some(node => node.id === id && node.type === "media"));
-      if (mediaIds.length) {
+      if (graph.nodes.some(node => node.id === id && node.type === "media")) {
         onError("视频和音频可在白板播放，但当前助手与图片生成暂不支持分析媒体内容；请回到服装秀来源查看原文件。");
         return false;
       }
-      const result = appendDraftReferences(graph.nodes.filter(node => node.type !== "media"), prompt, referencedIds.filter(id => !graph.nodes.some(node => node.id === id && node.type === "media")), incoming);
+      const result = appendDraftReferences(assistantReferenceNodes, prompt, referencedIds.filter(ref => !graph.nodes.some(node => node.id === ref && node.type === "media")), [id]);
       if (result.error) { onError(result.error); return false; }
       if (result.ids.length + uploads.items.length > MAX_ASSISTANT_REFERENCES) { onError("还在准备的图片也占用引用名额，请先完成或移除部分附件。"); return false; }
       setReferencedIds(result.ids);
-      setReferenceInstances(current => {
-        const merged = { ...retainReferenceInstances(current, referencedIds) };
-        for (const [id, shapes] of Object.entries(instances)) merged[id] = [...new Set([...(merged[id] ?? []), ...shapes])];
-        return merged;
-      });
+      setCanvasReferenceIds(current => current.filter(ref => ref !== id));
       onError(null);
-      if (focusInput) composerInput.current?.focus({ preventScroll: true });
+      composerInput.current?.focus({ preventScroll: true });
       return true;
     },
-    [collaborationReadOnly, contextSaving, graph.nodes, onError, prompt, referencedIds, sending, uploads.items.length],
+    [assistantReferenceNodes, collaborationReadOnly, contextSaving, graph.nodes, onError, prompt, referencedIds, sending, uploads.items.length],
   );
-  const addReference = useCallback((id: string) => addReferences([id], true), [addReferences]);
-  const consumedReference = useRef<unknown>(null);
   const consumedAssistantDraft = useRef<number | null>(null);
-  useEffect(() => {
-    if (referenceRequest && consumedReference.current !== referenceRequest && referenceRequest.conversationId !== undefined && referenceRequest.conversationId !== (conversationId || null)) {
-      consumedReference.current = referenceRequest;
-      referenceRequest.onConsumed?.();
-      onError("对话已切换，请在当前对话重新引用素材。");
-      return;
-    }
-    if (
-      !referenceRequest ||
-      loading ||
-      !localDraft.ready ||
-      consumedReference.current === referenceRequest
-    )
-      return;
-    consumedReference.current = referenceRequest;
-    const ids = referenceRequest.nodeIds ?? (referenceRequest.nodeId ? [referenceRequest.nodeId] : []);
-    if (ids.length) addReferences(ids, false, referenceRequest.instances);
-    if (referenceRequest.notice) setDraftNotice(referenceRequest.notice);
-    referenceRequest.onConsumed?.();
-  }, [addReferences, conversationId, loading, localDraft.ready, onError, referenceRequest]);
   useEffect(() => {
     const request = assistantDraftRequest;
     if (
@@ -521,21 +453,16 @@ export function WorkflowAssistantPanel({
       return;
     }
     const nextInstances = retainReferenceInstances(draftInstances, references.ids);
+    const nextCanvasIds = canvasReferenceIds.filter(id => !request.nodeIds?.includes(id));
     setPrompt(nextPrompt);
     setReferencedIds(references.ids);
     setReferenceInstances(nextInstances);
+    setCanvasReferenceIds(nextCanvasIds);
     setDraftNotice(request.notice ?? "已保存图片意见并准备修订计划；核对后再发送给设计助手。");
     void localDraft
       .checkpoint(
-        {
-          prompt: nextPrompt,
-          referencedIds: references.ids,
-          adjustment,
-          ...(Object.keys(nextInstances).length
-            ? { referenceInstances: nextInstances }
-            : {}),
-        },
-        JSON.stringify({ prompt: "", referencedIds: [], adjustment: null }),
+        conversationDraftSnapshot({ ...draftValue, prompt: nextPrompt, referencedIds: references.ids, referenceInstances: nextInstances, canvasReferenceIds: nextCanvasIds }),
+        emptyConversationDraft,
       )
       .catch(() => setDraftNotice("修订计划已准备，但本机暂存失败；请在离开前核对草稿。"));
     onError(null);
@@ -543,11 +470,12 @@ export function WorkflowAssistantPanel({
       requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }));
     request.onConsumed?.();
   }, [
-    adjustment,
     assistantDraftRequest,
+    canvasReferenceIds,
     collaborationReadOnly,
     contextSaving,
     draftInstances,
+    draftValue,
     graph.nodes,
     loading,
     localDraft,
@@ -560,15 +488,12 @@ export function WorkflowAssistantPanel({
     activeId.current = conversationId;
   }, [conversationId]);
   useEffect(() => {
-    onConversationChange?.(conversationId || null);
-  }, [conversationId, onConversationChange]);
-  useEffect(() => {
     let active = true;
     void fetchWorkflowToolCatalog(projectId)
       .then((catalog) => {
         if (active) setAgentVersion(catalog.agentVersion);
       })
-      .catch(() => undefined);
+      .catch(() => { if (active) setAgentVersion(2); });
     return () => {
       active = false;
     };
@@ -614,6 +539,8 @@ export function WorkflowAssistantPanel({
       setContextError(null);
       setReferencedIds(draft?.referencedIds ?? []);
       setReferenceInstances(draft?.referenceInstances ?? {});
+      setCanvasReferenceIds(draft?.canvasReferenceIds ?? []);
+      setAppliedCanvasSelection(null);
       setPrompt(draft?.prompt ?? (seedStarter ? starterPrompt ?? "" : ""));
       setDraftNotice(
         seedStarter
@@ -626,7 +553,6 @@ export function WorkflowAssistantPanel({
       setPickerOpen(false);
       setConversationError(null);
       setRequirementsOpen(false);
-      setPendingSkill(null);
       setHistoryTasksOpen(false);
       setPreviewReferenceId(null);
       setResultPreview(null);
@@ -884,6 +810,8 @@ export function WorkflowAssistantPanel({
       setPrompt(prompt);
       setReferencedIds(referencedIds);
       setReferenceInstances(draftInstances);
+      setCanvasReferenceIds(canvasReferenceIds);
+      setAppliedCanvasSelection(canvasSelection);
       setAdjustment(adjustment);
       draftStore.current.delete(`${projectId}:`);
     }
@@ -936,7 +864,7 @@ export function WorkflowAssistantPanel({
       enhancing ||
       sendFlight.current ||
       sending ||
-      referencesPreparing ||
+      canvasSelectionPending ||
       imagesPending ||
       uploads.queue.snapshot().items.length > 0 || Boolean(uploads.queue.snapshot().error) ||
       !localDraft.ready ||
@@ -954,8 +882,8 @@ export function WorkflowAssistantPanel({
       onError(`设计需求最多 ${MAX_AGENT_MESSAGE_LENGTH} 个字符`);
       return;
     }
-      const references = resolveDraftReferences(
-        assistantReferenceNodes,
+    const references = resolveDraftReferences(
+      assistantReferenceNodes,
       content,
       referencedIds,
     );
@@ -989,6 +917,7 @@ export function WorkflowAssistantPanel({
         // identity before sending, instead of silently changing the preview.
         setReferencedIds(prepared.nodeIds);
         setReferenceInstances(prepared.instances);
+        setCanvasReferenceIds(current => current.filter(id => prepared.nodeIds.includes(id)));
         setPrompt(current => renumberDiscussion(removeReferenceMentions(current, assistantReferenceNodes, refs.filter(id => !prepared.nodeIds.includes(id))), refs, prepared.nodeIds));
         setLocalSubmission(null);
         onError("引用素材已更新，预览已同步。请核对后再次发送。");
@@ -997,7 +926,7 @@ export function WorkflowAssistantPanel({
       refs = prepared?.nodeIds ?? refs;
       if (refs.length > MAX_ASSISTANT_REFERENCES)
         throw new Error("素材副本变更后超过 16 项，请重新核对引用再发送。");
-      const submittedDraft = { prompt, referencedIds, adjustment, ...instanceDraft };
+      const submittedDraft = draftValue;
       const acknowledgeDraft = await localDraft.captureAcknowledgement(submittedDraft);
       const targetId = conversationId || (await createConversation(true));
       const focus = refs.length ? refs : (context?.focusNodeIds ?? []).filter(id => graph.nodes.some(node => node.id === id && node.type !== "media"));
@@ -1095,14 +1024,12 @@ export function WorkflowAssistantPanel({
         return false;
       setContext(result);
       setContextError(null);
-      onNotice(change.focusNodeIds ? "讨论对象已更新" : "设计要求已更新");
       return true;
     } catch (error) {
       if (activeId.current === conversationId) {
         const message =
           error instanceof Error ? error.message : "修改未保存，请重试";
         setCorrectionError(message);
-        onError(message);
         void refreshContext().catch(() => undefined);
       }
       return false;
@@ -1233,14 +1160,6 @@ export function WorkflowAssistantPanel({
     }
   };
 
-  const draftReferences = resolveDraftReferences(
-    graph.nodes.filter(node => node.type !== "media"),
-    prompt,
-    referencedIds,
-  );
-  const missingReferenceIds = referencedIds.filter(
-    (id) => !graph.nodes.some((node) => node.id === id && node.type !== "media"),
-  );
   const currentAdjustment = adjustment
     ? (messages.find((message) => message.proposal?.id === adjustment.id)
         ?.proposal ??
@@ -1251,16 +1170,27 @@ export function WorkflowAssistantPanel({
     !loading &&
     (!currentAdjustment || currentAdjustment.status !== "pending"),
   );
-  const discussionIds = useMemo(
-    () => draftReferences.ids.length
-      ? draftReferences.ids
-      : (context?.focusNodeIds ?? []).filter(id => assistantReferenceNodes.some(node => node.id === id)),
-    [assistantReferenceNodes, context?.focusNodeIds, draftReferences.ids],
-  );
   const previewReference = graph.nodes.find(node => node.id === previewReferenceId);
   const removeDraftReference = (id: string) => {
     setReferencedIds(current => current.filter(item => item !== id));
     setPrompt(value => renumberDiscussion(removeReferenceMentions(value, assistantReferenceNodes, [id]), discussionIds, discussionIds.filter(item => item !== id)));
+  };
+  const referenceRemovalBusy = sending || contextSaving || (!draftReferences.ids.length && pendingReply);
+  const removeDiscussionReference = async (id: string) => {
+    if (collaborationReadOnly || referenceRemovalBusy) return;
+    if (draftReferences.ids.includes(id)) {
+      removeDraftReference(id);
+    } else {
+      if (!context?.focusNodeIds.includes(id)) return;
+      onError(null);
+      const saved = await updateContext({ focusNodeIds: context.focusNodeIds.filter(item => item !== id) });
+      if (!saved) return;
+      setPrompt(value => renumberDiscussion(value, discussionIds, discussionIds.filter(item => item !== id)));
+    }
+    requestAnimationFrame(() => {
+      if (activeId.current === conversationId)
+        composerInput.current?.focus({ preventScroll: true });
+    });
   };
   const insertReferenceNumber = (index: number) => {
     const input = composerInput.current;
@@ -1268,7 +1198,8 @@ export function WorkflowAssistantPanel({
     const token = `图${index + 1}`;
     const next = prompt.slice(0, start) + token + prompt.slice(end);
     if (next.length > MAX_AGENT_MESSAGE_LENGTH) { onError("输入已到上限，请先缩短正文。"); return; }
-    setReferencedIds(discussionIds);
+    setReferencedIds([...new Set([...referencedIds, ...discussionIds])]);
+    setCanvasReferenceIds(current => current.filter(id => id !== discussionIds[index]));
     setPrompt(next);
     requestAnimationFrame(() => { input?.focus({ preventScroll: true }); input?.setSelectionRange(start + token.length, start + token.length); });
   };
@@ -1281,6 +1212,7 @@ export function WorkflowAssistantPanel({
   };
   const newConversation = () => {
     setSending(true);
+    onError(null);
     void createConversation()
       .catch((error: unknown) =>
         onError(userFacingError(error, "新建对话失败，请重试。")),
@@ -1289,16 +1221,10 @@ export function WorkflowAssistantPanel({
   };
   const toggleAgent = () => {
     setSending(true);
+    onError(null);
     const version = agentVersion === 2 ? 1 : 2;
     void updateWorkflowAgentSettings(projectId, version)
-      .then(() => {
-        setAgentVersion(version);
-        onNotice(
-          version === 2
-            ? "本项目设计助手已恢复"
-            : "本项目设计助手已暂停，已有任务继续运行，历史消息仍可查看。",
-        );
-      })
+      .then(() => setAgentVersion(version))
       .catch((error: unknown) =>
         onError(userFacingError(error, "助手设置保存失败，请重试。")),
       )
@@ -1306,10 +1232,6 @@ export function WorkflowAssistantPanel({
   };
 
   // Draft keystrokes must not rebuild the loaded conversation tree.
-  const previewOrLocate = useCallback((id: string) => {
-    if (graph.nodes.some(node => node.id === id && node.type === "reference_image")) setPreviewReferenceId(id);
-    else onLocate(id);
-  }, [graph.nodes, onLocate]);
   const transcriptActions = useRef({ retryMessage, decide, addReference });
   useEffect(() => { transcriptActions.current = { retryMessage, decide, addReference }; });
   const openResultImage = useCallback((image: WorkflowResultImage) => {
@@ -1324,8 +1246,8 @@ export function WorkflowAssistantPanel({
   }, [graph, onError]);
   const visitTaskOutput = useCallback((nodeId: string) => {
     if (!onVisitReference) { onLocate(nodeId); return; }
-    if (!onVisitReference(nodeId)) onNotice("这份结果当前不在画布中，可点击图片预览查看原图。");
-  }, [onLocate, onNotice, onVisitReference]);
+    if (!onVisitReference(nodeId)) onError("这份结果已不在画布上。可以点开图片查看原图。");
+  }, [onLocate, onVisitReference]);
   const retryMessageSync = messageSync.retry;
   const refreshExecution = useCallback(() => { retryMessageSync(); window.dispatchEvent(new Event("fashion-workflow:refresh")); }, [retryMessageSync]);
   const revealExecutionResult = useCallback((executionId: string) => {
@@ -1479,6 +1401,7 @@ export function WorkflowAssistantPanel({
                   if (!message.proposal) return;
                   setAdjustment(message.proposal);
                   setReferencedIds(message.proposal.referencedNodeIds);
+                  setCanvasReferenceIds([]);
                   setReferenceInstances({});
                   composerInput.current?.focus({ preventScroll: true });
                 }}
@@ -1490,7 +1413,7 @@ export function WorkflowAssistantPanel({
         ); }), [onExecuteCanvasAction, canvasBusy, canvasErrors, runCanvasAction, presented, messages, localSubmission, conversationId, streaming.drafts, graph, sending, contextSaving, pendingReply, collaborationReadOnly, submittingProposal, executionErrors, visitTaskOutput, onOpenResult, openResultImage, continueResultImage, projectId, refreshExecution, resultReceipts, revealExecutionResult]);
 
   return (
-    <div className={`${styles.assistantBody} ${redesign.body}`}>
+    <WarmTooltipGroup><div className={`${styles.assistantBody} ${redesign.body}`}>
       <AssistantHeader title={active?.title || "新对话"} busy={loading || sending || contextSaving} onNew={newConversation} history={<>
         {conversations.map(item => <button key={item.id} type="button" data-conversation-id={item.id} className={redesign.historyItem} aria-current={item.id === conversationId ? "true" : undefined} onClick={() => activateConversation(item.id)}>
           <WorkspaceIcon name="comment" /><span>{item.title || "未命名对话"}</span>
@@ -1503,36 +1426,21 @@ export function WorkflowAssistantPanel({
         <button type="button" onClick={() => setRequirementsOpen(true)}><WorkspaceIcon name="requirements" />设计要求</button>
         {resultIndex.length ? <button type="button" onClick={() => setResultIndexOpen(value => !value)}><WorkspaceIcon name="results" />本轮结果 ({resultIndex.length})</button> : null}
         <button type="button" onClick={() => setHistoryTasksOpen(true)}><WorkspaceIcon name="history" />历史任务</button>
-        {presented.records.length ? <button type="button" onClick={() => setActivityHistoryId(conversationId)}><WorkspaceIcon name="history" />画布操作记录</button> : null}
       </AssistantHeader>
-      {activityHistoryId === conversationId && activityHistoryId ? <Dialog label="画布操作记录" onClose={() => setActivityHistoryId(null)}>
-        <div className={messageStyles.history}><h2>画布操作记录</h2><p>这些保存和版本操作仍保留在历史中，不占用聊天主线。</p>
-          <button type="button" onClick={() => setActivityHistoryId(null)}>关闭记录</button>
-          {presented.records.map(message => {
-            const activity = creationActivitySchema.safeParse(message.context?.creationActivity);
-            const id = activity.success ? activity.data.resultNodeId : null;
-            return <article key={message.id}><p>{message.content}</p><small>{new Date(message.createdAt).toLocaleString("zh-CN")}</small>
-              {id && graph.nodes.some(node => node.id === id) ? <button type="button" onClick={() => { setActivityHistoryId(null); previewOrLocate(id); }}>查看对应结果</button> : null}
-            </article>;
-          })}
-          {cursor ? <button type="button" disabled={olderLoading} onClick={() => void loadOlderMessages()}>{olderLoading ? "正在读取…" : "读取更早记录"}</button> : null}
-          {olderError ? <p role="alert">{olderError}</p> : null}
-        </div>
-      </Dialog> : null}
       {resultIndexOpen ? (
         <section className={ui.resultIndex} aria-label="本轮执行结果">
           <header className={ui.resultIndexHeader}>
             <div>
               <strong>本轮结果</strong>
             </div>
-            <button
+            <TooltipButton
               aria-label="关闭本轮结果"
-              className={ui.skillsClose}
+              className={ui.panelClose}
               onClick={() => setResultIndexOpen(false)}
               type="button"
             >
               <WorkspaceIcon name="close" />
-            </button>
+            </TooltipButton>
           </header>
           <div className={ui.resultIndexList}>
             {resultIndex.map((result, index) => (
@@ -1563,19 +1471,6 @@ export function WorkflowAssistantPanel({
           </div>
         </div>
       </Dialog>
-      <Dialog open={Boolean(pendingSkill)} label="载入技能" className={redesign.assistantDialog} onClose={() => setPendingSkill(null)}>
-        <div className={redesign.dialogContent}>
-        <h2>{pendingSkill?.name}</h2>
-        <p>输入框已有内容，选择如何使用这份技能。已有图片引用会保留。</p>
-        <div className={redesign.skillPreview}>{pendingSkill?.prompt}</div>
-        {skillError ? <p role="alert">{skillError}</p> : null}
-        <div className={redesign.dialogActions}>
-          <Button onClick={() => pendingSkill && commitAssistantSkill(pendingSkill, "append")}>追加到草稿</Button>
-          <Button variant="ghost" onClick={() => pendingSkill && commitAssistantSkill(pendingSkill, "replace")}>替换草稿</Button>
-          <Button variant="ghost" onClick={() => setPendingSkill(null)}>取消</Button>
-        </div>
-        </div>
-      </Dialog>
       <div className={`${styles.conversationViewport} ${redesign.viewport}`}>
       <div
         ref={conversationView}
@@ -1586,19 +1481,6 @@ export function WorkflowAssistantPanel({
         className={`${styles.assistantConversation} ${redesign.thread}`}
         data-empty={!loading && messages.length === 0}
       >
-        {messageSync.error ? (
-          <Notice tone="warning">
-            {userFacingError(messageSync.error, "设计对话暂时无法同步")}
-            <Button
-              onClick={() => {
-                messageSync.retry();
-              }}
-              type="button"
-            >
-              重试同步
-            </Button>
-          </Notice>
-        ) : null}
         {conversationError ? (
           <Notice tone="error">
             {conversationError}
@@ -1691,6 +1573,7 @@ export function WorkflowAssistantPanel({
           void uploads.queue.add(files);
         }}
       >
+        {composerError ? <Notice tone="error" onClose={() => onError(null)}>{composerError}</Notice> : null}
         {agentVersion === 1 ? (
           <div className={styles.assistantPaused}>
             <p>本项目设计助手已暂停，已有任务继续运行。</p>
@@ -1741,9 +1624,10 @@ export function WorkflowAssistantPanel({
                           onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); if (!onVisitReference?.(id, draftInstances[id])) setPreviewReferenceId(id); }}
                           onContextMenu={event => { event.preventDefault(); setPreviewReferenceId(id); }}
                           onKeyDown={event => {
-                            if ((event.key === "Delete" || event.key === "Backspace") && draftReferences.ids.length && !sending && !contextSaving) {
-                              event.preventDefault(); event.stopPropagation(); removeDraftReference(id);
-                              requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }));
+                            if ((event.key === "Delete" || event.key === "Backspace") && !collaborationReadOnly && !referenceRemovalBusy) {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              void removeDiscussionReference(id);
                             }
                           }}
                           type="button"
@@ -1753,20 +1637,21 @@ export function WorkflowAssistantPanel({
                           <span className={`${ui.referenceCaption} ${redesign.referenceCaption}`} id={`${inputId}-reference-${index}`}>
                             <span>{label}</span>
                             {node ? <small>{referenceTypeLabel(node)}</small> : null}
-                            <span>引用 {index + 1}。悬停预览，双击定位，Enter 查看大图，Delete 移除。</span>
+                            <span>引用 {index + 1}。悬停预览，双击定位，Enter 查看大图。{collaborationReadOnly ? "" : "Delete 移除。"}</span>
                           </span>
                         </button></Tooltip>
-                        {node ? <Tooltip closeOnClick content={`插入图${index + 1}引用`}><button type="button" className={redesign.referenceMention} aria-label={`插入图${index + 1}引用`} disabled={sending || contextSaving || collaborationReadOnly} onClick={() => insertReferenceNumber(index)}><WorkspaceIcon name="mention" /></button></Tooltip> : null}
-                        {draftReferences.ids.length ? (
-                          <Tooltip closeOnClick content={`移除引用 ${node ? label : id}`}><button
-                            className={ui.removeReference}
-                            disabled={sending || contextSaving}
+                        {node ? <TooltipButton title={`插入图${index + 1}引用`} type="button" className={redesign.referenceMention} aria-label={`插入图${index + 1}引用`} disabled={sending || contextSaving || collaborationReadOnly} onClick={() => insertReferenceNumber(index)}><WorkspaceIcon name="mention" /></TooltipButton> : null}
+                        {!collaborationReadOnly ? (
+                          <TooltipButton
+                            title={`移除引用 ${node ? label : id}`}
+                            className={redesign.referenceRemove}
+                            disabled={referenceRemovalBusy}
                             aria-label={`移除引用 ${node ? label : id}`}
-                            onClick={() => { removeDraftReference(id); requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true })); }}
+                            onClick={() => void removeDiscussionReference(id)}
                             type="button"
                           >
                             <WorkspaceIcon name="close" />
-                          </button></Tooltip>
+                          </TooltipButton>
                         ) : null}
                       </span>
                       );
@@ -1808,23 +1693,21 @@ export function WorkflowAssistantPanel({
             {draftReferences.error ? (
               <p role="status">{draftReferences.error}</p>
             ) : null}
-            {draftReferences.ids.length >= MAX_ASSISTANT_REFERENCES ? (
+            {canvasLimitExceeded && nextCanvasDraft ? (
+              <p className={ui.helper} role="status">
+                当前引用 {nextCanvasDraft.total} 项，最多 {MAX_ASSISTANT_REFERENCES} 项。请缩小画布选区或移除部分已有引用。
+              </p>
+            ) : incomingCanvasSelection?.error ? (
+              <p role="alert">{userFacingError(incomingCanvasSelection.error, "所选素材尚未保存，请重试保存。")}</p>
+            ) : incomingCanvasSelection?.unresolvedCount ? (
+              <p className={ui.helper} role="status">正在准备所选素材…</p>
+            ) : null}
+            {!canvasLimitExceeded && draftReferences.ids.length >= MAX_ASSISTANT_REFERENCES ? (
               <p className={ui.helper} role="status">
                 已引用 {draftReferences.ids.length} 项，最多 16
                 项，请移除后再添加。
               </p>
             ) : null}
-            {selected && !draftReferences.ids.includes(selected.id) ? (
-              <button
-                className={styles.referenceAction}
-                disabled={sending || contextSaving}
-                onClick={() => addReference(selected.id)}
-                type="button"
-              >
-                引用选中对象「{displayNodeTitle(selected)}」
-              </button>
-            ) : null}
-
             {adjustment ? (
               <div className={styles.adjustmentContext}>
                 <span>
@@ -1848,11 +1731,6 @@ export function WorkflowAssistantPanel({
               nodes={assistantReferenceNodes}
               referencedIds={referencedIds}
               onAddReference={addReference}
-              skillChoices={[...BUILT_IN_ASSISTANT_SKILLS, ...personalSkills]}
-              onApplySkill={choice => {
-                const skill = [...BUILT_IN_ASSISTANT_SKILLS, ...personalSkills].find(item => item.id === choice.id);
-                if (skill) applyAssistantSkill(skill);
-              }}
               disabled={loading || !localDraft.ready || sending || contextSaving}
               maxLength={MAX_AGENT_MESSAGE_LENGTH}
               onValueChange={setPrompt}
@@ -1872,19 +1750,14 @@ export function WorkflowAssistantPanel({
             const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void uploads.queue.add(files);
           }} /> : null}
           <div className={redesign.toolsLeft} inert={voiceBusy}>
-          <Tooltip content="添加素材"><Menu label="添加素材" className={redesign.iconMenu} guideAnchor="workspace-reference" trigger={<WorkspaceIcon name="add" />}>
+          <Menu label="添加素材" tooltip className={redesign.iconMenu} guideAnchor="workspace-reference" trigger={<WorkspaceIcon name="add" />}>
             {canUploadReferences ? <button type="button" disabled={!uploadEnabled || !uploads.ready} onClick={() => imageInput.current?.click()}><WorkspaceIcon name="image" />上传图片</button> : null}
             <button type="button" data-assistant-reference-trigger disabled={loading || !localDraft.ready || sending || contextSaving} onClick={() => setPickerOpen(true)}><WorkspaceIcon name="variation" />添加引用</button>
-          </Menu></Tooltip>
-          <Tooltip content="常用技能"><Menu label="常用技能" className={redesign.iconMenu} disabled={loading || !localDraft.ready || sending || contextSaving} trigger={<WorkspaceIcon name="skill_card" />}>
-            {[...BUILT_IN_ASSISTANT_SKILLS, ...personalSkills].map(skill => <button className={redesign.skillOption} key={skill.id} type="button" onClick={() => applyAssistantSkill(skill)}>
-              <WorkspaceIcon name="skill_card" /><span>{skill.name}</span><small>{skill.description}</small>
-            </button>)}
-          </Menu></Tooltip>
+          </Menu>
           </div>
           <span className={redesign.toolsSpacer} />
           <PromptEnhancementControl scopeKey={`${accountId}:${projectId}:${conversationId}`} projectId={projectId} value={prompt} referenceIds={draftReferences.ids} instances={draftInstances} feedbackHost={enhancementFeedback}
-            disabled={voiceBusy || loading || !localDraft.ready || sending || contextSaving || referencesPreparing || imagesPending || Boolean(draftReferences.error) || missingReferenceIds.length > 0} onPrepare={onBeforeEnhance} onBusy={setEnhancing}
+            disabled={voiceBusy || loading || !localDraft.ready || sending || contextSaving || canvasSelectionPending || imagesPending || Boolean(draftReferences.error) || missingReferenceIds.length > 0} onPrepare={onBeforeEnhance} onBusy={setEnhancing}
             onChange={value => { setPrompt(value); requestAnimationFrame(() => { composerInput.current?.focus({ preventScroll: true }); composerInput.current?.setSelectionRange(value.length, value.length); }); }} />
           <VoicePill scopeKey={`${accountId}:${projectId}:${conversationId}`} disabled={enhancing || loading || !localDraft.ready || sending || contextSaving} feedbackHost={voiceFeedback} onPhaseChange={setVoiceBusy}
             onStart={() => { const field = composerInput.current; voiceAnchor.current = { value: field?.value ?? prompt, start: field?.selectionStart ?? prompt.length, end: field?.selectionEnd ?? prompt.length }; }}
@@ -1898,7 +1771,7 @@ export function WorkflowAssistantPanel({
 
           {pendingReply ? <AssistantIconButton primary icon="stop" label={stopping ? "正在停止回复" : "停止回复"} busy={stopping} disabled={stopping} onClick={() => void stopReply()} /> :
             <AssistantIconButton primary icon="send" label={sending ? "发送中…" : adjustment ? "发送修改要求" : "发送需求"} busy={sending}
-              disabled={enhancing || voiceBusy || loading || sending || referencesPreparing || imagesPending || !localDraft.ready || contextSaving || !prompt.trim() || prompt.includes(missingReferenceMark) || Boolean(conversationError) || Boolean(draftReferences.error) || missingReferenceIds.length > 0 || draftReferences.ids.length > MAX_ASSISTANT_REFERENCES || staleAdjustment || (Boolean(conversationId) && !context)}
+              disabled={enhancing || voiceBusy || loading || sending || canvasSelectionPending || imagesPending || !localDraft.ready || contextSaving || !prompt.trim() || prompt.includes(missingReferenceMark) || Boolean(conversationError) || Boolean(draftReferences.error) || missingReferenceIds.length > 0 || draftReferences.ids.length > MAX_ASSISTANT_REFERENCES || staleAdjustment || (Boolean(conversationId) && !context)}
               onClick={() => void send()} />}
         </div> : null}
       </div>
@@ -1923,6 +1796,7 @@ export function WorkflowAssistantPanel({
           onApply={(ids) => {
             if (resolveDraftReferences(graph.nodes.filter(node => node.type !== "media"), prompt, ids.filter(id => graph.nodes.some(node => node.id === id && node.type !== "media"))).ids.length + missingReferenceIds.length + uploads.items.length > MAX_ASSISTANT_REFERENCES) { onError("待添加图片和所选引用合并后超过 16 项，请先减少部分内容。"); return; }
             setReferencedIds([...new Set([...missingReferenceIds, ...ids])]);
+            setCanvasReferenceIds([]);
             setPrompt((value) =>
               renumberDiscussion(removeReferenceMentions(
                 value,
@@ -1932,11 +1806,6 @@ export function WorkflowAssistantPanel({
             );
             setPickerOpen(false);
           }}
-          onAddMaterial={() => {
-            setAddingMaterial(true);
-            setPickerOpen(false);
-          }}
-          onAfterClose={() => { if (addingMaterial) { setAddingMaterial(false); requestAnimationFrame(onAddMaterial); } }}
           onClose={() => setPickerOpen(false)}
         />
         <DesignRequirementsDrawer
@@ -1957,6 +1826,6 @@ export function WorkflowAssistantPanel({
           onRetry={retryContext}
           onClose={() => setRequirementsOpen(false)}
         />
-    </div>
+    </div></WarmTooltipGroup>
   );
 }

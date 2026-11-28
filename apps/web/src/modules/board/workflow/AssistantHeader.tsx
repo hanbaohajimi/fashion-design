@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Menu, Tooltip } from "../../../components/ui";
+import { Menu } from "../../../components/ui";
 import { useAssistantWindow } from "../../../components/AssistantWindow";
 import { AssistantIconButton } from "./AssistantIconButton";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -40,7 +40,7 @@ export function AssistantHeader({
         align="start"
         trigger={
           <>
-            <span title={title}>{title}</span>
+            <span>{title}</span>
             <WorkspaceIcon name="chevron" />
           </>
         }
@@ -70,21 +70,20 @@ export function AssistantHeader({
             }
           />
         ) : null}
-        <Tooltip content="更多助手操作">
-          <Menu
-            label="助手设置"
-            className={styles.iconMenu}
-            trigger={<WorkspaceIcon name="more" />}
-          >
-            {children}
-            {floating ? (
-              <button type="button" onClick={window.reset}>
-                <WorkspaceIcon name="reset" />
-                恢复默认位置
-              </button>
-            ) : null}
-          </Menu>
-        </Tooltip>
+        <Menu
+          label="助手设置"
+          tooltip="更多助手操作"
+          className={styles.iconMenu}
+          trigger={<WorkspaceIcon name="more" />}
+        >
+          {children}
+          {floating ? (
+            <button type="button" onClick={window.reset}>
+              <WorkspaceIcon name="reset" />
+              恢复默认位置
+            </button>
+          ) : null}
+        </Menu>
         {window ? (
           <AssistantIconButton
             label={window.mode === "mobile" ? "返回画布" : "收起设计助手"}

@@ -170,7 +170,7 @@ for (const width of [1440, 390, 320])
     expect(state.errors).toEqual([]);
   });
 
-test("旧保存历史仍可查阅，刷新不恢复重复的提交和完成消息", async ({ page }) => {
+test("助手设置隐藏画布保存记录，刷新后仍保留助手生成的结果", async ({ page }) => {
   const state = await assistantResultsFixture(page, { images: 1 });
   const messages = rows(state.messages[0]!);
   state.messages = [
@@ -184,15 +184,8 @@ test("旧保存历史仍可查阅，刷新不恢复重复的提交和完成消�
   await panel(page)
     .getByRole("button", { name: "助手设置", exact: true })
     .click();
-  await page.getByRole("button", { name: "画布操作记录", exact: true }).click();
-  const history = page.getByRole("dialog", {
-    name: "画布操作记录",
-    exact: true,
-  });
-  await expect(
-    history.getByText(messages.saved.content, { exact: true }),
-  ).toBeVisible();
-  await history.getByRole("button", { name: "关闭记录", exact: true }).click();
+  await expect(page.getByRole("button", { name: "历史任务", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "画布操作记录", exact: true })).toHaveCount(0);
   await page.reload();
   await expect(panel(page)).toBeVisible();
   await expect(panel(page).locator("[data-assistant-task]")).toHaveCount(1);

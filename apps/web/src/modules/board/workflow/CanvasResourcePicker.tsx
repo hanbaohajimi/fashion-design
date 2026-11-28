@@ -1,4 +1,5 @@
 "use client";
+
 /* eslint-disable @next/next/no-img-element -- Authorized project resource previews. */
 import { useEffect, useRef, useState } from "react";
 import {
@@ -305,7 +306,7 @@ export function CanvasResourcePicker({
                         name={node.type === "media" ? "video" : "text_edit"}
                       />
                     )}
-                    <span title={node.title}>{node.title}</span>
+                    <span>{node.title}</span>
                   </button>
                 ))}
                 {generated.map((file) => (
@@ -328,7 +329,7 @@ export function CanvasResourcePicker({
                         name={file.kind === "video" ? "video" : "image"}
                       />
                     )}
-                    <span title={file.title}>{file.title}</span>
+                    <span>{file.title}</span>
                     {file.status !== "ready" ? <small>文件不可用</small> : null}
                   </button>
                 ))}

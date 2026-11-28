@@ -7,7 +7,7 @@ import {
   browserRecognition,
   type VoicePhase,
 } from "./browser-voice";
-import { Tooltip } from "./ui";
+import { TooltipButton } from "./WarmTooltip";
 import { WorkspaceIcon } from "../modules/board/workflow/WorkspaceIcon";
 import styles from "./voice-pill.module.css";
 import { useMotionActivity } from "./motion/use-motion-activity";
@@ -231,44 +231,41 @@ function VoicePillSession({
           : "开始语音输入";
   return (
     <>
-      <Tooltip
-        content={
+      <TooltipButton
+        title={
           !supported || busy
             ? label
             : "语音输入，由浏览器识别，可能使用在线服务"
         }
-      >
-        <button
-          ref={host}
-          type="button"
-          className={styles.pill}
-          data-voice-state={phase}
-          data-keyboard={keyboard || undefined}
-          disabled={
-            disabled || !supported || phase === "finishing" || Boolean(retained)
+        ref={host}
+        type="button"
+        className={styles.pill}
+        data-voice-state={phase}
+        data-keyboard={keyboard || undefined}
+        disabled={
+          disabled || !supported || phase === "finishing" || Boolean(retained)
+        }
+        aria-label={label}
+        aria-pressed={busy}
+        onClick={(event) => toggle(event.detail === 0)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat && !event.nativeEvent.isComposing) toggle(true);
           }
-          aria-label={label}
-          aria-pressed={busy}
-          onClick={(event) => toggle(event.detail === 0)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              event.stopPropagation();
-              if (!event.repeat && !event.nativeEvent.isComposing) toggle(true);
-            }
-          }}
-        >
-          <span className={styles.capsule} aria-hidden="true" />
-          <canvas ref={canvas} className={styles.wave} aria-hidden="true" />
-          <span ref={clock} className={styles.clock} aria-hidden="true">
-            0:00
-          </span>
-          <span className={styles.microphone}>
-            <WorkspaceIcon name="microphone" />
-          </span>
-          <span className={styles.stop} aria-hidden="true" />
-        </button>
-      </Tooltip>
+        }}
+      >
+        <span className={styles.capsule} aria-hidden="true" />
+        <canvas ref={canvas} className={styles.wave} aria-hidden="true" />
+        <span ref={clock} className={styles.clock} aria-hidden="true">
+          0:00
+        </span>
+        <span className={styles.microphone}>
+          <WorkspaceIcon name="microphone" />
+        </span>
+        <span className={styles.stop} aria-hidden="true" />
+      </TooltipButton>
       {portal && (busy || notice || retained)
         ? createPortal(
             <div className={styles.feedback}>
@@ -296,13 +293,13 @@ function VoicePillSession({
                 <div className={styles.phase}>
                   <p role="alert">{notice}</p>
                   {!retained ? (
-                    <button
+                    <TooltipButton
                       type="button"
                       aria-label="关闭语音提示"
                       onClick={() => setNotice(null)}
                     >
                       <WorkspaceIcon name="close" />
-                    </button>
+                    </TooltipButton>
                   ) : null}
                 </div>
               ) : null}

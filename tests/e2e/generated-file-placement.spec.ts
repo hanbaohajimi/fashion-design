@@ -26,7 +26,8 @@ for (const width of [1440, 320]) test(`${width}px归档历史放回为新版本�
   await page.mouse.dblclick(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
   await expect(workspace).toBeVisible();
-  await workspace.getByRole("button", { name: "移除背景", exact: true }).click();
+  await workspace.getByRole("button", { name: "调整大小", exact: true }).click();
+  await expect(workspace.getByRole("menu", { name: "画幅比例" })).toBeVisible();
   await expect(workspace.getByRole("img", { name: "已移出画布的初稿", exact: true })).toHaveAttribute("src", "/api/design-assets/restored-1/content");
   expect(state.errors).toEqual([]);
 });

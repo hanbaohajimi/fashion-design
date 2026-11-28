@@ -4,6 +4,7 @@ import { runwayMediaSlots } from "./runway-ui";
 import styles from "./runway-progress.module.css";
 
 const steps = [
+  { stage: "draft", name: "准备需求" },
   { stage: "prepare", name: "素材" }, { stage: "pairing", name: "搭配" },
   { stage: "tryon", name: "试衣" }, { stage: "storyboard", name: "分镜" },
   { stage: "finished", name: "成片" },
@@ -33,7 +34,7 @@ function currentFeedback(run: RunwayRunView, count: number, hasFinalMovie: boole
       return run.pendingInput?.stage === run.stage && run.pendingInput.kind === expected
         ? { mark: "unconfirmed", label: "等待确认" } : { mark: "pending", label: "等待同步" };
     }
-    case "QUEUED": return { mark: "pending", label: "等待执行" };
+    case "QUEUED": return { mark: "pending", label: run.pendingInput?.stage === run.stage ? "操作已提交" : "等待执行" };
     case "NEEDS_ATTENTION": return { mark: "unconfirmed", label: "结果待核实" };
     case "FAILED": return { mark: "failed", label: "制作失败" };
     case "RUNNING": {
@@ -47,22 +48,26 @@ function currentFeedback(run: RunwayRunView, count: number, hasFinalMovie: boole
   }
 }
 
-export function RunwayProgress({ run, hasFinalMovie, silentDecision }: {
-  run: RunwayRunView; hasFinalMovie: boolean; silentDecision: boolean;
+export function RunwayProgress({ run, confirmationSubmitted = false, hasFinalMovie = false, silentDecision = false }: {
+  run?: RunwayRunView; confirmationSubmitted?: boolean; hasFinalMovie?: boolean; silentDecision?: boolean;
 }) {
-  const current: Step = run.status === "SUCCEEDED" || run.stage === "video" || run.stage === "compose" || run.stage === "music"
-    ? "finished" : run.stage;
+  const current: Step = !run ? "draft" :
+    run.status === "SUCCEEDED" || run.stage === "video" || run.stage === "compose" || run.stage === "music"
+      ? "finished" : run.stage;
   const at = steps.findIndex(step => step.stage === current);
-  const approved = Array.isArray(run.state.approvedStages) ? run.state.approvedStages : [];
-  const count = pairingCount(run.state.pairings);
-  return <ol className={styles.flow} aria-label="服装秀制作流程">
+  const approved = Array.isArray(run?.state.approvedStages) ? run.state.approvedStages : [];
+  const count = pairingCount(run?.state.pairings);
+  return <ol className={styles.flow} aria-label="服装秀制作流程" role="list">
     {steps.map(({ stage, name }, index) => {
       const active = stage === current;
       let feedback: Feedback;
-      if (active) feedback = currentFeedback(run, count, hasFinalMovie, silentDecision);
+      if (stage === "draft") feedback = run ? { mark: "done", label: "已保存" } : { mark: "pending", label: "当前步骤" };
+      else if (active && run) feedback = confirmationSubmitted
+        ? { mark: "pending", label: "确认已提交" }
+        : currentFeedback(run, count, hasFinalMovie, silentDecision);
       else if (stage === "pairing" && count) feedback = { mark: "done", label: `已确认 ${count} 组` };
       else if (stage !== "pairing" && stage !== "finished" && approved.includes(stage)) feedback = { mark: "done", label: "已确认" };
-      else feedback = { mark: "pending", label: index < at || run.status === "CANCELED" ? "无确认记录" : "待进行" };
+      else feedback = { mark: "pending", label: index < at || run?.status === "CANCELED" ? "无确认记录" : "待进行" };
       return <li key={stage} data-stage={stage} aria-current={active ? "step" : undefined} className={styles.step}
         title={`${name}，${feedback.label}`}>
         <StatusMark status={feedback.mark} size={15} decorative />

@@ -12,11 +12,12 @@ import {
   type ImageAdjustments,
 } from "@fashion/shared";
 import styles from "./image-workspace.module.css";
-import { useImageViewport } from "./use-image-viewport";
+import { noViewportInsets, useImageViewport, type ImageViewportInsets } from "./use-image-viewport";
 import type { ImageOrientation } from "./image-orientation";
 import { moveOutpaintFrame, resizeOutpaintFrame } from "./image-outpaint";
 import { startImageGeometryDrag } from "./image-geometry-drag";
 import { ImageOverlayInteractionContext } from "./image-overlay-interaction";
+import { TooltipButton } from "../../../components/WarmTooltip";
 
 export interface ImageSize {
   width: number;
@@ -26,6 +27,12 @@ export interface ImageRect extends ImageSize {
   left: number;
   top: number;
 }
+const cropCorners = [
+  { corner: "top-left", label: "左上角", x: -1, y: -1 },
+  { corner: "top-right", label: "右上角", x: 1, y: -1 },
+  { corner: "bottom-left", label: "左下角", x: -1, y: 1 },
+  { corner: "bottom-right", label: "右下角", x: 1, y: 1 },
+] as const;
 const distance = (points: { x: number; y: number }[]) =>
   points[0] && points[1]
     ? Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
@@ -61,6 +68,9 @@ export function ImageViewer({
   geometryLocked = false,
   annotationsLocked = false,
   imageOverlay,
+  insets,
+  onFitChange,
+  active = true,
 }: {
   url: string;
   title: string;
@@ -104,6 +114,9 @@ export function ImageViewer({
   adjustments?: ImageAdjustments | undefined;
   geometryLocked?: boolean;
   annotationsLocked?: boolean;
+  insets?: ImageViewportInsets;
+  onFitChange?: (percent: number) => void;
+  active?: boolean;
   imageOverlay?: ((size: ImageSize, scale: number) => ReactNode) | undefined;
 }) {
   const adjustmentId = `image-adjust-${useId()}`;
@@ -115,6 +128,8 @@ export function ImageViewer({
   const frameElement = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<ImageSize>({ width: 768, height: 1024 });
   const [bounds, setBounds] = useState({ width: 800, height: 600 });
+  const [hand, setHand] = useState(false);
+  const handPressed = useRef(false);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
@@ -141,19 +156,57 @@ export function ImageViewer({
     dragCleanup.current = startImageGeometryDrag(event, move, rollback, () => { dragCleanup.current = null; });
   };
   const display = orientation ? rotatedImageSize(size.width, size.height, orientation.rotate) : frame ?? size;
-  const fit = Math.min(
-    (bounds.width - (frame || crop ? 56 : 32)) / display.width,
-    (bounds.height - (frame || crop ? 56 : 32)) / display.height,
+  const safe = insets ?? noViewportInsets;
+  const margin = frame || crop ? 56 : 32;
+  const fit = Math.max(.01, Math.min(
+    (bounds.width - safe.left - safe.right - margin) / display.width,
+    (bounds.height - safe.top - safe.bottom - margin) / display.height,
     1,
-  );
-  const scale = zoom === null ? Math.max(0.01, fit) : zoom / 100;
-  const geometryPan = mode === "resize" && zoom === null ? { x: 0, y: 0 } : pan;
-  const viewport = useImageViewport({ enabled: mode === "view" || mode === "orient" || mode === "adjust" || mode === "text_edit", url, scale, fit: Math.max(.01, fit), size: display, bounds, host, frame: frameElement, onCommit: (next, nextPan, fitted) => { setPan({ x: nextPan.x, y: nextPan.y }); onZoom(fitted ? null : next * 100); }, previous: Boolean(previousUrl), next: Boolean(nextUrl), onNavigate });
+  ));
+  const scale = zoom === null ? fit : zoom / 100;
+  const geometryPan = zoom === null && (insets || mode === "resize")
+    ? { x: (safe.left - safe.right) / 2, y: (safe.top - safe.bottom) / 2 } : pan;
+  const viewing = ["view", "orient", "adjust", "text_edit"].includes(mode);
+  const viewport = useImageViewport({
+    enabled: viewing || Boolean(insets), url, scale, fit, size: display, bounds, host, frame: frameElement,
+    insets, fitted: insets ? zoom === null : undefined, pan: insets ? pan : undefined,
+    onCommit: (next, position, fitted) => {
+      setPan({ x: position.x, y: position.y });
+      onZoom(fitted ? null : next * 100);
+    },
+    previous: Boolean(previousUrl), next: Boolean(nextUrl), onNavigate,
+  });
+  useEffect(() => { onFitChange?.(fit * 100); }, [fit, onFitChange]);
+  const canUseHand = Boolean(insets) && ["inpaint", "erase", "annotate"].includes(mode);
+  useEffect(() => {
+    if (!canUseHand || !active) return;
+    const release = () => { handPressed.current = false; setHand(false); };
+    const down = (event: KeyboardEvent) => {
+      const area = host.current;
+      if (event.code !== "Space" || event.altKey || event.metaKey || event.ctrlKey || event.isComposing || event.keyCode === 229 ||
+          !area || overlayInteracting.current || dragCleanup.current ||
+          event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable="true"]') ||
+          (!area.contains(document.activeElement) && !area.matches(":hover"))) return;
+      event.preventDefault();
+      handPressed.current = true;
+      setHand(true);
+    };
+    const up = (event: KeyboardEvent) => { if (event.code === "Space") release(); };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", release);
+      release();
+    };
+  }, [active, canUseHand]);
   useEffect(() => {
     const element = host.current;
     if (!element) return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry)
+      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0)
         setBounds({
           width: entry.contentRect.width,
           height: entry.contentRect.height,
@@ -175,11 +228,13 @@ export function ImageViewer({
     top: `clamp(calc(22px / var(--image-scale, ${scale})), ${value.y * 100}%, calc(100% - 22px / var(--image-scale, ${scale})))`,
     transform: `translate(-50%, -50%) scale(calc(1 / var(--image-scale, ${scale})))`,
   });
-  const svg = imageAnnotationsSvg(
+  const placingComments = mode === "comment" || mode === "pin_comment";
+  const showFeedback = !["orient", "adjust", "text_edit", "inpaint", "erase", "pin_comment"].includes(mode);
+  const svg = showFeedback ? imageAnnotationsSvg(
     [...annotations, ...(draft ? [draft] : [])],
     size.width,
     size.height,
-  );
+  ) : "";
   const cancelPointer = (event: PointerEvent<HTMLDivElement>) => {
     if (viewport.onPointerCancel() || !pointers.current.delete(event.pointerId)) return;
     pendingPoint.current = null;
@@ -187,29 +242,42 @@ export function ImageViewer({
     drawing.current = null;
     setDraft(null);
   };
-  const resizeCrop = (width: number, height: number) => {
+  const resizeCrop = (corner: typeof cropCorners[number], dx: number, dy: number) => {
     if (!crop) return;
-    onCrop?.({
-      ...crop,
-      width: Math.round(Math.max(1, Math.min(size.width - crop.left, width))),
-      height: Math.round(Math.max(1, Math.min(size.height - crop.top, height))),
-    });
+    const right = crop.left + crop.width;
+    const bottom = crop.top + crop.height;
+    const left = corner.x < 0 ? Math.round(Math.max(0, Math.min(right - 1, crop.left + dx))) : crop.left;
+    const top = corner.y < 0 ? Math.round(Math.max(0, Math.min(bottom - 1, crop.top + dy))) : crop.top;
+    const nextRight = corner.x > 0 ? Math.round(Math.max(left + 1, Math.min(size.width, right + dx))) : right;
+    const nextBottom = corner.y > 0 ? Math.round(Math.max(top + 1, Math.min(size.height, bottom + dy))) : bottom;
+    onCrop?.({ left, top, width: nextRight - left, height: nextBottom - top });
   };
   return (
     <div
       className={styles.viewport}
       ref={host}
+      data-hand-tool={hand || undefined}
       aria-label="图片查看区域"
       tabIndex={0}
-      aria-keyshortcuts="F"
+      aria-keyshortcuts={mode === "pin_comment" ? "F Enter" : canUseHand ? "F Space" : "F"}
       aria-describedby={viewHintId}
       onKeyDown={event => {
-        if (event.target !== event.currentTarget || event.nativeEvent.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== "f" || dragCleanup.current || overlayInteracting.current) return;
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (mode === "pin_comment" && !commentsLocked && !error && event.target === event.currentTarget && event.key === "Enter") {
+          event.preventDefault(); event.stopPropagation(); onPoint({ x: .5, y: .5 }); return;
+        }
+        if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== "f" || dragCleanup.current || overlayInteracting.current) return;
         event.preventDefault(); event.stopPropagation();
-        if (["view", "orient", "adjust", "text_edit"].includes(mode)) viewport.fit();
+        if (viewing || insets) viewport.fit();
         else { onZoom(null); setPan({ x: 0, y: 0 }); }
       }}
       onPointerDownCapture={event => {
+        if (handPressed.current && event.button === 0 && viewport.onPointerDown(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.focus({ preventScroll: true });
+          return;
+        }
         const input = document.activeElement;
         if ((frame || crop) && event.button === 0 && !dragCleanup.current && input instanceof HTMLInputElement && input.type === "number" && input.closest('[role="dialog"]') === event.currentTarget.closest('[role="dialog"]')) {
           // Commit the numeric field before the bubbling drag reads its starting frame.
@@ -217,11 +285,11 @@ export function ImageViewer({
         }
         if (event.button === 0 && !(event.target instanceof Element && event.target.closest("button,input,textarea,select,a,[contenteditable]"))) event.currentTarget.focus({ preventScroll: true });
       }}
-      onDoubleClick={(event) => { if (!overlayInteracting.current && !(event.target instanceof Element && event.target.closest("button"))) viewport.onDoubleClick(event); }}
+      onDoubleClick={(event) => { if (viewing && !overlayInteracting.current && !(event.target instanceof Element && event.target.closest("button"))) viewport.onDoubleClick(event); }}
       onWheel={(event) => {
         if (dragCleanup.current || overlayInteracting.current) return;
         if (viewport.onWheel(event)) return;
-        if (mode === "annotate" || mode === "comment") return;
+        if (mode === "annotate" || placingComments) return;
         onZoom(
           Math.max(
             10,
@@ -232,7 +300,7 @@ export function ImageViewer({
       onPointerDown={(event) => {
         if (event.button !== 0 || error) return;
         if (dragCleanup.current || overlayInteracting.current) return;
-        if (viewport.onPointerDown(event)) return;
+        if ((viewing || insets && !placingComments && mode !== "annotate") && viewport.onPointerDown(event)) return;
         if (event.target instanceof Element && event.target.closest("button"))
           return;
         const box = media.current?.getBoundingClientRect();
@@ -255,7 +323,7 @@ export function ImageViewer({
           setDraft(a);
           return;
         }
-        if (mode === "comment") {
+        if (placingComments) {
           pendingPoint.current = !commentsLocked && pointers.current.size === 1 && insideImage
             ? { id: event.pointerId, x: event.clientX, y: event.clientY, point: point(event) } : null;
           return;
@@ -314,7 +382,7 @@ export function ImageViewer({
         if (!pointers.current.delete(event.pointerId)) return;
         const placement = pendingPoint.current;
         pendingPoint.current = null;
-        if (mode === "comment" && !commentsLocked && placement?.id === event.pointerId && Math.hypot(event.clientX - placement.x, event.clientY - placement.y) <= 6) onPoint(placement.point);
+        if (placingComments && !commentsLocked && placement?.id === event.pointerId && Math.hypot(event.clientX - placement.x, event.clientY - placement.y) <= 6) onPoint(placement.point);
         gesture.current = null;
         if (drawing.current) {
           if (mode === "annotate" && !annotationsLocked) onAnnotation(drawing.current);
@@ -334,6 +402,7 @@ export function ImageViewer({
       <div
         className={styles.frame}
         ref={frameElement}
+        data-image-frame
         data-image-preview={previewLabel}
         style={{
           width: display.width,
@@ -400,15 +469,15 @@ export function ImageViewer({
           </svg> : null}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            hidden={mode === "orient" || mode === "adjust" || mode === "text_edit"}
+            hidden={!showFeedback}
             className={styles.annotations}
-            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
+            src={showFeedback ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : undefined}
             alt="图片标注"
             draggable={false}
           />
-          {(mode === "orient" || mode === "adjust" || mode === "text_edit" ? [] : comments).map((comment, index) =>
+          {showFeedback && comments.map((comment, index) =>
             comment.point && !(mode === "comment" && editingCommentId === comment.id) ? (
-              <button
+              <TooltipButton
                 type="button"
                 className={styles.pin}
                 key={comment.id}
@@ -420,7 +489,7 @@ export function ImageViewer({
                 style={pinStyle(comment.point)}
               >
                 <span>{index + 1}</span>
-              </button>
+              </TooltipButton>
             ) : null,
           )}
           {mode === "comment" && commentDraft ? <button type="button" className={styles.pin}
@@ -447,6 +516,7 @@ export function ImageViewer({
               <button
                 className={styles.cropMove}
                 aria-label="移动裁剪区域"
+                aria-describedby={geometryHintId}
                 disabled={geometryLocked}
                 onKeyDown={(event) => {
                   const dx =
@@ -509,29 +579,36 @@ export function ImageViewer({
                   );
                 }}
               />
-              <button
-                className={styles.frameHandle}
-                aria-label="调整裁剪区域"
-                disabled={geometryLocked}
-                style={{ transform: `translate(50%, 50%) scale(${1 / scale})` }}
-                onKeyDown={event => {
-                  const dx = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-                  const dy = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-                  if (!dx && !dy) return;
-                  event.preventDefault();
-                  const step = event.shiftKey ? 10 : 1;
-                  resizeCrop(crop.width + dx * step, crop.height + dy * step);
-                }}
-                onPointerDown={(event) => {
-                  event.stopPropagation();
-                  const start = { x: event.clientX, y: event.clientY };
-                  drag(event, (next) => resizeCrop(
-                    crop.width + (next.clientX - start.x) / scale,
-                    crop.height + (next.clientY - start.y) / scale,
-                  ), () => onCrop?.(crop),
-                  );
-                }}
-              />
+              {cropCorners.map(corner => {
+                const insetX = corner.x * (22 + (crop.width * scale < 44 ? 22 / scale : 0));
+                const insetY = corner.y * (22 + (crop.height * scale < 44 ? 22 / scale : 0));
+                return <button key={corner.corner}
+                  type="button"
+                  className={styles.frameHandle}
+                  data-corner={corner.corner}
+                  aria-label={`调整裁剪区域${corner.label}`}
+                  aria-describedby={geometryHintId}
+                  disabled={geometryLocked}
+                  style={{ transform: `translate(${insetX}px, ${insetY}px) scale(${1 / scale})` }}
+                  onKeyDown={event => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+                    const dx = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+                    const dy = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+                    if (!dx && !dy) return;
+                    event.preventDefault();
+                    const step = event.shiftKey ? 10 : 1;
+                    resizeCrop(corner, dx * step, dy * step);
+                  }}
+                  onPointerDown={event => {
+                    event.stopPropagation();
+                    const start = { x: event.clientX, y: event.clientY };
+                    drag(event, next => resizeCrop(corner,
+                      (next.clientX - start.x) / scale,
+                      (next.clientY - start.y) / scale,
+                    ), () => onCrop?.(crop));
+                  }}
+                />;
+              })}
             </div>
           ) : null}
         </div>
@@ -563,8 +640,8 @@ export function ImageViewer({
           />
         ) : null}
       </div>
-      <span className={styles.srOnly} id={viewHintId}>滚轮或双指缩放；浏览时双击切换细节与全图；聚焦图片后按 F 恢复全图。</span>
-      {frame ? <span className={styles.srOnly} id={geometryHintId}>方向键微调，Shift 加快；拖动时按 Escape 撤回。</span> : null}
+      <span className={styles.srOnly} id={viewHintId}>滚轮或双指缩放。浏览时双击切换细节与全图，聚焦图片后按 F 恢复全图。{canUseHand ? "按住空格拖动画面，松开后继续绘制。" : ""}</span>
+      {frame || crop ? <span className={styles.srOnly} id={geometryHintId}>方向键微调，按住 Shift 加快。拖动时按 Esc 撤回。</span> : null}
       {previewLabel ? <span className={styles.previewStatus}>{previewLabel}</span> : null}
       {error ? (
         <div className={styles.loadError} role="alert">

@@ -14,24 +14,26 @@
 
 ## 模型配置与验证
 
-把凭证填写在项目根目录的本地 `.env`。方舟控制台的「开通管理」需启用 Seedream 5.5 和 Seedance 2.5 flash。API Key 限制了模型权限时，两款都要授权。
+把凭证填写在项目根目录的本地 `.env`。方舟控制台的「开通管理」需启用 Seedream 5.5 和 Seedance 2.5 标准版。API Key 限制了模型权限时，两款都要授权。
 
 | 能力 | 关键配置 | 验证命令 |
 | --- | --- | --- |
 | 文本 | `AMUX_API_KEY`、`AMUX_BASE_URL`、`AMUX_CLAUDE_MODEL`，默认 Opus 5.5 | `pnpm runway:smoke --provider llm` |
 | 图片 | `ARK_API_KEY`，用于 Seedream 5.5 | `pnpm runway:smoke --provider image` |
-| 视频 | `ARK_API_KEY`，用于 Seedance 2.5 flash，首帧模式 720p、5 秒 | `pnpm runway:smoke --provider video` |
+| 视频 | `ARK_API_KEY`，用于 Seedance 2.5 标准版，首帧模式 1080p、5 秒 | `pnpm runway:smoke --provider video` |
 | 音乐 | `RUNWAY_MUSIC_PROVIDER=seed_audio`，使用豆包音频生成模型 1.0 | `pnpm runway:smoke --provider music` |
 
-smoke 会发出真实请求并可能产生供应商费用。启用实际页面时设置 `RUNWAY_PROVIDER_MODE=live`，重启 API 和 Python 执行器。用一位模特和一套服装完成素材、配对、试衣与分镜确认，最后播放并下载 5 秒无配乐成片。
+smoke 会发出真实请求并可能产生供应商费用。启用实际页面时设置 `RUNWAY_PROVIDER_MODE=live`，重启 API 和 Python 执行器。用一位模特和一套服装完成素材、配对、试衣与分镜确认，最后播放并下载成片。
 
 已经开始的任务沿用原模型快照，历史阶段重跑会记录当前模型。模型服务密钥从运行环境读取。Seedance 的真人肖像输入遵循方舟授权素材流程，同一张分镜也可以使用无真人肖像的服装人台验收。
+
+成片以像素最多的镜头尺寸作为画布并输出 H.264。同画幅的镜头可填满画布，混合画幅时等比缩放并补齐空白，以保留完整画面。
 
 ### 启用豆包音频配乐
 
 在豆包语音新版控制台开通「豆包音频生成模型 1.0」，把同一项目下的 API Key 填入根目录 `.env` 的 `RUNWAY_MUSIC_SEED_AUDIO_API_KEY`。设置 `RUNWAY_MUSIC_PROVIDER=seed_audio`、`RUNWAY_MUSIC_ENABLED=true`，重新启动 API 和服装秀 Worker。正式服务按音频原始生成时长计费，未被资源包抵扣的用量以账户余额后付费。 [音频生成 API](https://docs.volcengine.com/docs/doubao-voice/audio-generation-http?lang=zh) · [计费概述](https://docs.volcengine.com/docs/doubao-voice/billing-overview?lang=zh)
 
-用 `pnpm runway:doctor --config-only` 检查 `musicProvider`、`musicCredentialsConfigured` 和 `configured.music`。新秀在草稿勾选「为成片生成背景音乐」。已有无配乐成片在「制作记录」的「从历史阶段重新制作」选择「配乐」，复用原视频。执行器按视频长度请求纯器乐，混音后将声音裁齐到原片长度。`RUNWAY_MUSIC_TIMEOUT_SECONDS` 控制音乐请求超时，默认 600 秒。
+用 `pnpm runway:doctor --config-only` 检查 `musicProvider`、`musicCredentialsConfigured` 和 `configured.music`。新建服装秀默认生成背景音乐。已有无配乐成片在「制作记录」的「从历史阶段重新制作」选择「配乐」，复用原视频。执行器按视频长度请求纯器乐，混音后将声音裁齐到原片长度。`RUNWAY_MUSIC_TIMEOUT_SECONDS` 控制音乐请求超时，默认 600 秒。
 
 ### 使用已有的企业纯音乐配置
 

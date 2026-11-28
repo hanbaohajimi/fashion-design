@@ -1,6 +1,6 @@
 .flow {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 4px;
   margin: 0;
   padding: 4px;
@@ -14,7 +14,7 @@
   align-items: center;
   gap: 8px;
   height: 46px;
-  padding-inline: clamp(4px, 1.3vw, 14px);
+  padding-inline: clamp(6px, 1.2cqi, 14px);
   border-radius: 6px;
   min-width: 0;
   color: var(--color-ink-secondary);
@@ -24,7 +24,7 @@
 .step strong, .step small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .step strong { font-size: 13px; line-height: 18px; font-weight: 600; }
 .step small { font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
-@container (max-width: 540px) {
-  .flow { gap: 1px; }
-  .step { padding-inline: 3px; gap: 3px; }
+@container (max-width: 680px) {
+  .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .step { padding-inline: 6px; gap: 6px; }
 }

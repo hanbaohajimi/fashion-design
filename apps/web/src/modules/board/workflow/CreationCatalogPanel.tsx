@@ -37,6 +37,7 @@ const icons: Record<string, AssistantIconName> = {
   "image-creation-history": "history",
   "project-files": "results",
   "canvas-export": "download",
+  "canvas-freehand": "markup_pen",
   "canvas-help": "requirements",
 };
 

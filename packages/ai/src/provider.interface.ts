@@ -39,9 +39,11 @@ const commonRequestSchema = z
         intent: z.enum([
           "edit",
           "feedback",
+          "markup",
           "erase",
           "remove_background",
           "outpaint",
+          "reframe",
         ]),
         outpaint: imageOutpaintSchema.optional(),
         annotations: z.array(imageAnnotationSchema).max(100).optional(),
@@ -87,6 +89,10 @@ export type AiGenerationRequest = z.infer<typeof generationRequestShape>;
 
 export const aiGenerationRequestSchema = generationRequestShape.superRefine(
   (request, ctx) => {
+    if (request.imageEdit?.intent === "markup" && (request.taskType !== "i2i" || !request.imageEdit.annotations?.length))
+      ctx.addIssue({ code: "custom", path: ["imageEdit"], message: "标记修改需要原图和画面标记" });
+    if (request.imageEdit?.intent === "reframe" && request.taskType !== "i2i")
+      ctx.addIssue({ code: "custom", path: ["imageEdit"], message: "调整画幅需要使用原图生成新版本" });
     const message = generationImageInputLimitError(request);
     if (message) {
       ctx.addIssue({

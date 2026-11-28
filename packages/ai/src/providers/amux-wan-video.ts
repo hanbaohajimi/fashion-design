@@ -2,6 +2,7 @@ import { FITTING_ROOM_SUBMIT_TIMEOUT_MS } from "@fashion/shared";
 import { z } from "zod";
 
 export const AMUX_WAN_ORBIT_MODEL = "alibaba/wan3.0-video";
+export const WAN_MEDIA_UNREACHABLE = "WAN_MEDIA_UNREACHABLE";
 
 const receipt = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{8,180}$/u).optional(),
@@ -10,6 +11,7 @@ const receipt = z.object({
 const task = z.object({
   status: z.string(),
   output: z.object({ videos: z.array(z.object({ url: z.url() })).optional() }).nullish(),
+  error: z.object({ code: z.string(), message: z.string() }).nullish().catch(undefined),
 });
 const FETCHED_VIDEO_LIMIT = 100 * 1024 * 1024;
 
@@ -67,11 +69,15 @@ export class AmuxWanVideo {
     return id;
   }
 
-  async retrieve(id: string): Promise<{ status: "pending" | "failed" | "succeeded"; videoUrl?: string }> {
+  async retrieve(id: string): Promise<{ status: "pending" | "failed" | "succeeded"; videoUrl?: string; errorCode?: string }> {
     const result = task.parse(await this.request(`/tasks/${encodeURIComponent(id)}`));
     if (result.status === "succeeded") {
       const videoUrl = result.output?.videos?.[0]?.url;
       return videoUrl ? { status: "succeeded", videoUrl } : { status: "failed" };
+    }
+    if (result.status === "failed" && result.error?.code === "InvalidParameter" &&
+      /^Failed to download media\b/iu.test(result.error.message)) {
+      return { status: "failed", errorCode: WAN_MEDIA_UNREACHABLE };
     }
     if (["failed", "expired", "canceled", "cancelled"].includes(result.status)) return { status: "failed" };
     return { status: "pending" };

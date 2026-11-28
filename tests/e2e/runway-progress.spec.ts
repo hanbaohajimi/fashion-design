@@ -61,13 +61,13 @@ test("成片通知在进度读取失败前到达时自动恢复交付", async ({
   await expect(page.getByText("正在制作", { exact: true }).first()).toBeVisible();
   await page.waitForFunction(() => "sendRunwayEvent" in window);
 
-  const firstRead = Promise.withResolvers<void>();
-  const failFirstRead = Promise.withResolvers<void>();
+  const firstRead = Promise.withResolvers<undefined>();
+  const failFirstRead = Promise.withResolvers<undefined>();
   let reads = 0;
   await page.route(`**/api/projects/${PROJECT}/runway/runs/run-1`, async route => {
     reads++;
     if (reads > 1) return route.fulfill({ json: finished });
-    firstRead.resolve();
+    firstRead.resolve(undefined);
     await failFirstRead.promise;
     return route.fulfill({ status: 503, json: { message: "进度暂时无法读取。" } });
   });
@@ -81,7 +81,7 @@ test("成片通知在进度读取失败前到达时自动恢复交付", async ({
     await sendEvent(2);
     expect(reads).toBe(1);
   } finally {
-    failFirstRead.resolve();
+    failFirstRead.resolve(undefined);
   }
   await expect(page.getByLabel("服装秀成片", { exact: true })).toHaveAttribute("src", movie.contentUrl);
   await expect(page.getByRole("button", { name: "下载成片", exact: true })).toBeVisible();
@@ -144,7 +144,8 @@ test("制作流程按真实审核记录从等待试衣确认进入分镜排队�
   const actions = await openProgress(page, initial, run => ({ ...run, stage: "storyboard", status: "QUEUED",
     pendingInput: null, version: run.version + 1, state: { ...run.state, approvedStages: ["prepare", "tryon"] } }));
   const flow = page.getByRole("list", { name: "服装秀制作流程" });
-  await expect(flow.getByRole("listitem")).toHaveCount(5);
+  await expect(flow.getByRole("listitem")).toHaveCount(6);
+  await expect(flow.locator('[data-stage="draft"]')).toContainText("已保存");
   await expect(flow.locator('[data-stage="prepare"]')).toContainText("已确认");
   await expect(flow.locator('[data-stage="pairing"]')).toContainText("已确认 1 组");
   await expect(flow.locator('[aria-current="step"]')).toContainText("等待确认");
@@ -155,6 +156,7 @@ test("制作流程按真实审核记录从等待试衣确认进入分镜排队�
   await page.screenshot({ path: `${output}/waiting-1440.png`, animations: "disabled" });
   expect(actions).toEqual([]);
   await page.getByRole("button", { name: "确认试衣，生成分镜" }).click();
+  await expect(page.getByRole("heading", { name: "秀场分镜", exact: true })).toBeFocused();
   await expect(flow.locator('[data-stage="storyboard"]')).toHaveAttribute("aria-current", "step");
   await expect(flow.locator('[data-stage="storyboard"]')).toContainText("等待执行");
   await expect(flow.locator('[data-stage="tryon"]')).toContainText("已确认");

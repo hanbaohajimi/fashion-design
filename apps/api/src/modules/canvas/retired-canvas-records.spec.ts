@@ -58,3 +58,24 @@ it("根据节点身份清理旧约束及评价的摆放和连线，保留同名�
   expect(new Set(cleaned.removedShapeIds)).toEqual(new Set([old.id, copy.id, "reserved"]));
   expect(snapshot.document.store.old.props.text).toBe("设计约束");
 });
+
+it("读取两种旧画框为普通分组，保留嵌套素材的坐标、锁定、显隐和连接", () => {
+  const outer = { id: "shape:outer", typeName: "shape", type: "frame", parentId: "page:page", x: 42, y: -18, rotation: .5,
+    isLocked: true, meta: { canvasHidden: true }, props: { name: "初秋系列", w: 800, h: 600 } };
+  const inner = { id: "shape:inner", typeName: "shape", type: "fashion-frame", parentId: outer.id, x: 23, y: 50,
+    meta: {}, props: { title: "款式参考", w: 400, h: 300 } };
+  const image = { id: "shape:image", typeName: "shape", type: "fashion-image", parentId: inner.id, x: 20, y: 30, props: { role: "reference" } };
+  const text = { id: "shape:text", typeName: "shape", type: "fashion-text", parentId: inner.id, x: 160, y: 130, props: { text: "搭配说明" } };
+  const binding = { id: "binding:layout", typeName: "binding", fromId: image.id, toId: text.id };
+  const sketchPaper = { ...outer, id: "shape:sketch", meta: { fashionSketch: true } };
+  const snapshot = { document: { store: { outer, inner, image, text, binding, sketchPaper } }, legacyRecords: [inner] };
+  const original = structuredClone(snapshot);
+  const cleaned = sanitizeCanvasRecords(snapshot);
+  const outerGroup = { ...outer, type: "group", props: {}, meta: { canvasHidden: true, canvasGroupName: "初秋系列" } };
+  const innerGroup = { ...inner, type: "group", props: {}, meta: { canvasGroupName: "款式参考" } };
+
+  expect(cleaned.snapshot).toEqual({ document: { store: { outer: outerGroup, inner: innerGroup, image, text, binding, sketchPaper } }, legacyRecords: [innerGroup] });
+  expect(cleaned.removedShapeIds).toEqual([]);
+  expect(sanitizeCanvasRecords(cleaned.snapshot).snapshot).toEqual(cleaned.snapshot);
+  expect(snapshot).toEqual(original);
+});

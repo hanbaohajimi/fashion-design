@@ -40,7 +40,7 @@ export function resolveGenerationImageInputs(
   }
   // Feedback adds one server-rendered marker image after the source. It is not
   // a user reference and must not renumber the user's explicit inputs.
-  const marker = request.referencePolicy === "instruction" && request.imageEdit?.intent === "feedback" && structured.length
+  const marker = request.referencePolicy === "instruction" && (request.imageEdit?.intent === "feedback" || request.imageEdit?.intent === "markup") && structured.length
     ? request.referenceImageUrls?.find((url) => url !== source && !structured.some((reference) => reference.url === url)) : undefined;
   const urls: string[] = [...(source ? [source] : []), ...(marker ? [marker] : [])];
   const references: GenerationImageInputs["references"][number][] = [];
@@ -90,6 +90,8 @@ export function imageGenerationPrompt(
   images = resolveGenerationImageInputs(request),
 ): string {
   const sections = [request.prompt];
+  if (request.imageEdit?.intent === "markup")
+    sections.push("Image 1 is the clean original. Image 2 is the same picture with the user's visual instructions. Interpret the marks using the user's text, edit the original and omit the annotation strokes, labels and shapes from the output. Preserve unrelated details.");
   if (includeReferenceGuidance && images.urls.length && request.referencePolicy !== "instruction") {
     sections.push(TASK_GUIDANCE[request.taskType]);
   }

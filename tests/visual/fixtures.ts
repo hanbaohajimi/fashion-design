@@ -286,7 +286,7 @@ export async function seedVisualApp(page: Page, { firstAssistantVisit = false, r
         page: 1,
         limit: 30,
       });
-    if (/^\/projects\/[^/]+\/(assistant-skills|assistant-delegations)$/u.test(path) && route.request().method() === "GET") return json([]);
+    if (/^\/projects\/[^/]+\/assistant-delegations$/u.test(path) && route.request().method() === "GET") return json([]);
     if (/^\/projects\/[^/]+\/tasks\/activity$/u.test(path)) return json({ items: [], nextCursor: null, counts: { running: 0, attention: 0 } });
     if (/^\/projects\/[^/]+\/studio\/shares$/u.test(path) && route.request().method() === "GET") return json([]);
     if (path === "/auth/login") return json({ ok: true });

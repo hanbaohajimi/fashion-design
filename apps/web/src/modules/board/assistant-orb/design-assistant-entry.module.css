@@ -1,0 +1,68 @@
+.entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 48px;
+  padding: 0 12px 0 4px;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-paper);
+  color: var(--color-ink-secondary);
+  box-shadow: var(--shadow-ui);
+  font: 500 14px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.entry:hover {
+  background: var(--color-surface);
+}
+
+.entry[aria-expanded="true"] {
+  background: var(--color-action-subtle);
+  color: var(--color-action);
+}
+
+.entry:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.orb {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  user-select: none;
+}
+
+.still {
+  position: absolute;
+  inset: 5%;
+  overflow: hidden;
+  border-radius: 50%;
+}
+
+/* Match the shader's 0.75-wide crop centered at (0.4952, 0.4972). */
+.still img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: scale(calc(1 / 0.75));
+  transform-origin: 48.08% 48.88%;
+}
+
+.orb > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.orb[data-render-mode="webgl"] > canvas { visibility: visible; }
+.orb[data-render-mode="webgl"] .still { visibility: hidden; }

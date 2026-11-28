@@ -175,6 +175,10 @@ describe("Frozen workflow provenance", () => {
     const path = await service.path("user-a", "current");
     expect(path.steps.map((step) => step.tool)).toEqual(["analyze_brief", "generate_design"]);
     expect(path.incomplete).toBe(false);
+    const process = await service.designProcess("user-a", "current");
+    expect(process.steps.find((step) => step.tool === "generate_design")).toMatchObject({
+      textOrigins: [{ elementId: "brief", stepId: "z-analysis" }],
+    });
   });
 
   it("shares the asset and step budget across multiple legacy source branches", async () => {

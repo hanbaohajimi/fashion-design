@@ -26,10 +26,13 @@ import {
   type TLShapeId,
   type TLStoreSnapshot,
   type TLStateNodeConstructor,
+  type TLUiOverrides,
 } from "tldraw";
 import {
+  artworkImageIdentity,
   canvasTextBody,
   readSwatchColors,
+  retiredCanvasFrameGroup,
   sanitizeCanvasRecords,
   stripCanvasTransientDrafts,
   type CanvasCommand,
@@ -52,6 +55,7 @@ import {
   waitForThumbnail,
 } from "../file-upload-api";
 import { CanvasInteractionContext } from "./canvas-interaction-context";
+import type { ArtworkRenameOptions, ArtworkRenameTarget } from "./use-artwork-rename";
 import {
   CanvasApiError,
   fetchCanvas,
@@ -64,6 +68,7 @@ import {
   type WorkflowNode,
 } from "./workflow-api";
 import { nodeImageUrl } from "./workflow-graph";
+import { artworkDisplayTitle } from "../image-display-title";
 import { CanvasTools, type CanvasToolActions } from "./CanvasTools";
 import { canvasProjectFunctions } from "./canvas-project-functions";
 import { CreationWorkspace, CreationShapeUtil, type CreationWorkspaceHandle } from "./CreationWorkspace";
@@ -73,7 +78,7 @@ import { AssistantCanvasExecutor, waitForCanvasPanel } from "./assistant-canvas-
 import type { AssistantCanvasEnvelope, AssistantCanvasObservation } from "@fashion/shared";
 import type { WorkflowMessageView } from "../agent/agent-api";
 import { CREATION_SHAPE_TYPE } from "./CreationShape";
-import { resolveReferenceInstances, type CanvasReferenceSelection, type ReferenceInstances } from "./discussion-references";
+import { MAX_ASSISTANT_REFERENCES, resolveReferenceInstances, type CanvasDraftSelection, type CanvasReferenceSelection, type ReferenceInstances } from "./discussion-references";
 import {
   centerCameraForViewport,
   fitCanvasContents,
@@ -102,6 +107,11 @@ type CanvasMaterialResult = Awaited<
   ReturnType<typeof import("./canvas-api").runCanvasCommand>
 >;
 
+interface CanvasSaveProblem {
+  kind: "retry" | "conflict" | "rejected";
+  draftAtRisk: boolean;
+}
+
 export interface InfiniteWorkspaceHandle {
   openFunction: (entryId: string, requestId: string) => Promise<void>;
   observeAssistantCanvas: () => AssistantCanvasObservation | undefined;
@@ -110,14 +120,15 @@ export interface InfiniteWorkspaceHandle {
   editor: Editor;
   flush: () => Promise<void>;
   flushLayout: () => Promise<void>;
+  prepareToLeave: () => Promise<void>;
   hasUnsaved: () => boolean;
+  hasUnprotectedChanges: () => boolean;
   locate: (nodeId: string) => void;
   visitReference: (nodeId: string, instances?: readonly string[], onReturn?: () => void) => boolean;
   removePlacement: (nodeId: string) => void;
   refresh: () => Promise<void>;
   applyResult: (data: CanvasDocumentView, graph: WorkflowGraph) => void;
   resolveReferences: (ids: readonly string[], instances: ReferenceInstances) => CanvasReferenceSelection;
-  captureReferences: () => Promise<CanvasReferenceSelection>;
   selectionInstances: () => ReferenceInstances;
 }
 interface Props {
@@ -128,11 +139,11 @@ interface Props {
   onGraph: (graph: WorkflowGraph) => void;
   onEditor: (editor: Editor | null) => void;
   onReady: (handle: InfiniteWorkspaceHandle | null) => void;
-  onSelection: (nodeIds: string[]) => void;
+  onSelection: (firstNodeId: string | null, selection: CanvasDraftSelection) => void;
+  watchAssistantSelection: boolean;
   onOpen: (nodeId: string, imagePlacement?: TLShapeId) => void;
-  onAddMaterial: () => void;
+  onArtworkGraphRefresh?: ArtworkRenameOptions["onGraphRefresh"] | undefined;
   toolActions: CanvasToolActions;
-  onEnsureConversation?: () => Promise<string>;
   onError: (error: string | null) => void;
 }
 const object = (value: unknown): Record<string, unknown> =>
@@ -144,26 +155,53 @@ const utils = [
   ...boardShapeUtils,
   CreationShapeUtil,
 ] as TLAnyShapeUtilConstructor[];
+
+// tldraw keeps its shortcuts active even when its UI is hidden.
+const canvasUiOverrides: TLUiOverrides = {
+  tools(_editor, tools) {
+    const available = { ...tools };
+    delete available.frame;
+    return available;
+  },
+  actions(editor, actions) {
+    const available = { ...actions };
+    delete available["frame-selection"];
+    delete available["remove-frame"];
+    delete available["fit-frame-to-content"];
+    const fit = available["zoom-to-fit"];
+    if (fit) available["zoom-to-fit"] = { ...fit, onSelect: () => fitCanvasContents(editor) };
+    return available;
+  },
+};
+
 export function InfiniteWorkspace(props: Props) {
   const store = useMemo(
     () =>
       createTLStore({ shapeUtils: utils, bindingUtils: defaultBindingUtils }),
     [],
   );
+  const { onOpen, onArtworkGraphRefresh, projectId } = props;
+  const artworkTargets = useMemo(() => {
+    const targets = new Map<string, ArtworkRenameTarget>();
+    for (const image of props.graph.nodes) {
+      const identity = artworkImageIdentity(image);
+      if (identity) targets.set(image.id, { image, identity });
+    }
+    return targets;
+  }, [props.graph.nodes]);
+  const canvasInteraction = useMemo(() => ({
+    open: (shapeId: TLShapeId) => {
+      const shape = store.get(shapeId);
+      const nodeId = shape?.typeName === "shape" ? shape.meta.canvasNodeId : null;
+      if (typeof nodeId === "string") onOpen(nodeId);
+    },
+    artworkRename: onArtworkGraphRefresh ? { projectId, targets: artworkTargets, onGraphRefresh: onArtworkGraphRefresh } : null,
+  }), [artworkTargets, onOpen, onArtworkGraphRefresh, projectId, store]);
   if (tldrawLicenseRequired) {
     return <CanvasLicenseRequired compact />;
   }
   return (
-    <CanvasInteractionContext.Provider
-      value={{
-        open: (shapeId) => {
-          const shape = store.get(shapeId);
-          const nodeId =
-            shape?.typeName === "shape" ? shape.meta.canvasNodeId : null;
-          if (typeof nodeId === "string") props.onOpen(nodeId);
-        },
-      }}
-    >
+    <CanvasInteractionContext.Provider value={canvasInteraction}>
       <div
         className={styles.workspace}
         aria-label="无限白板"
@@ -174,6 +212,7 @@ export function InfiniteWorkspace(props: Props) {
           store={store}
           shapeUtils={[...boardShapeUtils, CreationShapeUtil]}
           tools={[MountTool] as unknown as TLStateNodeConstructor[]}
+          overrides={canvasUiOverrides}
           hideUi
           getShapeVisibility={canvasShapeVisibility}
           locale="zh-cn"
@@ -189,6 +228,36 @@ export function InfiniteWorkspace(props: Props) {
               dark: { ...theme.colors.dark, selectionStroke: selected, selectionFill: paper, brushStroke: selected, brushFill, snap: selected },
             } });
             editor.updateInstanceState({ isReadonly: true });
+            // tldraw records selection and group focus as separate undo steps.
+            // Keep those page-state updates out of this whiteboard's edit history.
+            const { setSelectedShapes, setFocusedGroup } = editor;
+            editor.setSelectedShapes = shapes =>
+              editor.run(() => { setSelectedShapes.call(editor, shapes); }, { history: "ignore" });
+            editor.setFocusedGroup = shape =>
+              editor.run(() => { setFocusedGroup.call(editor, shape); }, { history: "ignore" });
+            const stopFrameCreation = editor.sideEffects.registerBeforeCreateHandler("shape", (shape) => {
+              // Pasting tldraw content can import records from an older editor.
+              const group = retiredCanvasFrameGroup(shape);
+              return group ? { ...shape, ...group } : shape;
+            });
+            const keepChildProtection = editor.sideEffects.registerBeforeChangeHandler("shape", (previous, next) => {
+              if (previous.parentId === next.parentId) return next;
+              const group = editor.getShapeParent(previous);
+              if (group?.type !== "group" || typeof group.meta.canvasGroupName !== "string" ||
+                  group.parentId !== next.parentId || editor.getSortedChildIdsForParent(group.id).length !== 1) return next;
+              // tldraw can automatically dissolve a group with a single child.
+              return {
+                ...next,
+                isLocked: next.isLocked || group.isLocked,
+                meta: group.meta.canvasHidden === true ? { ...next.meta, canvasHidden: true } : next.meta,
+              };
+            });
+            return () => {
+              stopFrameCreation();
+              keepChildProtection();
+              editor.setSelectedShapes = setSelectedShapes;
+              editor.setFocusedGroup = setFocusedGroup;
+            };
           }}
           {...(tldrawLicenseKey ? { licenseKey: tldrawLicenseKey } : {})}
         >
@@ -215,7 +284,7 @@ function projection(node: WorkflowNode, projectId: string, existing?: TLShape) {
         pixelHeight: size.imageHeight,
         imageSource: url,
         role: "reference",
-        title: node.title,
+        title: artworkDisplayTitle(node),
         url,
         ...(typeof payload.assetId === "string"
           ? { assetId: payload.assetId }
@@ -341,9 +410,10 @@ function WorkspaceDocument(props: Props) {
   const rejectedSave = useRef<CanvasSave | null>(null);
   const sequence = useRef(0);
   const persisted = useRef(0);
+  const retainedLayout = useRef<TLStoreSnapshot | undefined>(undefined);
   const [ready, setReady] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const scope = useDraftScope();
   const cameraKey = scope
@@ -357,9 +427,14 @@ function WorkspaceDocument(props: Props) {
   useLayoutEffect(() => {
     materialCommandRef.current = materialCommand;
   }, [materialCommand]);
-  const [status, setStatus] = useState("正在载入白板…");
+  const [saveProblem, setSaveProblem] = useState<CanvasSaveProblem | null>(null);
+  const [leaveBlocked, setLeaveBlocked] = useState(false);
+  const [recoveringConflict, setRecoveringConflict] = useState(false);
+  const [conflictRecoveryFailed, setConflictRecoveryFailed] = useState(false);
   const [draftValue, setDraftValue] = useState<Record<string, unknown>>({});
-  const [baseline, setBaseline] = useState("{}");
+  const [restoredLayouts, setRestoredLayouts] = useState(0);
+  const draftBaseline = useRef("{}");
+  const [baseline, setBaseline] = useState(draftBaseline.current);
   const restore = useCallback(
     (snapshot: Record<string, unknown>) => {
       lastProjection.current = null;
@@ -375,6 +450,7 @@ function WorkspaceDocument(props: Props) {
           bindings.current.set(shape.id, shape.meta.canvasNodeId);
       sequence.current++;
       setDraftValue(stripCanvasTransientDrafts(object(getSnapshot(editor.store))));
+      setRestoredLayouts(count => count + 1);
     },
     [editor, cameraKey],
   );
@@ -384,6 +460,7 @@ function WorkspaceDocument(props: Props) {
     baseline,
     objectKey: "infinite-canvas",
     enabled: ready && canEdit,
+    reportStorageFailure: false,
   });
   const draftRef = useRef(draft);
   useLayoutEffect(() => {
@@ -439,7 +516,9 @@ function WorkspaceDocument(props: Props) {
           if (dirty && withdrawn.length) canvasLayoutConflict();
           if (remoteChanged) applyCanvasLayout(editor, before ?? cleanLayout.current, next ?? emptyLayout, dirty);
         } catch (error) {
-          if (error instanceof CanvasApiError && error.status === 409) setStatus("存在保存冲突，草稿已保留");
+          if (error instanceof CanvasApiError && error.status === 409) {
+            setSaveProblem(current => ({ kind: "conflict", draftAtRisk: current?.draftAtRisk ?? false }));
+          }
           throw error;
         }
       }
@@ -621,8 +700,12 @@ function WorkspaceDocument(props: Props) {
       else if (remoteChanged && next) cleanLayout.current = next;
       if (load || remoteChanged) {
         const snapshot = stripCanvasTransientDrafts(object(getSnapshot(editor.store)));
-        setBaseline(JSON.stringify(load || !dirty ? snapshot : data.snapshot));
-        setDraftValue(snapshot);
+        // Use the saved document as the baseline on both save and reload.
+        // Projection can refresh labels and media without editing the document.
+        const savedSnapshot = next ? data.snapshot : snapshot;
+        draftBaseline.current = JSON.stringify(savedSnapshot);
+        setBaseline(draftBaseline.current);
+        setDraftValue(load || !dirty ? savedSnapshot : snapshot);
       }
       // This revision belongs to the layout actually applied to the editor.
       document.current = data;
@@ -687,7 +770,6 @@ function WorkspaceDocument(props: Props) {
               pending.type === "update_material") &&
             pending.shapeId
           ) {
-            setStatus("正在恢复素材保存…");
             try {
               const response = await materialCommandRef.current.execute();
               applyMaterial(
@@ -863,7 +945,6 @@ function WorkspaceDocument(props: Props) {
           });
           if (newerMaterial) {
             saveAgain = true;
-            setStatus("正在保存…");
             return;
           }
           const capturedSequence = sequence.current;
@@ -873,8 +954,11 @@ function WorkspaceDocument(props: Props) {
             sequence.current === persisted.current &&
             !savingPacket.current &&
             isEqual(canvasLayout(snapshot), canvasLayout(document.current.snapshot))
-          )
+          ) {
+            setSaveProblem(null);
+            setLeaveBlocked(false);
             return;
+          }
           // Capture the base revision, records and bindings together, before any await.
           const packet = savingPacket.current ?? {
             mutationId: crypto.randomUUID(),
@@ -884,7 +968,6 @@ function WorkspaceDocument(props: Props) {
           };
           savingPacket.current = packet;
           const acknowledge = await draftRef.current.captureAcknowledgement(snapshot);
-          setStatus("正在保存…");
           try {
             const saved = await saveCanvas(live.current.projectId, packet).catch((error: unknown) => {
               if (error instanceof CanvasApiError && error.status === 409) rejectedSave.current = packet;
@@ -899,43 +982,110 @@ function WorkspaceDocument(props: Props) {
             const savedCapture = packet.snapshot === snapshot || isEqual(packet.snapshot, snapshot);
             if (savedCapture) {
               persisted.current = capturedSequence;
+              retainedLayout.current = undefined;
               await acknowledge();
             }
             // A selection-triggered flush can finish before the 700 ms draft capture.
             // Pair the acknowledged baseline with the actual current editor snapshot,
             // otherwise the old React draft becomes a "new" dirty draft and restores
             // obsolete positions/order on reload. Keep edits made during the request.
-            const acceptedBaseline = JSON.stringify(document.current.snapshot);
-            const currentSnapshot = stripCanvasTransientDrafts(object(getSnapshot(editor.store)));
-            setDraftValue(currentSnapshot);
+            const serverSnapshot = document.current.snapshot;
+            const acceptedBaseline = JSON.stringify(serverSnapshot);
+            const newerEdits = !savedCapture || sequence.current !== persisted.current;
+            const retainedSnapshot = newerEdits
+              ? stripCanvasTransientDrafts(object(getSnapshot(editor.store)))
+              : serverSnapshot;
+            setDraftValue(retainedSnapshot);
+            draftBaseline.current = acceptedBaseline;
             setBaseline(acceptedBaseline);
-            await draftRef.current.checkpoint(currentSnapshot, acceptedBaseline);
-            saveAgain = !savedCapture;
-            setStatus(
-              sequence.current === persisted.current ? "已保存" : "尚未保存",
-            );
+            await draftRef.current.checkpoint(retainedSnapshot, acceptedBaseline);
+            saveAgain = !savedCapture || sequence.current !== persisted.current;
+            if (!saveAgain) {
+              setSaveProblem(null);
+              setLeaveBlocked(false);
+            }
           } catch (error) {
-            if (isRejectedCanvasCommand(error) || error instanceof CanvasApiError && error.status === 409)
+            if (isRejectedCanvasCommand(error) || error instanceof CanvasApiError && error.status === 409) {
               savingPacket.current = null;
+            }
+            // A rejected revision can often be merged without involving the designer.
+            if (rejectedSave.current === packet && error instanceof CanvasApiError && error.status === 409) {
+              const [latest, graph] = await Promise.all([
+                fetchCanvas(live.current.projectId),
+                fetchWorkflow(live.current.projectId),
+              ]);
+              if (latest.revision > packet.baseRevision && latest.canEdit) {
+                project(latest, graph);
+                live.current.onGraph(graph);
+                rejectedSave.current = null;
+                saveAgain = true;
+                return;
+              }
+            }
             throw error;
           }
         })
-        .catch((error: unknown) => {
-          setStatus(
-            error instanceof CanvasApiError && error.status === 409
-              ? "存在保存冲突，草稿已保留"
-              : "保存未完成，草稿已保留",
-          );
+        .catch(async (error: unknown) => {
+          if (error instanceof DOMException && error.name === "AbortError") throw error;
+          const snapshot = stripCanvasTransientDrafts(object(getSnapshot(editor.store)));
+          setDraftValue(snapshot);
+          const draftAtRisk = await draftRef.current.checkpoint(snapshot, draftBaseline.current, true)
+            .then(() => false, () => true);
+          retainedLayout.current = draftAtRisk ? undefined : canvasLayout(snapshot);
+          const kind = error instanceof CanvasApiError && error.status === 409
+            ? "conflict" : isRejectedCanvasCommand(error) ? "rejected" : "retry";
+          setSaveProblem({ kind, draftAtRisk });
           throw error;
         });
       queue.current = work;
       await work;
-      // A lost acknowledgement may confirm an older packet. Finish the newer
-      // layout in the same explicit retry, even if no new pointer event follows.
+      // A lost acknowledgement may confirm an older packet. Save newer edits too.
       if (saveAgain) await flushDocument();
     },
     [editor, project],
   );
+
+  const retrySave = saveProblem?.kind === "retry";
+  useEffect(() => {
+    if (restoredLayouts && ready && canEdit && draft.ready && !draft.conflict) {
+      void flush().catch(() => undefined);
+    }
+  }, [canEdit, draft.conflict, draft.ready, flush, ready, restoredLayouts]);
+
+  useEffect(() => {
+    if (!ready || !canEdit || !retrySave) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let running = false;
+    let delay = 1_500;
+    const run = async () => {
+      if (!active || running || !navigator.onLine) return;
+      running = true;
+      try {
+        await flush();
+      } catch {
+        delay = Math.min(delay * 2, 30_000);
+        schedule();
+      } finally {
+        running = false;
+      }
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      if (active && navigator.onLine) timer = setTimeout(() => void run(), delay);
+    };
+    const reconnect = () => {
+      clearTimeout(timer);
+      void run();
+    };
+    schedule();
+    window.addEventListener("online", reconnect);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      window.removeEventListener("online", reconnect);
+    };
+  }, [canEdit, flush, props.projectId, ready, retrySave, scope?.accountId]);
 
   const applyUploadReceipt = useCallback(async (receipt: CanvasUploadReceipt, signal: AbortSignal) => {
     let layoutNeedsSave = false;
@@ -961,14 +1111,12 @@ function WorkspaceDocument(props: Props) {
   const { loadDocument } = props;
   useEffect(() => {
     let active = true;
-    setLoadError(null);
-    setStatus("正在载入白板…");
+    setLoadFailed(false);
     void Promise.resolve().then(() => active ? loadDocument() : null)
       .then((data) => {
         if (!active || !data) return;
         project(data, live.current.graph, document.current === null);
         setReady(true);
-        setStatus("已保存");
         const savedCamera = readPersonalCamera(cameraKey, editor);
         if (savedCamera) editor.setCamera(savedCamera);
         else if (
@@ -978,14 +1126,8 @@ function WorkspaceDocument(props: Props) {
           fitCanvasContents(editor);
         }
       })
-      .catch((error: unknown) => {
-        if (active) {
-          setLoadError(error instanceof Error ? error.message : "白板载入失败");
-          setStatus("白板尚未载入");
-          live.current.onError(
-            error instanceof Error ? error.message : "白板载入失败",
-          );
-        }
+      .catch(() => {
+        if (active) setLoadFailed(true);
       });
     return () => {
       active = false;
@@ -1022,7 +1164,8 @@ function WorkspaceDocument(props: Props) {
     return instances?.length ? [...candidates.filter(item => instances.includes(item.id)), ...candidates.filter(item => !instances.includes(item.id))] : candidates;
   });
   const visitReference = referenceNavigation.visit;
-  useCanvasViewPreference(editor, cameraKey, ready, referenceNavigation.workingView, Boolean(referenceNavigation.hud));
+  // A restored draft can supply the camera before a personal view has been saved.
+  useCanvasViewPreference(editor, cameraKey, ready && draft.ready, referenceNavigation.workingView, Boolean(referenceNavigation.hud));
   const assistantExecutor = useMemo(() => new AssistantCanvasExecutor({
     editor, projectId: props.projectId, accountId: scope?.accountId ?? "anonymous", revision: () => document.current?.revision ?? 0,
     flush, applyResult: (data, graph) => { live.current.onGraph(graph); project(data, graph); },
@@ -1036,34 +1179,13 @@ function WorkspaceDocument(props: Props) {
     acceptCreation: async (saved, baseline) => { if (!creationWorkspace.current) throw new Error("创作工作区尚未就绪。"); await creationWorkspace.current.acceptAssistantCreation(saved, baseline); },
   }), [editor, props.projectId, scope?.accountId, flush, project]);
   useEffect(() => { assistantExecutor.activate(); return () => assistantExecutor.dispose(); }, [assistantExecutor]);
-  const prepareSelectedMaterials = useCallback(async (shapes: readonly TLShape[], captureDrawings: boolean) => {
-    for (const shape of shapes) {
-      const id = placementNodeId(shape, bindings.current, live.current.graph);
-      if (id) bindings.current.set(shape.id, id);
-    }
-    const distinct = new Set(shapes.flatMap((shape) => {
-      const id = bindings.current.get(shape.id);
-      if (id) return [id];
-      if (shape.type === "draw") return captureDrawings ? [shape.id] : [];
-      const content = materialContent(shape, editor);
-      return content && (content.materialType !== "reference_text" || String(content.payload.text ?? "").trim()) ? [shape.id] : [];
-    }));
-    if (distinct.size > 16) throw new Error("每次最多引用 16 项，请减少选择后再发送。");
-    if (captureDrawings) for (const shape of shapes)
-      if (shape.type === "draw") captureTargets.current.add(shape.id);
-    await flush();
-    return [...new Set(shapes.flatMap((shape) => {
-      const id = bindings.current.get(shape.id);
-      return id && editor.getShape(shape.id) ? [id] : [];
-    }))];
-  }, [editor, flush]);
-
   useEffect(() => {
     if (!ready) return;
     const refresh = async () => {
       const data = await fetchCanvas(live.current.projectId);
       project(data, live.current.graph);
     };
+    const hasUnsaved = () => sequence.current !== persisted.current || savingPacket.current !== null;
     const locate = (nodeId: string) => {
       const node = live.current.graph.nodes.find((item) => item.id === nodeId);
       const creationId = node?.payload.canvasCreationId;
@@ -1100,8 +1222,17 @@ function WorkspaceDocument(props: Props) {
         return creationWorkspace.current.prepareAssistantContext();
       },
       flushLayout: flush,
-      hasUnsaved: () =>
-        sequence.current !== persisted.current || savingPacket.current !== null,
+      prepareToLeave: async () => {
+        try {
+          await flush();
+        } catch (error) {
+          setLeaveBlocked(true);
+          throw error;
+        }
+      },
+      hasUnsaved,
+      hasUnprotectedChanges: () => hasUnsaved() && !isEqual(retainedLayout.current,
+        canvasLayout(stripCanvasTransientDrafts(object(getSnapshot(editor.store))))),
       flush,
       refresh,
       applyResult: (data, graph) => { project(data, graph); },
@@ -1115,14 +1246,6 @@ function WorkspaceDocument(props: Props) {
           if (id) (instances[id] ??= []).push(shape.id);
         }
         return instances;
-      },
-      captureReferences: async () => {
-        // Capture the clicked selection before saving or opening the mobile
-        // assistant can change the editor's selection and visibility.
-        const shapes = selectedMaterialShapes(editor);
-        const nodeIds = await prepareSelectedMaterials(shapes, true);
-        if (!nodeIds.length) throw new Error("请先选择可引用的图片、文字、色卡或草图。");
-        return { nodeIds, instances: Object.fromEntries(nodeIds.map((id) => [id, shapes.filter((shape) => bindings.current.get(shape.id) === id).map((shape) => shape.id)])) };
       },
       removePlacement: (nodeId) => {
         const selected = editor
@@ -1140,17 +1263,24 @@ function WorkspaceDocument(props: Props) {
       },
     });
     return () => live.current.onReady(null);
-  }, [assistantExecutor, editor, flush, prepareSelectedMaterials, project, ready, visitReference]);
+  }, [assistantExecutor, editor, flush, project, ready, visitReference]);
   useEffect(() => {
     if (!ready) return;
-    let active = true;
-    void fetchCanvas(props.projectId)
-      .then((data) => {
-        if (active) project(data, props.graph);
-      })
-      .catch((error: unknown) => live.current.onError(String(error)));
+    const controller = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshLayout = async (retryDelay: number) => {
+      try {
+        const data = await fetchCanvas(props.projectId, controller.signal);
+        if (!controller.signal.aborted) project(data, props.graph);
+      } catch (error) {
+        if (controller.signal.aborted || isRejectedCanvasCommand(error) || error instanceof CanvasApiError && error.status === 409) return;
+        retryTimer = setTimeout(() => void refreshLayout(Math.min(retryDelay * 2, 30_000)), retryDelay);
+      }
+    };
+    void refreshLayout(2_000);
     return () => {
-      active = false;
+      controller.abort();
+      clearTimeout(retryTimer);
     };
   }, [project, props.graph, props.projectId, ready]);
   useEffect(() => {
@@ -1188,73 +1318,92 @@ function WorkspaceDocument(props: Props) {
             layoutSelections.current.add(after.id);
         sequence.current++;
         clearTimeout(timer);
-        setStatus("尚未保存");
         timer = setTimeout(() => {
           setDraftValue(stripCanvasTransientDrafts(object(getSnapshot(editor.store))));
-          void flush().catch((error: unknown) =>
-            live.current.onError(
-              error instanceof Error ? error.message : "白板保存未完成",
-            ),
-          );
+          void flush().catch(() => undefined);
         }, 700);
       },
       { source: "user", scope: "document" },
     );
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (sequence.current !== persisted.current) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", beforeUnload);
     return () => {
       clearTimeout(timer);
       unlisten();
-      window.removeEventListener("beforeunload", beforeUnload);
     };
   }, [editor, flush, ready]);
 
   const selectionKey = useValue(
     "canvas-selection",
-    () => editor.getSelectedShapeIds().slice().sort().join("|"),
-    [editor],
+    () => JSON.stringify([
+      editor.getSelectedShapeIds(),
+      selectedMaterialShapes(editor).map(shape => [shape.id, placementNodeId(shape, bindings.current, props.graph)]),
+    ]),
+    [editor, props.graph],
   );
   const selectionIdle = useValue(
     "canvas-selection-idle",
-    () => editor.isIn("select.idle"),
+    () => !editor.isIn("select") || editor.isIn("select.idle"),
     [editor],
   );
-  const selectionEpoch = useRef(0);
-  useEffect(() => {
-    const epoch = ++selectionEpoch.current;
-    if (!selectionKey) { live.current.onSelection([]); return; }
+  const { watchAssistantSelection } = props;
+  useLayoutEffect(() => {
     if (!ready || !selectionIdle) return;
+    const layoutOnly = editor.getSelectedShapeIds().some(id => layoutSelections.current.has(id));
+    layoutSelections.current.clear();
+    const publish = (allowDrawings: boolean, error?: string) => {
+      const shapes = selectedMaterialShapes(editor);
+      const graph = live.current.graph;
+      const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+      const instances = new Map<string, string[]>();
+      const unprepared: TLShape[] = [];
+      let firstNodeId: string | null = null;
+      for (const shape of shapes) {
+        const id = placementNodeId(shape, bindings.current, graph);
+        if (id) {
+          firstNodeId ??= id;
+          const node = nodes.get(id);
+          if (node && node.type !== "media" && node.status !== "proposed") {
+            const placements = instances.get(id);
+            if (placements) placements.push(shape.id);
+            else instances.set(id, [shape.id]);
+          }
+        } else if (!editor.getIsReadonly()) {
+          const content = materialContent(shape, editor);
+          if ((shape.type === "draw" && allowDrawings) || (content && (content.materialType !== "reference_text" || String(content.payload.text ?? "").trim())))
+            unprepared.push(shape);
+        }
+      }
+      const nodeIds = [...instances.keys()];
+      live.current.onSelection(firstNodeId, {
+        nodeIds,
+        instances: Object.fromEntries(instances),
+        unresolvedCount: unprepared.length,
+        ...(error ? { error } : {}),
+      });
+      return { unprepared, total: nodeIds.length + unprepared.length, single: shapes.length === 1 };
+    };
+    const current = publish(!layoutOnly);
+    if (!current.unprepared.length || current.total > MAX_ASSISTANT_REFERENCES || (!watchAssistantSelection && !current.single)) return;
     let canceled = false;
     const timer = setTimeout(() => {
-      const work = (async () => {
-        const shapes = selectedMaterialShapes(editor);
-        const layoutOnlySelection = editor
-          .getSelectedShapeIds()
-          .some((id) => layoutSelections.current.has(id));
-        layoutSelections.current.clear();
-        // Arranging a multi-selection does not prepare attachments or apply the assistant's quota.
-        const ids = shapes.length > 1
-          ? [...new Set(shapes.flatMap(shape => {
-              const id = placementNodeId(shape, bindings.current, live.current.graph);
-              return id ? [id] : [];
-            }))]
-          : await prepareSelectedMaterials(shapes, !layoutOnlySelection);
-        if (!canceled && epoch === selectionEpoch.current) live.current.onSelection(ids);
-      })();
-      void work.catch((error: unknown) => {
+      // A grouping gesture can select its container before tldraw publishes the layout change.
+      const layoutChanged = editor.getSelectedShapeIds().some(id => layoutSelections.current.has(id));
+      const drawings = !layoutOnly && !layoutChanged;
+      const { unprepared } = layoutChanged ? publish(drawings) : current;
+      if (!unprepared.length) return;
+      for (const shape of unprepared) if (shape.type === "draw") captureTargets.current.add(shape.id);
+      void flush().then(() => {
+        if (!canceled) publish(drawings);
+      }).catch((cause: unknown) => {
         if (canceled) return;
-        live.current.onError(
-          error instanceof Error ? error.message : "所选素材尚未保存",
-        );
+        if (cause instanceof DOMException && cause.name === "AbortError") return;
+        publish(drawings, "所选素材还未保存。保存完成后就能引用。");
       });
     }, 160);
     return () => {
       clearTimeout(timer);
       canceled = true;
     };
-  }, [editor, prepareSelectedMaterials, ready, selectionIdle, selectionKey]);
+  }, [editor, flush, ready, retrySave, selectionIdle, selectionKey, watchAssistantSelection]);
 
   const open = useCallback((shapeId: TLShapeId) => {
     const shape = editor.getShape(shapeId);
@@ -1267,7 +1416,7 @@ function WorkspaceDocument(props: Props) {
   // Shape utilities render in the editor's React tree; expose the current detail handler.
   useEffect(() => {
     const onDouble = (event: MouseEvent) => {
-      if ((event.target as Element).closest("button,textarea,input,[data-canvas-overview]")) return;
+      if (!(event.target instanceof Element) || event.target.closest("button,textarea,input,[data-image-caption]")) return;
       const id = editor.getOnlySelectedShapeId();
       if (id) open(id);
     };
@@ -1275,85 +1424,84 @@ function WorkspaceDocument(props: Props) {
     container.addEventListener("dblclick", onDouble);
     return () => container.removeEventListener("dblclick", onDouble);
   }, [editor, open]);
+  const downloadDraft = () => {
+    const snapshot = stripCanvasTransientDrafts(object(getSnapshot(editor.store)));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], { type: "application/json" }));
+    const link = window.document.createElement("a");
+    link.href = url;
+    link.download = `白板草稿-${props.projectId}.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+  const recoverConflict = async () => {
+    if (recoveringConflict) return;
+    setRecoveringConflict(true);
+    setConflictRecoveryFailed(false);
+    try {
+      const [data, graph] = await Promise.all([fetchCanvas(props.projectId), fetchWorkflow(props.projectId)]);
+      await queue.current.catch(() => undefined);
+      downloadDraft();
+      const latest = document.current && document.current.revision > data.revision ? document.current : data;
+      project(latest, graph, true);
+      persisted.current = sequence.current;
+      retainedLayout.current = undefined;
+      setSaveProblem(null);
+      setLeaveBlocked(false);
+      live.current.onGraph(graph);
+    } catch {
+      setConflictRecoveryFailed(true);
+    } finally {
+      setRecoveringConflict(false);
+    }
+  };
+  const needsConflictChoice = saveProblem?.kind === "conflict";
+  const cannotOpenLatest = needsConflictChoice && conflictRecoveryFailed;
+  const canDownloadDraft = saveProblem?.draftAtRisk || saveProblem?.kind === "rejected" || cannotOpenLatest;
+  let saveNotice: string | null = null;
+  if (cannotOpenLatest) saveNotice = "暂时无法载入项目中的版本。可以先下载当前改动。";
+  else if (saveProblem?.draftAtRisk) saveNotice = "请先保持画布打开，关闭页面可能会丢失最新改动。";
+  else if (needsConflictChoice) saveNotice = "画布的改动需要核对。可以备份本页内容，再打开项目中的版本。";
+  else if (saveProblem?.kind === "rejected") saveNotice = "当前改动无法保存到项目。可以先下载一份副本。";
+  else if (leaveBlocked) saveNotice = "这次操作需要先保存画布。保存完成后可以继续。";
+
   return (
     <>
-      <CreationWorkspace ref={creationWorkspace} key={`${scope?.accountId ?? "anonymous"}:${props.projectId}`} projectId={props.projectId} graph={props.graph} ready={ready} canEdit={canEdit} actions={props.toolActions} onGraph={props.onGraph} onError={props.onError} flush={flush} applyUploadReceipt={applyUploadReceipt} refreshCanvas={async () => { const data = await fetchCanvas(props.projectId); project(data, live.current.graph); }} onVisitReference={visitReference} {...(props.onEnsureConversation ? { onEnsureConversation: props.onEnsureConversation } : {})}><CanvasTools
+      <CreationWorkspace ref={creationWorkspace} key={`${scope?.accountId ?? "anonymous"}:${props.projectId}`} projectId={props.projectId} graph={props.graph} ready={ready} canEdit={canEdit} actions={props.toolActions} onGraph={props.onGraph} onError={props.onError} flush={flush} applyUploadReceipt={applyUploadReceipt} refreshCanvas={async () => { const data = await fetchCanvas(props.projectId); project(data, live.current.graph); }} onVisitReference={visitReference}><CanvasTools
         projectId={props.projectId}
         actions={props.toolActions}
         ready={ready}
         canEdit={canEdit}
-        onOpen={props.onOpen}
-        onAddMaterial={props.onAddMaterial}
       /></CreationWorkspace>
       {referenceNavigation.hud}
       {!ready ? (
         <section
           className={styles.loadState}
-          role={loadError ? "alert" : "status"}
+          role={loadFailed ? "alert" : "status"}
         >
-          <h2>{loadError ? "暂时无法打开白板" : "正在打开白板"}</h2>
-          <p>{loadError ?? "正在恢复素材和上次保存的内容。"}</p>
-          {loadError ? (
+          <h2>{loadFailed ? "暂时无法打开白板" : "正在打开白板"}</h2>
+          {loadFailed ? (
             <button
               type="button"
-              onClick={() => {
-                live.current.onError(null);
-                setLoadAttempt((value) => value + 1);
-              }}
+              onClick={() => setLoadAttempt((value) => value + 1)}
             >
               重试载入白板
             </button>
-          ) : null}
+          ) : <p>正在恢复素材和上次保存的内容。</p>}
         </section>
       ) : null}
       <CanvasSaveStatus
         className={styles.status}
-        label={ready && !canEdit && status === "已保存" ? "只读" : status}
+        label={saveNotice ?? (ready && !canEdit ? "只读" : null)}
+        actionable={Boolean(saveNotice)}
       >
-        {status.includes("未完成") ? (
-          <button
-            type="button"
-            onClick={() =>
-              void flush()
-                .then(() => live.current.onError(null))
-                .catch((error: unknown) =>
-                  live.current.onError(
-                    error instanceof Error ? error.message : "白板保存未完成",
-                  ),
-                )
-            }
-          >
-            重试保存
+        {canDownloadDraft ? (
+          <button type="button" onClick={downloadDraft}>
+            下载副本
           </button>
         ) : null}
-        {status.includes("冲突") ? (
-          <button
-            type="button"
-            onClick={() =>
-              void (async () => {
-                const [data, graph] = await Promise.all([fetchCanvas(props.projectId), fetchWorkflow(props.projectId)]);
-                await queue.current.catch(() => undefined);
-                const url = URL.createObjectURL(
-                  new Blob([JSON.stringify(stripCanvasTransientDrafts(object(getSnapshot(editor.store))))], {
-                    type: "application/json",
-                  }),
-                );
-                const link = window.document.createElement("a");
-                link.href = url;
-                link.download = `白板草稿-${props.projectId}.json`;
-                link.click();
-                URL.revokeObjectURL(url);
-                const latest = document.current && document.current.revision > data.revision ? document.current : data;
-                project(latest, graph, true);
-                persisted.current = sequence.current;
-                setStatus("已载入最新版本");
-                live.current.onGraph(graph);
-              })().catch((error: unknown) =>
-                live.current.onError(String(error)),
-              )
-            }
-          >
-            导出草稿并载入最新
+        {needsConflictChoice ? (
+          <button type="button" disabled={recoveringConflict} onClick={() => void recoverConflict()}>
+            {recoveringConflict ? "正在载入…" : "导出草稿并载入最新"}
           </button>
         ) : null}
       </CanvasSaveStatus>

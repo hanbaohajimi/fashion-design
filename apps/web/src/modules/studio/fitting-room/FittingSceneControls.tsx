@@ -87,7 +87,6 @@ export function FittingViewControls({
         type="button"
         onClick={undo}
         disabled={!canUndo}
-        title="撤销（Ctrl / ⌘ Z）"
       >
         <FittingIcon name="undo" />
         撤销
@@ -96,7 +95,6 @@ export function FittingViewControls({
         type="button"
         onClick={redo}
         disabled={!canRedo}
-        title="重做（Ctrl / ⌘ Shift Z）"
       >
         <FittingIcon name="redo" />
         重做
@@ -105,13 +103,12 @@ export function FittingViewControls({
         type="button"
         className={styles.frameChoice}
         aria-label={"取景：" + framingNames[framing]}
-        title={"切换为" + framingNames[nextFraming[framing]]}
         onClick={() => frame(nextFraming[framing])}
       >
         <FittingIcon name="frame" />
         {framingNames[framing]}
       </button>
-      <button type="button" onClick={reset} title="恢复全身与自然光">
+      <button type="button" onClick={reset}>
         <FittingIcon name="reset" />
         重置视图
       </button>

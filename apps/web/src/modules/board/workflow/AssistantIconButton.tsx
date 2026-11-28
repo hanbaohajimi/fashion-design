@@ -1,7 +1,7 @@
 "use client";
 
 import type { ButtonHTMLAttributes } from "react";
-import { Tooltip } from "../../../components/ui";
+import { TooltipButton } from "../../../components/WarmTooltip";
 import { WorkspaceIcon, type AssistantIconName } from "./WorkspaceIcon";
 import styles from "./assistant-redesign.module.css";
 
@@ -19,16 +19,14 @@ export function AssistantIconButton({
   busy?: boolean;
 }) {
   return (
-    <Tooltip content={label}>
-      <button
-        {...props}
-        type="button"
-        aria-label={label}
-        aria-busy={busy || undefined}
-        className={`${styles.iconButton} ${primary ? styles.sendButton : ""} ${className}`}
-      >
-        <WorkspaceIcon name={icon} />
-      </button>
-    </Tooltip>
+    <TooltipButton
+      {...props}
+      type="button"
+      aria-label={label}
+      aria-busy={busy || undefined}
+      className={`${styles.iconButton} ${primary ? styles.sendButton : ""} ${className}`}
+    >
+      <WorkspaceIcon name={icon} />
+    </TooltipButton>
   );
 }

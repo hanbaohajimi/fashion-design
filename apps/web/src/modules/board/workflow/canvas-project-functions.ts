@@ -41,7 +41,13 @@ export const canvasProjectFunctions: readonly CanvasProjectFunction[] = [
   {
     id: "canvas-export",
     title: "导出画布 PNG",
-    description: "将整张画布、所选对象或画框下载到本机",
+    description: "将整张画布或所选对象下载到本机",
+    category: "画布管理",
+  },
+  {
+    id: "canvas-freehand",
+    title: "自由手绘",
+    description: "在白板上直接画线，调整画笔颜色和粗细",
     category: "画布管理",
   },
   {

@@ -87,13 +87,14 @@ test("停止请求挂起时仍可核对已停止项，并继续操作其余任�
 test("对话同步失败保留可执行的停止按钮和后续结果", async ({ page }) => {
   const state = await assistantExecutionFixture(page);
   await state.open();
+  const failedRead = page.waitForResponse(response => response.url().includes("/visual-chat/messages") && response.status() === 503);
   state.failMessages = true;
-  await expect(page.getByText("暂时无法刷新对话", { exact: false })).toBeVisible();
+  await failedRead;
+  await expect(page.getByText("暂时无法刷新对话", { exact: false })).toHaveCount(0);
   await expect(stop(page)).toBeVisible();
   await expect(task(page)).not.toContainText("执行失败");
   state.failMessages = false;
   state.finish("completed");
-  await page.getByRole("button", { name: "重试同步", exact: true }).click();
   await expect(page.getByRole("region", { name: "本次图片结果", exact: true })).toHaveCount(1);
   expect(state.executionRequests).toEqual([]);
   expect(state.errors).toEqual([]);

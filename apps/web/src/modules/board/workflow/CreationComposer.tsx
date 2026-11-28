@@ -16,7 +16,7 @@ import { WorkspaceIcon } from "./WorkspaceIcon";
 import { creationReferenceView, referenceNumbersFor } from "./creation-reference";
 import { AssistantReferencePreview, referenceLabel } from "./AssistantReferencePreview";
 import referenceStyles from "./assistant-redesign.module.css";
-import WarmTooltip from "../../../components/WarmTooltip";
+import WarmTooltip, { TooltipButton } from "../../../components/WarmTooltip";
 import { CanvasAction } from "./CanvasAction";
 import { CanvasUploadProgress } from "./CanvasUploadProgress";
 import { useCanvasUploadBatch, type CanvasUploadAttempt, type CanvasUploadCache } from "./use-canvas-upload-batch";
@@ -38,7 +38,7 @@ interface ResultEditing {
   baseline: CanvasCreationDraft;
   recoverOriginal: (() => CanvasCreationDraft | undefined) | undefined;
   onOriginalRecovered: () => void;
-  regenerate: () => Promise<void>;
+  regenerate: (() => Promise<void>) | undefined;
   submit: (draft: CanvasCreationDraft, execute: boolean, acknowledge: () => Promise<void>) => Promise<void>;
 }
 
@@ -55,7 +55,7 @@ interface Props {
   pendingSave: boolean;
   onRetrySave: () => Promise<void>;
   style: CSSProperties;
-  bottomLimit?: number;
+  bottomLimit?: number | undefined;
   onChange: (draft: CanvasCreationDraft) => void;
   onSave: (draft: CanvasCreationDraft, revision?: number) => Promise<void>;
   onGenerate: (draft: CanvasCreationDraft, revision?: number) => Promise<void>;
@@ -176,7 +176,7 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
       },
     };
   } : undefined;
-  const recovery = usePersistentDraft({ value: draft, restore: saved => change(saved, true), baseline, objectKey: `creation:${resultEditing?.key ?? creation?.id ?? `source:${source?.id ?? "new"}`}`, enabled: canEdit, migrate: migrateOriginalDraft });
+  const recovery = usePersistentDraft({ value: draft, restore: saved => change(saved, true), baseline, objectKey: `creation:${resultEditing?.key ?? creation?.id ?? `source:${source?.id ?? "new"}`}`, enabled: canEdit, migrate: migrateOriginalDraft, reportStorageFailure: "dirty" });
   const ownResults = new Set(creation?.runs.flatMap((run) => run.results.map((result) => result.nodeId)) ?? []);
   const referenceNodes = graph.nodes.filter((node) => !ownResults.has(node.id) && node.kind === "asset" && node.type !== "legacy" && node.type !== "media" && node.status !== "proposed");
   const available = referenceNodes.filter(node => !query || `${displayNodeTitle(node)} ${node.title}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
@@ -198,12 +198,13 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
       if (draftScope) await recovery.checkpoint(latestDraft.current, baseline);
     });
   const busy = otherBusy || Boolean(uploads.active);
-  const runActive = creation?.runs.some((run) => ["preparing", "queued", "running"].includes(run.status));
+  const runActive = (!resultEditing || Boolean(resultEditing.regenerate)) &&
+    creation?.runs.some((run) => ["preparing", "queued", "running"].includes(run.status));
   const transform = draft.operation?.toolKey === "transform_image";
   const maskedEdit = draft.operation?.parameters.taskType === "inpaint";
-  const imageGeneration = !creation || creation.module === "image";
+  const imageGeneration = Boolean(resultEditing) || !creation || creation.module === "image";
   const hasPrompt = Boolean(draft.prompt.trim());
-  const regenerateResult = resultEditing && (pending || !hasPrompt);
+  const regenerateResult = pending || !hasPrompt ? resultEditing?.regenerate : undefined;
   const modifyingResult = resultEditing && !regenerateResult;
   const actionLabel = transform || regenerateResult && creation?.draft.operation?.toolKey === "transform_image"
     ? "处理" : creation?.module === "text" ? "起草" : "生成";
@@ -256,7 +257,7 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
     const submitted = numberCreationDraft(structuredClone(draft), numbers);
     try {
       if (execute && regenerateResult) {
-        await resultEditing.regenerate();
+        await regenerateResult();
         return;
       }
       await recovery.checkpoint(submitted, baseline);
@@ -300,12 +301,12 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
           {view.imageUrl ? <img src={view.imageUrl} alt="" /> : <WorkspaceIcon name="requirements" />}
           <span className={referenceStyles.referenceNumber}>{token.replace("图", "").replace("素材", "参")}</span>
         </button></Tooltip>
-        {fixedSource ? null : <Tooltip closeOnClick content={`移除${token}`}><button className={styles.referenceRemove} type="button" aria-label={`移除${token}`} disabled={disabled || transform || maskedEdit} onClick={remove}><WorkspaceIcon name="close" /></button></Tooltip>}
-        <Tooltip closeOnClick content={`插入${token}引用`}><button className={styles.referenceMention} type="button" aria-label={`插入${token}引用`} disabled={disabled || transform} onClick={() => insertReference(binding.id)}><WorkspaceIcon name="mention" /></button></Tooltip>
+        {fixedSource ? null : <TooltipButton title={`移除${token}`} className={styles.referenceRemove} type="button" aria-label={`移除${token}`} disabled={disabled || transform || maskedEdit} onClick={remove}><WorkspaceIcon name="close" /></TooltipButton>}
+        <TooltipButton title={`插入${token}引用`} className={styles.referenceMention} type="button" aria-label={`插入${token}引用`} disabled={disabled || transform} onClick={() => insertReference(binding.id)}><WorkspaceIcon name="mention" /></TooltipButton>
       </li>;
     })}</ol> : null}
     <div ref={setVoiceFeedback} className={styles.voiceFeedback} />
-    <textarea ref={input} aria-label="本次创作要求" value={draft.prompt} readOnly={transform} disabled={!canEdit || !recovery.ready} maxLength={4000} placeholder={resultEditing ? "描述这张图要改哪里，留空按原要求重新生成…" : creation?.module === "text" ? "描述要起草的文字，或选择参考后输入改写要求…" : "描述想创作的画面，或对参考图片提出修改要求…"}
+    <textarea ref={input} aria-label="本次创作要求" value={draft.prompt} readOnly={transform} disabled={!canEdit || !recovery.ready} maxLength={4000} placeholder={resultEditing?.regenerate ? "描述这张图要改哪里，留空按原要求重新生成…" : resultEditing ? "描述这张图要改哪里…" : creation?.module === "text" ? "描述要起草的文字，或选择参考后输入改写要求…" : "描述想创作的画面，或对参考图片提出修改要求…"}
       onCompositionStart={() => ime.current.start()} onCompositionEnd={() => ime.current.end()}
       onChange={(event) => {
         const prompt = event.currentTarget.value;
@@ -334,12 +335,12 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
       }}>补选引用</button>
     </div> : null}
     {picker ? <div className={styles.referencePicker}>
-      <div><input aria-label="搜索画布素材" value={query} onChange={(event) => { setQuery(event.target.value); setActiveOption(0); }} /><button type="button" aria-label="关闭素材选择" onClick={() => { setPicker(false); setMention(null); }}>×</button></div>
-      <div role="listbox" aria-label="可引用素材">{candidates.map((node, index) => <button type="button" role="option" aria-selected={index === activeOption} key={node.id} onClick={() => addReference(node)} title={referenceLabel(node, referenceNodes)}><AssistantReferencePreview node={node} compact /><span>{referenceLabel(node, referenceNodes)}</span></button>)}{!candidates.length ? <p>没有匹配的素材</p> : null}</div>
+      <div><input aria-label="搜索画布素材" value={query} onChange={(event) => { setQuery(event.target.value); setActiveOption(0); }} /><TooltipButton type="button" aria-label="关闭素材选择" onClick={() => { setPicker(false); setMention(null); }}>×</TooltipButton></div>
+      <div role="listbox" aria-label="可引用素材">{candidates.map((node, index) => <button type="button" role="option" aria-selected={index === activeOption} key={node.id} onClick={() => addReference(node)}><AssistantReferencePreview node={node} compact /><span>{referenceLabel(node, referenceNodes)}</span></button>)}{!candidates.length ? <p>没有匹配的素材</p> : null}</div>
     </div> : null}
     <div className={styles.composerFooter}>
       <span className={styles.creationKind}><WorkspaceIcon name={imageGeneration ? "image" : "requirements"} /><span>{resultEditing ? "图片修改" : imageGeneration ? "图片创作" : "文本起草"}</span></span>
-      {imageGeneration ? <WarmTooltip content={`${draft.parameters.width} × ${draft.parameters.height}，${qualityLabel}质量，${draft.parameters.count}张`}><button ref={settingsTrigger} className={styles.parameterTrigger} aria-label="生成参数" type="button" disabled={transform || voiceBusy} aria-expanded={settings} aria-controls={settings ? settingsId : undefined} onClick={() => setSettings(!settings)}><WorkspaceIcon name="frame" /><span>{ratio}</span><span className={styles.qualityValue}>{qualityLabel}</span><span>{draft.parameters.count}张</span><WorkspaceIcon name="chevron" /></button></WarmTooltip> : null}
+      {imageGeneration ? <button ref={settingsTrigger} className={styles.parameterTrigger} aria-label="生成参数" type="button" disabled={transform || voiceBusy} aria-expanded={settings} aria-controls={settings ? settingsId : undefined} onClick={() => setSettings(!settings)}><WorkspaceIcon name="frame" /><span>{ratio}</span><span className={styles.qualityValue}>{qualityLabel}</span><span>{draft.parameters.count}张</span><WorkspaceIcon name="chevron" /></button> : null}
       <span className={styles.footerSpacer} />
       <VoicePill scopeKey={`${draftScope?.accountId ?? "anonymous"}:${graph.projectId}:${targetKey}`} disabled={disabled || transform} feedbackHost={voiceFeedback} onPhaseChange={setVoiceBusy}
         onStart={() => { const field = input.current; voiceAnchor.current = { value: field?.value ?? draft.prompt, start: field?.selectionStart ?? draft.prompt.length, end: field?.selectionEnd ?? draft.prompt.length }; }}

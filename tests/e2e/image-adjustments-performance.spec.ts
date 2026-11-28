@@ -1,3 +1,4 @@
+import { chooseAdvancedImageTool } from "./image-workspace-controls";
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { prepareImageOrientation } from "./image-orientation-fixture";
@@ -39,7 +40,7 @@ test("100 个白板对象下直接调色的帧间隔", async ({ page, browser },
   const state = await prepareImageOrientation(page, 1440, 900, 100);
   await state.open();
   const workspace = page.getByRole("dialog", { name: "图片工作区" });
-  await workspace.getByRole("button", { name: "色彩与明暗", exact: true }).click();
+  await chooseAdvancedImageTool(workspace, "色彩与明暗");
   expect(await page.evaluate(() => Boolean((Date as DateConstructor & { isFake?: boolean }).isFake))).toBe(false);
   await page.waitForTimeout(1500);
   const still = summarize(await sample(page));

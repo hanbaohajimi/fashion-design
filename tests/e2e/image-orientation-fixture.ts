@@ -37,6 +37,7 @@ export async function prepareImageOrientation(
     .toBuffer();
   const assets = new Map([["look-0", source]]);
   const commands: Extract<CanvasCommand, { type: "run_tool" }>[] = [];
+  const renames: Extract<CanvasCommand, { type: "rename_image" }>[] = [];
   const placementRequests: Extract<CanvasCommand, { type: "create_material" }>[] = [];
   const placements = new Map<string, string>();
   let losePlacement = false;
@@ -130,6 +131,23 @@ export async function prepareImageOrientation(
         : route.fulfill({ status: 404 });
     },
   );
+  await page.route("**/api/design-assets/*/path?scope=versions", (route) => {
+    const assetId = new URL(route.request().url()).pathname.split("/")[3];
+    const versions = [...assets.keys()].map((id) => {
+      const node = graph.nodes.find((candidate) => candidate.payload.assetId === id);
+      const parentAssetId = node?.payload.parentAssetId;
+      return {
+        id, url: `/api/design-assets/${id}/content`, thumbnailUrl: null,
+        parentAssetId: typeof parentAssetId === "string" ? parentAssetId : null,
+      };
+    });
+    return route.fulfill({ json: { assetId, versions, incomplete: false, steps: versions.map((output) => ({
+      id: `step-${output.id}`, tool: output.parentAssetId ? "edit_design" : "generated",
+      version: 1, actor: "manual", createdAt: NOW, status: "succeeded", snapshotAvailable: true,
+      intent: output.parentAssetId ? "改动外套" : "生成外套", conversationId: null, outputs: [output],
+      sources: [], constraints: { palette: [], notes: [], avoidLabels: [], fabricTerms: [] }, parameters: {},
+    })) } });
+  });
   await page.route(`**/api/projects/${PROJECT}/workflow**`, (route) =>
     route.fulfill({
       json: route.request().url().endsWith("/tools")
@@ -141,6 +159,17 @@ export async function prepareImageOrientation(
     if (route.request().url().endsWith("/creations")) return route.fulfill({ json: { items: [], canEdit: document.canEdit } });
     if (route.request().url().endsWith("/commands")) {
       const body = route.request().postDataJSON() as CanvasCommand;
+      if (body.type === "rename_image") {
+        canvasCommandSchema.parse(body);
+        renames.push(body);
+        const node = graph.nodes.find(item => item.id === body.nodeId && item.payload.assetId === body.assetId);
+        if (!document.canEdit || !node) return route.fulfill({ status: 403, json: { message: "无权重命名作品" } });
+        if (node.title !== body.title && node.title !== body.expectedTitle) return route.fulfill({ status: 409, json: { message: "作品名已更改" } });
+        if (node.title !== body.title || node.payload.artworkNameEdited !== true) {
+          graph = { ...graph, revision: graph.revision + 1, nodes: graph.nodes.map(item => item.id === node.id ? { ...item, title: body.title, payload: { ...item.payload, artworkNameEdited: true } } : item) };
+        }
+        return route.fulfill({ json: { nodeId: node.id, graph, canvas: document } });
+      }
       if (body.type === "create_material" && body.materialType === "candidate") {
         canvasCommandSchema.parse(body);
         placementRequests.push(body);
@@ -272,9 +301,15 @@ export async function prepareImageOrientation(
     if (!box) throw new Error("白板图片尚未布局");
     // Short screens reposition the selected image and composer after the first
     // click. Open from the revealed upper area after that layout has settled.
-    if (height < 700) {
-      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      await expect(page.getByRole("region", { name: "图片创作框", exact: true })).toBeVisible();
+    if (height < 700 || (width < 768 && name !== "藏蓝通勤外套")) {
+      const composer = page.getByRole("region", { name: "图片创作框", exact: true });
+      await expect(async () => {
+        const target = await image.boundingBox();
+        if (!target) throw new Error("图片尚未布局");
+        await page.mouse.click(target.x + target.width / 2, target.y + Math.min(60, target.height / 4));
+        await expect(image.locator('[data-selected="true"]')).toBeVisible({ timeout: 700 });
+      }).toPass({ timeout: 6000 });
+      await expect(composer).toBeVisible();
       const selected = await image.boundingBox();
       if (!selected) throw new Error("所选图片不可见");
       await page.mouse.dblclick(selected.x + selected.width / 2, selected.y + Math.min(80, selected.height / 4));
@@ -287,6 +322,7 @@ export async function prepareImageOrientation(
     ...state,
     assets,
     commands,
+    renames,
     placementRequests,
     getGraph: () => structuredClone(graph),
     getCanvas: () => structuredClone(document),

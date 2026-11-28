@@ -1,9 +1,0 @@
-/** Confirmed responses must survive failed or stale list reads. */
-export function mergeSavedRecords<T extends { id: string; version: number }>(records: readonly T[], saved: readonly T[]): T[] {
-  const result = new Map(records.map(record => [record.id, record]));
-  for (const record of saved) {
-    const current = result.get(record.id);
-    if (!current || record.version > current.version) result.set(record.id, record);
-  }
-  return [...result.values()];
-}

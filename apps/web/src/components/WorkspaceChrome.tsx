@@ -37,12 +37,13 @@ const ChromeActionsContext = createContext<ChromeActions>({ compact: false, setO
 export const useWorkspaceChromeActions = () => useContext(ChromeActionsContext);
 
 /** Layout preferences never key or replace the editor, conversation or draft scope. */
-export function WorkspaceChrome({ accountId, kind, routeKey, children, navigation = "standard" }: {
+export function WorkspaceChrome({ accountId, kind, routeKey, children, navigation = "standard", announceConnection = true }: {
   accountId: string | null;
   kind: WorkspaceNavigationKind;
   routeKey: string;
   children: ReactNode;
   navigation?: "standard" | "none";
+  announceConnection?: boolean;
 }) {
   const compact = useSyncExternalStore(subscribeViewport, compactViewport, desktopViewport);
   const preferredOpen = useSyncExternalStore(subscribePreference,
@@ -68,7 +69,7 @@ export function WorkspaceChrome({ accountId, kind, routeKey, children, navigatio
     <div className={styles.chrome} data-workspace-chrome data-navigation={navigation} data-navigation-kind={kind} data-nav-reserved={!compact && open} data-nav-open={open} data-focused-editor={focused}>
       {children}
       {/* Keep the server shell stable when auth resolves before this boundary hydrates. */}
-      <div className={styles.connection}>{accountId ? <ConnectionNotice /> : null}</div>
+      {announceConnection ? <div className={styles.connection}>{accountId ? <ConnectionNotice /> : null}</div> : null}
     </div>
   </ChromeContext></ChromeActionsContext>;
 }

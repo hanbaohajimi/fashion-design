@@ -128,6 +128,6 @@ export type {
 export { appendWorkflowOutbox, appendGenerationTerminalOutbox, ensureWorkflowNodeVersions, recordWorkflowSemanticChange, workflowVersionSnapshot } from "./workflow-events.js";
 export type { WorkflowVersionNode, WorkflowVersionEdge, WorkflowVersionBinding, WorkflowVersionSnapshot } from "./workflow-events.js";
 
-export type { StudioDocument, AssistantSkill, StudioMutation } from "../generated/prisma/client.js";
+export type { StudioDocument, StudioMutation } from "../generated/prisma/client.js";
 export type { WardrobeItem, WardrobeRevision, WardrobeOutfit, WardrobeOutfitSnapshot, WardrobeTryOn, FittingModel, FittingOrbit } from "../generated/prisma/client.js";
 export type { CanvasDocument, CanvasObjectBinding, CanvasMutation } from "../generated/prisma/client.js";

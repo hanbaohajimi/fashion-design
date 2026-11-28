@@ -42,7 +42,7 @@ for (const width of [1440, 320]) {
     await expect(image).toBeVisible();
     expect(state.placementRequests).toHaveLength(1);
     expect(state.placementRequests[0]?.payload.assetId).toBe("look-0");
-    await expect(image.getByRole("button", { name: "版本与对比", exact: true })).toBeVisible();
+    await expect(image.getByRole("button", { name: "设计过程", exact: true })).toBeVisible();
     expect(state.commands).toHaveLength(0);
     expect(state.errors).toEqual([]);
   });

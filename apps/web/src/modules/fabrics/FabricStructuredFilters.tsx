@@ -91,7 +91,7 @@ export function FabricStructuredFilters({ activeQuery, onApply }: { readonly act
         onAfterClose={() => setError(null)} returnFocusSelector="[data-fabric-filter-trigger]"
         className={styles.filterSheet}>
         <div data-sheet-handle className={styles.filterHandle} aria-hidden="true"><span /></div>
-        <header className={styles.filterSheetHeader}><h2>规格筛选</h2><Button onClick={() => setOpen(false)} aria-label="关闭规格筛选">×</Button></header>
+        <header className={styles.filterSheetHeader}><h2>规格筛选</h2><Button onClick={() => setOpen(false)} aria-label="关闭规格筛选" title="关闭规格筛选">×</Button></header>
         {form}
       </Dialog>
     </> : <details ref={disclosure} className={styles.specDisclosure}>
