@@ -1,0 +1,1936 @@
+{
+  "year": 2026,
+  "title": "2026 时尚趋势年度报告",
+  "date": "2026-11-24",
+  "articleCount": 186,
+  "edition": "v0.1",
+  "cover": {
+    "lines": [
+      "从鲜明色彩到干净质感：",
+      "2026 时尚正在寻找新的美学平衡"
+    ],
+    "url": "https://www.vogue.com.tw/special/mac-2026trend",
+    "src": "Vogue Taiwan · 2026 年度趋势"
+  },
+  "headlines": [
+    {
+      "title": "告别厚重",
+      "src": "中国纺织报 · 2026.08",
+      "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140"
+    },
+    {
+      "title": "Bye beige, hello bold",
+      "src": "Prestige · 2026.03",
+      "url": "https://www.prestigeonline.com/hk/style/fashion/the-trends-defining-the-shift-in-fashion-and-style-in-2026/"
+    },
+    {
+      "title": "Furry, frayed & freezing on Milan catwalks",
+      "src": "AFP · 2026.03",
+      "url": "https://us.afpnews.com/article/?furry-frayed--freezing-on-milan-catwalks-the-fashion-trends,98XQ99E"
+    }
+  ],
+  "macro": {
+    "value": "+4.6%",
+    "text": "2026 年 1—9 月，服装鞋帽、针纺织品类零售额同比增速，构成线上服饰的基本盘",
+    "url": "https://stock.finance.sina.com.cn/stock/view/paper.php?symbol=sh000001&reportid=848073279966",
+    "src": "国家统计局数据 · 万联证券整理"
+  },
+  "platforms": [
+    {
+      "logo": "logos/logo-tmall.png",
+      "title": "天猫 · 双 11 服饰",
+      "meta": "2026.11.11 · 服饰行业战报",
+      "stats": [
+        [
+          "13.8%",
+          "服饰占双 11 大盘份额，居第三"
+        ],
+        [
+          "+130%",
+          "软壳衣成交额同比"
+        ],
+        [
+          "+50%",
+          "客单价 1500 元以上中国品牌数量同比（1—10 月）"
+        ]
+      ],
+      "note": "女装榜上波司登反超优衣库登顶，红人设计品牌 AP 新晋入榜；户外休闲衣、越野跑鞋分别增长超 70% 与 90%，户外成为服饰大盘的增量入口。",
+      "url": "http://ec100.cn/detail--6665866.html",
+      "src": "双 11 服饰数据战报 · 2026.11"
+    },
+    {
+      "logo": "logos/logo-douyin.png",
+      "title": "抖音电商 · 618 服饰",
+      "meta": "2026.05.20 · 商城 618 第一阶段数据报告",
+      "stats": [
+        [
+          "+100%",
+          "成交额破亿元的服饰品牌数量同比"
+        ],
+        [
+          "+53%",
+          "短视频成交额破百万元的服饰品牌数量同比"
+        ],
+        [
+          "+325%",
+          "消费券带动成交额破亿元商家数同比（全品类）"
+        ]
+      ],
+      "note": "服饰是抖音商城大促里最先跑出「破亿品牌」的品类之一，短视频内容直接决定上新期的起量速度。",
+      "url": "https://wap.cqcb.com/newsDetail?id=6144707",
+      "src": "抖音电商 618 第一阶段数据报告 · 2026.05"
+    },
+    {
+      "logo": "logos/logo-xhs.png",
+      "title": "小红书 · 春上新",
+      "meta": "2026.03.03 · 联合 WGSN 发布服饰行业趋势",
+      "stats": [
+        [
+          "6",
+          "2026 春季服饰趋势（联合 WGSN 发布）"
+        ],
+        [
+          "+79%",
+          "「亚麻」站内搜索量同比"
+        ],
+        [
+          "11.7 亿",
+          "亚麻相关内容的阅读量"
+        ]
+      ],
+      "note": "Offduty、Softfit、空气感叠穿、Staycation、叛逆学院风、Sportique——六条趋势从「风格词」转向「场景 + 面料」，Softfit 以真丝、精纺羊毛、亚麻混纺为核心。",
+      "url": "http://finance.ynet.com/2026/03/04/3990102t632.html",
+      "src": "小红书 × WGSN 春上新六大趋势 · 2026.03"
+    },
+    {
+      "logo": "logos/logo-dewu.png",
+      "title": "得物 · 户外消费",
+      "meta": "2026.09 · 联合欧睿国际发布",
+      "stats": [
+        [
+          "+85%",
+          "登山杖购买量同比"
+        ],
+        [
+          "+76%",
+          "登山鞋购买量同比"
+        ],
+        [
+          "77%",
+          "18—35 岁用户占比"
+        ]
+      ],
+      "note": "抓绒服 +62%、速干 T 恤 +32%、骑行服 +24%——户外不再是小众赛道，而是年轻人日常衣橱的一部分。",
+      "url": "https://f.cfw.cn/view/n396947.html",
+      "src": "2026 得物户外年轻人消费解读 · 2026.09"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Pantone · 2026 年度色 Cloud Dancer",
+      "src": "PANTONE 11-4201",
+      "url": "https://www.pantone.com/articles/press-releases/pantone-announces-color-of-the-year-2026-cloud-dancer"
+    },
+    {
+      "title": "WGSN / Coloro · 2026 年度色 Transformative Teal",
+      "src": "WGSN",
+      "url": "https://www.wgsnchina.cn/fr/node/2750"
+    },
+    {
+      "title": "Vogue · AW26/27 十大秀场趋势",
+      "src": "VOGUE ADRIA",
+      "url": "https://vogueadria.com/autumn-winter-2026-2027-ready-to-wear-trends/"
+    },
+    {
+      "title": "The Lyst Index Q3-26",
+      "src": "LYST",
+      "url": "https://www.lyst.com/the-lyst-index/Q3-26/"
+    },
+    {
+      "title": "WWD · Prada 重回 Lyst 榜首",
+      "src": "WWD",
+      "url": "https://wwd.com/fashion-news/designer-luxury/prada-reclaim-lyst-ranking-top-spot-celine-top-ten-1239386329/"
+    },
+    {
+      "title": "中国纺织报 · 2026 高定轻量化面料",
+      "src": "CTN",
+      "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140"
+    },
+    {
+      "title": "Vogue AU · 歌剧外套回归",
+      "src": "VOGUE AU",
+      "url": "https://www.vogue.com.au/fashion/trends/this-autumn-heralds-the-return-of-the-robe/media-gallery/2eb2c1a36591e11056856522ed9e046f"
+    },
+    {
+      "title": "Vogue TW · 2026 正在寻找新的美学平衡",
+      "src": "VOGUE TW",
+      "url": "https://www.vogue.com.tw/special/mac-2026trend"
+    },
+    {
+      "title": "AFP · 米兰 FW26 毛绒与毛边",
+      "src": "AFP",
+      "url": "https://us.afpnews.com/article/?furry-frayed--freezing-on-milan-catwalks-the-fashion-trends,98XQ99E"
+    }
+  ],
+  "SEASONS": [
+    {
+      "key": "spring",
+      "cn": "春",
+      "en": "SPRING",
+      "range": "MAR — MAY",
+      "season": "SS26",
+      "title": "“雕塑感的廓形、情绪化的色彩，以及几乎能摸到的质感”",
+      "credit": "Prestige · 2026 春夏秀场（译）",
+      "creditUrl": "https://www.prestigeonline.com/hk/style/fashion/the-trends-defining-the-shift-in-fashion-and-style-in-2026/",
+      "thesis": "2026 春夏的巴黎、米兰、伦敦与纽约，设计师把「过于安全」的穿法整个换掉了。",
+      "main": "#E0A8A8",
+      "soft": "#F2D5E3",
+      "deep": "#D09098",
+      "tint": "#DEBFD0",
+      "accent": "#E59E99",
+      "chips": [
+        "云舞者白",
+        "薄纱",
+        "落肩",
+        "低腰",
+        "歌剧外套",
+        "雾粉",
+        "蕾丝"
+      ],
+      "stats": [
+        {
+          "v": "云舞者白",
+          "t": "Pantone 2026 年度色，同色系穿搭的锚点",
+          "d": "Pantone"
+        },
+        {
+          "v": "雕塑廓形",
+          "t": "SS26 四城秀场，「超安全」的穿法被换掉",
+          "d": "Prestige"
+        },
+        {
+          "v": "薄纱",
+          "t": "薄透飘逸的雪纺与针织，从白天穿到夜里",
+          "d": "Pantone"
+        }
+      ],
+      "look": {
+        "brand": "Chanel · SS26",
+        "name": "薄纱吊带 × 落肩外套",
+        "kind": "sheer",
+        "url": "https://www.vogue.com/fashion-shows/spring-2026-ready-to-wear/chanel",
+        "hot": [
+          {
+            "x": 38,
+            "y": 28,
+            "l": "落肩缝",
+            "t": "det-shoulder"
+          },
+          {
+            "x": 50,
+            "y": 48,
+            "l": "低腰分割",
+            "t": "det-waist"
+          },
+          {
+            "x": 30,
+            "y": 70,
+            "l": "透光纱层",
+            "t": "det-layer"
+          }
+        ],
+        "hover": [
+          {
+            "src": "hover/p31573562.jpg",
+            "cap": "粉色荷叶边连衣裙"
+          },
+          {
+            "src": "hover/p13031586.jpg",
+            "cap": "白色长裙 · 秀场"
+          },
+          {
+            "src": "hover/p31084775.jpg",
+            "cap": "印花大衣 · 街拍"
+          }
+        ]
+      },
+      "quote": {
+        "t": "Cloud Dancer 是同色系穿搭最好的锚点，是一种有意识的简化宣言。",
+        "s": "Pantone · 2026 年度色发布",
+        "u": "https://www.pantone.com/articles/press-releases/pantone-announces-color-of-the-year-2026-cloud-dancer"
+      },
+      "donut": [
+        [
+          "#E0A8A8",
+          28
+        ],
+        [
+          "#F2D5E3",
+          24
+        ],
+        [
+          "#DEBFD0",
+          18
+        ],
+        [
+          "#E59E99",
+          16
+        ],
+        [
+          "#D09098",
+          14
+        ]
+      ]
+    },
+    {
+      "key": "summer",
+      "cn": "夏",
+      "en": "SUMMER",
+      "range": "JUN — AUG",
+      "season": "SS26",
+      "title": "“薄透飘逸的雪纺与流动的针织，从白天穿到夜里”",
+      "credit": "Pantone · 2026 年度色发布（译）",
+      "creditUrl": "https://www.pantone.com/articles/press-releases/pantone-announces-color-of-the-year-2026-cloud-dancer",
+      "thesis": "变革青是这一季唯一被允许的高饱和；其余交给通透、垂坠与一件衣服的多场景切换。",
+      "main": "#688058",
+      "soft": "#B8C0A8",
+      "deep": "#809878",
+      "tint": "#B0A890",
+      "accent": "#C0B878",
+      "chips": [
+        "变革青",
+        "丝绸工装",
+        "露背",
+        "透明层",
+        "镂空",
+        "亚麻",
+        "度假场景"
+      ],
+      "stats": [
+        {
+          "v": "变革青",
+          "t": "蓝与水生绿的混合，2026 年度色",
+          "d": "WGSN"
+        },
+        {
+          "v": "情绪化色彩",
+          "t": "取代克制的中性色，成为 SS26 的主调",
+          "d": "Prestige"
+        },
+        {
+          "v": "蕾丝",
+          "t": "Simone Rocha 与 Cecilie Bahnsen 的共同语言",
+          "d": "Vogue AU"
+        }
+      ],
+      "look": {
+        "brand": "Miu Miu · SS26",
+        "name": "丝绸工装 × 变革青",
+        "kind": "utility",
+        "url": "https://www.vogue.com/fashion-shows/spring-2026-ready-to-wear/miu-miu",
+        "hot": [
+          {
+            "x": 44,
+            "y": 25,
+            "l": "翻领",
+            "t": "det-collar"
+          },
+          {
+            "x": 48,
+            "y": 39,
+            "l": "贴袋",
+            "t": "det-pocket"
+          },
+          {
+            "x": 50,
+            "y": 56,
+            "l": "腰封",
+            "t": "det-belt"
+          }
+        ],
+        "hover": [
+          {
+            "src": "hover/p25393106.jpg",
+            "cap": "绿色亮片礼服"
+          },
+          {
+            "src": "hover/p17504552.jpg",
+            "cap": "夜间外套 · 街拍"
+          },
+          {
+            "src": "hover/p31084775.jpg",
+            "cap": "印花大衣 · 街拍"
+          }
+        ]
+      },
+      "quote": {
+        "t": "变革青——蓝与水生绿的混合——被选为 2026 年度色，它体现了平衡、联结与生态责任。",
+        "s": "WGSN × Coloro · 2026 年度色",
+        "u": "https://www.wgsnchina.cn/fr/node/2750"
+      },
+      "donut": [
+        [
+          "#688058",
+          26
+        ],
+        [
+          "#B8C0A8",
+          22
+        ],
+        [
+          "#809878",
+          20
+        ],
+        [
+          "#C0B878",
+          18
+        ],
+        [
+          "#B0A890",
+          14
+        ]
+      ]
+    },
+    {
+      "key": "autumn",
+      "cn": "秋",
+      "en": "AUTUMN",
+      "range": "SEP — NOV",
+      "season": "FW26/27",
+      "title": "“落肩、短裁、自然毛边，替代了刻板的正装结构”",
+      "credit": "中国纺织报 · 2026 秋冬高定",
+      "creditUrl": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140",
+      "thesis": "宽松解构成为主流；淡出市场许久的低腰版型重新回归，搭配垂感百褶、轻纱长裙与阔腿裤。",
+      "main": "#C07870",
+      "soft": "#FFDA8E",
+      "deep": "#783838",
+      "tint": "#FDC231",
+      "accent": "#F48C06",
+      "chips": [
+        "轻量软呢",
+        "超长外套",
+        "毛边",
+        "毛绒质感",
+        "大地色",
+        "钴蓝",
+        "雕塑肩"
+      ],
+      "stats": [
+        {
+          "v": "轻量软呢",
+          "t": "降低克重、优化垂感，一改厚重沉闷",
+          "d": "CTN"
+        },
+        {
+          "v": "毛边",
+          "t": "落肩、短裁、自然毛边替代正装结构",
+          "d": "CTN"
+        },
+        {
+          "v": "#1",
+          "t": "Prada 重回 Lyst 最热品牌榜首",
+          "d": "WWD"
+        }
+      ],
+      "look": {
+        "brand": "Prada · FW26",
+        "name": "超长毛边大衣",
+        "kind": "coat",
+        "url": "https://www.vogue.com/fashion-shows/fall-2026-ready-to-wear/prada",
+        "hot": [
+          {
+            "x": 37,
+            "y": 28,
+            "l": "落肩廓形",
+            "t": "det-shoulder"
+          },
+          {
+            "x": 50,
+            "y": 57,
+            "l": "腰带",
+            "t": "det-belt"
+          },
+          {
+            "x": 39,
+            "y": 87,
+            "l": "毛边下摆",
+            "t": "det-hem"
+          }
+        ],
+        "hover": [
+          {
+            "src": "hover/p17504552.jpg",
+            "cap": "夜间外套 · 街拍"
+          },
+          {
+            "src": "hover/p35999079.jpg",
+            "cap": "墨绿亮片长裙"
+          },
+          {
+            "src": "hover/p31573562.jpg",
+            "cap": "粉色荷叶边连衣裙"
+          }
+        ]
+      },
+      "quote": {
+        "t": "经典软呢的轻量化升级，通过调整纱线配比，有效降低面料克重、优化垂感，一改厚重沉闷的短板。",
+        "s": "中国纺织报 · 告别厚重",
+        "u": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140"
+      },
+      "donut": [
+        [
+          "#C07870",
+          27
+        ],
+        [
+          "#F48C06",
+          23
+        ],
+        [
+          "#FDC231",
+          20
+        ],
+        [
+          "#783838",
+          17
+        ],
+        [
+          "#FFDA8E",
+          13
+        ]
+      ]
+    },
+    {
+      "key": "winter",
+      "cn": "冬",
+      "en": "WINTER",
+      "range": "DEC — FEB",
+      "season": "FW26",
+      "title": "“臀垫与胸衣强势回归，装饰艺术风格的低腰也在大量出现”",
+      "credit": "Vogue Australia · SS26 × AW26/27（译）",
+      "creditUrl": "https://www.vogue.com.au/fashion/trends/this-autumn-heralds-the-return-of-the-robe/media-gallery/2eb2c1a36591e11056856522ed9e046f",
+      "thesis": "冬夜属于蕾丝胸衣与体量针织：白天的克制与夜晚的装饰，各守一头。",
+      "main": "#6888A8",
+      "soft": "#B0C0D0",
+      "deep": "#507090",
+      "tint": "#C9D7DF",
+      "accent": "#80A0B0",
+      "chips": [
+        "冬夜蓝",
+        "蕾丝胸衣",
+        "羊绒",
+        "体量针织",
+        "金属光泽",
+        "宝石色",
+        "晚宴"
+      ],
+      "stats": [
+        {
+          "v": "胸衣",
+          "t": "臀垫与胸衣强势回归，蕾丝成为共同语言",
+          "d": "Vogue AU"
+        },
+        {
+          "v": "毛绒",
+          "t": "毛绒、蓬松、浑圆，几乎铺满米兰秀场",
+          "d": "AFP"
+        },
+        {
+          "v": "低腰",
+          "t": "装饰艺术风格的低腰在多个品牌大量出现",
+          "d": "Vogue AU"
+        }
+      ],
+      "look": {
+        "brand": "Saint Laurent · FW26",
+        "name": "黑色蕾丝胸衣长裙",
+        "kind": "corset",
+        "url": "https://www.vogue.com/fashion-shows/fall-2026-ready-to-wear/saint-laurent",
+        "hot": [
+          {
+            "x": 50,
+            "y": 33,
+            "l": "胸衣结构",
+            "t": "det-bodice"
+          },
+          {
+            "x": 50,
+            "y": 44,
+            "l": "收腰",
+            "t": "det-waist"
+          },
+          {
+            "x": 44,
+            "y": 70,
+            "l": "蕾丝裙",
+            "t": "det-lace"
+          }
+        ],
+        "hover": [
+          {
+            "src": "hover/p35999079.jpg",
+            "cap": "墨绿亮片长裙"
+          },
+          {
+            "src": "hover/p25393106.jpg",
+            "cap": "绿色亮片礼服"
+          },
+          {
+            "src": "hover/p13031586.jpg",
+            "cap": "白色长裙 · 秀场"
+          }
+        ]
+      },
+      "quote": {
+        "t": "Etro 给出了一件宽披肩领、毛感夸张的 1970 年代风大衣。",
+        "s": "AFP · 米兰秀场",
+        "u": "https://us.afpnews.com/article/?furry-frayed--freezing-on-milan-catwalks-the-fashion-trends,98XQ99E"
+      },
+      "donut": [
+        [
+          "#6888A8",
+          26
+        ],
+        [
+          "#507090",
+          24
+        ],
+        [
+          "#B0C0D0",
+          20
+        ],
+        [
+          "#C9D7DF",
+          16
+        ],
+        [
+          "#80A0B0",
+          14
+        ]
+      ]
+    }
+  ],
+  "TERMS": [
+    {
+      "t": "云舞者白",
+      "en": "Cloud Dancer",
+      "s": 0,
+      "dim": "color",
+      "w": 100,
+      "n": 64
+    },
+    {
+      "t": "薄纱",
+      "en": "Sheer",
+      "s": 0,
+      "dim": "fabric",
+      "w": 92,
+      "n": 58
+    },
+    {
+      "t": "落肩",
+      "en": "Drop Shoulder",
+      "s": 0,
+      "dim": "silhouette",
+      "w": 82,
+      "n": 44
+    },
+    {
+      "t": "低腰",
+      "en": "Low Waist",
+      "s": 0,
+      "dim": "silhouette",
+      "w": 78,
+      "n": 41
+    },
+    {
+      "t": "歌剧外套",
+      "en": "Opera Coat",
+      "s": 0,
+      "dim": "style",
+      "w": 70,
+      "n": 33
+    },
+    {
+      "t": "雾粉",
+      "en": "Misty Pink",
+      "s": 0,
+      "dim": "color",
+      "w": 66,
+      "n": 30
+    },
+    {
+      "t": "蕾丝",
+      "en": "Lace",
+      "s": 0,
+      "dim": "craft",
+      "w": 64,
+      "n": 29
+    },
+    {
+      "t": "镂空",
+      "en": "Cut-out",
+      "s": 0,
+      "dim": "craft",
+      "w": 60,
+      "n": 26
+    },
+    {
+      "t": "麂皮",
+      "en": "Suede",
+      "s": 0,
+      "dim": "fabric",
+      "w": 56,
+      "n": 24
+    },
+    {
+      "t": "丹宁",
+      "en": "Denim",
+      "s": 0,
+      "dim": "fabric",
+      "w": 58,
+      "n": 25
+    },
+    {
+      "t": "轻社交",
+      "en": "Light Social",
+      "s": 0,
+      "dim": "scene",
+      "w": 52,
+      "n": 21
+    },
+    {
+      "t": "七十年代",
+      "en": "70s Revival",
+      "s": 0,
+      "dim": "style",
+      "w": 48,
+      "n": 19
+    },
+    {
+      "t": "变革青",
+      "en": "Transformative Teal",
+      "s": 1,
+      "dim": "color",
+      "w": 96,
+      "n": 61
+    },
+    {
+      "t": "丝绸工装",
+      "en": "Silk Utility",
+      "s": 1,
+      "dim": "style",
+      "w": 84,
+      "n": 47
+    },
+    {
+      "t": "透明层",
+      "en": "Sheer Layering",
+      "s": 1,
+      "dim": "fabric",
+      "w": 76,
+      "n": 40
+    },
+    {
+      "t": "露背",
+      "en": "Open Back",
+      "s": 1,
+      "dim": "silhouette",
+      "w": 72,
+      "n": 37
+    },
+    {
+      "t": "亮片",
+      "en": "Sequins",
+      "s": 1,
+      "dim": "craft",
+      "w": 68,
+      "n": 34
+    },
+    {
+      "t": "落腰",
+      "en": "Drop Waist",
+      "s": 1,
+      "dim": "silhouette",
+      "w": 64,
+      "n": 31
+    },
+    {
+      "t": "亚麻",
+      "en": "Linen",
+      "s": 1,
+      "dim": "fabric",
+      "w": 62,
+      "n": 29
+    },
+    {
+      "t": "轻户外",
+      "en": "Light Outdoor",
+      "s": 1,
+      "dim": "style",
+      "w": 56,
+      "n": 24
+    },
+    {
+      "t": "撞色",
+      "en": "Color Block",
+      "s": 1,
+      "dim": "color",
+      "w": 52,
+      "n": 22
+    },
+    {
+      "t": "手工钩织",
+      "en": "Crochet",
+      "s": 1,
+      "dim": "craft",
+      "w": 50,
+      "n": 20
+    },
+    {
+      "t": "度假",
+      "en": "Resort",
+      "s": 1,
+      "dim": "scene",
+      "w": 58,
+      "n": 26
+    },
+    {
+      "t": "夜色露台",
+      "en": "Terrace Night",
+      "s": 1,
+      "dim": "scene",
+      "w": 44,
+      "n": 17
+    },
+    {
+      "t": "轻量软呢",
+      "en": "Lightweight Tweed",
+      "s": 2,
+      "dim": "fabric",
+      "w": 94,
+      "n": 59
+    },
+    {
+      "t": "超长外套",
+      "en": "Maxi Coat",
+      "s": 2,
+      "dim": "silhouette",
+      "w": 86,
+      "n": 48
+    },
+    {
+      "t": "毛边",
+      "en": "Raw Edge",
+      "s": 2,
+      "dim": "craft",
+      "w": 80,
+      "n": 43
+    },
+    {
+      "t": "毛绒质感",
+      "en": "Furry",
+      "s": 2,
+      "dim": "fabric",
+      "w": 74,
+      "n": 38
+    },
+    {
+      "t": "大地色",
+      "en": "Earth Tone",
+      "s": 2,
+      "dim": "color",
+      "w": 70,
+      "n": 35
+    },
+    {
+      "t": "雕塑肩线",
+      "en": "Sculpted Shoulder",
+      "s": 2,
+      "dim": "silhouette",
+      "w": 68,
+      "n": 33
+    },
+    {
+      "t": "钴蓝",
+      "en": "Cobalt",
+      "s": 2,
+      "dim": "color",
+      "w": 64,
+      "n": 30
+    },
+    {
+      "t": "猩红",
+      "en": "Scarlet",
+      "s": 2,
+      "dim": "color",
+      "w": 58,
+      "n": 25
+    },
+    {
+      "t": "拼接",
+      "en": "Patchwork",
+      "s": 2,
+      "dim": "craft",
+      "w": 54,
+      "n": 23
+    },
+    {
+      "t": "古着复兴",
+      "en": "Vintage",
+      "s": 2,
+      "dim": "style",
+      "w": 50,
+      "n": 20
+    },
+    {
+      "t": "通勤",
+      "en": "Commute",
+      "s": 2,
+      "dim": "scene",
+      "w": 56,
+      "n": 24
+    },
+    {
+      "t": "周末市集",
+      "en": "Weekend Market",
+      "s": 2,
+      "dim": "scene",
+      "w": 42,
+      "n": 16
+    },
+    {
+      "t": "冬夜蓝",
+      "en": "Winter Blue",
+      "s": 3,
+      "dim": "color",
+      "w": 88,
+      "n": 52
+    },
+    {
+      "t": "蕾丝胸衣",
+      "en": "Lace Corset",
+      "s": 3,
+      "dim": "craft",
+      "w": 82,
+      "n": 45
+    },
+    {
+      "t": "羊绒",
+      "en": "Cashmere",
+      "s": 3,
+      "dim": "fabric",
+      "w": 74,
+      "n": 38
+    },
+    {
+      "t": "体量针织",
+      "en": "Volume Knit",
+      "s": 3,
+      "dim": "silhouette",
+      "w": 70,
+      "n": 34
+    },
+    {
+      "t": "金属光泽",
+      "en": "Metallic",
+      "s": 3,
+      "dim": "craft",
+      "w": 64,
+      "n": 30
+    },
+    {
+      "t": "宝石色",
+      "en": "Jewel Tone",
+      "s": 3,
+      "dim": "color",
+      "w": 62,
+      "n": 29
+    },
+    {
+      "t": "天鹅绒",
+      "en": "Velvet",
+      "s": 3,
+      "dim": "fabric",
+      "w": 58,
+      "n": 26
+    },
+    {
+      "t": "斗篷",
+      "en": "Cape",
+      "s": 3,
+      "dim": "silhouette",
+      "w": 52,
+      "n": 22
+    },
+    {
+      "t": "层叠",
+      "en": "Layering",
+      "s": 3,
+      "dim": "style",
+      "w": 56,
+      "n": 24
+    },
+    {
+      "t": "静奢余温",
+      "en": "Quiet Wealth",
+      "s": 3,
+      "dim": "style",
+      "w": 48,
+      "n": 19
+    },
+    {
+      "t": "晚宴",
+      "en": "Evening",
+      "s": 3,
+      "dim": "scene",
+      "w": 60,
+      "n": 27
+    },
+    {
+      "t": "节日",
+      "en": "Holiday",
+      "s": 3,
+      "dim": "scene",
+      "w": 46,
+      "n": 18
+    }
+  ],
+  "SEASON_NOTES": [
+    {
+      "cn": "春",
+      "en": "SPRING",
+      "range": "MAR — MAY",
+      "season": "SS26",
+      "img": "seasons/spring.jpg",
+      "title": "白是底，色彩才开始说话",
+      "paras": [
+        {
+          "t": "「如果说过去两年属于克制，那 2026 是以满屏色彩登场的。在 2026 春夏的巴黎、米兰、伦敦与纽约秀场上，设计师们只说明了一件事：超安全的穿法正在被取代。取而代之的是什么？雕塑感廓形、情绪化的色彩、几乎能透过屏幕摸到的质感。」",
+          "src": "Prestige｜Bye beige, hello bold · 2026.03",
+          "url": "https://www.prestigeonline.com/hk/style/fashion/the-trends-defining-the-shift-in-fashion-and-style-in-2026/"
+        },
+        {
+          "t": "「Cloud Dancer 是同色系穿搭最好的锚点。它是一种克制而低调的白，无论在经典衬衫、T 恤、牛仔裤，还是运动装与西装上都成立。它带着蓬松的柔软感，通过海绵感、填充与圆润的廓形体现，把人包裹起来。」",
+          "src": "Pantone｜2026 年度色发布 · 2025.12",
+          "url": "https://www.pantone.com/articles/press-releases/pantone-announces-color-of-the-year-2026-cloud-dancer"
+        },
+        {
+          "t": "「在 2026 春夏与 26/27 秋冬的秀场上，浪漫情绪同时升起：臀垫与胸衣强势回归，Simone Rocha 与 Cecilie Bahnsen 的蕾丝亦然；装饰艺术风格的低腰也在 Chanel、Marni、Rabanne 大量出现。」",
+          "src": "Vogue Australia｜歌剧外套回归 · 2026.03",
+          "url": "https://www.vogue.com.au/fashion/trends/this-autumn-heralds-the-return-of-the-robe/media-gallery/2eb2c1a36591e11056856522ed9e046f"
+        }
+      ]
+    },
+    {
+      "cn": "夏",
+      "en": "SUMMER",
+      "range": "JUN — AUG",
+      "season": "SS26",
+      "img": "seasons/summer.jpg",
+      "title": "一件衣服，从白天穿到夜里",
+      "paras": [
+        {
+          "t": "「薄透飘逸的雪纺与流动的针织，好穿好动，从白天穿到夜里、从一季穿到下一季。Cloud Dancer 还能与所有颜色混合——它支持别的颜色，而不是抢戏。」",
+          "src": "Pantone｜2026 年度色发布 · 2025.12",
+          "url": "https://www.pantone.com/articles/press-releases/pantone-announces-color-of-the-year-2026-cloud-dancer"
+        },
+        {
+          "t": "「变革青（Transformative Teal）——蓝与水生绿的混合——被 WGSN 与 Coloro 选为 2026 年度色；它体现了平衡、联结与生态责任，因此在不同行业与文化中都成立。」",
+          "src": "WGSN × Coloro｜2026 年度色 · 2025.12",
+          "url": "https://www.wgsnchina.cn/fr/node/2750"
+        },
+        {
+          "t": "「超安全的穿法正在被取代。取而代之的是雕塑感廓形、情绪化的色彩，以及几乎能透过屏幕摸到的质感。」这句话落到盛夏，就是透明层、镂空与亮片的三层叠穿。",
+          "src": "Prestige｜Bye beige, hello bold · 2026.03",
+          "url": "https://www.prestigeonline.com/hk/style/fashion/the-trends-defining-the-shift-in-fashion-and-style-in-2026/"
+        }
+      ]
+    },
+    {
+      "cn": "秋",
+      "en": "AUTUMN",
+      "range": "SEP — NOV",
+      "season": "FW26/27",
+      "img": "seasons/autumn.jpg",
+      "title": "大一号，但面料变轻了",
+      "paras": [
+        {
+          "t": "「以藤蔓生长、自然蜕变的童话意象为核心，2026 秋冬高级定制呈现出全新的审美走向。本季女装风格跳出传统高定的隆重与束缚，主打松弛、自然、贴近日常的穿着状态，带动廓形、色彩、面料材质同步迭代。」",
+          "src": "中国纺织报｜告别厚重 · 2026.08.11",
+          "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140"
+        },
+        {
+          "t": "「廓形剪裁上，宽松解构线条成为主流，落肩版型、短款剪裁、自然毛边替代了刻板的正装结构，整体上身更无压、更自在。淡出市场许久的低腰版型重新回归，搭配垂感百褶、轻纱长裙与阔腿裤，进一步弱化身体束缚。」",
+          "src": "中国纺织报｜告别厚重 · 2026.08.11",
+          "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140"
+        },
+        {
+          "t": "「经典软呢的轻量化升级：通过调整纱线配比，加入细金属丝、透明单丝与环保纤维，有效降低面料克重、优化垂感，一改传统粗花呢厚重沉闷的短板。透视纱质面料的热度同步提升，高密欧根纱、压褶雪纺、镂空蕾丝成为秋冬裙装与轻礼服的核心材质。」",
+          "src": "中国纺织报｜告别厚重 · 2026.08.11",
+          "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140"
+        }
+      ]
+    },
+    {
+      "cn": "冬",
+      "en": "WINTER",
+      "range": "DEC — FEB",
+      "season": "FW26",
+      "img": "seasons/winter.jpg",
+      "title": "毛绒铺满秀场，夜色留给蕾丝",
+      "paras": [
+        {
+          "t": "「毛绒、蓬松、浑圆，几乎铺满米兰的秀场：从 Emporio Armani 两件蛋形外套带来的俏皮，到 Diesel 那件拼色、带霓虹橙包边的大衣。Etro 则给出了一件宽披肩领、毛感夸张的 1970 年代风大衣。」",
+          "src": "AFP｜米兰 2026/27 秋冬秀场 · 2026.03",
+          "url": "https://us.afpnews.com/article/?furry-frayed--freezing-on-milan-catwalks-the-fashion-trends,98XQ99E"
+        },
+        {
+          "t": "「臀垫与胸衣强势回归，Simone Rocha 与 Cecilie Bahnsen 的蕾丝亦然；装饰艺术风格的低腰也在大量出现。」落到冬季夜晚，就是蕾丝胸衣、透肤长裙与一件压得住场的体量外套。",
+          "src": "Vogue Australia｜歌剧外套回归 · 2026.03",
+          "url": "https://www.vogue.com.au/fashion/trends/this-autumn-heralds-the-return-of-the-robe/media-gallery/2eb2c1a36591e11056856522ed9e046f"
+        },
+        {
+          "t": "「色彩方面整体趋于柔和克制，以燕麦、驼色、浅棕等大地色为基底，搭配雾粉、浅蓝、淡紫等低饱和色调点缀，耐看百搭，适配绝大多数秋冬女装品类。」",
+          "src": "中国纺织报｜告别厚重 · 2026.08.11",
+          "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140"
+        }
+      ]
+    }
+  ],
+  "WALL": [
+    {
+      "src": "looks/cn-05.jpg",
+      "cap": "白色蓬蓬裙",
+      "sub": "体量与留白"
+    },
+    {
+      "src": "looks/cn-02.jpg",
+      "cap": "白色荷叶边衬衫",
+      "sub": "宫廷细节回潮"
+    },
+    {
+      "src": "looks/cn-07.jpg",
+      "cap": "青柠绿纱裙",
+      "sub": "高饱和单色"
+    },
+    {
+      "src": "looks/cn-01.jpg",
+      "cap": "黑色风衣 × 鹅黄衬衫",
+      "sub": "硬朗与亮色对撞"
+    },
+    {
+      "src": "looks/cn-08.jpg",
+      "cap": "黑裙 × 青柠色蝴蝶结",
+      "sub": "结构感的夸张配饰"
+    },
+    {
+      "src": "looks/cn-04.jpg",
+      "cap": "绿西装 × 黄色胸花",
+      "sub": "正装软化"
+    },
+    {
+      "src": "looks/cn-06.jpg",
+      "cap": "蓝花礼服 × 玫瑰园",
+      "sub": "印花与立体装饰"
+    },
+    {
+      "src": "looks/cn-03.jpg",
+      "cap": "橄榄绿西装",
+      "sub": "大地色的另一种解法"
+    },
+    {
+      "src": "hover/p13031586.jpg",
+      "cap": "白色长裙 · 秀场",
+      "sub": "强光下的量感廓形"
+    },
+    {
+      "src": "hover/p35999079.jpg",
+      "cap": "墨绿亮片长裙",
+      "sub": "夜景造型：亮片与剪裁"
+    },
+    {
+      "src": "hover/p31573562.jpg",
+      "cap": "粉色荷叶边",
+      "sub": "柔粉与结构化剪裁"
+    },
+    {
+      "src": "hover/p31084775.jpg",
+      "cap": "印花大衣",
+      "sub": "肌理对冲：花与毛呢"
+    },
+    {
+      "src": "hover/p17504552.jpg",
+      "cap": "夜间外套",
+      "sub": "街拍里的体量与层次"
+    },
+    {
+      "src": "hover/p25393106.jpg",
+      "cap": "绿色亮片礼服",
+      "sub": "低饱和 + 单点高饱和"
+    }
+  ],
+  "MOSAIC": [
+    {
+      "src": "mosaic/sub-1.jpg",
+      "cap": "黑裙 × 红玫瑰",
+      "sub": "单点装饰"
+    },
+    {
+      "src": "mosaic/sub-2.jpg",
+      "cap": "亮片晚礼服",
+      "sub": "夜色里的高光"
+    },
+    {
+      "src": "mosaic/sub-3.jpg",
+      "cap": "金色礼裙",
+      "sub": "金属色的另一种用法"
+    },
+    {
+      "src": "mosaic/sub-4.jpg",
+      "cap": "黑色亮片 × 墨镜",
+      "sub": "配饰定调"
+    },
+    {
+      "src": "mosaic/sub-5.jpg",
+      "cap": "深色晚装",
+      "sub": "黑底上的一点结构"
+    },
+    {
+      "src": "seasons/spring.jpg",
+      "cap": "粉色叠穿",
+      "sub": "同色系的不同材质"
+    },
+    {
+      "src": "seasons/autumn.jpg",
+      "cap": "驼色大衣",
+      "sub": "大地色的层次"
+    }
+  ],
+  "CHASE": [
+    {
+      "d": "2025.12",
+      "s": 3,
+      "t": "《新闻女王2》最全造型盘点",
+      "src": "VOGUE 时髦学 · 剧集",
+      "img": "timeline/tl-01.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_16133fde746c859e.html"
+    },
+    {
+      "d": "2026.01",
+      "s": 3,
+      "t": "开年最火的一双鞋",
+      "src": "VOGUE 时髦学 · 单品",
+      "img": "timeline/tl-02.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_1543c5cd65d499b1.html"
+    },
+    {
+      "d": "2026.02",
+      "s": 3,
+      "t": "《爱情怎么翻译？》女主穿搭",
+      "src": "VOGUE 时髦学 · 剧集",
+      "img": "timeline/tl-03.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_1624720518ad9a34.html"
+    },
+    {
+      "d": "2026.03",
+      "s": 0,
+      "t": "开春发饰，才是穿搭的重点",
+      "src": "VOGUE 时髦学 · 配件",
+      "img": "timeline/tl-04.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_1915cbe3670d38b2.html"
+    },
+    {
+      "d": "2026.04",
+      "s": 0,
+      "t": "Legging 又火了，这次更时髦",
+      "src": "VOGUE 时髦学 · 单品",
+      "img": "timeline/tl-05.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_105g6417eb63fbfd.html"
+    },
+    {
+      "d": "2026.05",
+      "s": 0,
+      "t": "IU 新剧财阀女王的衣橱",
+      "src": "VOGUE 时髦学 · 剧集",
+      "img": "timeline/tl-06.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_16536c8b08567011.html"
+    },
+    {
+      "d": "2026.06",
+      "s": 1,
+      "t": "音乐节上，阿普瑞风火了",
+      "src": "VOGUE 时髦学 · 场景",
+      "img": "timeline/tl-07.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_1915de428e6d7030.html"
+    },
+    {
+      "d": "2026.07",
+      "s": 1,
+      "t": "今夏手串 = 好运 + 时髦",
+      "src": "VOGUE 时髦学 · 配件",
+      "img": "timeline/tl-08.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_19556600758310f3.html"
+    },
+    {
+      "d": "2026.08",
+      "s": 1,
+      "t": "最清凉的薄荷色，怎么穿？",
+      "src": "VOGUE 时髦学 · 色彩",
+      "img": "timeline/tl-09.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_1553654ef8fefc7d.html"
+    },
+    {
+      "d": "2026.09",
+      "s": 2,
+      "t": "长袖白 T，成了秋装第一件",
+      "src": "网易号 · 街头",
+      "img": "timeline/tl-10.jpg",
+      "url": "https://www.163.com/dy/article/L6GSBB3Q05564QSM.html"
+    },
+    {
+      "d": "2026.10",
+      "s": 2,
+      "t": "K/DA 八年：虚拟偶像也在长大",
+      "src": "VOGUE 时髦学 · 文化",
+      "img": "timeline/tl-11.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_14226fa81b72448d.html"
+    },
+    {
+      "d": "2026.11",
+      "s": 2,
+      "t": "拿破仑夹克，怎么穿时髦",
+      "src": "VOGUE 时髦学 · 单品",
+      "img": "timeline/tl-12.jpg",
+      "url": "https://www.vogue.com.cn/fashion/vogue/news_1543d82b71466d28.html"
+    }
+  ],
+  "RANK": [
+    {
+      "t": "服装品类",
+      "sub": "TOP 10 · 按热度指数",
+      "items": [
+        [
+          "裤",
+          100
+        ],
+        [
+          "针织",
+          92
+        ],
+        [
+          "西装",
+          84
+        ],
+        [
+          "连衣裙",
+          78
+        ],
+        [
+          "衬衫",
+          76
+        ],
+        [
+          "半裙",
+          70
+        ],
+        [
+          "夹克",
+          68
+        ],
+        [
+          "大衣",
+          60
+        ],
+        [
+          "风衣",
+          54
+        ],
+        [
+          "背心",
+          46
+        ]
+      ]
+    },
+    {
+      "t": "配件",
+      "sub": "TOP 6 · 与服装品类不同尺度",
+      "items": [
+        [
+          "鞋",
+          100
+        ],
+        [
+          "包",
+          92
+        ],
+        [
+          "首饰",
+          78
+        ],
+        [
+          "手串",
+          60
+        ],
+        [
+          "墨镜",
+          52
+        ],
+        [
+          "发饰",
+          44
+        ]
+      ]
+    },
+    {
+      "t": "单品",
+      "sub": "TOP 6 · 具体款式",
+      "items": [
+        [
+          "靴子",
+          88
+        ],
+        [
+          "Legging",
+          84
+        ],
+        [
+          "拿破仑夹克",
+          76
+        ],
+        [
+          "防晒衣",
+          70
+        ],
+        [
+          "睡衣",
+          64
+        ],
+        [
+          "有线耳机",
+          52
+        ]
+      ]
+    }
+  ],
+  "COLOR_DEFS": {
+    "云舞者白": {
+      "code": "PANTONE 11-4201",
+      "src": "Pantone 2026 年度色",
+      "sw": [
+        [
+          "#F2F0E9",
+          "Cloud Dancer"
+        ]
+      ]
+    },
+    "变革青": {
+      "code": "WGSN × Coloro",
+      "src": "2026 年度色",
+      "sw": [
+        [
+          "#1F5E5A",
+          "Transformative Teal"
+        ]
+      ]
+    },
+    "雾粉": {
+      "code": "本报告配色",
+      "src": "春季色板",
+      "sw": [
+        [
+          "#DEBFD0",
+          "雾粉"
+        ],
+        [
+          "#F2D5E3",
+          "浅雾粉"
+        ]
+      ]
+    },
+    "冬夜蓝": {
+      "code": "本报告配色",
+      "src": "冬季色板",
+      "sw": [
+        [
+          "#507090",
+          "冬夜蓝"
+        ],
+        [
+          "#6888A8",
+          "浅冬蓝"
+        ]
+      ]
+    },
+    "钴蓝": {
+      "code": "趋势描述",
+      "src": "秀场高饱和蓝",
+      "sw": [
+        [
+          "#1F3A8A",
+          "Cobalt"
+        ]
+      ]
+    },
+    "猩红": {
+      "code": "趋势描述",
+      "src": "秀场高饱和红",
+      "sw": [
+        [
+          "#B23A2E",
+          "Scarlet"
+        ]
+      ]
+    },
+    "大地色": {
+      "code": "趋势描述",
+      "src": "2026 秋冬秀场底色",
+      "sw": [
+        [
+          "#E8DCC8",
+          "燕麦"
+        ],
+        [
+          "#C8A882",
+          "驼"
+        ],
+        [
+          "#A0785A",
+          "浅棕"
+        ],
+        [
+          "#8B5A2B",
+          "焦糖"
+        ],
+        [
+          "#4A4642",
+          "炭灰"
+        ]
+      ]
+    },
+    "宝石色": {
+      "code": "趋势描述",
+      "src": "夜景造型常用",
+      "sw": [
+        [
+          "#0F5C4A",
+          "祖母绿"
+        ],
+        [
+          "#1F3A6E",
+          "蓝宝石"
+        ],
+        [
+          "#8E1B2F",
+          "红宝石"
+        ],
+        [
+          "#5B3A7E",
+          "紫水晶"
+        ],
+        [
+          "#D8A03D",
+          "黄玉"
+        ]
+      ]
+    },
+    "金属光泽": {
+      "code": "归并词",
+      "src": "原文写法：银 / 金 / 亮片",
+      "sw": [
+        [
+          "#C0C4C6",
+          "银"
+        ],
+        [
+          "#C9A227",
+          "金"
+        ],
+        [
+          "#B87333",
+          "铜"
+        ]
+      ]
+    },
+    "撞色": {
+      "code": "趋势描述",
+      "src": "对比色搭配",
+      "sw": [
+        [
+          "#D94F4F",
+          "红"
+        ],
+        [
+          "#2F6B69",
+          "青"
+        ],
+        [
+          "#E8C547",
+          "黄"
+        ]
+      ]
+    }
+  },
+  "EXCERPTS": [
+    {
+      "id": "e1",
+      "s": 0,
+      "zh": "Cloud Dancer 是同色系穿搭最好的锚点。它是一种克制而低调的白，无论在经典衬衫、T 恤、牛仔裤，还是运动装与西装上都成立——一种有意识的简化宣言。",
+      "en": "PANTONE 11-4201 Cloud Dancer is the perfect anchor for monochromatic dressing. A discrete white with an understated presence, PANTONE 11-4201 Cloud Dancer acts as a conscious statement of simplification…",
+      "src": "Pantone｜2026 年度色发布 · 2025.12.04",
+      "url": "https://www.pantone.com/articles/press-releases/pantone-announces-color-of-the-year-2026-cloud-dancer",
+      "tags": [
+        "云舞者白",
+        "层叠",
+        "静奢余温",
+        "丹宁"
+      ]
+    },
+    {
+      "id": "e2",
+      "s": 0,
+      "zh": "如果说过去两年属于克制，那 2026 是以满屏色彩登场的。在 2026 春夏的巴黎、米兰、伦敦与纽约秀场上，设计师们只说明了一件事：超安全的穿法正在被取代。取而代之的是什么？雕塑感廓形、情绪化的色彩、几乎能透过屏幕摸到的质感。",
+      "en": "If the last two years were about restraint, 2026 has entered the chat in full colour… In its place? Sculpted silhouettes. Emotional colour. Texture you can almost feel through the screen.",
+      "src": "Prestige｜Bye beige, hello bold · 2026.03",
+      "url": "https://www.prestigeonline.com/hk/style/fashion/the-trends-defining-the-shift-in-fashion-and-style-in-2026/",
+      "tags": [
+        "雕塑肩线",
+        "撞色",
+        "宝石色",
+        "毛绒质感",
+        "轻户外",
+        "麂皮"
+      ]
+    },
+    {
+      "id": "e3",
+      "s": 1,
+      "zh": "在 2026 春夏与 26/27 秋冬的秀场上，浪漫情绪同时升起：臀垫与胸衣强势回归，Simone Rocha 与 Cecilie Bahnsen 的蕾丝亦然；装饰艺术风格的低腰也在 Chanel、Marni、Rabanne 大量出现。",
+      "en": "there was also a sense of romance rising on both the spring/summer 2026, and autumn/winter ’26/’27 runways: bustles and bustiers … were back in a big way, as well as sinewy lace at Simone Rocha and Cecilie Bahnsen. Drop waists of the Art Deco era also proliferated at Chanel, Marni, and Rabanne.",
+      "src": "Vogue Australia｜歌剧外套回归 · 2026.03",
+      "url": "https://www.vogue.com.au/fashion/trends/this-autumn-heralds-the-return-of-the-robe/media-gallery/2eb2c1a36591e11056856522ed9e046f",
+      "tags": [
+        "蕾丝胸衣",
+        "蕾丝",
+        "低腰",
+        "落腰",
+        "歌剧外套",
+        "露背",
+        "丝绸工装"
+      ]
+    },
+    {
+      "id": "e4",
+      "s": 2,
+      "zh": "廓形剪裁上，宽松解构线条成为主流，落肩版型、短款剪裁、自然毛边替代了刻板的正装结构，整体上身更无压、更自在。淡出市场许久的低腰版型重新回归，搭配垂感百褶、轻纱长裙与阔腿裤，进一步弱化身体束缚。",
+      "en": "",
+      "src": "中国纺织报｜告别厚重 2026 高定轻量化面料美学 · 2026.08.11",
+      "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140",
+      "tags": [
+        "落肩",
+        "毛边",
+        "低腰",
+        "超长外套",
+        "体量针织",
+        "通勤",
+        "轻社交",
+        "周末市集"
+      ]
+    },
+    {
+      "id": "e5",
+      "s": 2,
+      "zh": "第一是经典软呢的轻量化升级。通过调整纱线配比，加入细金属丝、透明单丝与环保纤维，有效降低面料克重、优化垂感，一改传统粗花呢厚重沉闷的短板。",
+      "en": "",
+      "src": "中国纺织报｜告别厚重 · 2026.08.11",
+      "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140",
+      "tags": [
+        "轻量软呢",
+        "金属光泽",
+        "静奢余温",
+        "羊绒"
+      ]
+    },
+    {
+      "id": "e6",
+      "s": 2,
+      "zh": "第二是透视纱质面料的热度提升。高密欧根纱、压褶雪纺、镂空蕾丝成为秋冬裙装、轻礼服的核心材质，通透纱底搭配植物系立体装饰，质感轻盈飘逸，弱化了传统礼服面料的僵硬拘谨。",
+      "en": "",
+      "src": "中国纺织报｜告别厚重 · 2026.08.11",
+      "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140",
+      "tags": [
+        "薄纱",
+        "透明层",
+        "镂空",
+        "蕾丝",
+        "晚宴",
+        "节日",
+        "亮片"
+      ]
+    },
+    {
+      "id": "e7",
+      "s": 2,
+      "zh": "第三是原生态肌理面料的混搭运用。拉菲草混纺、粗织肌理布、羽毛镶边等自带自然粗粝质感的材质，与绣花、真丝等细腻面料形成强烈质感反差，丰富成衣层次，多用于局部拼接与细节点缀。",
+      "en": "",
+      "src": "中国纺织报｜告别厚重 · 2026.08.11",
+      "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140",
+      "tags": [
+        "拼接",
+        "毛绒质感",
+        "手工钩织",
+        "亚麻",
+        "斗篷"
+      ]
+    },
+    {
+      "id": "e8",
+      "s": 2,
+      "zh": "色彩方面整体趋于柔和克制，以燕麦、驼色、浅棕等大地色为基底，搭配雾粉、浅蓝、淡紫等低饱和色调点缀，耐看百搭，适配绝大多数秋冬女装品类。",
+      "en": "",
+      "src": "中国纺织报｜告别厚重 · 2026.08.11",
+      "url": "https://www.ctn1986.com/index.php?c=content&a=show&id=126140",
+      "tags": [
+        "大地色",
+        "雾粉",
+        "钴蓝",
+        "宝石色",
+        "天鹅绒",
+        "猩红",
+        "冬夜蓝"
+      ]
+    },
+    {
+      "id": "e9",
+      "s": 3,
+      "zh": "毛绒、蓬松、浑圆，几乎铺满米兰的秀场：从 Emporio Armani 两件蛋形外套带来的俏皮，到 Diesel 那件拼色、带霓虹橙包边的大衣。Etro 则给出了一件宽披肩领、毛感夸张的 1970 年代风大衣。",
+      "en": "Furry, fuzzy or just plain poofy was all over the Milan runways… Etro offered up a 1970s-inspired coat with broad shawl collar, its fuzz worthy of Bigfoot.",
+      "src": "AFP｜米兰 2026/27 秋冬秀场 · 2026.03",
+      "url": "https://us.afpnews.com/article/?furry-frayed--freezing-on-milan-catwalks-the-fashion-trends,98XQ99E",
+      "tags": [
+        "毛绒质感",
+        "超长外套",
+        "拼接",
+        "七十年代",
+        "羊绒",
+        "斗篷",
+        "体量针织",
+        "周末市集",
+        "度假",
+        "夜色露台"
+      ]
+    },
+    {
+      "id": "e10",
+      "s": 1,
+      "zh": "变革青（Transformative Teal）——蓝与水生绿的混合——被 WGSN 与 Coloro 选为 2026 年度色；它体现了平衡、联结与生态责任，因此在不同行业与文化中都成立。",
+      "en": "…embodying balance, unity and eco-accountability, making it relevant across industries and cultures.",
+      "src": "WGSN × Coloro｜2026 年度色 · 2025.12",
+      "url": "https://www.wgsnchina.cn/fr/node/2750",
+      "tags": [
+        "变革青",
+        "轻户外",
+        "度假",
+        "夜色露台"
+      ]
+    }
+  ],
+  "TAGS": {
+    "global": [
+      [
+        "transformative teal",
+        34
+      ],
+      [
+        "cloud dancer",
+        32
+      ],
+      [
+        "low waist",
+        28
+      ],
+      [
+        "frayed coat",
+        26
+      ],
+      [
+        "lace corset",
+        24
+      ],
+      [
+        "opera coat",
+        22
+      ],
+      [
+        "sheer layering",
+        21
+      ],
+      [
+        "sculpted shoulder",
+        19
+      ],
+      [
+        "suede",
+        17
+      ],
+      [
+        "burgundy",
+        15
+      ],
+      [
+        "maxi coat",
+        14
+      ],
+      [
+        "metallic",
+        12
+      ],
+      [
+        "quiet luxury",
+        10
+      ],
+      [
+        "furry",
+        9
+      ],
+      [
+        "ruffled blouse",
+        8
+      ],
+      [
+        "70s revival",
+        8
+      ],
+      [
+        "jewel tone",
+        7
+      ],
+      [
+        "ballet flat",
+        7
+      ],
+      [
+        "wide leg",
+        6
+      ],
+      [
+        "sheer skirt",
+        6
+      ],
+      [
+        "corset top",
+        5
+      ],
+      [
+        "utility suit",
+        5
+      ],
+      [
+        "mineral green",
+        4
+      ],
+      [
+        "cloud white",
+        4
+      ]
+    ],
+    "cn": [
+      [
+        "变革青",
+        34
+      ],
+      [
+        "云舞者白",
+        32
+      ],
+      [
+        "低腰牛仔裤",
+        28
+      ],
+      [
+        "毛边大衣",
+        26
+      ],
+      [
+        "蕾丝胸衣",
+        24
+      ],
+      [
+        "歌剧外套",
+        22
+      ],
+      [
+        "薄纱叠穿",
+        21
+      ],
+      [
+        "雕塑肩",
+        19
+      ],
+      [
+        "麂皮",
+        17
+      ],
+      [
+        "酒红",
+        15
+      ],
+      [
+        "超长外套",
+        14
+      ],
+      [
+        "金属光泽",
+        12
+      ],
+      [
+        "静奢",
+        10
+      ],
+      [
+        "毛绒",
+        9
+      ],
+      [
+        "荷叶边衬衫",
+        8
+      ],
+      [
+        "七十年代",
+        8
+      ],
+      [
+        "宝石色",
+        7
+      ],
+      [
+        "芭蕾平底鞋",
+        7
+      ],
+      [
+        "阔腿裤",
+        6
+      ],
+      [
+        "薄纱半裙",
+        6
+      ],
+      [
+        "胸衣上衣",
+        5
+      ],
+      [
+        "工装套装",
+        5
+      ],
+      [
+        "矿绿",
+        4
+      ],
+      [
+        "云白",
+        4
+      ]
+    ]
+  }
+}

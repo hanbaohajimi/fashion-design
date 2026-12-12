@@ -11,6 +11,7 @@ import { announceSessionChange } from "../../../modules/auth/AuthProvider";
 import { readErrorMessage, submitAuth, type SignInResponse } from "../../../modules/auth/auth-api";
 import { rememberAuthReturnTo, safeAuthReturnTo } from "../../../modules/auth/auth-return";
 import { AuthPageLayout } from "../AuthPageLayout";
+import { clearLoginGuide, rememberLoginGuide } from "../../../components/feature-guide/login-guide";
 import styles from "./forest-login.module.css";
 
 const forms = {
@@ -90,7 +91,10 @@ export default function LoginPage() {
 
       if (mode === "password") {
         const body = (await response.json()) as SignInResponse;
-        const target = returnTo ?? (body.projectId ? `/${encodeURIComponent(body.projectId)}` : "/");
+        const guideAccount = body.showFeatureGuide ? body.user?.id : undefined;
+        clearLoginGuide();
+        if (guideAccount) rememberLoginGuide(guideAccount);
+        const target = returnTo ?? (!guideAccount && body.projectId ? `/${encodeURIComponent(body.projectId)}` : "/");
         announceSessionChange();
         receipt.succeed();
         router.replace(target);

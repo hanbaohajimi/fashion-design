@@ -14,6 +14,8 @@
 
 ## 现行入口
 
+「发现」年度报告的导入、信源校验、版本发布与回退见[趋势报告管理](architecture/trend-reports.md)。
+
 2026-11-15普通图片名称统一、同次执行消息归并、适中结果预览与“查看画布”、保存记录退出聊天主线及旧记录保留，见[助手任务归并与显示层级](design/assistant-task-transcript-validation.md)。
 
 现行系列工作台提供设计方向与系列扩展。旧 `studio?tab=planning` 链接打开设计方向，合并经过见[系列工作台合并记录](design/collection-workbench-validation.md)。

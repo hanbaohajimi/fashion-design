@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { workspaceRoute } from "./workspace-route";
 import { guideSurfaceForPath } from "../components/feature-guide/guide-model";
 import {
+  HOME_SHORTCUTS,
   projectDestinationHref,
   WORKSPACE_TOOL_GROUPS,
   canvasShortcut,
@@ -13,9 +14,13 @@ describe("工作区路由与功能入口", () => {
   it.each([null, "", "tech", "realtime", "删除项目", "javascript:alert(1)", "../studio"])("忽略无效的首页快捷功能 %s", value => {
     expect(canvasShortcut(value)).toBeNull();
   });
-  it("首页服装生成交给画布打开，试衣间直接使用独立页", () => {
-    expect(homeShortcutHref("project-a", "image")).toBe("/project-a?openTool=image");
-    expect(canvasShortcut("image")).toMatchObject({ canvasEntry: "image" });
+  it("首页服装秀在画布内打开，试衣间直接使用独立页", () => {
+    expect(HOME_SHORTCUTS.map(({ value, label }) => [value, label])).toEqual([
+      ["fitting-room", "试衣间"],
+      ["runway", "服装秀"],
+    ]);
+    expect(homeShortcutHref("project-a", "runway")).toBe("/project-a?openTool=runway");
+    expect(canvasShortcut("runway")).toMatchObject({ canvasEntry: "project-runway" });
     expect(homeShortcutHref("project-a", "fitting-room")).toBe("/fitting-room?projectId=project-a");
     expect(projectDestinationHref("project-a", "fitting-room")).toBe("/fitting-room?projectId=project-a");
     expect(canvasShortcut("fitting-room")).toBeNull();
@@ -23,8 +28,8 @@ describe("工作区路由与功能入口", () => {
     expect(canvasShortcut("patterns")).toBeNull();
     expect(canvasShortcut("presentation")).toBeNull();
   });
-  it("历史服装秀快捷链接仍打开画布内的服装秀", () => {
-    expect(canvasShortcut("runway")).toMatchObject({ canvasEntry: "project-runway" });
+  it("旧图片创作快捷链接仍打开画布内的图片创作框", () => {
+    expect(canvasShortcut("image")).toMatchObject({ canvasEntry: "image" });
   });
   it.each([
     "/",

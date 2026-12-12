@@ -10,6 +10,7 @@ export function WorkspaceToolIcon({
     | "home"
     | "projects"
     | "assets"
+    | "trends"
     | "fabrics"
     | "plus";
   size?: number;
@@ -44,6 +45,11 @@ export function WorkspaceToolIcon({
         <>
           <rect x="3" y="7" width="13" height="13" rx="2" />
           <path d="M8 7V4h13v12h-5" />
+        </>
+      ) : name === "trends" ? (
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d="m16 8-2.5 5.5L8 16l2.5-5.5Z" />
         </>
       ) : name === "fabrics" ? (
         <>

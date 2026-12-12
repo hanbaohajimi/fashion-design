@@ -29,7 +29,7 @@ test("目录只展示全局页面，从全部功能打开面料库并返回来�
   await page.goto("/projects");
   await openNavigation(page);
   await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("link"))
-    .toHaveText(["首页", "项目", "资产库"]);
+    .toHaveText(["首页", "项目", "资产库", "发现"]);
 
   await page.goto(`/${PROJECT}`);
   await openCanvasFunction(page, "面料库");

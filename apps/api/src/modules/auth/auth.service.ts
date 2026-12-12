@@ -94,6 +94,11 @@ export class AuthService {
     return project?.id;
   }
 
+  async claimLoginGuide(userId: string): Promise<boolean> {
+    const result = await prisma.loginGuideRequest.deleteMany({ where: { userId } });
+    return result.count > 0;
+  }
+
   assertAllowedOrigin(origin: string | undefined): void {
     const allowedOrigin = this.getAppOrigin();
 

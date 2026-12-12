@@ -589,7 +589,7 @@ test("项目库身份读取失败可重试，封面和名称共用一个入口",
   await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
 });
 
-test("侧栏显示三个全局入口，选择项目进入指定工作区", async ({ page }) => {
+test("侧栏显示四个全局入口，选择项目进入指定工作区", async ({ page }) => {
   await seed(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
@@ -600,7 +600,7 @@ test("侧栏显示三个全局入口，选择项目进入指定工作区", async
   await expect(
     nav.getByRole("link", { name: "项目", exact: true }),
   ).toHaveAttribute("href", "/projects");
-  await expect(nav.getByRole("link")).toHaveText(["首页", "项目", "资产库"]);
+  await expect(nav.getByRole("link")).toHaveText(["首页", "项目", "资产库", "发现"]);
   await expect(nav.getByRole("button")).toHaveCount(0);
   await seedCanvas(page);
   await seedCollectionWorkbench(page, PROJECT, workspaceFixture());

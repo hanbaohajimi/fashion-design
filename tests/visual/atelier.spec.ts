@@ -114,7 +114,7 @@ for (const viewport of [
         if (screen === "projects") {
           if (viewport.width < 768) await page.getByRole("button", { name: "展开工作区目录" }).click();
           await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("link"))
-            .toHaveText(["首页", "项目", "资产库"]);
+            .toHaveText(["首页", "项目", "资产库", "发现"]);
           if (viewport.width < 768) await page.getByRole("button", { name: "收起工作区目录" }).click();
         }
         if (screen === "fabrics")

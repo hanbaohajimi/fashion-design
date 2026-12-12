@@ -17,6 +17,8 @@ export interface MeResponse {
 export interface SignInResponse {
   readonly ok: true;
   readonly projectId?: string;
+  readonly user?: AuthUser;
+  readonly showFeatureGuide?: true;
 }
 
 interface ErrorResponse {

@@ -15,7 +15,8 @@ export type ArchiveSection =
   | "projects"
   | "studio"
   | "fabrics"
-  | "assets";
+  | "assets"
+  | "trends";
 
 export function WorkspaceDirectoryToggle() {
   const { open, setOpen, compact, focused } = useWorkspaceChrome();
@@ -60,12 +61,13 @@ export function ArchiveNavigation({
     );
   };
   const link = (
-    id: "home" | "projects" | "assets",
+    id: "home" | "projects" | "assets" | "trends",
     label: string,
     href: string,
   ) => (
     <Link
       href={href}
+      prefetch={id === "trends" ? false : null}
       aria-current={
         current === id ||
         (id === "projects" && current === "studio")
@@ -135,6 +137,7 @@ export function ArchiveNavigation({
         {link("home", "首页", "/")}
         {link("projects", "项目", "/projects")}
         {link("assets", "资产库", "/assets")}
+        {link("trends", "发现", "/trends")}
       </nav>
       <div className={styles.account}>{account}</div>
     </aside>

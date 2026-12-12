@@ -40,8 +40,8 @@ test("项目库可以安全退出并返回登录页", async ({ page }) => {
   ).toHaveAttribute("aria-current", "page");
   await expect(
     workspaceNavigation.getByRole("link", { name: "发现", exact: true }),
-  ).toHaveCount(0);
-  await expect(workspaceNavigation.getByRole("link")).toHaveText(["首页", "项目", "资产库"]);
+  ).toHaveAttribute("href", "/trends");
+  await expect(workspaceNavigation.getByRole("link")).toHaveText(["首页", "项目", "资产库", "发现"]);
 
   await expect(
     page.getByRole("heading", { name: "还没有项目" }),

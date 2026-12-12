@@ -61,15 +61,15 @@ test("退役的实时试穿链接返回原项目画布", async ({ page }) => {
 });
 
 for (const width of [1440, 390]) {
-  test(`${width}px首页提供服装生成和试衣间快捷入口`, async ({
+  test(`${width}px首页快捷入口依次为试衣间和服装秀`, async ({
     page,
   }) => {
     await setup(page, width);
     await page.goto("/");
     const shortcuts = page.getByRole("region", { name: "创作快捷入口" });
-    await expect(shortcuts.getByRole("button")).toHaveText(["服装生成", "试衣间"]);
+    await expect(shortcuts.getByRole("button")).toHaveText(["试衣间", "服装秀"]);
     await expect(
-      shortcuts.getByRole("button", { name: "服装生成", exact: true }),
+      shortcuts.getByRole("button", { name: "服装秀", exact: true }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: /新建项目创作/ }).first(),
@@ -82,11 +82,15 @@ for (const width of [1440, 390]) {
       "首页",
       "项目",
       "资产库",
+      "发现",
     ]);
     await expect(
       page.getByRole("button", { name: "快速新建项目" }),
     ).toHaveCount(0);
     await expect(nav.getByRole("button")).toHaveCount(0);
+    await expect(
+      nav.getByRole("link", { name: "发现", exact: true }),
+    ).toHaveAttribute("href", "/trends");
     await mkdir("output/navigation-reorganization", { recursive: true });
     await page.screenshot({
       path: `output/navigation-reorganization/navigation-${width}.png`,

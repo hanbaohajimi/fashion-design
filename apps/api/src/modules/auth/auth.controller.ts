@@ -56,7 +56,7 @@ export class AuthController {
     @Headers("origin") origin: string | undefined,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
-  ): Promise<{ ok: true; projectId?: string; user?: User }> {
+  ): Promise<{ ok: true; projectId?: string; user?: User; showFeatureGuide?: true }> {
     try {
       this.authService.assertAllowedOrigin(origin);
       const parsed = authRequestSchema.safeParse(body);
@@ -83,14 +83,17 @@ export class AuthController {
           ? await this.authService.signInWithPassword(input.email, input.password)
           : await this.refreshFromCookie(request);
 
-      this.setSessionCookies(response, session);
       const projectId = await this.authService.getInitialProjectId(
         session.user.id,
       );
+      const showFeatureGuide = input.action === "password"
+        && await this.authService.claimLoginGuide(session.user.id);
+      this.setSessionCookies(response, session);
       return {
         ok: true,
         user: session.user,
         ...(projectId ? { projectId } : {}),
+        ...(showFeatureGuide ? { showFeatureGuide: true } : {}),
       };
     } catch (error) {
       if (error instanceof AuthFlowError) {

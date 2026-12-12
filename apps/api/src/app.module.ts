@@ -1,5 +1,6 @@
 import { StudioModule } from "./modules/studio/studio.module";
 import { FittingRoomModule } from "./modules/fitting-room/fitting-room.module";
+import { TrendsModule } from "./modules/trends/trends.module";
 import { ProjectGeneratedFilesModule } from "./modules/project-generated-files/project-generated-files.module";
 import { AssetLibraryModule } from "./modules/asset-library/asset-library.module";
 import { RunwayModule } from "./modules/runway/runway.module";
@@ -36,6 +37,7 @@ import { SlowApiInterceptor } from "./observability/slow-api.interceptor";
     SentryModule.forRoot(),
     StudioModule,
     FittingRoomModule,
+    TrendsModule,
     ProjectGeneratedFilesModule,
     AssetLibraryModule,
     RunwayModule,

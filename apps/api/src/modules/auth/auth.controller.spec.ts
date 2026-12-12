@@ -36,6 +36,7 @@ describe("authentication HTTP contract", () => {
     authenticate: vi.fn(),
     getUser: vi.fn(),
     getInitialProjectId: vi.fn(),
+    claimLoginGuide: vi.fn(),
     refreshSession: vi.fn(),
     revokeSession: vi.fn(),
     sendPasswordLink: vi.fn(),
@@ -135,9 +136,27 @@ describe("authentication HTTP contract", () => {
     expect(response.body).not.toHaveProperty("accessToken");
     expect(response.body).not.toHaveProperty("refreshToken");
     expect(response.body.projectId).toBe("project-first");
+    expect(response.body).not.toHaveProperty("showFeatureGuide");
     expect(response.headers["cache-control"]).toBe("private, no-store");
     expect(authService.signInWithPassword).toHaveBeenCalledWith(user.email, " 示例密码-13 ");
     expect(authService.sendPasswordLink).not.toHaveBeenCalled();
+  });
+
+  it("only offers the requested guide on the first successful password login", async () => {
+    const session = { accessToken: "access", refreshToken: "refresh", user };
+    authService.signInWithPassword.mockResolvedValue(session);
+    authService.refreshSession.mockResolvedValue(session);
+    authService.claimLoginGuide.mockResolvedValueOnce(true).mockResolvedValue(false);
+    const login = () => request(app.getHttpServer()).post("/auth/login").set("Origin", "http://localhost:3000");
+    const refresh = await login().set("Cookie", "fashion_refresh_token=refresh").send({ action: "refresh" }).expect(200);
+    expect(refresh.body).not.toHaveProperty("showFeatureGuide");
+    expect(authService.claimLoginGuide).not.toHaveBeenCalled();
+    const input = { action: "password", email: user.email, password: "example-password" };
+    const first = await login().send(input).expect(200);
+    expect(first.body.showFeatureGuide).toBe(true);
+    expect(authService.claimLoginGuide).toHaveBeenCalledWith(user.id);
+    const next = await login().send(input).expect(200);
+    expect(next.body).not.toHaveProperty("showFeatureGuide");
   });
 
   it("responds to invalid credentials without issuing cookies", async () => {
@@ -149,6 +168,7 @@ describe("authentication HTTP contract", () => {
       .send({ action: "password", email: user.email, password: "wrong-password" })
       .expect(401);
     expect(response.body).toMatchObject({ code: "INVALID_CREDENTIALS" });
+    expect(authService.claimLoginGuide).not.toHaveBeenCalled();
     expect(response.headers["set-cookie"]).toBeUndefined();
   });
 

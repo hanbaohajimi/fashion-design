@@ -6,6 +6,7 @@ import { useAuth } from "../../modules/auth/AuthProvider";
 import { FeatureGuideOverlay } from "./FeatureGuideOverlay";
 import { guidePageRoot, hasGuideBlocker, resolveGuideSteps } from "./guide-dom";
 import { guideSurfaceForPath, type ResolvedGuideStep } from "./guide-model";
+import { clearLoginGuide, hasLoginGuide } from "./login-guide";
 
 interface GuideRun {
   readonly id: number;
@@ -82,6 +83,7 @@ function FeatureGuideController({ controllerRef, onAvailable }: {
       }
       const steps = resolveGuideSteps(surface);
       if (!steps.length) {
+        if (hasLoginGuide(accountId)) return;
         stopWatching();
         publish(null);
         return;
@@ -94,6 +96,7 @@ function FeatureGuideController({ controllerRef, onAvailable }: {
         if (changed) publish({ ...active, steps, index, paused: false });
         return;
       }
+      if (hasLoginGuide(accountId)) clearLoginGuide();
       publish({ id: ++runSequence.current, accountId, routeKey, steps, index: 0, paused: false, closing: false });
     };
     const schedule = () => { if (alive && !frame) frame = requestAnimationFrame(inspect); };
@@ -133,6 +136,7 @@ function FeatureGuideController({ controllerRef, onAvailable }: {
         publish(null);
       },
     };
+    if (hasLoginGuide(accountId)) start();
     return () => {
       alive = false;
       stopWatching();

@@ -10,14 +10,14 @@ export const WORKSPACE_TOOL_GROUPS = STUDIO_GROUPS.map((group) => ({
     ...group.items,
   ],
 }));
-const imageShortcut = { value: "image", label: "服装生成", canvasEntry: "image" } as const;
+const runwayShortcut = { value: "runway", label: "服装秀", canvasEntry: "project-runway" } as const;
 const canvasShortcuts = [
-  imageShortcut,
-  { value: "runway", label: "服装秀", canvasEntry: "project-runway" },
+  { value: "image", label: "服装生成", canvasEntry: "image" },
+  runwayShortcut,
 ] as const;
 export const HOME_SHORTCUTS = [
-  imageShortcut,
   { value: "fitting-room", label: "试衣间" },
+  runwayShortcut,
 ] as const;
 export type HomeShortcut = (typeof HOME_SHORTCUTS)[number]["value"];
 export function canvasShortcut(value: string | null) {

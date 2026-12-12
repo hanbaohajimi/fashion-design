@@ -78,6 +78,7 @@ model User {
   auditLogs          AuditLog[]
   designDecisions    DesignAssetDecision[] @ignore
   ownedWorkspaces    Workspace[]
+  loginGuideRequest  LoginGuideRequest?
   styleRevisions StyleRevision[] @ignore
   studioDocuments StudioDocument[] @relation("StudioDocumentOwner")
   createdStudioDocuments StudioDocument[] @relation("StudioDocumentAuthor")
@@ -85,6 +86,13 @@ model User {
   studioMutations StudioMutation[]
 
   @@map("users")
+}
+
+model LoginGuideRequest {
+  userId String @id @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("login_guide_requests")
 }
 
 model AssetRating {
@@ -1578,4 +1586,43 @@ model StudioMutation {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([projectId, userId, requestKey])
   @@map("studio_mutations")
+}
+
+/// Annual report snapshots and their publication log are both append-only.
+/// The latest change for a year points to its active version.
+model TrendReportVersion {
+  year          Int
+  version       Int
+  content       Json
+  sha256        String   @db.VarChar(64)
+  authorId      String   @map("author_id")
+  note          String?
+  createdAt     DateTime @default(now()) @map("created_at")
+  activations   TrendReportChange[] @relation("TrendTarget")
+  replacements  TrendReportChange[] @relation("TrendPrevious")
+
+  @@id([year, version])
+  @@unique([year, sha256])
+  @@map("trend_report_versions")
+}
+
+enum TrendReportAction {
+  publish
+  rollback
+}
+
+model TrendReportChange {
+  id          Int               @id @default(autoincrement())
+  year        Int
+  fromVersion Int?              @map("from_version")
+  toVersion   Int               @map("to_version")
+  action      TrendReportAction
+  authorId    String            @map("author_id")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  previous    TrendReportVersion? @relation("TrendPrevious", fields: [year, fromVersion], references: [year, version], onDelete: Restrict, onUpdate: Restrict)
+  target      TrendReportVersion  @relation("TrendTarget", fields: [year, toVersion], references: [year, version], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([year, id])
+  @@index([year, toVersion])
+  @@map("trend_report_changes")
 }

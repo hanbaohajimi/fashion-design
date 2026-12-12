@@ -8,6 +8,7 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import cookieParser from "cookie-parser";
 
 import { AppModule } from "./app.module";
+import { TrendsService } from "./modules/trends/trends.service";
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -20,6 +21,11 @@ async function bootstrap(): Promise<void> {
 
   app.useBodyParser("json", { limit: "5mb" });
   app.use(cookieParser());
+  try {
+    await app.get(TrendsService).installBundled();
+  } catch (error) {
+    Logger.error("内置趋势报告初始化失败，请核对数据库迁移和报告文件。", error, "Trends");
+  }
   await app.listen(port, "0.0.0.0");
   Logger.log(`${PLATFORM_NAME} API 正在监听端口 ${port}`, "Bootstrap");
 }

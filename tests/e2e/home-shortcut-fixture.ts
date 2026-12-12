@@ -106,8 +106,8 @@ export async function prepareHomeShortcut(page: Page, width = 1440) {
       },
     }),
   );
-  await page.route(/\/api\/projects\/[^/]+\/runway\/shows$/, (route) =>
-    route.fulfill({ json: [] }),
+  await page.route(/\/api\/projects\/[^/]+\/runway\/shows\?[^/]*$/, (route) =>
+    route.fulfill({ json: { items: [], nextCursor: null } }),
   );
   await page.route(
     /\/api\/projects\/[^/]+\/canvas(?:\/initialize)?$/,

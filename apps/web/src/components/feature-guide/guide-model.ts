@@ -23,7 +23,7 @@ export const GUIDE_DEFINITIONS: Record<GuideSurface, GuideDefinition> = {
     surface: "home",
     steps: [
       { id: "create", anchors: ["home-create"], title: "从空白画布开始", description: "点击后创建一个未命名项目。进入画布后，点击左上角项目名称，在项目菜单中选择“重命名项目”。" },
-      { id: "shortcuts", anchors: ["home-shortcuts"], title: "用一个功能开始新项目", description: "选择服装生成或试衣间会创建项目并打开对应工具。要继续已有设计，请打开下方的项目。" },
+      { id: "shortcuts", anchors: ["home-shortcuts"], title: "用一个功能开始新项目", description: "选择服装秀或试衣间会创建项目并打开对应工具。要继续已有设计，请打开下方的项目。" },
       { id: "recent", anchors: ["home-recent"], title: "继续最近的设计", description: "这里显示最近更新的项目。点击项目进入画布，选择「全部项目」可搜索或管理项目。" },
     ],
   },
@@ -37,7 +37,7 @@ export const GUIDE_DEFINITIONS: Record<GuideSurface, GuideDefinition> = {
   projects: {
     surface: "projects",
     steps: [
-      { id: "navigation", anchors: ["projects-navigation"], title: "从这里找到各个工作区", description: "从目录可以打开首页、项目和资产库。试衣间和面料库在项目画布底部的“全部功能”中。" },
+      { id: "navigation", anchors: ["projects-navigation"], title: "从这里找到各个工作区", description: "从目录可以打开首页、项目和资产库，点击「发现」阅读时尚趋势报告。试衣间和面料库在项目画布底部的“全部功能”中。" },
       { id: "create", anchors: ["projects-create"], title: "为设计创建一个项目", description: "一个项目可以集中保存参考素材、设计想法和生成方案。在这里新建，之后可以随时重命名。" },
       { id: "search", anchors: ["projects-search"], title: "找回之前的设计", description: "按项目名称搜索，或切换进行中与已归档项目。归档的项目仍可恢复。" },
     ],
@@ -82,7 +82,7 @@ export function guideStepCopy(
   },
 ): Pick<GuideStep, "title" | "description"> {
   if (step.id === "navigation" && metadata.variant === "collapsed") {
-    return { title: step.title, description: "点击这里展开目录，访问首页、项目和资产库。试衣间和面料库在项目画布底部的“全部功能”中。" };
+    return { title: step.title, description: "点击这里展开目录，访问首页、项目和资产库，或点击「发现」阅读时尚趋势报告。试衣间和面料库在项目画布底部的“全部功能”中。" };
   }
   if (surface === "workspace" && step.id === "assistant") {
     let description = step.description;

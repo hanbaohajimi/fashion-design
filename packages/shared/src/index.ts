@@ -226,3 +226,4 @@ export * from "./generation-image-sources";
 export * from "./workflow-execution-result";
 export * from "./workflow-execution-progress";
 export * from "./auth";
+export * from "./trend-report";
