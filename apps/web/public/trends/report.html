@@ -64,6 +64,15 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 
 /* ---------- HERO ---------- */
 .hero{padding:150px 0 70px;position:relative}
+/* 首页底色：取自 2026 色卡的淡黄、淡绿、淡蓝三色，横向绿→蓝、纵向落到淡黄与白 */
+.hero::before{
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;opacity:.62;
+  background:
+    radial-gradient(58% 44% at 12% 96%, rgba(248,248,188,.95) 0%, rgba(248,248,188,0) 74%),
+    linear-gradient(180deg, rgba(255,255,255,.04) 0%, rgba(255,255,255,.46) 48%, rgba(255,255,255,.92) 82%, #fff 100%),
+    linear-gradient(101deg, #A4D9BB 0%, #A7DBC7 28%, #A6DCEC 64%, #A6DDFB 100%);
+}
+.hero>.wrap{position:relative;z-index:1}
 .hero .year{
   font-family:var(--serif);font-size:clamp(90px,17vw,240px);line-height:.82;letter-spacing:-.04em;
   color:var(--ink);margin:26px 0 0;font-weight:400;
@@ -84,6 +93,49 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   color:rgba(255,255,255,.92);opacity:0;transition:opacity .4s;white-space:nowrap
 }
 .band div:hover span{opacity:1}
+
+/* ---------- SHELF（首页下方：权威报告立体书） ---------- */
+.shelf{padding:72px 0 6px;background:#fff}
+.shelf-head{display:flex;align-items:center;gap:16px;font-size:11px;letter-spacing:.2em;color:var(--ink3);font-weight:600}
+.shelf-head::after{content:"";flex:1;height:1px;background:var(--line)}
+.books{display:flex;align-items:flex-end;justify-content:center;margin-top:36px;padding:12px 6px 22px;
+  perspective:1200px;overflow-x:auto;scrollbar-width:none;position:relative}
+.books::-webkit-scrollbar{display:none}
+.books::after{
+  content:"";position:absolute;left:50%;bottom:8px;width:min(720px,86%);height:18px;transform:translateX(-50%);
+  background:radial-gradient(50% 100% at 50% 50%,rgba(30,28,26,.13),rgba(30,28,26,0) 72%);
+  filter:blur(3px);pointer-events:none;
+}
+.book{
+  position:relative;flex:0 0 auto;width:160px;height:var(--h,196px);margin-left:-30px;
+  border-radius:3px 7px 7px 3px;text-decoration:none;color:#fff;
+  background:linear-gradient(145deg,var(--b1),var(--b2));
+  box-shadow:-14px 16px 28px rgba(30,28,26,.17), inset 5px 0 10px rgba(0,0,0,.18), inset -3px 0 0 rgba(255,255,255,.26);
+  transform:rotateY(-18deg) rotateZ(var(--tilt,-1deg)) translateY(var(--lift,0));
+  transform-origin:left center;
+  transition:transform .45s cubic-bezier(.2,.8,.2,1), box-shadow .45s;
+}
+.book:first-child{margin-left:0}
+.book:focus-visible{outline:2px solid var(--ink);outline-offset:4px}
+.book:hover,.book:focus-visible{
+  transform:rotateY(-4deg) rotateZ(0) translateY(calc(var(--lift,0) - 12px));
+  box-shadow:-8px 26px 42px rgba(30,28,26,.23), inset 5px 0 10px rgba(0,0,0,.16), inset -3px 0 0 rgba(255,255,255,.34);
+  z-index:6;
+}
+.book::before{
+  content:"";position:absolute;left:0;top:0;bottom:0;width:13px;border-radius:3px 0 0 3px;
+  background:linear-gradient(90deg,rgba(0,0,0,.34),rgba(255,255,255,.18) 42%,rgba(0,0,0,.10));
+  box-shadow:inset -2px 0 3px rgba(0,0,0,.22);
+}
+.book::after{
+  content:"";position:absolute;right:-5px;top:3px;bottom:3px;width:5px;border-radius:0 2px 2px 0;
+  background:repeating-linear-gradient(180deg,#F7F3EC 0 2px,#E6DFD3 2px 3px);
+  box-shadow:1px 0 3px rgba(0,0,0,.16);
+}
+.bk-in{position:absolute;inset:0;padding:16px 28px 15px 24px;display:flex;flex-direction:column;justify-content:space-between;
+  border-radius:3px 7px 7px 3px;background:linear-gradient(120deg,rgba(255,255,255,.10),rgba(255,255,255,0) 46%)}
+.bk-org{font-size:8.5px;letter-spacing:.16em;text-transform:uppercase;opacity:.82;line-height:1.5}
+.bk-title{font-family:var(--serif);font-size:13px;line-height:1.36;font-weight:600;text-shadow:0 1px 0 rgba(0,0,0,.16)}
 
 /* ---------- HERO QUOTES ---------- */
 .lede{margin:46px 0 0;max-width:880px}
@@ -170,6 +222,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .legend-list b{font-family:var(--serif);font-size:14px;color:var(--ink);min-width:24px}
 .hint{margin-top:22px;font-size:12px;color:var(--ink3);line-height:1.9}
 .hint kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:1px 6px;font-size:11px;font-family:var(--sans)}
+.compass.mood #filters,.compass.mood .filters h4{display:none}
+.compass.mood .legend-list{margin-top:0}
 
 /* ---------- SEASON RAIL ---------- */
 .rail-sec{position:relative}
@@ -198,6 +252,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .chip:hover{transform:translateY(-2px);background:var(--p-main);color:#fff}
 .p-meta{margin-top:30px;padding-top:18px;border-top:1px solid rgba(0,0,0,.08);font-size:11.5px;letter-spacing:.08em;color:var(--ink3);display:flex;gap:20px;flex-wrap:wrap}
 .p-meta b{color:var(--ink);font-weight:600}
+.p-mood{margin-top:26px;padding-top:18px;border-top:1px dashed rgba(0,0,0,.14)}
+.p-mood-k{font-size:10px;letter-spacing:.22em;color:var(--p-deep);font-weight:700}
+.p-mood-line{margin:8px 0 0;font-size:14px;color:var(--ink);line-height:1.75}
+.p-mood-words{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:12px;font-size:12px;color:var(--ink3)}
+.p-mood-words b{font-weight:600;color:var(--ink);margin-right:4px}
 
 .look{position:relative;background:#fff;border:1px solid var(--p-tint);padding:14px;
   box-shadow:10px 10px 0 -1px var(--p-soft), 10px 10px 0 0 var(--p-tint);transition:transform .5s,box-shadow .5s}
@@ -321,16 +380,18 @@ table.gap td:first-child{color:var(--ink);font-weight:600}
 /* ---------- RANK ---------- */
 .rank-grid{display:grid;grid-template-columns:1.1fr .9fr 1fr;gap:1px;background:var(--line);
   border:1px solid var(--line);margin-top:34px}
-.rank-col{background:#fff;padding:30px 28px}
-.rank-col h4{margin:0 0 6px;font-size:13px;font-weight:600;letter-spacing:.02em}
-.rank-col .rc-sub{font-size:12px;color:var(--ink3);letter-spacing:.08em;margin-bottom:18px}
-.rrow{display:grid;grid-template-columns:18px 86px 1fr 30px;align-items:center;gap:10px;padding:9px 0;
+.rank-col{background:#fff;padding:34px 30px}
+.rank-col h4{margin:0 0 7px;font-size:15.5px;font-weight:600;letter-spacing:.02em}
+.rank-col .rc-sub{font-size:13px;color:var(--ink3);letter-spacing:.08em;margin-bottom:20px}
+.rrow{display:grid;grid-template-columns:22px 100px 1fr 42px;align-items:center;gap:12px;padding:12px 0;
   border-top:1px solid var(--line)}
-.rrow .rk{font-family:var(--serif);font-size:12px;color:var(--ink3)}
-.rrow .nm{font-size:14.5px;color:var(--ink);white-space:nowrap}
-.rrow .bar{height:4px;background:var(--paper2);border-radius:2px;overflow:hidden}
-.rrow .bar i{display:block;height:100%;background:var(--ink);opacity:.82}
-.rrow .val{font-family:var(--serif);font-size:13px;color:var(--ink3);text-align:right}
+.rrow .rk{font-family:var(--serif);font-size:13.5px;color:var(--ink3)}
+.rrow .nm{font-size:16.5px;color:var(--ink);white-space:nowrap}
+.rrow .bar{height:8px;background:var(--paper2);border-radius:4px;overflow:hidden}
+.rrow .bar i{display:block;height:100%;border-radius:4px;background:var(--ink);opacity:.82}
+.rrow.top .bar i{opacity:1}
+.rrow.top .nm{font-weight:600}
+.rrow .val{font-family:var(--serif);font-size:15.5px;color:var(--ink2);text-align:right}
 .rank-note{margin-top:20px;font-size:12.5px;color:var(--ink3);line-height:1.9}
 
 /* ---------- COLOR SWATCH (drawer) ---------- */
@@ -353,10 +414,12 @@ table.gap td:first-child{color:var(--ink);font-weight:600}
 .budget td{padding:12px 0;border-bottom:1px solid var(--line);color:var(--ink2)}
 .budget td:last-child{text-align:right;font-family:var(--serif)}
 .budget tr:last-child td{font-weight:600;color:var(--ink);border-bottom:0}
-.src-list{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line);margin-top:36px}
-.src-list a{background:#fff;padding:18px 20px;text-decoration:none;font-size:12.5px;color:var(--ink2);transition:.3s;display:block}
-.src-list a:hover{background:var(--paper2);color:var(--ink)}
-.src-list span{display:block;font-size:10.5px;color:var(--ink3);margin-top:4px;letter-spacing:.08em}
+.src-list{margin-top:36px;border-top:1px solid var(--line)}
+.src-group{display:grid;grid-template-columns:112px 1fr;gap:8px 28px;align-items:start;padding:26px 0;border-bottom:1px solid var(--line)}
+.src-group h4{margin:3px 0 0;font-size:13px;font-weight:600;color:var(--ink3)}
+.src-links{display:flex;flex-wrap:wrap;gap:12px 34px}
+.src-links a{font-size:14.5px;line-height:1.7;color:var(--ink2);text-decoration:none;border-bottom:1px solid transparent;transition:.25s}
+.src-links a:hover{color:var(--ink);border-color:var(--ink)}
 
 footer{border-top:1px solid var(--line);margin-top:90px;padding:44px 0 60px;font-size:12px;color:var(--ink3)}
 footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
@@ -409,7 +472,6 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
 .arrow{display:grid;place-items:center;color:var(--ink3)}
 .wquote{font-size:13px;line-height:1.9;color:var(--ink2);margin:0}
 .wquote a{display:inline-block;margin-top:8px;font-size:11px;color:var(--ink3);text-decoration:none;border-bottom:1px solid var(--line)}
-.metal{display:flex;flex-wrap:wrap;gap:10px 26px;margin-top:44px;padding-top:20px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink3);letter-spacing:.04em}
 
 @media (max-width:1080px){
   .note-block{grid-template-columns:1fr;gap:26px}
@@ -421,6 +483,8 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
 }
 
 /* ---------- PLATFORMS ---------- */
+.plats-role{margin:-16px 0 6px;font-size:15px;line-height:1.9;color:var(--ink2)}
+.plats-role b{color:var(--ink);font-weight:600}
 .macro{display:flex;align-items:baseline;gap:22px;flex-wrap:wrap;padding:26px 0;
   border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:28px}
 .macro b{font-family:var(--serif);font-size:46px;line-height:1;font-weight:400}
@@ -440,8 +504,6 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
 .pnote{font-size:14.5px;line-height:1.9;color:var(--ink2);margin:0 0 18px;flex:1}
 .psrc{font-size:12px;color:var(--ink3);text-decoration:none;border-top:1px solid var(--line);padding-top:12px}
 .psrc:hover{color:var(--ink)}
-.plats-note{margin-top:24px;font-size:12.5px;color:var(--ink3);line-height:1.9}
-.plats-note b{color:var(--ink2);font-weight:600}
 
 @media (max-width:1080px){
   .plats{grid-template-columns:1fr}
@@ -470,13 +532,13 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
   .dim-grid{grid-template-columns:1fr 1fr}
   .sell,.chart-grid{grid-template-columns:1fr}
   .pipe{grid-template-columns:1fr 1fr}
-  .src-list{grid-template-columns:1fr 1fr}
   .nav .links{display:none}
   .rail-ui{bottom:auto;top:18px;right:18px}
 }
 @media (max-width:640px){
   .wrap{padding:0 20px}
-  .dim-grid,.pipe,.src-list{grid-template-columns:1fr}
+  .dim-grid,.pipe{grid-template-columns:1fr}
+  .src-group{grid-template-columns:1fr;gap:8px}
   .hero{padding-top:120px}
   .band{height:52px}
   .look-bar{flex-wrap:wrap}
@@ -487,6 +549,11 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
   .stat-row .d{display:none}
   .rail-ui{top:auto;bottom:-6px;right:20px}
   .chart-grid[style]{grid-template-columns:1fr!important}
+  .book{width:128px;height:168px;margin-left:-22px}
+  .bk-title{font-size:11px}
+  .bk-org{font-size:7.5px}
+  .bk-in{padding:12px 16px 11px 16px}
+  .books{justify-content:flex-start;padding-left:10px}
 }
 @media (max-height:940px) and (min-width:1081px){
   .panel{padding:26px clamp(24px,5vw,72px)}
@@ -548,6 +615,33 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
   </div>
 </header>
 
+<!-- ================= SHELF ================= -->
+<section class="shelf" aria-label="权威报告">
+  <div class="wrap">
+    <div class="shelf-head">权威报告</div>
+    <div class="books">
+      <a class="book" style="--b1:#1F5E5A;--b2:#2E7A72;--tilt:-2.5deg;--lift:0px;--h:200px" href="https://www.mckinsey.com/industries/retail/our-insights/state-of-fashion" target="_blank" rel="noopener noreferrer" aria-label="McKinsey × BoF State of Fashion 2026（外部链接）">
+        <span class="bk-in"><span class="bk-org">McKinsey × BoF</span><span class="bk-title">State of<br>Fashion 2026</span></span>
+      </a>
+      <a class="book" style="--b1:#7A3B34;--b2:#9E5549;--tilt:1.5deg;--lift:10px;--h:188px" href="https://www.cntac.org.cn/zixun/hangye/202610/t20261022_4424648.html" target="_blank" rel="noopener noreferrer" aria-label="中国服装协会 2026 理事会报告（外部链接）">
+        <span class="bk-in"><span class="bk-org">中国服装协会</span><span class="bk-title">2026 理事会<br>报告</span></span>
+      </a>
+      <a class="book" style="--b1:#6E7A3E;--b2:#8E9A55;--tilt:-1.2deg;--lift:3px;--h:204px" href="https://heuritech.com/articles/fall-winter-2026-trends/" target="_blank" rel="noopener noreferrer" aria-label="Heuritech FW26 Trend Calendar（外部链接）">
+        <span class="bk-in"><span class="bk-org">Heuritech</span><span class="bk-title">FW26<br>Trend Calendar</span></span>
+      </a>
+      <a class="book" style="--b1:#3E4A66;--b2:#5A6A8C;--tilt:2deg;--lift:14px;--h:192px" href="https://www.euromonitor.com/newsroom/press-releases/march-2026/sportswear-outpaces-apparel-market" target="_blank" rel="noopener noreferrer" aria-label="Euromonitor 2026 全球服装与鞋类市场报告（外部链接）">
+        <span class="bk-in"><span class="bk-org">Euromonitor</span><span class="bk-title">Apparel &<br>Footwear 2026</span></span>
+      </a>
+      <a class="book" style="--b1:#8A6A2F;--b2:#B08A44;--tilt:-1.8deg;--lift:2px;--h:198px" href="https://www.bain.com/about/media-center/press-releases/2026/global-luxury-holds-steady-at-1.5-trillion-as-experiences-and-new-consumer-priorities-reshape-growth-bain-company" target="_blank" rel="noopener noreferrer" aria-label="Bain × Altagamma 全球奢侈品研究 2026（外部链接）">
+        <span class="bk-in"><span class="bk-org">Bain × Altagamma</span><span class="bk-title">Global<br>Luxury 2026</span></span>
+      </a>
+      <a class="book" style="--b1:#5A3A55;--b2:#7B5373;--tilt:1.2deg;--lift:8px;--h:184px" href="https://www.wgsn.com/en/blog" target="_blank" rel="noopener noreferrer" aria-label="WGSN Top Trends 2026（外部链接）">
+        <span class="bk-in"><span class="bk-org">WGSN</span><span class="bk-title">Top Trends<br>2026</span></span>
+      </a>
+    </div>
+  </div>
+</section>
+
 <hr class="rule">
 
 <!-- ================= COMPASS ================= -->
@@ -564,6 +658,7 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
         <div class="modes" id="modes">
           <button class="on" data-mode="trend">趋势结构词</button>
           <button data-mode="hot">搜索热词</button>
+          <button data-mode="mood">情绪词</button>
         </div>
         <canvas id="cloud" aria-label="四季趋势词云"></canvas>
       </div>
@@ -588,7 +683,7 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
         </div>
 
         <p class="hint">
-          悬停看信号强度与热度指数<br>
+          悬停看强度与热度指数<br>
           点击词条 → 调出原文摘录<br>
           键盘 <kbd>←</kbd> <kbd>→</kbd> 切换四季
         </p>
@@ -657,14 +752,10 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
       <div class="kicker">05 / SELL-THROUGH</div>
       <h2 class="sec-title">平台年度销售数据</h2>
     </div>
+    <p class="plats-role">四个平台各司其职：<b>天猫</b>是成交主盘，<b>抖音</b>负责内容爆发，<b>小红书</b>做种草与搜索，<b>得物</b>守着垂类人群。</p>
 
     <div class="macro"></div>
     <div class="plats"></div>
-
-    <div class="plats-note">
-      各平台口径不同：天猫为成交额口径、抖音为支付与成交口径、得物为平台购买数据、小红书为站内搜索与阅读量。
-      <b>不同平台的数字不可相加，也不可直接同比。</b>所有数值均可在对应链接中回溯。
-    </div>
   </div>
 </section>
 
@@ -690,7 +781,6 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
       <h2 class="sec-title">主要信源</h2>
     </div>
     <div class="src-list"></div>
-    <div class="metal"></div>
   </div>
 </section>
 
@@ -698,7 +788,6 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
   <div class="wrap fr">
     <div></div>
     <div>按季分栏 · 产业链 · 中 / 外双板块</div>
-    <div></div>
   </div>
 </footer>
 
@@ -757,7 +846,6 @@ function imagePath(file){
   return '/trends/2026/' + file;
 }
 function bindReport(){
-  const stamp = date.replaceAll('-', '.');
   document.title = title;
   $('.brand b').textContent = year;
   $('.hero .kicker').textContent = 'ANNUAL TREND REPORT · ' + year + ' · CN / GLOBAL';
@@ -789,15 +877,13 @@ function bindReport(){
       <p class="pnote">${esc(p.note)}</p>
       <a class="psrc" href="${link(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.src)} ↗</a>
     </article>`).join('');
-  $('.src-list').innerHTML = sources.map(s=>`
-    <a href="${link(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}<span>${esc(s.src)}</span></a>`).join('');
-  $('.metal').innerHTML = `
-    <span>时间口径 ${esc(year)} 自然年 · 春夏 / 秋冬双季轴</span>
-    <span>语料 ${esc(articleCount)} 篇</span>
-    <span>关键词 ${TERMS.length}</span>
-    <span>更新 ${esc(stamp)}</span>`;
+  $('.src-list').innerHTML = SOURCE_TIERS.map(tier=>{
+    const items = sources.filter(s=>sourceTier(s.url) === tier.key);
+    if(!items.length) return '';
+    return `<div class="src-group"><h4>${tier.label}</h4><div class="src-links">${items.map(s=>`
+      <a href="${link(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>`).join('')}</div></div>`;
+  }).join('');
   $('footer .fr div:first-child').textContent = title + ' · ' + edition;
-  $('footer .fr div:last-child').textContent = '生成于 ' + stamp;
 }
 
 const hotWeights = TAGS.global.map(([,w])=>w);
@@ -808,6 +894,43 @@ const HOT_TERMS = TAGS.global.map(([en,v],i)=>({
 }));
 
 const HOTCOL = ['#A83C34','#4C6E92','#5E7A50','#8A5A26'];
+
+// 编辑层数据：借小红书情绪白皮书的语汇，按本报告四季叙事重新匹配。
+// 随模板发布；后续若要纳入版本化报告，可迁到 2026.json 并补 schema 字段。
+const MOOD_TERMS = [
+  {t:'期待感', en:'ANTICIPATION', s:0, dim:'mood', w:92, n:92},
+  {t:'爱意',   en:'AFFECTION',    s:0, dim:'mood', w:84, n:86},
+  {t:'愉悦感', en:'DELIGHT',      s:0, dim:'mood', w:76, n:78},
+  {t:'解脱感', en:'RELIEF',       s:0, dim:'mood', w:66, n:70},
+  {t:'松弛感', en:'EASE',         s:1, dim:'mood', w:94, n:94},
+  {t:'自信',   en:'CONFIDENCE',   s:1, dim:'mood', w:84, n:84},
+  {t:'释放感', en:'RELEASE',      s:1, dim:'mood', w:74, n:76},
+  {t:'探触感', en:'TACTILITY',    s:1, dim:'mood', w:64, n:66},
+  {t:'掌控感', en:'CONTROL',      s:2, dim:'mood', w:90, n:90},
+  {t:'知足感', en:'CONTENTMENT',  s:2, dim:'mood', w:82, n:84},
+  {t:'欣赏感', en:'APPRECIATION', s:2, dim:'mood', w:72, n:72},
+  {t:'接纳感', en:'ACCEPTANCE',   s:3, dim:'mood', w:92, n:92},
+  {t:'归属感', en:'BELONGING',    s:3, dim:'mood', w:80, n:80},
+  {t:'安定感', en:'STABILITY',    s:3, dim:'mood', w:72, n:74},
+];
+const SEASON_MOOD = [
+  {line:'把「想被看见」的期待，穿成轻盈的一层。', words:['期待感','爱意','愉悦感']},
+  {line:'白天通勤、夜里出门，一件衣服切换两种状态。', words:['松弛感','自信','释放感']},
+  {line:'把重量减下来，把掌控感穿出来。', words:['掌控感','知足感','欣赏感']},
+  {line:'先安顿自己，再走进人群。', words:['接纳感','归属感','安定感']},
+];
+
+const SOURCE_TIERS = [
+  {key:'institution', label:'机构'},
+  {key:'platform', label:'平台'},
+  {key:'media', label:'媒体'},
+];
+function sourceTier(url){
+  const host = new URL(url).hostname;
+  if(/pantone|wgsn|cntac|mofcom|stats\.gov|mckinsey|bain|bcg|deloitte|euromonitor|heuritech/i.test(host)) return 'institution';
+  if(/lyst|tmall|douyin|dewu|xiaohongshu|jd\.com|taobao/i.test(host)) return 'platform';
+  return 'media';
+}
 
 const $ = (s,r=document)=>r.querySelector(s);
 const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
@@ -999,7 +1122,13 @@ function lookSVG(kind, c){
 
 function buildPanels(){
   const rail = $('#rail');
-  rail.innerHTML = SEASONS.map((s,i)=>`
+  rail.innerHTML = SEASONS.map((s,i)=>{
+    const mood = SEASON_MOOD[i] || {line:'', words:[]};
+    const moodWords = mood.words.map(name=>{
+      const term = MOOD_TERMS.find(x=>x.t === name);
+      return `<span><b>${esc(name)}</b>${term ? term.n : ''}</span>`;
+    }).join('');
+    return `
     <article class="panel" id="season-${i}" style="--p-main:${s.main};--p-soft:${s.soft};--p-deep:${s.deep};--p-tint:${s.tint};--p-accent:${s.accent}">
       <div>
         <div class="p-num">0${i+1}</div>
@@ -1012,6 +1141,11 @@ function buildPanels(){
           <span>发布季 <b>${esc(s.season)}</b></span>
           <span>穿着季 <b>${esc(year)} ${esc(s.cn)}</b></span>
           <span>关键词 <b>${TERMS.filter(t=>t.s === i).length}</b></span>
+        </div>
+        <div class="p-mood">
+          <span class="p-mood-k">情绪任务</span>
+          <p class="p-mood-line">${esc(mood.line)}</p>
+          <div class="p-mood-words">${moodWords}</div>
         </div>
       </div>
 
@@ -1040,7 +1174,8 @@ function buildPanels(){
           <a href="${link(s.quote.u)}" target="_blank" rel="noopener noreferrer">${esc(s.quote.s)} ↗</a>
         </div>
       </div>
-    </article>`).join('');
+    </article>`;
+  }).join('');
 
   // dots
   $('#dots').innerHTML = SEASONS.map((s,i)=>`<button data-i="${i}" class="${i===0?'on':''}" aria-label="第 ${i+1} 季"></button>`).join('');
@@ -1154,7 +1289,8 @@ function layoutCloud(){
   const rnd = mulberry32(20261124);
   const placed = [];
   const hot = cloudState.mode === 'hot';
-  const src = hot ? HOT_TERMS : TERMS;
+  const mood = cloudState.mode === 'mood';
+  const src = hot ? HOT_TERMS : mood ? MOOD_TERMS : TERMS;
   const order = [...src].sort((a,b)=>b.w-a.w);
 
   for(const term of order){
@@ -1201,7 +1337,8 @@ function drawCloud(){
   const {ctx, words, hover} = cloudState;
   if(!ctx) return;
   const hot = cloudState.mode === 'hot';
-  const dim = hot ? 'all' : cloudState.dim;
+  const mood = cloudState.mode === 'mood';
+  const dim = (hot || mood) ? 'all' : cloudState.dim;
   ctx.clearRect(0,0,CANVAS,CANVAS);
 
   if(!hot){
@@ -1217,7 +1354,7 @@ function drawCloud(){
       const mid = (a0+a1)/2;
       ctx.fillStyle = darken(SEASONS[i].main,.3);
       ctx.textAlign='center'; ctx.textBaseline='middle';
-      ctx.font = '700 13px "PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.font = '700 15px "PingFang SC","Microsoft YaHei",sans-serif';
       ctx.fillText(SEASONS[i].cn, CX+Math.cos(mid)*(R+26), CY+Math.sin(mid)*(R+26));
     });
     ctx.restore();
@@ -1257,7 +1394,7 @@ function drawCloud(){
   ctx.fillText(String(year), CX, CY-4);
   ctx.fillStyle = '#8E8781';
   ctx.font = '600 8px "PingFang SC", sans-serif';
-  ctx.fillText(hot ? 'H O T' : 'T R E N D', CX, CY+18);
+  ctx.fillText(hot ? 'H O T' : mood ? 'M O O D' : 'T R E N D', CX, CY+18);
   ctx.restore();
 
   // words
@@ -1298,7 +1435,7 @@ function initCloud(){
   }
   function pick(e){
     const {x,y} = toCanvas(e);
-    const effDim = cloudState.mode === 'hot' ? 'all' : cloudState.dim;
+    const effDim = cloudState.mode === 'hot' || cloudState.mode === 'mood' ? 'all' : cloudState.dim;
     for(let i=cloudState.words.length-1;i>=0;i--){
       const p = cloudState.words[i];
       if(effDim !== 'all' && p.term.dim !== effDim) continue;
@@ -1321,7 +1458,9 @@ function initCloud(){
       if(p){
         const meta = p.term.dim === 'hot'
           ? `<i>${esc(p.term.en)} · 热度指数 ${esc(p.term.n)}</i>点击查看原文`
-          : `<i>${esc(p.term.en)} · 信号强度 ${esc(p.term.n)}</i>点击查看原文`;
+          : p.term.dim === 'mood'
+            ? `<i>${esc(p.term.en)} · 情绪强度 ${esc(p.term.n)}</i>点击查看本季原文`
+            : `<i>${esc(p.term.en)} · 信号强度 ${esc(p.term.n)}</i>点击查看原文`;
         showTip(e.clientX, e.clientY, `<b>${esc(p.term.t)}</b>${meta}`);
       } else hideTip();
     });
@@ -1351,6 +1490,7 @@ function initModes(){
       $$('#modes button').forEach(x=>x.classList.remove('on'));
       b.classList.add('on');
       cloudState.mode = b.dataset.mode;
+      document.getElementById('compass').classList.toggle('mood', b.dataset.mode === 'mood');
       layoutCloud();
       drawCloud();
     };
@@ -1560,7 +1700,7 @@ function buildRank(){
       ${col.items.map(([nm, v], i) => {
         const g = RANK_GRADS[(i + ci) % RANK_GRADS.length];
         return `
-        <div class="rrow">
+        <div class="rrow${i < 3 ? ' top' : ''}">
           <span class="rk">${String(i + 1).padStart(2, '0')}</span>
           <span class="nm">${esc(nm)}</span>
           <span class="bar"><i style="width:${v}%;background:linear-gradient(90deg,${g[0]},${g[1]})"></i></span>
@@ -1615,7 +1755,7 @@ function markTerm(text, term){
 
 function openDrawer(t){
   const canonical = t === '度假场景' ? '度假' : t === '雕塑肩' ? '雕塑肩线' : t;
-  const term = TERMS.find(x=>x.t === canonical) || HOT_TERMS.find(x=>x.t === t);
+  const term = TERMS.find(x=>x.t === canonical) || HOT_TERMS.find(x=>x.t === t) || MOOD_TERMS.find(x=>x.t === t);
   const ex = EXCERPTS.find(e=>e.zh.includes(canonical)) || EXCERPTS.find(e=>e.tags.includes(canonical));
   const palette = Object.hasOwn(COLOR_DEFS, canonical) ? COLOR_DEFS[canonical] : null;
   let zh, src, url, note = '';
@@ -1624,7 +1764,9 @@ function openDrawer(t){
   } else if(term && term.dim !== 'hot') {
     const season = SEASONS[term.s];
     zh = season.quote.t; src = season.quote.s; url = season.quote.u;
-    note = '该词暂无独立长句摘录，以下为同一季的参考引文。';
+    note = term.dim === 'mood'
+      ? '情绪词来自本站对四季叙事的归并，以下为该季的媒体引文。'
+      : '该词暂无独立长句摘录，以下为同一季的参考引文。';
   } else {
     note = '该搜索词暂无独立引文。';
   }
