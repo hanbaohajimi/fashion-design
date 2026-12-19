@@ -26,6 +26,16 @@ it("尚无设计图的项目使用真实画布对象数", () => {
     onRename={vi.fn()} onDelete={vi.fn()} onArchive={vi.fn()} onDuplicate={vi.fn()} onRestore={vi.fn()} />);
   expect(screen.getByText("3 个画布对象")).toBeTruthy();
   expect(screen.queryByText("空项目")).toBeNull();
+  expect(screen.queryByRole("img")).toBeNull();
+});
+it("真实封面和加载失败提示均可按项目名识别", () => {
+  render(<ProjectCard project={{ ...project, coverUrl: "/project-cover" }} index={0} duplicating={false}
+    onRename={vi.fn()} onDelete={vi.fn()} onArchive={vi.fn()} onDuplicate={vi.fn()} onRestore={vi.fn()} />);
+  const name = "原有设计项目 封面";
+  const cover = screen.getByRole("img", { name });
+  expect(cover.getAttribute("src")).toBe("/project-cover");
+  fireEvent.error(cover);
+  expect(screen.getByRole("img", { name }).textContent).toBe("图片暂时无法加载");
 });
 function setup(onRename = vi.fn(async () => {})) {
   render(

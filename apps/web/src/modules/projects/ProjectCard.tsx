@@ -147,7 +147,7 @@ export function ProjectCard({
       }`}
     >
       <div className={styles.projectCover} data-has-cover={project.coverUrl ? "true" : undefined}>
-        {project.coverUrl ? <ImagePreview src={project.coverUrl} alt="" retryable={false} />
+        {project.coverUrl ? <ImagePreview src={project.coverUrl} alt={`${project.name} 封面`} retryable={false} />
           : <span className={styles.coverFallback} aria-hidden="true">▱</span>}
       </div>
 
