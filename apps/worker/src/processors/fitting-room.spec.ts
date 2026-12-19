@@ -17,7 +17,10 @@ describe("试衣间转台队列", () => {
     id: "test-orbit", status: "queued", prompt: "完整环绕一周", frontAssetId: "front-1", frontObjectKey: "private/front.png",
     providerTaskId: null, submittedAt: null, pollAfter: null, updatedAt: new Date(),
   };
-  const db = { fittingOrbit: { findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }) } };
+  const db = {
+    $queryRaw: vi.fn(),
+    fittingOrbit: { findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+  };
   const storage = { get: vi.fn(), put: vi.fn(), delete: vi.fn() };
   const video = { submit: vi.fn(), submitWan: vi.fn(), retrieve: vi.fn(), download: vi.fn() };
   const queue = { add: vi.fn() };
@@ -31,7 +34,8 @@ describe("试衣间转台队列", () => {
   }
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    db.fittingOrbit.updateMany.mockResolvedValue({ count: 1 });
     storage.get.mockResolvedValue(Buffer.from("private-front"));
     db.fittingOrbit.findFirst.mockResolvedValue(orbit);
   });
@@ -63,6 +67,51 @@ describe("试衣间转台队列", () => {
     expect(storage.put).toHaveBeenCalledWith("fitting-room/orbits/test-orbit/source.mp4", Buffer.from("video"), "video/mp4");
     expect(db.fittingOrbit.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: "processing", videoKey: "fitting-room/orbits/test-orbit/source.mp4" }),
+    }));
+  });
+
+  it("视频文件暂时返回 404 时继续轮询同一任务，下载成功后再处理", async () => {
+    const polling = { ...orbit, status: "polling", providerTaskId: "provider-1", submittedAt: new Date() };
+    db.fittingOrbit.findFirst.mockResolvedValue(polling);
+    video.retrieve.mockResolvedValueOnce({ status: "succeeded", videoUrl: "https://cdn.amux.ai/first" })
+      .mockResolvedValueOnce({ status: "succeeded", videoUrl: "https://cdn.amux.ai/second" });
+    video.download.mockRejectedValueOnce(new AmuxVideoError("无法读取供应商视频文件", 404))
+      .mockResolvedValueOnce(Buffer.from("video"));
+
+    await run()({ orbitId: orbit.id });
+    expect(db.fittingOrbit.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: orbit.id, status: "polling", updatedAt: orbit.updatedAt },
+      data: { pollAfter: expect.any(Date) },
+    });
+    expect(storage.put).not.toHaveBeenCalled();
+
+    await run()({ orbitId: orbit.id });
+    expect(video.submit).not.toHaveBeenCalled();
+    expect(video.download).toHaveBeenLastCalledWith("provider-1", "https://cdn.amux.ai/second");
+    expect(db.fittingOrbit.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "processing" }),
+    }));
+  });
+
+  it("查询任务本身返回 404 时仍提示核对任务", async () => {
+    db.fittingOrbit.findFirst.mockResolvedValue({ ...orbit, status: "polling", providerTaskId: "ark:missing-task" });
+    video.retrieve.mockRejectedValueOnce(new ArkHttpError(404));
+    await run()({ orbitId: orbit.id });
+    expect(video.download).not.toHaveBeenCalled();
+    expect(db.fittingOrbit.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "needs_attention", errorCode: "PROVIDER_TASK_MISSING" }),
+    }));
+  });
+
+  it("视频下载持续失败仍遵守轮询时限", async () => {
+    db.fittingOrbit.findFirst.mockResolvedValue({
+      ...orbit, status: "polling", providerTaskId: "provider-1", submittedAt: new Date(Date.now() - 46 * 60_000),
+    });
+    video.retrieve.mockResolvedValueOnce({ status: "succeeded", videoUrl: "https://cdn.amux.ai/missing" });
+    video.download.mockRejectedValueOnce(new AmuxVideoError("无法读取供应商视频文件", 404));
+    await run()({ orbitId: orbit.id });
+    expect(db.fittingOrbit.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "needs_attention", errorCode: "POLL_TIMEOUT" }),
     }));
   });
 
@@ -194,6 +243,45 @@ describe("试衣间转台队列", () => {
       expect.objectContaining({ jobId: "orbit-queued-one" }));
     expect(queue.add).toHaveBeenCalledWith("orbit", { orbitId: "processing-one" },
       expect.objectContaining({ jobId: "orbit-processing-one" }));
+  });
+
+  function stageAtlasWithLostReceipt() {
+    db.fittingOrbit.findFirst.mockResolvedValue({ ...orbit, status: "processing", videoKey: "private/source.mp4" });
+    vi.spyOn(frameProcessor, "prepareFittingOrbit").mockImplementationOnce(async (_clip, _calibration, store) => {
+      await store("front", Buffer.from("front"));
+      await store("0", Buffer.from("tile"));
+      return { frameWidth: 32, frameHeight: 48, columns: 2, rows: 2, frameCount: 4, sheetCount: 1 };
+    });
+    db.fittingOrbit.updateMany.mockRejectedValueOnce(new Error("图集保存回执丢失"));
+  }
+
+  it("图集发布未提交时回收本次已写入的所有文件", async () => {
+    stageAtlasWithLostReceipt();
+    db.$queryRaw.mockResolvedValueOnce([{ manifest: null }]);
+    await run()({ orbitId: orbit.id });
+    expect(storage.put).toHaveBeenCalledTimes(2);
+    expect(storage.delete.mock.calls).toEqual(storage.put.mock.calls.map(([key]) => [key]));
+    expect(db.fittingOrbit.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "failed", errorCode: "FRAME_PROCESSING_FAILED" }),
+    }));
+  });
+
+  it("发布已提交但保存回执丢失时保留图集，不再尝试标记失败", async () => {
+    stageAtlasWithLostReceipt();
+    db.$queryRaw.mockImplementationOnce(async () => [{ manifest: db.fittingOrbit.updateMany.mock.calls[0]?.[0].data.manifest }]);
+    await run()({ orbitId: orbit.id });
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(db.fittingOrbit.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "ready" }),
+    }));
+  });
+
+  it("发布和对账都丢失回执时保留可能已被引用的图集", async () => {
+    stageAtlasWithLostReceipt();
+    db.$queryRaw.mockRejectedValueOnce(new Error("数据库临时不可用"));
+    await run()({ orbitId: orbit.id });
+    expect(db.$queryRaw).toHaveBeenCalledOnce();
+    expect(storage.delete).not.toHaveBeenCalled();
   });
 
   it("用原视频升级已发布的图集，制作失败时旧图集仍然可读", async () => {

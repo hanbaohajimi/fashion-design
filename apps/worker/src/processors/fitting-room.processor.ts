@@ -135,23 +135,29 @@ export function createFittingRoomProcessor(
 
   async function poll(orbit: FittingOrbit) {
     if (!orbit.providerTaskId || (orbit.pollAfter?.getTime() ?? 0) > Date.now()) return;
+    let result: Awaited<ReturnType<typeof video.retrieve>>;
     try {
-      const result = await video.retrieve(orbit.providerTaskId);
-      if (result.status === "failed") {
-        return handleProviderFailure(orbit, result.errorCode);
-      }
-      if (result.status === "succeeded" && result.videoUrl) {
-        const videoKey = `fitting-room/orbits/${orbit.id}/source.mp4`;
-        await storage.put(videoKey, await video.download(orbit.providerTaskId, result.videoUrl), "video/mp4");
-        await save(orbit, { videoKey, status: "processing", pollAfter: null });
-        return;
-      }
+      result = await video.retrieve(orbit.providerTaskId);
     } catch (error) {
       if ((error instanceof AmuxVideoError || error instanceof ArkHttpError) && error.status === 404) {
         await save(orbit, { status: "needs_attention", errorCode: "PROVIDER_TASK_MISSING", error: "暂时无法核对已提交的视频任务" });
         return;
       }
+      return schedulePoll(orbit);
     }
+    if (result.status === "failed") return handleProviderFailure(orbit, result.errorCode);
+    if (result.status !== "succeeded" || !result.videoUrl) return schedulePoll(orbit);
+    const videoKey = `fitting-room/orbits/${orbit.id}/source.mp4`;
+    try {
+      await storage.put(videoKey, await video.download(orbit.providerTaskId, result.videoUrl), "video/mp4");
+    } catch {
+      // A missing CDN file may become available at a new URL on the next poll.
+      return schedulePoll(orbit);
+    }
+    await save(orbit, { videoKey, status: "processing", pollAfter: null });
+  }
+
+  async function schedulePoll(orbit: FittingOrbit) {
     if (orbit.submittedAt && Date.now() - orbit.submittedAt.getTime() > POLL_DEADLINE_MS) {
       await save(orbit, { status: "needs_attention", errorCode: "POLL_TIMEOUT", error: "视频任务长时间未返回，请重新查询" });
     } else {
@@ -187,8 +193,29 @@ export function createFittingRoomProcessor(
     const manifest: FittingOrbitManifest = { ...grid, atlasVersion: FITTING_ROOM_ATLAS_VERSION, atlasId,
       ...("manifest" in calibration ? { previousManifest: calibration.manifest } : {}) };
     // Publish only a complete set. Concurrent attempts never write into each other's images.
-    const saved = await save(orbit, { status: "ready", manifest, error: null, errorCode: null });
-    if (!saved.count) await discard();
+    try {
+      const saved = await save(orbit, { status: "ready", manifest, error: null, errorCode: null });
+      if (!saved.count) await discard();
+    } catch (error) {
+      // Preserve potentially live sheets if the database is still unreachable.
+      const published = await atlasPublished(orbit.id, atlasId).catch(() => undefined);
+      if (published) return;
+      if (published === false) await discard();
+      throw error;
+    }
+  }
+
+  async function atlasPublished(orbitId: string, atlasId: string) {
+    // Wait for an in-flight publish to settle before removing any staged files.
+    const [current] = await db.$queryRaw<Pick<FittingOrbit, "manifest">[]>`
+      SELECT manifest FROM fitting_orbits WHERE id = ${orbitId} FOR UPDATE
+    `;
+    if (current?.manifest == null) return false;
+    const manifest = fittingOrbitManifestSchema.parse(current.manifest);
+    for (let entry: FittingOrbitManifest | undefined = manifest; entry; entry = entry.previousManifest) {
+      if (entry.atlasId === atlasId) return true;
+    }
+    return false;
   }
 
   async function publishedViews(id: string, grid: FittingOrbitManifest) {
