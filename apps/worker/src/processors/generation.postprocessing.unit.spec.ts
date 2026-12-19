@@ -1,11 +1,11 @@
 import { GenerationTaskStatus, SimilarityAnalysisStatus } from "@fashion/db";
 import type { GenerationJobData } from "@fashion/shared";
-import type { Job } from "bullmq";
+import { DelayedError, type Job } from "bullmq";
 import { describe, expect, it, vi } from "vitest";
 
 import { createGenerationProcessor } from "./generation.processor";
 
-function createHarness(imageCount = 1) {
+function createHarness(imageCount = 1, { receiptFailures = 0, committed = false } = {}) {
   const providerJob = {
     provider: "mock",
     providerJobId: "remote-a",
@@ -24,7 +24,7 @@ function createHarness(imageCount = 1) {
     status: GenerationTaskStatus.QUEUED as GenerationTaskStatus,
     updatedAt: new Date(),
     startedAt: null,
-    providerJob,
+    providerJob: receiptFailures ? null : providerJob,
     input: {
       height: 512,
       width: 512,
@@ -80,6 +80,13 @@ function createHarness(imageCount = 1) {
           where.attemptCount !== task.attemptCount
         ) {
           return { count: 0 };
+        }
+        if (data.providerJob?.providerJobId) {
+          if (committed || !receiptFailures) task.providerJob = data.providerJob;
+          if (receiptFailures > 0) {
+            receiptFailures--;
+            throw new Error("远端任务编号写入回执丢失");
+          }
         }
         if (data.status) task.status = data.status;
         if (data.attemptCount) task.attemptCount += data.attemptCount.increment;
@@ -145,6 +152,7 @@ function createHarness(imageCount = 1) {
     attemptsMade: 0,
     data: { taskId: task.id, userId: task.userId },
     opts: { attempts: 2 },
+    moveToDelayed: vi.fn().mockResolvedValue(undefined),
     updateProgress: vi.fn().mockResolvedValue(undefined),
   } as unknown as Job<GenerationJobData>;
   const ai = {
@@ -155,7 +163,7 @@ function createHarness(imageCount = 1) {
       job: providerJob,
     }),
     getStatus: vi.fn().mockResolvedValue({ status: "completed" }),
-    submit: vi.fn(),
+    submit: vi.fn().mockResolvedValue(providerJob),
   };
   const process = createGenerationProcessor({
     database: database as never,
@@ -182,6 +190,55 @@ function createHarness(imageCount = 1) {
 }
 
 describe("generation postprocessing", () => {
+  it.each([false, true])("远端任务编号首次保存异常时只重试同一租约的写入，已提交=%s", async (committed) => {
+    const h = createHarness(1, { receiptFailures: 1, committed });
+    await expect(h.process(h.job)).resolves.toMatchObject({ status: "succeeded" });
+    expect(h.ai.submit).toHaveBeenCalledOnce();
+    const writes = h.database.generationTask.updateMany.mock.calls.filter(([{ data }]) => data.providerJob?.providerJobId);
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toEqual(writes[1]);
+    expect(writes[0]?.[0].where).toEqual({ id: h.task.id, status: "RUNNING", attemptCount: 1 });
+    expect(h.assets).toHaveLength(1);
+  });
+
+  it.each([false, true])("远端任务编号连续保存异常，延迟对账后仍不重新提交，已提交=%s", async (committed) => {
+    const h = createHarness(1, { receiptFailures: 2, committed });
+    await expect(h.process(h.job)).rejects.toBeInstanceOf(DelayedError);
+    expect(h.job.moveToDelayed).toHaveBeenCalledOnce();
+    expect(h.task.status).toBe(GenerationTaskStatus.RUNNING);
+    expect(h.ai.getStatus).not.toHaveBeenCalled();
+    expect(h.assets).toHaveLength(0);
+
+    h.task.updatedAt = new Date(Date.now() - 60_000);
+    if (committed) {
+      await expect(h.process(h.job)).resolves.toMatchObject({ status: "succeeded" });
+      expect(h.ai.getStatus).toHaveBeenCalledWith(expect.objectContaining({ providerJobId: "remote-a" }), expect.anything());
+      expect(h.assets).toHaveLength(1);
+    } else {
+      await expect(h.process(h.job)).rejects.toThrow("无法安全恢复");
+      expect(h.task.status).toBe(GenerationTaskStatus.FAILED);
+      expect(h.assets).toHaveLength(0);
+    }
+    expect(h.ai.submit).toHaveBeenCalledOnce();
+  });
+
+  it("写入异常后用户已取消任务，补写不能重新激活任务", async () => {
+    const h = createHarness(1, { receiptFailures: 1 });
+    const update = h.database.generationTask.updateMany;
+    const claim = update.getMockImplementation();
+    if (!claim) throw new Error("缺少任务领取逻辑");
+    update.mockImplementationOnce(claim).mockImplementationOnce(async () => {
+      h.task.status = GenerationTaskStatus.CANCELED;
+      throw new Error("远端任务编号写入回执丢失");
+    });
+    await expect(h.process(h.job)).resolves.toMatchObject({ status: "canceled", skipped: true });
+    expect(h.task.status).toBe(GenerationTaskStatus.CANCELED);
+    expect(h.task.providerJob).toBeNull();
+    expect(h.ai.submit).toHaveBeenCalledOnce();
+    expect(h.ai.getStatus).not.toHaveBeenCalled();
+    expect(h.assets).toHaveLength(0);
+  });
+
   it.each(["资产查询", "队列投递", "失败状态回写"])(
     "%s 失败不改变已经提交的生成成功结果，重复投递不会再次持久化结果",
     async (failure) => {

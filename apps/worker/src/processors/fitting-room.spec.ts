@@ -70,6 +70,37 @@ describe("试衣间转台队列", () => {
     }));
   });
 
+  it.each([false, true])("视频任务编号保存异常后只补写同一次提交，首次已提交=%s", async (committed) => {
+    video.submit.mockResolvedValue("provider-1");
+    db.fittingOrbit.updateMany.mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error("视频任务编号写入回执丢失"))
+      .mockResolvedValueOnce({ count: committed ? 0 : 1 });
+    await run()({ orbitId: orbit.id });
+    expect(video.submit).toHaveBeenCalledOnce();
+    expect(video.submitWan).not.toHaveBeenCalled();
+    expect(db.fittingOrbit.updateMany).toHaveBeenCalledTimes(3);
+    const [claim, first, retry] = db.fittingOrbit.updateMany.mock.calls;
+    expect(retry).toEqual(first);
+    expect(retry?.[0]).toEqual({
+      where: { id: orbit.id, status: "submitting", submittedAt: claim?.[0].data.submittedAt, providerTaskId: null },
+      data: { status: "polling", providerTaskId: "provider-1", pollAfter: expect.any(Date) },
+    });
+  });
+
+  it("视频任务编号连续写入失败后只核对原任务，不重新提交", async () => {
+    video.submit.mockResolvedValue("provider-1");
+    db.fittingOrbit.updateMany.mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error("首次写入失败"))
+      .mockRejectedValueOnce(new Error("再次写入失败"));
+    await expect(run()({ orbitId: orbit.id })).rejects.toThrow("再次写入失败");
+    db.fittingOrbit.findFirst.mockResolvedValueOnce({ ...orbit, status: "submitting", submittedAt: new Date(Date.now() - 120_000) });
+    await run()({ orbitId: orbit.id });
+    expect(video.submit).toHaveBeenCalledOnce();
+    expect(db.fittingOrbit.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "needs_attention", errorCode: "SUBMISSION_UNKNOWN" }),
+    }));
+  });
+
   it("视频文件暂时返回 404 时继续轮询同一任务，下载成功后再处理", async () => {
     const polling = { ...orbit, status: "polling", providerTaskId: "provider-1", submittedAt: new Date() };
     db.fittingOrbit.findFirst.mockResolvedValue(polling);

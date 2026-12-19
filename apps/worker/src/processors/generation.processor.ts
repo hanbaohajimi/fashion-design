@@ -476,7 +476,7 @@ export function createGenerationProcessor({
       };
     } catch (error) {
       if (error instanceof GenerationPublicationUnknownError) {
-        // The transaction may own these objects. Recheck the durable task on redelivery.
+        // Recheck the durable provider handle or output on redelivery, without resubmitting.
         return delayGenerationJob(job, Date.now() + GENERATION_RECONCILE_DELAY_MS);
       }
       if (!materializationCommitted && storage) {
@@ -728,13 +728,18 @@ async function executeGeneration({
       await assertActive(database, taskId, attemptCount);
       return resultWithoutCompletedJob(await ai.getResult(remoteJob, signal));
     }
-    const saved = await database.generationTask.updateMany({
+    // A lost acknowledgement may hide a successful write. Retry only the same
+    // handle under the current lease, never the paid submission.
+    const saveHandle = async () => database.generationTask.updateMany({
       where: {
         attemptCount,
         id: taskId,
         status: GenerationTaskStatus.RUNNING,
       },
       data: { providerJob: toJson(remoteJob) },
+    });
+    const saved = await saveHandle().catch(saveHandle).catch((cause: unknown) => {
+      throw new GenerationPublicationUnknownError("生成任务编号写入状态待核对", { cause });
     });
     if (saved.count !== 1) {
       if (await isCanceled(database, taskId)) {

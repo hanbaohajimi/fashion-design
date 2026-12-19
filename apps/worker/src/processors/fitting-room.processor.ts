@@ -86,8 +86,10 @@ export function createFittingRoomProcessor(
       } });
       return;
     }
-    await db.fittingOrbit.updateMany({ where,
-      data: { providerTaskId, status: "polling", pollAfter: future(20_000) } });
+    // If the first write committed, the submitting guard makes the retry a no-op.
+    const data = { providerTaskId, status: "polling", pollAfter: future(20_000) };
+    const saveHandle = async () => db.fittingOrbit.updateMany({ where, data });
+    await saveHandle().catch(saveHandle);
   }
 
   async function submit(orbit: FittingOrbit) {
