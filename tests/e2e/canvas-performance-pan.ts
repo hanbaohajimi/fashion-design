@@ -5,12 +5,19 @@ export async function withCanvasPan<T>(page: Page, measure: (start: { x: number;
   const board = page.getByLabel("无限白板", { exact: true });
   const background = await board.evaluate(element => {
     const box = element.getBoundingClientRect();
+    // tldraw hit-tests the shape geometry even when the DOM element itself
+    // ignores pointer events. Leave room for its selection handles at low zoom.
+    const shapes = Array.from(element.querySelectorAll(".tl-shape"), shape => shape.getBoundingClientRect());
     for (const y of [120, 80, box.height * .7]) {
       for (const fraction of [.5, .35, .65, .15, .85]) {
         const x = box.width * fraction;
-        const hit = document.elementFromPoint(box.x + x, box.y + y);
+        const start = { x: box.x + x, y: box.y + y };
+        if (shapes.some(rect => rect.width && rect.height &&
+          start.x >= rect.left - 12 && start.x <= rect.right + 12 &&
+          start.y >= rect.top - 12 && start.y <= rect.bottom + 12)) continue;
+        const hit = document.elementFromPoint(start.x, start.y);
         if (element.contains(hit) && hit?.closest(".tl-canvas") && !hit.closest(".tl-shape, button, input, textarea, [contenteditable=true]")) {
-          return { position: { x, y }, start: { x: box.x + x, y: box.y + y } };
+          return { position: { x, y }, start };
         }
       }
     }
@@ -31,12 +38,9 @@ export async function withCanvasPan<T>(page: Page, measure: (start: { x: number;
   }
 }
 
-/** Shared pointer trajectory for assistant performance samples. */
-export async function panAssistantCanvasUntil(page: Page, until: number, start?: { x: number; y: number }): Promise<void> {
-  const box = await page.getByLabel("无限白板", { exact: true }).boundingBox();
-  if (!box) throw new Error("白板尚未显示");
-  const x = start?.x ?? box.x + box.width * .5;
-  const y = start?.y ?? box.y + box.height * .5;
+/** Shared pointer trajectory for desk-sized canvas performance samples. */
+export async function panCanvasUntil(page: Page, until: number, start: { x: number; y: number }): Promise<void> {
+  const { x, y } = start;
   await page.mouse.move(x, y);
   await page.mouse.down();
   try {

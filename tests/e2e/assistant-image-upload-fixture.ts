@@ -75,6 +75,7 @@ export async function assistantImageUploadFixture(
     losePlacement: false,
     holdPlacement: null as Promise<void> | null,
     holdSign: null as Promise<void> | null,
+    holdPut: null as Promise<void> | null,
     holdImport: null as Promise<void> | null,
   };
   const receipts = new Map<string, string>();
@@ -122,9 +123,10 @@ export async function assistantImageUploadFixture(
       },
     });
   });
-  await page.route("**/__chat-reference/*", (route) => {
+  await page.route("**/__chat-reference/*", async (route) => {
     const body = route.request().postDataBuffer();
     if (body) state.puts.push(body);
+    if (state.holdPut) await state.holdPut;
     if (state.failedPut) {
       state.failedPut = false;
       return route.fulfill({ status: 503, body: "temporary unavailable" });

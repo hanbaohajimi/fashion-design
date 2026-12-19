@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { assistantExecutionFixture } from "./assistant-execution-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
-import { panAssistantCanvasUntil, withCanvasPan } from "./canvas-performance-pan";
+import { sampleCanvasPan, sampleFrames } from "./canvas-performance-sample";
 
 test.skip(
   process.env.EXECUTION_PERF !== "1",
@@ -10,55 +10,7 @@ test.skip(
 );
 test.setTimeout(150_000);
 test.use({ trace: "off", video: "off" });
-async function sample(
-  page: Page,
-  operation: (until: number) => Promise<void>,
-  event: "input" | "pointermove",
-) {
-  const measured = page.evaluate(
-    (event) =>
-      new Promise<{ intervals: number[]; responses: number[] }>((resolve) => {
-        const intervals: number[] = [],
-          responses: number[] = [];
-        let start = 0,
-          previous = 0,
-          done = false;
-        const respond = () => {
-          const at = performance.now();
-          requestAnimationFrame(() => {
-            if (!done) responses.push(performance.now() - at);
-          });
-        };
-        window.addEventListener(event, respond, true);
-        const step = (now: number) => {
-          if (!start) start = now;
-          if (previous) intervals.push(now - previous);
-          previous = now;
-          if (now - start < 30000) requestAnimationFrame(step);
-          else {
-            done = true;
-            window.removeEventListener(event, respond, true);
-            resolve({ intervals, responses });
-          }
-        };
-        requestAnimationFrame(step);
-      }),
-    event,
-  );
-  await operation(Date.now() + 30000);
-  const data = await measured,
-    sorted = [...data.responses].sort((a, b) => a - b);
-  return {
-    fps:
-      1000 /
-      (data.intervals.reduce((sum, n) => sum + n, 0) / data.intervals.length),
-    over33_3Percent:
-      (data.intervals.filter((n) => n > 33.3).length / data.intervals.length) *
-      100,
-    eventToFrameP95Ms: sorted[Math.floor(sorted.length * 0.95)] ?? null,
-    ...data,
-  };
-}
+
 test("100对象下执行状态变化期间输入与平移，结束后仍保持响应", async ({
   page,
   browser,
@@ -76,8 +28,6 @@ test("100对象下执行状态变化期间输入与平移，结束后仍保持�
       state.update();
     }, 2800);
   };
-  const measurePan = () => withCanvasPan(page, start =>
-    sample(page, until => panAssistantCanvasUntil(page, until, start), "pointermove"));
   await page.waitForTimeout(1200);
   let updateTimer = updates();
   const input = page.getByRole("textbox", {
@@ -87,7 +37,7 @@ test("100对象下执行状态变化期间输入与平移，结束后仍保持�
   await input.focus();
   let typing;
   try {
-    typing = await sample(
+    typing = await sampleFrames(
       page,
       async (until) => {
         let count = 0;
@@ -105,7 +55,7 @@ test("100对象下执行状态变化期间输入与平移，结束后仍保持�
   updateTimer = updates();
   let working;
   try {
-    working = await measurePan();
+    working = await sampleCanvasPan(page);
   } finally {
     clearInterval(updateTimer);
   }
@@ -115,7 +65,7 @@ test("100对象下执行状态变化期间输入与平移，结束后仍保持�
   ).toHaveCount(1);
   await canvasAction(page, "查看全图");
   await page.waitForTimeout(1200);
-  const finished = await measurePan();
+  const finished = await sampleCanvasPan(page);
   const report = {
     measuredAt: new Date().toISOString(),
     browser: browser.version(),

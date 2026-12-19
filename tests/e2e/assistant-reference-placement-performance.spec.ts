@@ -1,11 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import {
   assistantImageUploadFixture,
   chatImageBytes,
 } from "./assistant-image-upload-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
-import { panAssistantCanvasUntil, withCanvasPan } from "./canvas-performance-pan";
+import { sampleCanvasPan, sampleFrames } from "./canvas-performance-sample";
 
 test.skip(
   process.env.REFERENCE_PREVIEW_PERF !== "1",
@@ -13,57 +13,6 @@ test.skip(
 );
 test.setTimeout(150_000);
 test.use({ trace: "off", video: "off" });
-async function sample(
-  page: Page,
-  action: (until: number) => Promise<void>,
-  event: "pointermove" | "wheel",
-) {
-  const measuring = page.evaluate(
-    (event) =>
-      new Promise<{ intervals: number[]; responses: number[] }>((resolve) => {
-        const intervals: number[] = [],
-          responses: number[] = [];
-        let start = 0,
-          previous = 0,
-          done = false;
-        const respond = () => {
-          const at = performance.now();
-          requestAnimationFrame(() => {
-            if (!done) responses.push(performance.now() - at);
-          });
-        };
-        window.addEventListener(event, respond, true);
-        const step = (now: number) => {
-          if (!start) start = now;
-          if (previous) intervals.push(now - previous);
-          previous = now;
-          if (now - start < 30_000) requestAnimationFrame(step);
-          else {
-            done = true;
-            window.removeEventListener(event, respond, true);
-            resolve({ intervals, responses });
-          }
-        };
-        requestAnimationFrame(step);
-      }),
-    event,
-  );
-  await action(Date.now() + 30_000);
-  const values = await measuring,
-    sorted = [...values.responses].sort((a, b) => a - b);
-  return {
-    fps:
-      1000 /
-      (values.intervals.reduce((sum, n) => sum + n, 0) /
-        values.intervals.length),
-    over33_3Percent:
-      (values.intervals.filter((n) => n > 33.3).length /
-        values.intervals.length) *
-      100,
-    eventToFrameP95Ms: sorted[Math.floor(sorted.length * 0.95)] ?? null,
-    ...values,
-  };
-}
 
 test("100对象白板中缩放参考图片，再返回原画布", async ({
   page,
@@ -87,9 +36,8 @@ test("100对象白板中缩放参考图片，再返回原画布", async ({
   await expect(chip).toHaveCount(1);
   await expect(page.getByLabel("待加入的参考图片")).toHaveCount(0);
   await canvasAction(page, "查看全图");
-  const pan = (until: number) => panAssistantCanvasUntil(page, until);
   await page.waitForTimeout(1200);
-  const baseline = await withCanvasPan(page, () => sample(page, pan, "pointermove"));
+  const baseline = await sampleCanvasPan(page);
   await chip.getByRole("button", { name: "外套参考.png", exact: true }).press("Enter");
   const dialog = page.getByRole("dialog", {
     name: "参考图片预览",
@@ -99,7 +47,7 @@ test("100对象白板中缩放参考图片，再返回原画布", async ({
   const box = await dialog.boundingBox();
   if (!box) throw new Error("预览尚未显示");
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
-  const preview = await sample(
+  const preview = await sampleFrames(
     page,
     async (until) => {
       let step = 0;
@@ -113,7 +61,7 @@ test("100对象白板中缩放参考图片，再返回原画布", async ({
   await dialog.getByRole("button", { name: "关闭预览", exact: true }).click();
   await canvasAction(page, "查看全图");
   await page.waitForTimeout(1200);
-  const returned = await withCanvasPan(page, () => sample(page, pan, "pointermove"));
+  const returned = await sampleCanvasPan(page);
   const report = {
     measuredAt: new Date().toISOString(),
     browser: browser.version(),

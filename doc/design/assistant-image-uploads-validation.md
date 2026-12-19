@@ -80,6 +80,8 @@ pnpm exec vitest run src/modules/board/workflow/assistant-image-uploads.spec.ts 
 node --env-file=G:/new-fashion-design/.env G:/new-fashion-design/apps/api/node_modules/vitest/vitest.mjs run src/modules/canvas/reference-image-import.integration.spec.ts
 ```
 
-性能单独设置 `ASSISTANT_UPLOAD_PERF=1` 运行 `tests/e2e/assistant-image-uploads-performance.spec.ts`。原生时钟/rAF、每组 30 秒、同一停靠聊天和初始 100 对象，分别测准备前平移、等待签名期间持续输入、完成引用后平移，不与检查或录屏并行。事件到下一次 rAF 是浏览器响应指标，不是显示器呈现延迟；受控签名等待不代表实际网络吞吐，50 MB 文件、真实移动设备及完整登录链路仍需单独验收。
+单独设置 `ASSISTANT_UPLOAD_PERF=1`，用单个 worker 运行 `tests/e2e/assistant-image-uploads-performance.spec.ts`，避免同时录屏或进行其他本地检查。测试使用浏览器原生时钟和 rAF，初始画布有 100 个对象。上传前平移、上传时持续输入、完成引用后平移各采样 30 秒。
+
+上表记录的是早期版本等待签名时的输入表现。当前签名请求会在 30 秒后超时，复测时先等待签名约 15 秒，再等待原图 PUT 完成，保证整段采样期间图片仍在准备中。测试还会核对上传字节、签名次数和完成次数。事件到下一帧的时间反映浏览器响应速度，真实网络吞吐、大文件上传和完整登录链路需分别验证。
 
 Lovart 仅尝试助手侧远程访问，本次未取得新增可核验正文，也未使用用户本机网络或浏览器访问。沿用已存官方公开资料作为历史参考，不编造登录后行为。未运行付费服务、正式 Worker、CI、全仓检查、提交推送或部署；保留无关本地修改。整体产品目标继续进行，真实模型生成质量和登录后全流程对等仍未证实。

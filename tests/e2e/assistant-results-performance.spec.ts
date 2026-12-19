@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { assistantResultsFixture } from "./assistant-results-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
-import { panAssistantCanvasUntil, withCanvasPan } from "./canvas-performance-pan";
+import { sampleCanvasPan, sampleFrames } from "./canvas-performance-sample";
 
 test.skip(
   process.env.ASSISTANT_RESULTS_PERF !== "1",
@@ -10,57 +10,7 @@ test.skip(
 );
 test.setTimeout(150_000);
 test.use({ trace: "off", video: "off" });
-async function sample(
-  page: Page,
-  operation: (until: number) => Promise<void>,
-  event: "wheel" | "pointermove",
-) {
-  const recording = page.evaluate(
-    (event) =>
-      new Promise<{ intervals: number[]; responses: number[] }>((resolve) => {
-        const intervals: number[] = [],
-          responses: number[] = [];
-        let start = 0,
-          previous = 0,
-          done = false;
-        const respond = () => {
-          const at = performance.now();
-          requestAnimationFrame(() => {
-            if (!done) responses.push(performance.now() - at);
-          });
-        };
-        window.addEventListener(event, respond, true);
-        const step = (now: number) => {
-          if (!start) start = now;
-          if (previous) intervals.push(now - previous);
-          previous = now;
-          if (now - start < 30_000) requestAnimationFrame(step);
-          else {
-            done = true;
-            window.removeEventListener(event, respond, true);
-            resolve({ intervals, responses });
-          }
-        };
-        requestAnimationFrame(step);
-      }),
-    event,
-  );
-  await operation(Date.now() + 30_000);
-  const values = await recording,
-    sorted = [...values.responses].sort((a, b) => a - b);
-  return {
-    fps:
-      1000 /
-      (values.intervals.reduce((sum, n) => sum + n, 0) /
-        values.intervals.length),
-    over33_3Percent:
-      (values.intervals.filter((n) => n > 33.3).length /
-        values.intervals.length) *
-      100,
-    eventToFrameP95Ms: sorted[Math.floor(sorted.length * 0.95)] ?? null,
-    ...values,
-  };
-}
+
 test("100对象与24批结果下滚动、比较和返回画布保持响应", async ({
   page,
   browser,
@@ -79,7 +29,7 @@ test("100对象与24批结果下滚动、比较和返回画布保持响应", asy
   if (!box) throw new Error("结果列表未显示");
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
   const scrollPositions: number[] = [];
-  const results = await sample(
+  const results = await sampleFrames(
     page,
     async (until) => {
       while (Date.now() < until) {
@@ -110,7 +60,7 @@ test("100对象与24批结果下滚动、比较和返回画布保持响应", asy
     compareBox.x + compareBox.width * 0.72,
     compareBox.y + compareBox.height * 0.5,
   );
-  const comparison = await sample(
+  const comparison = await sampleFrames(
     page,
     async (until) => {
       let step = 0;
@@ -126,8 +76,7 @@ test("100对象与24批结果下滚动、比较和返回画布保持响应", asy
     .click();
   await canvasAction(page, "查看全图");
   await page.waitForTimeout(1200);
-  const returned = await withCanvasPan(page, () =>
-    sample(page, until => panAssistantCanvasUntil(page, until), "pointermove"));
+  const returned = await sampleCanvasPan(page);
   const report = {
     measuredAt: new Date().toISOString(),
     browser: browser.version(),

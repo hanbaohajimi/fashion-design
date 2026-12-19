@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { canvasAction } from "./canvas-workspace-controls";
-import { panAssistantCanvasUntil, withCanvasPan } from "./canvas-performance-pan";
+import { sampleCanvasPan, sampleFrames } from "./canvas-performance-sample";
 import {
   assistantImageUploadFixture,
   chatImageBytes,
@@ -14,58 +14,6 @@ test.skip(
 test.setTimeout(150_000);
 test.use({ trace: "off", video: "off" });
 
-async function sample(
-  page: Page,
-  operation: (until: number) => Promise<void>,
-  event: "pointermove" | "input",
-) {
-  const frames = page.evaluate(
-    (event) =>
-      new Promise<{ intervals: number[]; responses: number[] }>((resolve) => {
-        const intervals: number[] = [],
-          responses: number[] = [];
-        let start = 0,
-          previous = 0,
-          done = false;
-        const respond = () => {
-          const at = performance.now();
-          requestAnimationFrame(() => {
-            if (!done) responses.push(performance.now() - at);
-          });
-        };
-        window.addEventListener(event, respond, true);
-        const step = (now: number) => {
-          if (!start) start = now;
-          if (previous) intervals.push(now - previous);
-          previous = now;
-          if (now - start < 30_000) requestAnimationFrame(step);
-          else {
-            done = true;
-            window.removeEventListener(event, respond, true);
-            resolve({ intervals, responses });
-          }
-        };
-        requestAnimationFrame(step);
-      }),
-    event,
-  );
-  await operation(Date.now() + 30_000);
-  const values = await frames,
-    sorted = [...values.responses].sort((a, b) => a - b);
-  return {
-    fps:
-      1000 /
-      (values.intervals.reduce((sum, n) => sum + n, 0) /
-        values.intervals.length),
-    over33_3Percent:
-      (values.intervals.filter((n) => n > 33.3).length /
-        values.intervals.length) *
-      100,
-    eventToFrameP95Ms: sorted[Math.floor(sorted.length * 0.95)] ?? null,
-    ...values,
-  };
-}
-
 test("100对象白板在准备图片期间输入，完成引用后继续平移", async ({
   page,
   browser,
@@ -73,13 +21,14 @@ test("100对象白板在准备图片期间输入，完成引用后继续平移",
   const state = await assistantImageUploadFixture(page, { count: 100 });
   await state.open();
   await canvasAction(page, "查看全图");
-  const pan = (until: number) => panAssistantCanvasUntil(page, until);
   await page.waitForTimeout(1200);
-  const baseline = await withCanvasPan(page, () => sample(page, pan, "pointermove"));
-  let release!: () => void;
-  state.holdSign = new Promise((resolve) => {
-    release = resolve;
-  });
+  const baseline = await sampleCanvasPan(page);
+  // A single sign request expires after 30s. Measure the full 30s across
+  // signing and the subsequent PUT, keeping the reference pending throughout.
+  const signing = Promise.withResolvers<undefined>();
+  const transfer = Promise.withResolvers<undefined>();
+  state.holdSign = signing.promise;
+  state.holdPut = transfer.promise;
   await page
     .getByLabel("选择助手参考图片")
     .setInputFiles({
@@ -93,7 +42,8 @@ test("100对象白板在准备图片期间输入，完成引用后继续平移",
     exact: true,
   });
   await input.focus();
-  const preparing = await sample(
+  const finishSigning = setTimeout(() => signing.resolve(undefined), 15_000);
+  const preparing = await sampleFrames(
     page,
     async (until) => {
       let count = 0;
@@ -102,20 +52,28 @@ test("100对象白板在准备图片期间输入，完成引用后继续平移",
         if (++count % 12 === 0) await input.fill("参考领型保留设计细节");
         await page.waitForTimeout(100);
       }
+      expect(state.puts).toEqual([chatImageBytes]);
+      expect(state.complete).toHaveLength(0);
     },
     "input",
-  );
-  release();
-  state.holdSign = null;
+  ).finally(() => {
+    clearTimeout(finishSigning);
+    signing.resolve(undefined);
+    transfer.resolve(undefined);
+    state.holdSign = null;
+    state.holdPut = null;
+  });
   await expect(
     page
       .getByLabel("正在讨论", { exact: true })
       .locator("[data-assistant-reference-id]"),
   ).toHaveCount(1);
   await expect(page.getByLabel("待加入的参考图片")).toHaveCount(0);
+  expect(state.sign).toHaveLength(1);
+  expect(state.complete).toHaveLength(1);
   await canvasAction(page, "查看全图");
   await page.waitForTimeout(1200);
-  const ready = await withCanvasPan(page, () => sample(page, pan, "pointermove"));
+  const ready = await sampleCanvasPan(page);
   const report = {
     measuredAt: new Date().toISOString(),
     browser: browser.version(),
@@ -128,7 +86,7 @@ test("100对象白板在准备图片期间输入，完成引用后继续平移",
     initialObjectCount: 100,
     durationPerSampleSeconds: 30,
     setup:
-      "原生时钟/rAF，单worker；聊天已停靠，准备前平移/等待签名期间真实输入/引用完成后平移三组；受控本地API，不测实际网络吞吐或模型质量",
+      "原生时钟/rAF，单 worker。100 个对象下分别测量上传前平移、等待签名和原图上传时持续输入、引用完成后平移。使用本地模拟接口。",
     baseline,
     preparing,
     ready,
