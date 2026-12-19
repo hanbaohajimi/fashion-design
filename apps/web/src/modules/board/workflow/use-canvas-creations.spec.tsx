@@ -96,6 +96,85 @@ describe("创作命令回执与作用域", () => {
     expect(vi.mocked(updateCreation).mock.calls[0]?.[2]).toEqual(vi.mocked(updateCreation).mock.calls[1]?.[2]);
   });
 
+  it("手写文本首次保存断线后重开，校验草稿改变字段顺序仍可确认原版本", async () => {
+    const blank = { ...initial, module: "text" as const, draft: emptyCanvasCreationDraft() };
+    vi.mocked(fetchCreations).mockResolvedValue({ items: [blank], canEdit: true });
+    const first = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(first.result.current.loaded).toBe(true));
+    const draft = { ...blank.draft, textMode: "manual" as const, textContent: "袖口收窄两厘米" };
+    vi.mocked(updateCreation).mockRejectedValueOnce(new TypeError("lost")).mockResolvedValue({ ...blank, revision: 1, draft });
+    await act(async () => {
+      await expect(first.result.current.update("target", { draft, publishText: true })).rejects.toThrow("lost");
+    });
+    first.unmount();
+    const reopened = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(reopened.result.current.loaded).toBe(true));
+    expect(reopened.result.current.hasPendingSave("target")).toBe(true);
+    await act(async () => { await reopened.result.current.retrySave("target"); });
+    expect(vi.mocked(updateCreation).mock.calls[1]?.[2]).toEqual(vi.mocked(updateCreation).mock.calls[0]?.[2]);
+    expect(reopened.result.current.hasPendingSave("target")).toBe(false);
+    expect(reopened.result.current.get("target")?.draft.textContent).toBe(draft.textContent);
+  });
+
+  it("连续确认同一保存时不产生新的保存编号", async () => {
+    const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    vi.mocked(updateCreation).mockRejectedValueOnce(new TypeError("lost")).mockResolvedValue({ ...initial, revision: 1 });
+    await act(async () => {
+      await expect(hook.result.current.update("target", { draft: initial.draft })).rejects.toThrow("lost");
+    });
+    await act(async () => {
+      await Promise.all([hook.result.current.retrySave("target"), hook.result.current.retrySave("target")]);
+    });
+    expect(updateCreation).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(updateCreation).mock.calls[1]?.[2]).toEqual(vi.mocked(updateCreation).mock.calls[0]?.[2]);
+  });
+
+  it("确认期间再次断线仍保留原请求，明确拒绝后允许改正再保存", async () => {
+    const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    vi.mocked(updateCreation)
+      .mockRejectedValueOnce(new TypeError("lost"))
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockRejectedValueOnce(new CanvasApiError("名称不可用", 400))
+      .mockResolvedValue({ ...initial, revision: 1, title: "新的名称" });
+    await act(async () => {
+      await expect(hook.result.current.update("target", { title: "待修改" })).rejects.toThrow("lost");
+      await expect(hook.result.current.retrySave("target")).rejects.toThrow("offline");
+    });
+    expect(hook.result.current.hasPendingSave("target")).toBe(true);
+    await act(async () => { await expect(hook.result.current.retrySave("target")).rejects.toThrow("名称不可用"); });
+    expect(hook.result.current.hasPendingSave("target")).toBe(false);
+    await act(async () => { await hook.result.current.update("target", { title: "新的名称" }); });
+    const [original, retry, rejected, fresh] = vi.mocked(updateCreation).mock.calls.map(call => call[2]);
+    expect(retry).toEqual(original);
+    expect(rejected).toEqual(original);
+    expect(fresh?.mutationId).not.toBe(original?.mutationId);
+    expect(fresh?.title).toBe("新的名称");
+  });
+
+  it("已离开工作区的保存回执不会清掉重开后待确认的生成编号", async () => {
+    const first = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(first.result.current.loaded).toBe(true));
+    const reply = deferred<CanvasCreation>();
+    vi.mocked(updateCreation).mockReturnValueOnce(reply.promise);
+    const save = first.result.current.update("target", { draft: initial.draft });
+    await waitFor(() => expect(updateCreation).toHaveBeenCalledTimes(1));
+    first.unmount();
+    const second = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(second.result.current.loaded).toBe(true));
+    vi.mocked(runCreation).mockRejectedValueOnce(new TypeError("lost")).mockResolvedValue(initial);
+    await act(async () => { await expect(second.result.current.run("target")).rejects.toThrow("lost"); });
+    reply.resolve({ ...initial, revision: 1 });
+    await expect(save).rejects.toMatchObject({ name: "AbortError" });
+    second.unmount();
+    const reopened = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(reopened.result.current.loaded).toBe(true));
+    expect(reopened.result.current.hasPending("target")).toBe(true);
+    await act(async () => { await reopened.result.current.run("target"); });
+    expect(vi.mocked(runCreation).mock.calls[1]?.[2]).toEqual(vi.mocked(runCreation).mock.calls[0]?.[2]);
+  });
+
   it("迟到的读取不能覆盖已经确认的新要求", async () => {
     const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
     await waitFor(() => expect(hook.result.current.loaded).toBe(true));

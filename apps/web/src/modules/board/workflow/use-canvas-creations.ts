@@ -31,6 +31,8 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
   const pendingCreates = useRef(initialPending.creates);
   const [pendingIds, setPendingIds] = useState(() => [...initialPending.runs.keys()]);
   const [pendingUpdateIds, setPendingUpdateIds] = useState(() => [...initialPending.updates.keys()]);
+  const lastPersisted = useRef<string | undefined>(undefined);
+  const saveRetries = useRef(new Map<string, Promise<void>>());
   const runFlights = useRef(new Map<string, Promise<CanvasCreation>>());
   const [submittingIds, setSubmittingIds] = useState<string[]>([]);
   const queue = useRef(Promise.resolve());
@@ -44,7 +46,13 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
   const persistPending = useCallback(() => {
     if (live.current.active) { setPendingIds([...pending.current.keys()]); setPendingUpdateIds([...pendingUpdates.current.keys()]); }
     if (!pendingKey) return;
-    try { sessionStorage.setItem(pendingKey, JSON.stringify({ runs: [...pending.current], updates: [...pendingUpdates.current], creates: [...pendingCreates.current] })); } catch { /* In-memory recovery remains available. */ }
+    try {
+      // A late receipt may clear its own snapshot, but never replace a reopened workspace's commands.
+      if (!live.current.active && sessionStorage.getItem(pendingKey) !== lastPersisted.current) return;
+      const snapshot = JSON.stringify({ runs: [...pending.current], updates: [...pendingUpdates.current], creates: [...pendingCreates.current] });
+      sessionStorage.setItem(pendingKey, snapshot);
+      lastPersisted.current = snapshot;
+    } catch { /* In-memory recovery remains available. */ }
   }, [pendingKey]);
 
   const accept = useCallback((item: CanvasCreation) => {
@@ -120,6 +128,16 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
       throw cause;
     }
   }), [accept, persistPending, projectId, serialized]);
+  const submitUpdate = useCallback(async (id: string, packet: UpdateCanvasCreationInput) => {
+    try {
+      const result = await updateCreation(projectId, id, packet);
+      pendingUpdates.current.delete(id); persistPending(); accept(result);
+      if (result.revision > packet.expectedRevision + 1) throw new CanvasApiError("上次保存已确认，但其他窗口还有更新；当前输入仍保留，请核对后继续。", 409);
+      return result;
+    }
+    catch (cause) { if (cause instanceof CanvasApiError && [400, 403, 404, 409, 422].includes(cause.status)) { pendingUpdates.current.delete(id); persistPending(); } throw cause; }
+  }, [accept, persistPending, projectId]);
+
   const update = useCallback((id: string, input: Omit<UpdateCanvasCreationInput, "mutationId" | "expectedRevision">, expectedRevision?: number) => serialized(async () => {
     const current = live.current.items.find((item) => item.id === id);
     if (!current) throw new Error("创作节点暂不可用，请重新载入");
@@ -128,14 +146,8 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
     if (known && known.signature !== signature) throw new Error("上次保存的回执尚未确认，请先重试原保存；当前输入仍保留。");
     const packet = known?.input ?? { ...input, mutationId: crypto.randomUUID(), expectedRevision: expectedRevision ?? current.revision };
     pendingUpdates.current.set(id, { signature, input: packet }); persistPending();
-    try {
-      const result = await updateCreation(projectId, id, packet);
-      pendingUpdates.current.delete(id); persistPending(); accept(result);
-      if (result.revision > packet.expectedRevision + 1) throw new CanvasApiError("上次保存已确认，但其他窗口还有更新；当前输入仍保留，请核对后继续。", 409);
-      return result;
-    }
-    catch (cause) { if (cause instanceof CanvasApiError && [400, 403, 404, 409, 422].includes(cause.status)) { pendingUpdates.current.delete(id); persistPending(); } throw cause; }
-  }), [accept, persistPending, projectId, serialized]);
+    return submitUpdate(id, packet);
+  }), [persistPending, serialized, submitUpdate]);
 
   const run = useCallback((id: string) => {
     const existing = runFlights.current.get(id);
@@ -170,12 +182,19 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
     return flight;
   }, [accept, persistPending, projectId, refresh, serialized]);
   const retrySave = useCallback((id: string) => {
-    const saved = pendingUpdates.current.get(id);
-    if (!saved) return Promise.resolve();
-    const { mutationId, expectedRevision, ...input } = saved.input;
-    void mutationId; // update reuses the persisted operation identity internally.
-    return update(id, input, expectedRevision).then(() => undefined);
-  }, [update]);
+    const packet = pendingUpdates.current.get(id)?.input;
+    if (!packet) return Promise.resolve();
+    const existing = saveRetries.current.get(packet.mutationId);
+    if (existing) return existing;
+    const retry = serialized(async () => {
+      if (pendingUpdates.current.get(id)?.input !== packet) return;
+      if (!live.current.items.some((item) => item.id === id)) throw new Error("创作节点暂不可用，请重新载入");
+      // Replay the validated request itself. Schema parsing can reorder draft keys on reload.
+      await submitUpdate(id, packet);
+    }).finally(() => { saveRetries.current.delete(packet.mutationId); });
+    saveRetries.current.set(packet.mutationId, retry);
+    return retry;
+  }, [serialized, submitUpdate]);
   return { items, canEdit, loaded, error, refresh, accept, create, update, run, retrySave, get: (id: string) => live.current.items.find(item => item.id === id), hasPending: (id: string) => pendingIds.includes(id), hasPendingSave: (id: string) => pendingUpdateIds.includes(id), isSubmitting: (id: string) => submittingIds.includes(id) };
 }
 export type CanvasCreationsController = ReturnType<typeof useCanvasCreations>;
