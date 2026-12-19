@@ -1,7 +1,7 @@
 import { seedFittingRoom } from "./fitting-room-fixture";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page, type Locator } from "@playwright/test";
-import { prepareZhiya, loadZhiya } from "./zhiya-fixture";
+import { elementBox, prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { useCanvasPhotograph } from "./canvas-photo-fixture";
 import { workspaceFixture } from "../visual/workspace-fixture";
@@ -95,9 +95,22 @@ for (const width of [1440, 390])
         name: "通勤外套 1",
         exact: true,
       });
+      const material = await image.elementHandle();
+      if (!material) throw new Error("画布上未找到通勤外套 1");
+      await material.waitForElementState("stable");
+      const beforePan = await elementBox(image);
+      const delta = { x: 30, y: 70 };
       await page.mouse.move(width / 2, 330);
-      await page.mouse.wheel(30, 70);
-      const position = await image.boundingBox();
+      await page.mouse.wheel(delta.x, delta.y);
+      // The wheel event can return before tldraw paints the new camera position.
+      await expect.poll(async () => {
+        const box = await elementBox(image);
+        return {
+          x: Math.round(beforePan.x - box.x),
+          y: Math.round(beforePan.y - box.y),
+        };
+      }).toEqual(delta);
+      const position = await elementBox(image);
       await openCanvasFunction(page, panel.title);
       const dialog = page.getByRole("dialog", {
         name: panel.title,

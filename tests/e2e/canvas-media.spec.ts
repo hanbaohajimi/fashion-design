@@ -2,7 +2,7 @@ import { openCanvasFunction } from "./canvas-function-navigation";
 import { mkdir } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { canvasMediaFixture, mediaCard, mediaPanel, openMediaFiles, placeMedia } from "./canvas-media-fixture";
-import { loadZhiya, openZhiya } from "./zhiya-fixture";
+import { elementBox, loadZhiya, openZhiya } from "./zhiya-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
 
 test.setTimeout(60_000);
@@ -52,10 +52,22 @@ test("音频与视频一次只播放一项，打开功能界面和离开视野�
 
 test("白板隐藏媒体后停止播放，移动和刷新只更新摆放", async ({ page }) => {
   const state = await canvasMediaFixture(page); await loadZhiya(page); await placeMedia(page);
-  const card = mediaCard(page), header = card.locator("header"), before = await header.boundingBox(); if (!before) throw new Error("缺少媒体位置");
+  const nodeId = state.getGraph().nodes.find(node => node.type === "media")?.id;
+  const shapeId = state.getCanvas().bindings.find(binding => binding.nodeId === nodeId)?.shapeId;
+  if (!shapeId) throw new Error("缺少媒体摆放绑定");
+  const savedPlacement = () => {
+    const layout = state.getCanvas().snapshot.document as { store: Record<string, { x: number; y: number; meta: { canvasHidden?: boolean } }> } | undefined;
+    const placement = layout?.store[shapeId];
+    if (!placement) throw new Error("已保存的白板缺少媒体摆放");
+    return placement;
+  };
+  const initial = savedPlacement();
+  const card = mediaCard(page), header = card.locator("header"), before = await elementBox(header);
   await page.mouse.move(before.x + 90, before.y + 20); await page.mouse.down(); await page.mouse.move(before.x + 160, before.y + 80, { steps: 12 }); await page.mouse.up();
-  await expect.poll(() => state.saved.length).toBeGreaterThan(1);
-  const moved = await header.boundingBox(); expect(moved?.x).not.toBe(before.x);
+  // 放入媒体前后都会保存白板，保存次数无法证明拖动已经写入。
+  await expect.poll(() => savedPlacement().x).toBeGreaterThan(initial.x);
+  const { x, y } = savedPlacement();
+  const moved = await elementBox(header); expect(moved.x).toBeGreaterThan(before.x);
   await card.getByRole("button", { name: "播放 秋冬服装秀成片", exact: true }).click();
   const video = await card.locator("video").elementHandle();
   await openCanvasFunction(page, "画布对象");
@@ -65,8 +77,9 @@ test("白板隐藏媒体后停止播放，移动和刷新只更新摆放", async
   await objects.getByRole("button", { name: "显示 秋冬服装秀成片", exact: true }).click();
   await objects.getByRole("button", { name: "关闭画布对象" }).click();
   await expect(card).toBeVisible();
+  await expect.poll(savedPlacement).toMatchObject({ x, y, meta: { canvasHidden: false } });
   await page.reload(); await expect(card).toBeVisible();
-  expect((await header.boundingBox())?.x).toBeCloseTo(moved?.x ?? 0, 0);
+  await expect.poll(async () => (await elementBox(header)).x).toBeCloseTo(moved.x, 0);
   expect(state.placements).toHaveLength(1); expect(state.errors).toEqual([]);
 });
 
