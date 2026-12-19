@@ -36,7 +36,7 @@ export async function readCreationResource(database: Database, projectId: string
   if (snapshot.kind === "collection") {
     if (states.some((state) => state === "RUNNING")) status = "running";
     else if (states.some((state) => state === "QUEUED") || tasks.length < snapshot.taskIds.length) status = "queued";
-    else if (states.every((state) => state === "CANCELED")) status = "canceled";
+    else if (states.length > 0 && states.every((state) => state === "CANCELED")) status = "canceled";
     else if (states.some((state) => ["FAILED", "MODERATION_FAILED", "CANCELED"].includes(state))) status = assets.some((asset) => asset.generationTaskId && snapshot.taskIds.includes(asset.generationTaskId)) ? "partial_failed" : "failed";
   }
   const text = snapshot.kind === "pattern" ? `${snapshot.title}\n缩放 ${snapshot.content.scale}，旋转 ${snapshot.content.rotation}°，亮度 ${snapshot.content.brightness}\n${string(snapshot.content.notes)}`

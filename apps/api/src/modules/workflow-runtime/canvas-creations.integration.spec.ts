@@ -32,7 +32,7 @@ async function cleanupFixture(ownerId: string) {
 }
 afterEach(async () => { for (const ownerId of fixtures.keys()) await cleanupFixture(ownerId); });
 
-async function fixture() {
+async function fixture({ seedGraph = true } = {}) {
   const user = await prisma.user.create({ data: { email: `creation-${randomUUID()}@example.test`, ownedWorkspaces: { create: { name: "创作节点验收", projects: { create: { name: "统一画布" } } } } }, include: { ownedWorkspaces: { include: { projects: true } } } });
   const workspace = user.ownedWorkspaces[0];
   const project = workspace?.projects[0];
@@ -71,9 +71,11 @@ async function fixture() {
   const runtime = new WorkflowRuntimeService(prisma, workflows, generation as never, model as never, storage as never, {} as never, undefined, undefined, access, transforms as never);
   const commands = new CanvasCommandService(canvas, workflows, runtime, storage as never);
   const creations = new CanvasCreationsService(canvas, commands, workflows, access);
-  await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: randomUUID(), baseRevision: 0, operations: [
-    { type: "add_node", node: { id: sourceId, kind: "asset", type: "candidate", title: "同名素材", payload: { assetId: asset.id, imageUrl: `/api/design-assets/${asset.id}/content` }, x: 20, y: 30 } },
-  ] });
+  if (seedGraph) {
+    await workflows.patch(user.id, project.id, { mode: "semantic", mutationId: randomUUID(), baseRevision: 0, operations: [
+      { type: "add_node", node: { id: sourceId, kind: "asset", type: "candidate", title: "同名素材", payload: { assetId: asset.id, imageUrl: `/api/design-assets/${asset.id}/content` }, x: 20, y: 30 } },
+    ] });
+  }
   const draft = canvasCreationDraftSchema.parse({ prompt: "只修改袖口，其他部分保持", inputs: [{ id: "input-1", nodeId: sourceId, assetId: asset.id }], basedOnInputId: "input-1" });
   const create = (overrides: Record<string, unknown> = {}) => creations.create(user.id, project.id, createCanvasCreationSchema.parse({ id: randomUUID(), mutationId: randomUUID(), title: "袖口探索", draft, position: { x: 460, y: 30 }, ...overrides }));
   return { user, project, viewer, workspace, canvas, workflows, creations, generation, model, draft, create, sourceId, runtime, commands, access, asset, transforms,
@@ -268,6 +270,41 @@ describe("真实数据库的创作目标与执行绑定", () => {
     expect(f.generation.createFromAgent.mock.calls[0]?.[1].prompt).toBe(request);
     expect((await f.workflows.get(f.user.id, f.project.id)).nodes.some(node => ["analyze_brief", "evaluate_design"].includes(node.type))).toBe(false);
   });
+  it("空白画布首次保存手写文本时创建工作流图，重复确认只产生一个版本", async () => {
+    const f = await fixture({ seedGraph: false });
+    const target = await f.create({ module: "text", draft: canvasCreationDraftSchema.parse({}) });
+    const where = { projectId: f.project.id };
+    expect(await prisma.workflowGraph.findUnique({ where })).toBeNull();
+    const packet = {
+      mutationId: randomUUID(), expectedRevision: target.revision, publishText: true,
+      draft: canvasCreationDraftSchema.parse({ textMode: "manual", textContent: "右侧裙褶只露出一线陶土色" }),
+    };
+    const saved = await f.creations.update(f.user.id, f.project.id, target.id, packet);
+    const replay = await f.creations.update(f.user.id, f.project.id, target.id, packet);
+    expect(saved.currentResult?.text).toBe(packet.draft.textContent);
+    expect(replay.currentResultNodeId).toBe(saved.currentResultNodeId);
+    expect(replay.runs).toHaveLength(1);
+    expect(await prisma.workflowGraph.findUnique({ where })).toMatchObject({ revision: 1 });
+    expect(await prisma.workflowNode.count({ where })).toBe(1);
+  });
+
+  it("空白画布首次绑定系列时可为未放上画布的核心款建立输入节点", async () => {
+    const f = await fixture({ seedGraph: false });
+    const collection = await prisma.collection.create({
+      data: { projectId: f.project.id, name: "披肩系列", heroAssetId: f.asset.id },
+    });
+    const target = await f.create({ module: "collections", draft: canvasCreationDraftSchema.parse({}) });
+    expect(await prisma.workflowGraph.findUnique({ where: { projectId: f.project.id } })).toBeNull();
+    const saved = await f.creations.update(f.user.id, f.project.id, target.id, {
+      mutationId: randomUUID(), expectedRevision: target.revision, resource: { kind: "collection", id: collection.id },
+    });
+    expect(saved.draft.inputs).toHaveLength(1);
+    expect(saved.draft.inputs[0]?.assetId).toBe(f.asset.id);
+    expect(saved.draft.basedOnInputId).toBe(saved.draft.inputs[0]?.id);
+    expect(saved.resource).toEqual({ kind: "collection", id: collection.id });
+    expect(saved.runs[0]?.status).toBe("completed");
+  });
+
   it("手动文本保存为真实版本，重放不重复，修改失败不覆盖正文", async () => {
     const f = await fixture();
     const conversation = await prisma.agentConversation.create({ data: { projectId: f.project.id, createdById: f.user.id, title: "保存记录隔离" } });

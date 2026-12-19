@@ -34,6 +34,12 @@ import { readCreationResource, snapshotCreationResource, type ResourceSnapshot }
 import { projectCopiedMediaPayloads } from "../runway/project-canvas-media";
 
 type Graph = Awaited<ReturnType<WorkflowsService["get"]>>;
+// Blank projects have no graph until the first semantic mutation creates it.
+async function readGraphRevision(tx: Prisma.TransactionClient, projectId: string): Promise<number> {
+  const graph = await tx.workflowGraph.findUnique({ where: { projectId }, select: { revision: true } });
+  return graph?.revision ?? 0;
+}
+
 function validatedNumbering(...args: Parameters<typeof numberCreationDraft>) {
   const draft = numberCreationDraft(...args);
   if (draft.prompt.length > 4000) throw new BadRequestException("调整引用后的要求超过 4000 字符，请缩短正文后再保存。");
@@ -275,8 +281,8 @@ export class CanvasCreationsService {
           if (!media.success || media.data.mediaKind !== "video") throw new BadRequestException("视频资源不可用，请重新选择");
           payload = { ...media.data, sourceNodeId: source.id };
         }
-        const graph = await tx.workflowGraph.findUniqueOrThrow({ where: { projectId } });
-        await this.workflows.applySystemMutation(projectId, { mode: "semantic", mutationId: directMutationId(`creation-manual-output:${input.mutationId}`), baseRevision: graph.revision, operations: [{ type: "add_node", node: {
+        const baseRevision = await readGraphRevision(tx, projectId);
+        await this.workflows.applySystemMutation(projectId, { mode: "semantic", mutationId: directMutationId(`creation-manual-output:${input.mutationId}`), baseRevision, operations: [{ type: "add_node", node: {
           id: nodeId, kind: "asset", type: input.publishText ? "reference_text" : "media", title: creation.title, status: "completed", x: 0, y: 0,
           payload: { ...payload, canvasCreationId: id, canvasCreationRunId: runId, canvasPlacement: "manual" },
         } }] }, undefined, undefined, tx, userId);
@@ -292,8 +298,8 @@ export class CanvasCreationsService {
           let node = await tx.workflowNode.findFirst({ where: { projectId, kind: "asset", payload: { path: ["assetId"], equals: assetId } }, orderBy: { createdAt: "asc" } });
           if (!node) {
             const nodeId = directMutationId(`resource-source:${projectId}:${assetId}`);
-            const graph = await tx.workflowGraph.findUniqueOrThrow({ where: { projectId } });
-            await this.workflows.applySystemMutation(projectId, { mode: "semantic", mutationId: directMutationId(`resource-source-import:${projectId}:${assetId}`), baseRevision: graph.revision, operations: [{ type: "add_node", node: { id: nodeId, kind: "asset", type: "candidate", title: "功能输入图片", status: "completed", x: 0, y: 0, payload: { assetId, imageUrl: `/api/design-assets/${assetId}/content`, width: asset.width, height: asset.height, canvasPlacement: "manual" } } }] }, undefined, undefined, tx, userId);
+            const baseRevision = await readGraphRevision(tx, projectId);
+            await this.workflows.applySystemMutation(projectId, { mode: "semantic", mutationId: directMutationId(`resource-source-import:${projectId}:${assetId}`), baseRevision, operations: [{ type: "add_node", node: { id: nodeId, kind: "asset", type: "candidate", title: "功能输入图片", status: "completed", x: 0, y: 0, payload: { assetId, imageUrl: `/api/design-assets/${assetId}/content`, width: asset.width, height: asset.height, canvasPlacement: "manual" } } }] }, undefined, undefined, tx, userId);
             node = await tx.workflowNode.findUniqueOrThrow({ where: { id: nodeId } });
           }
           const stored = canvasCreationDraftSchema.parse(draft ?? creation.draft);
@@ -363,7 +369,7 @@ export class CanvasCreationsService {
           if (!execution || ["queued", "running", "dispatching"].includes(execution.status)) throw new ConflictException("该节点仍有未确认或执行中的任务，请先继续原操作");
         }
         const graph = {
-          projectId, revision: (await tx.workflowGraph.findUnique({ where: { projectId } }))?.revision ?? 0,
+          projectId, revision: await readGraphRevision(tx, projectId),
           nodes: await tx.workflowNode.findMany({ where: { projectId } }), edges: await tx.workflowEdge.findMany({ where: { projectId } }),
         };
         const versions = await ensureWorkflowNodeVersions(tx, projectId, graph.revision);
