@@ -21,7 +21,7 @@
   line-height: 1.35;
 }
 .deck :is(button, a) { color: inherit; font: inherit; text-decoration: none; }
-.deck button { padding: 0; border: 0; background: none; cursor: pointer; }
+.deck button { padding: 0; border: 0; background: none; cursor: pointer; font-size: var(--text-base); }
 .deck :is(button, a):focus-visible { outline: 2px solid #000; outline-offset: 3px; }
 .deck h1, .deck h2, .deck h3, .deck p, .deck ol { margin: 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -83,13 +83,13 @@
 .dock button { pointer-events: auto; }
 .caption > div { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; min-height: 24px; }
 .caption h2 { margin-top: 3px; font-size: clamp(21px, 2.22vw, 36px); font-weight: 300; letter-spacing: -.05em; line-height: 1; text-transform: uppercase; }
-.dock .play { display: grid; place-items: center; border: 1px dashed #444; border-radius: 50%; width: 24px; height: 24px; font: 12px/1 Arial, sans-serif; }
+.dock .play { display: grid; place-items: center; border: 1px dashed #444; border-radius: 50%; width: 24px; height: 24px; font: var(--text-base)/1 Arial, sans-serif; }
 .pieces { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .deck .piece { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 3px 13px 3px 3px; text-align: left; }
 .thumb { flex: none; display: block; width: clamp(35px, 3.22vw, 49px); aspect-ratio: 1; border-radius: 50%; background-color: #ececec; background-repeat: no-repeat; }
 .piece > span:last-child { display: grid; gap: 1px; }
 .piece strong { font: inherit; text-transform: uppercase; letter-spacing: .015em; }
-.piece small { color: #595959; font-size: max(11px, .84em); }
+.piece small { color: #595959; font-size: var(--text-xs); }
 .dock .openLook { display: flex; align-items: center; justify-self: end; gap: 12px; }
 .openLook i { display: grid; place-items: center; width: clamp(45px, 4.45vw, 70px); aspect-ratio: 1; border-radius: 50%; color: #fff; background: #000; font-size: 30px; font-weight: 300; font-style: normal; }
 .cursor { display: none; position: absolute; top: 0; left: 0; z-index: 3000; pointer-events: none; }

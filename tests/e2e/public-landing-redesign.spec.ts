@@ -7,7 +7,7 @@ const screens = "output/public-lookbook";
 async function openLanding(page: Page, width = 1440, height = 810, reduced = true) {
   await hideDevelopmentChrome(page);
   await page.route("**/api/me", (route) => route.fulfill({ status: 401, json: { message: "未登录" } }));
-  await page.route("**/api/auth/refresh", (route) => route.fulfill({ status: 401, json: {} }));
+  await page.route("**/api/auth/login", (route) => route.fulfill({ status: 401, json: { message: "未登录" } }));
   await page.emulateMedia({ colorScheme: "light", reducedMotion: reduced ? "reduce" : "no-preference" });
   await page.setViewportSize({ width, height });
   await page.goto("/");
