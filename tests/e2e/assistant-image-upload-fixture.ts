@@ -115,7 +115,7 @@ export async function assistantImageUploadFixture(
           file.status === "READY"
             ? null
             : {
-                url: `http://127.0.0.1:3000/__chat-reference/${id}`,
+                url: new URL(`/__chat-reference/${id}`, route.request().url()).href,
                 method: "PUT",
                 headers: { "Content-Type": input.mimeType },
               },

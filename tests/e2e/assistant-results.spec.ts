@@ -70,21 +70,31 @@ test("部分失败保留真实图片，取消无图片不伪造缩略图", async
     status: "partial_failed",
   });
   await state.open();
-  await expect(page.locator('[data-task-state="partial_failed"] [data-task-summary]')).toContainText("其余操作未完成");
-  await expect(gallery(page).getByRole("img")).toHaveCount(2);
+  const task = page.locator(`[data-assistant-task="${state.result.executionId}"]`);
+  await expect(task.getByRole("alert")).toHaveText("有些结果未能生成。");
+  await expect(task.getByRole("img")).toHaveCount(2);
+  for (const image of state.result.images) {
+    await expect(
+      task.getByRole("img", { name: image.title, exact: true }),
+    ).toHaveAttribute("src", `/api/design-assets/${image.assetId}/thumbnail`);
+  }
   state.messages = state.messages.map((message) => ({
     ...message,
     context: {
-      executionResult: { ...state.result, status: "canceled", images: [] },
+      executionResult: {
+        ...state.result,
+        status: "canceled",
+        attempts: { completed: 0, failed: 0, canceled: 1 },
+        images: [],
+      },
     },
     content: "本次执行已取消。",
     updatedAt: new Date().toISOString(),
   }));
   await page.reload();
+  await expect(task.getByText("已停止生成。", { exact: true })).toBeVisible();
+  await expect(task.getByRole("alert")).toHaveCount(0);
   await expect(gallery(page)).toHaveCount(0);
-  await expect(
-    page.getByText("生成已停止。", { exact: true }),
-  ).toBeVisible();
   expect(state.sends).toEqual([]);
   expect(state.errors).toEqual([]);
 });

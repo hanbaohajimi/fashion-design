@@ -490,15 +490,21 @@ test("部分完成以真实成果计数，普通聊天不被当成执行卡", as
   };
   const { state, data } = await setup(page, 400, items);
   const feedback = panel(page).locator("[data-assistant-task]");
-  await expect(feedback).toHaveAttribute("data-task-state", "partial_failed");
-  await expect(feedback).toContainText("其余操作未完成");
-  await expect(feedback).toContainText("2 张图片");
+  await expect(feedback).toHaveAttribute("data-assistant-task", fixedId(800));
+  await expect(feedback.getByRole("alert")).toHaveText("有些结果未能生成。");
+  const results = feedback.getByRole("region", { name: "本次图片结果", exact: true });
+  await expect(results.getByRole("img")).toHaveCount(2);
+  for (const index of [0, 1]) {
+    await expect(
+      results.getByRole("img", { name: `通勤外套 ${index + 1}`, exact: true }),
+    ).toHaveAttribute("src", `/api/design-assets/look-${index}/thumbnail`);
+  }
   await expect(feedback.locator("[data-feedback-mark=succeeded]")).toHaveCount(
     0,
   );
-  await panel(page).getByText("查看过程", { exact: true }).click();
+  await feedback.getByText("查看原请求", { exact: true }).click();
   await expect(
-    panel(page).getByText("保留原领型", { exact: true }),
+    feedback.getByText("保留原领型", { exact: true }),
   ).toBeVisible();
   await auditFeedback(page, "partial-expanded");
   await panel(page).screenshot({

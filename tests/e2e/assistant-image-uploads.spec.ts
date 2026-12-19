@@ -477,7 +477,10 @@ test("图片处理明确失败后继续重试原文件，不误接入或发送",
   state.failedThumbnail = true;
   await input(page).fill("保留这份设计要求");
   await upload(page);
-  await expect(tray(page).getByRole("alert")).toContainText("缩略图生成失败");
+  await expect(tray(page).getByRole("alert")).toHaveText("缩略图处理失败，请重新上传图片。");
+  await expect(references(page)).toHaveCount(0);
+  expect(state.complete).toHaveLength(1);
+  const originalFileId = state.complete[0];
   expect(state.imports).toEqual([]);
   await tray(page)
     .getByRole("button", { name: "继续添加", exact: true })
@@ -485,6 +488,8 @@ test("图片处理明确失败后继续重试原文件，不误接入或发送",
   await expect(references(page)).toHaveCount(1);
   await expect(tray(page)).toHaveCount(0);
   expect(state.sign).toHaveLength(2);
+  expect(state.sign[1]).toEqual(state.sign[0]);
+  expect(state.complete).toEqual([originalFileId, originalFileId]);
   expect(state.imports).toHaveLength(1);
   expect(state.sends).toEqual([]);
   await expect(input(page)).toHaveValue("保留这份设计要求");

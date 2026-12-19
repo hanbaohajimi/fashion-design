@@ -442,8 +442,10 @@ for (const status of [
 ] as const)
   test(`${status}保留真实状态，不能用成功勾号`, async ({ page }) => {
     const base = await prepareZhiya(page, { realClock: true, count: 0 });
+    const executionId = fixedId(12);
     const message = {
       id: "terminal",
+      executionId,
       role: "assistant",
       status: "completed",
       content: "旧文本不控制图标",
@@ -451,13 +453,24 @@ for (const status of [
         creationActivity: {
           creationId: fixedId(10),
           runId: fixedId(11),
-          event: "completed",
+          event: status === "queued" ? "submitted" : "completed",
           title: "秋冬夹克",
           prompt: "",
           inputNodeIds: [],
           resultNodeId: null,
           status,
         },
+        ...(status === "queued" ? {
+          executionProgress: {
+            version: 1,
+            executionId,
+            toolNodeId: fixedId(13),
+            operation: "image",
+            status: "active",
+            updatedAt: NOW,
+            cancelTaskIds: [fixedId(14)],
+          },
+        } : {}),
       },
       createdAt: NOW,
       updatedAt: NOW,
@@ -469,25 +482,32 @@ for (const status of [
     );
     await loadZhiya(page);
     await openZhiya(page);
-    const taskMark = panel(page).locator("[data-assistant-task] [data-status-mark]");
-    await expect(taskMark).toHaveAttribute(
-      "data-status",
-      status === "partial_failed"
-        ? "partial"
-        : status === "canceled"
-          ? "cancelled"
-          : status === "queued"
-            ? "pending"
-            : "failed",
-    );
-    expect(
-      await taskMark.evaluate((root) => {
-        const check = root.querySelector("path");
-        if (!check) throw new Error("缺少状态图形");
-        return getComputedStyle(check).opacity;
-      }),
-    ).toBe("0");
-    expect(await taskMark.evaluate(root => root.getAnimations({ subtree: true }).filter(item => item.playState === "running").length)).toBe(0);
+    const task = panel(page).locator(`[data-assistant-task="${executionId}"]`);
+    const stop = task.getByRole("button", { name: "停止生成", exact: true });
+    await expect(task).toBeVisible();
+    if (status === "queued") {
+      await expect(stop).toBeEnabled();
+      await expect(task).toHaveText("停止生成");
+    } else {
+      await expect(stop).toHaveCount(0);
+      if (status === "canceled") {
+        await expect(task).toHaveText("已停止生成。");
+        await expect(task.getByRole("alert")).toHaveCount(0);
+      } else {
+        await expect(task.getByRole("alert")).toHaveText(
+          status === "partial_failed" ? "有些结果未能生成。" : "这次生成未能完成。",
+        );
+      }
+    }
+    await expect(task.locator('[data-status-mark][data-status="done"]')).toHaveCount(0);
+    await expect(task).not.toContainText("旧文本不控制图标");
+    expect(await task.evaluate(root => root.getAnimations({ subtree: true }).filter(item => item.playState === "running").length)).toBe(0);
+    if (message.context.executionProgress) {
+      message.context.executionProgress.cancelTaskIds = [];
+      message.updatedAt = new Date().toISOString();
+      message.context.executionProgress.updatedAt = message.updatedAt;
+      await expect(task).toHaveCount(0);
+    }
     expect(base.mutations).toEqual([]);
     expect(base.errors).toEqual([]);
   });

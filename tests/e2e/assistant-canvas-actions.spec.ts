@@ -579,7 +579,7 @@ for (const panel of [
   "fabrics",
   "objects",
   "image-crop",
-  "color",
+  "image-adjust",
 ] as const)
   test(`助手打开${panel}的真实界面，界面出现后确认`, async ({ page }) => {
     const f = await fixture(page, panel === "functions" ? 390 : 1440);
@@ -602,6 +602,24 @@ for (const panel of [
     expect(f.state.generation).toBe(0);
     expect(f.state.errors).toEqual([]);
   });
+
+test("助手收到旧版换色实验指令时明确告知已停用，不误打开图片调整或提交任务", async ({ page }) => {
+  const f = await fixture(page);
+  await loadZhiya(page);
+  await openZhiya(page);
+  await f.send(() => ({ type: "open_panel", panel: "color" }), "打开旧版换色实验");
+  await expect.poll(() => f.state.actions[0]?.state).toBe("failed");
+  const feedback = page.locator(`[data-canvas-action-id="${f.state.actions[0]?.id}"]`);
+  await expect(feedback).toHaveAttribute("data-state", "failed");
+  await expect(feedback).toContainText("换色实验未能打开");
+  await expect(feedback).toContainText("该功能已停用");
+  await expect(page.locator("[data-canvas-panel]")).toHaveCount(0);
+  expect(f.state.receipts).toEqual([{ shapes: [], removedShapeIds: [] }]);
+  expect(f.state.creations).toEqual([]);
+  expect(f.state.applies).toEqual([]);
+  expect(f.state.generation).toBe(0);
+  expect(f.state.errors).toEqual([]);
+});
 
 test("创建与更新多色色卡、添加已有面料，引用和真实素材绑定保持完整", async ({
   page,
