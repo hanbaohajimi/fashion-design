@@ -155,9 +155,9 @@ export class WorkflowAssistantService {
     if (capabilities.edit) await this.database.agentMessage.updateMany({ where: { conversationId, status: "PENDING", OR: [{ kind: null }, { kind: { not: "executing" } }], updatedAt: { lt: new Date(Date.now() - TURN_TIMEOUT_MS) } },
       data: { status: "FAILED", errorCode: "WORKFLOW_TURN_TIMEOUT", errorMessage: "本轮处理超时，可以重试", content: "本轮处理超时，请重试。" } });
     const rows = await readAssistantConversationPage(this.database, { projectId: conversation.projectId, userId, conversationId }, input);
-    const page = rows.slice(0, input.limit);
-    const missing = page.filter(row => row.origin === "execution_result" && row.executionId && !workflowExecutionResultSchema.safeParse(object(row.context).executionResult).success);
-    const executionIds = page.flatMap(row => row.executionId && (row.origin !== "execution_result" || missing.includes(row)) ? [row.executionId] : []);
+    const page = rows.slice(0, input.limit).reverse();
+    const views = page.map(messageView);
+    const executionIds = views.flatMap(view => view.executionId && !view.context.executionResult ? [view.executionId] : []);
     const observation = await readWorkflowMessageExecutions(this.database, { projectId: conversation.projectId, conversationId, userId, canEdit: capabilities.edit && !archived }, executionIds, page.flatMap(row => row.proposal ? [row.proposal] : []));
     const activityIds = page.flatMap((row) => { const activity = creationActivitySchema.safeParse(object(row.context).creationActivity); return activity.success && activity.data.runId ? [activity.data.runId] : []; });
     const activityRuns = activityIds.length ? await this.database.canvasCreationRun.findMany({ where: { projectId: conversation.projectId, conversationId, actorId: userId, id: { in: activityIds } } }) : [];
@@ -168,10 +168,10 @@ export class WorkflowAssistantService {
       const snapshot = object(object(run.command).resourceSnapshot);
       return [run.id, { task: Array.isArray(snapshot.taskIds) && snapshot.taskIds.length > 0, status: resource.status, resultNodeIds: nodes.map((node) => node.id), updatedAt: resource.updatedAt ?? run.updatedAt.toISOString() }] as const;
     })));
-    return { items: page.reverse().map(row => {
-      const result = row.executionId ? observation.results.get(row.executionId) : undefined;
-      const progress = row.executionId ? observation.progress.get(row.executionId) : undefined;
-      const view = messageView(result && row.origin === "execution_result" ? { ...row, context: { ...object(row.context), executionResult: result } } : row);
+    return { items: views.map(view => {
+      // A submission on this page can fetch fresh data for the same execution as a frozen receipt.
+      const result = view.executionId && !view.context.executionResult ? observation.results.get(view.executionId) : undefined;
+      const progress = view.executionId ? observation.progress.get(view.executionId) : undefined;
       const context: Record<string, unknown> & { fileAssetIds: string[]; shapeIds: string[] } = { ...view.context, ...(progress ? { executionProgress: progress } : {}), ...(result ? { executionResult: result } : {}) };
       if (!progress) delete context.executionProgress;
       const activity = creationActivitySchema.safeParse(context.creationActivity);
@@ -179,7 +179,7 @@ export class WorkflowAssistantService {
       if (activity.success && domain) context.creationActivity = { ...activity.data, ...domain };
       else if (activity.success && progress) context.creationActivity = { ...activity.data, status: progress.status === "active" ? "running" : progress.status === "moderation_failed" ? "failed" : progress.status, updatedAt: progress.updatedAt };
       else if (activity.success && activityRuns.some(run => run.id === activity.data.runId && run.error)) context.creationActivity = { ...activity.data, status: "unconfirmed" };
-      return { ...view, context, ...(view.proposal && row.proposal ? { proposal: { ...view.proposal, execution: observation.proposalExecutions.get(row.proposal.id) } } : {}) };
+      return { ...view, context, ...(view.proposal ? { proposal: { ...view.proposal, execution: observation.proposalExecutions.get(view.proposal.id) } } : {}) };
     }), nextCursor: rows.length > input.limit ? page[0]?.id ?? null : null };
   }
 

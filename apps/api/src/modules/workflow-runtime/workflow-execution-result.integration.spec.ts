@@ -141,6 +141,21 @@ async function fixture() {
       },
     });
   }
+  async function assistantExecution(chat = conversation.id) {
+    const submitted = await execution("completed", user.id, chat);
+    // Only assistant-initiated executions belong in the transcript.
+    await prisma.agentMessage.create({
+      data: {
+        conversationId: chat,
+        role: "ASSISTANT",
+        kind: "reply",
+        origin: "user",
+        content: "本次操作已提交",
+        executionId: submitted.id,
+      },
+    });
+    return submitted;
+  }
   async function output(executionId: string, ordinal: number, title: string) {
     const task = await prisma.generationTask.create({
       data: {
@@ -234,6 +249,7 @@ async function fixture() {
     app,
     get,
     execution,
+    assistantExecution,
     output,
     receipt,
     cleanup: async () => {
@@ -261,7 +277,7 @@ it("仍在执行的任务不提前发布终态回执或调用后台分析", asyn
 it("真实终态回执固定本次图片，重复观察和后来重试不改写旧结果", async () => {
   const f = await fixture();
   try {
-    const execution = await f.execution(),
+    const execution = await f.assistantExecution(),
       first = await f.output(execution.id, 1, "第一版"),
       second = await f.output(execution.id, 2, "第二版");
     const event = await prisma.workflowOutbox.create({
@@ -300,14 +316,20 @@ it("真实终态回执固定本次图片，重复观察和后来重试不改写�
       ).context.executionResult,
     ).toEqual(fact.context.executionResult);
     expect(
+      reread.body.items.find(
+        (message: { origin: string }) => message.origin === "user",
+      ).context.executionResult.images[0],
+    ).toMatchObject({ assetId: first.asset.id, nodeId: null, title: "方案 1" });
+    expect(
       (await prisma.agentMessage.findUniqueOrThrow({ where: { id: fact.id } }))
         .updatedAt,
     ).toEqual(stored.updatedAt);
     expect(
       await prisma.agentMessage.count({
-        where: { conversationId: f.conversation.id },
+        where: { conversationId: f.conversation.id, origin: "execution_result" },
       }),
     ).toBe(1);
+    expect(reread.body.items).toHaveLength(2);
     expect(f.model.generateJson).not.toHaveBeenCalled();
   } finally {
     await f.cleanup();
@@ -317,7 +339,7 @@ it("真实终态回执固定本次图片，重复观察和后来重试不改写�
 it("旧回执按尝试与真实任务恢复，排除其他批次、跨项目和伪造输出", async () => {
   const f = await fixture();
   try {
-    const execution = await f.execution(),
+    const execution = await f.assistantExecution(),
       first = await f.output(execution.id, 1, "原始结果");
     const next = await f.execution(),
       unrelated = await f.output(next.id, 2, "另一次结果");
@@ -450,7 +472,7 @@ it("真实图片变换结果可回看，失败与取消不会构造图片或成�
 it("所有者可分页读取本会话结果，其他账号和不相关会话无输出权限", async () => {
   const f = await fixture();
   try {
-    const execution = await f.execution();
+    const execution = await f.assistantExecution();
     await f.output(execution.id, 1, "个人方案");
     await f.receipt(execution.id);
     await f.get(f.member.id).expect(403);
@@ -461,20 +483,20 @@ it("所有者可分页读取本会话结果，其他账号和不相关会话无�
         title: "另一份个人方案",
       },
     });
-    const ownExecution = await f.execution("completed", f.user.id, own.id);
+    const ownExecution = await f.assistantExecution(own.id);
     await f.output(ownExecution.id, 2, "本会话的结果");
-    await f.receipt(ownExecution.id, undefined, own.id);
+    const ownReceipt = await f.receipt(ownExecution.id, undefined, own.id);
     await f.receipt(execution.id, undefined, own.id);
     const response = await f.get(f.user.id, own.id).expect(200);
     expect(
       response.body.items.find(
-        (item: { executionId: string }) => item.executionId === ownExecution.id,
+        (item: { id: string }) => item.id === ownReceipt.id,
       ).context.executionResult.images,
     ).toHaveLength(1);
     expect(
       response.body.items.find(
         (item: { executionId: string }) => item.executionId === execution.id,
-      ).context.executionResult,
+      ),
     ).toBeUndefined();
     await prisma.agentMessage.createMany({
       data: Array.from({ length: 22 }, (_, index) => ({
@@ -496,7 +518,7 @@ it("所有者可分页读取本会话结果，其他账号和不相关会话无�
       .expect(200);
     expect(
       older.body.items.find(
-        (item: { executionId: string }) => item.executionId === ownExecution.id,
+        (item: { id: string }) => item.id === ownReceipt.id,
       ).context.executionResult.images,
     ).toHaveLength(1);
     expect(older.body.nextCursor).toBeNull();
