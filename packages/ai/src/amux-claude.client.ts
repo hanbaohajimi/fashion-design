@@ -101,7 +101,7 @@ export class AmuxClaudeClient implements AmuxClaudeJsonClient {
       `${this.config.baseUrl.replace(/\/$/, "")}/messages`,
       transportRequest,
     );
-    assertUsableStopReason(response);
+    if (isRecord(response)) assertUsableStopReason(response.stop_reason);
     const parse = (value: unknown) => request.parse(decodeSchemaContainers(value, request.jsonSchema));
     const toolInput = responseToolInput(response, request.schemaName);
     if (toolInput !== undefined) {
@@ -122,13 +122,13 @@ async function streamingTransport(url: string, request: AmuxClaudeTransportReque
   if (!response.body) throw new Error("Amux Claude 缺少响应流");
   const reader = response.body.getReader(); const decoder = new TextDecoder(); const sse = new SseDecoder();
   const blocks = new Map<number, { name: string; type: string; json: string; text: string; input: unknown }>();
-  let stopReason: unknown; let stopped = false; let previous = "";
+  let stopped = false; let previous = "";
   try {
     while (true) {
       const chunk = await reader.read();
       const frames = sse.push(decoder.decode(chunk.value, { stream: !chunk.done }));
       for (const frame of frames) {
-        const event: unknown = JSON.parse(frame.data);
+        const event = parseStreamJson(frame.data);
         if (!isRecord(event)) continue;
         if (event.type === "error") throw new Error("Amux Claude 流式生成失败");
         if (event.type === "content_block_start" && isRecord(event.content_block) && typeof event.index === "number") {
@@ -148,14 +148,29 @@ async function streamingTransport(url: string, request: AmuxClaudeTransportReque
             }
           }
         }
-        if (event.type === "message_delta" && isRecord(event.delta)) stopReason = event.delta.stop_reason;
+        // A refused or truncated tool call may end in the middle of its JSON input.
+        if (event.type === "message_delta" && isRecord(event.delta)) {
+          assertUsableStopReason(event.delta.stop_reason);
+        }
         if (event.type === "message_stop") stopped = true;
       }
       if (chunk.done || stopped) break;
     }
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   if (!stopped) throw new Error("Amux Claude 响应流意外中断");
-  return { stop_reason: stopReason, content: [...blocks.values()].map((block) => block.type === "tool_use" ? { type: block.type, name: block.name, input: block.json ? JSON.parse(block.json) as unknown : block.input } : { type: block.type, text: block.text }) };
+  return {
+    content: [...blocks.values()].map((block) => block.type === "tool_use"
+      ? { type: block.type, name: block.name, input: block.json ? parseStreamJson(block.json) : block.input }
+      : { type: block.type, text: block.text }),
+  };
+}
+
+function parseStreamJson(value: string): unknown {
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    throw new Error("Amux Claude 返回的内容不是有效 JSON");
+  }
 }
 
 /** The strict tool gateway rejects maxItems. Keep the original schema for local decoding and validation. */
@@ -195,12 +210,11 @@ function decodeSchemaContainers(value: unknown, rawSchema: unknown, root: unknow
   return value;
 }
 
-function assertUsableStopReason(response: unknown): void {
-  if (!isRecord(response)) return;
-  if (response.stop_reason === "refusal") {
+function assertUsableStopReason(reason: unknown): void {
+  if (reason === "refusal" || reason === "content_filter") {
     throw new Error("Amux Claude 拒绝了结构化请求");
   }
-  if (response.stop_reason === "max_tokens") {
+  if (reason === "max_tokens" || reason === "length") {
     throw new Error("Amux Claude 结构化响应被截断");
   }
 }
@@ -238,7 +252,10 @@ async function defaultTransport(
     redirect: "error",
     signal: AbortSignal.any([AbortSignal.timeout(request.timeoutMs), ...(request.signal ? [request.signal] : [])]),
   });
-  const payload = (await response.json().catch(() => undefined)) as unknown;
+  const payload: unknown = await response.json().catch((error: unknown) => {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  });
   if (!response.ok) {
     throw new Error(
       `Amux Claude 请求失败（HTTP ${response.status}）：${errorMessage(payload)}`,
@@ -251,12 +268,6 @@ function responseText(response: unknown): string {
   if (!isRecord(response)) {
     throw new Error("Amux Claude 响应格式无效");
   }
-  if (response.stop_reason === "refusal") {
-    throw new Error("Amux Claude 拒绝了结构化请求");
-  }
-  if (response.stop_reason === "max_tokens") {
-    throw new Error("Amux Claude 结构化响应被截断");
-  }
   if (Array.isArray(response.content)) {
     return textFromBlocks(response.content);
   }
@@ -264,6 +275,7 @@ function responseText(response: unknown): string {
     throw new Error("Amux Claude 响应缺少 content");
   }
   const first = response.choices[0];
+  if (isRecord(first)) assertUsableStopReason(first.finish_reason);
   if (!isRecord(first) || !isRecord(first.message)) {
     throw new Error("Amux Claude 响应缺少 message");
   }

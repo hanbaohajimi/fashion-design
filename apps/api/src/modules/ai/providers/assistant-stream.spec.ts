@@ -34,6 +34,15 @@ describe("真实结构化流解析", () => {
     const client = new AmuxClaudeClient({ apiKey: () => "test", baseUrl: "https://test", model: "test", timeoutMs: 5000 });
     await expect(client.streamJson(request, async () => undefined)).rejects.toThrow();
   });
+  it.each([
+    ["max_tokens", "截断"],
+    ["refusal", "拒绝"],
+    ["tool_use", "不是有效 JSON"],
+  ])("工具参数缺少结尾时优先报告 %s 并避免暴露解析细节", async (reason, message) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(fixture('{"message":"尚未完成', reason), { headers: { "content-type": "text/event-stream" } })));
+    const client = new AmuxClaudeClient({ apiKey: () => "test", baseUrl: "https://test", model: "test", timeoutMs: 5000 });
+    await expect(client.streamJson(request, async () => undefined)).rejects.toThrow(message);
+  });
   it("does not accept a truncated event stream", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(fixture('{"message":"partial"}').split("event: message_stop")[0], { headers: { "content-type": "text/event-stream" } })));
     const client = new AmuxClaudeClient({ apiKey: () => "test", baseUrl: "https://test", model: "test", timeoutMs: 5000 });

@@ -48,6 +48,50 @@ describe("AmuxClaudeClient", () => {
       expect((captured as AbortSignal | null)?.aborted).toBe(true);
     } finally { vi.unstubAllGlobals(); }
   });
+
+  it.each(["AbortError", "TimeoutError"])("读取响应体时的 %s 保留原始中断原因", async (name) => {
+    const reason = new DOMException("请求中断", name);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+      start(controller) { controller.error(reason); },
+    }))));
+    try {
+      const client = new AmuxClaudeClient({ apiKey: () => "test", baseUrl: "https://model.test", model: "test", timeoutMs: 1000 });
+      await expect(client.generateJson({
+        instructions: "test", prompt: "test", schemaName: "brief",
+        jsonSchema: { type: "object" }, maxTokens: 100, parse: (input) => input,
+      })).rejects.toBe(reason);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each([
+    ["length", "截断"],
+    ["content_filter", "拒绝"],
+  ])("兼容渠道 finish_reason=%s 时即使正文可解析也拒绝保存结果", async (reason, message) => {
+    const parse = vi.fn((value: unknown) => value);
+    const transport = vi.fn().mockResolvedValue({
+      choices: [{ finish_reason: reason, message: { content: '{"summary":"未完成的摘要"}' } }],
+    });
+    const client = new AmuxClaudeClient({ apiKey: () => "test", baseUrl: "https://model.test", model: "test", timeoutMs: 1000 }, transport);
+    await expect(client.generateJson({
+      instructions: "test", prompt: "test", schemaName: "brief",
+      jsonSchema: { type: "object" }, maxTokens: 100, parse,
+    })).rejects.toThrow(message);
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it("兼容渠道正常结束时仍解析首个候选结果", async () => {
+    const transport = vi.fn().mockResolvedValue({
+      choices: [
+        { finish_reason: "stop", message: { content: '{"summary":"完整摘要"}' } },
+        { finish_reason: "length", message: { content: '{"summary":"其他候选"}' } },
+      ],
+    });
+    const client = new AmuxClaudeClient({ apiKey: () => "test", baseUrl: "https://model.test", model: "test", timeoutMs: 1000 }, transport);
+    await expect(client.generateJson({
+      instructions: "test", prompt: "test", schemaName: "brief",
+      jsonSchema: { type: "object" }, maxTokens: 100, parse: (value) => value,
+    })).resolves.toEqual({ summary: "完整摘要" });
+  });
   it("通过 Amux Anthropic Messages 强制 Claude 工具调用返回结构化 JSON", async () => {
     const transport = vi.fn().mockResolvedValue({
       content: [
