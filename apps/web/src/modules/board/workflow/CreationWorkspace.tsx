@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createShapeId, isEqual, useEditor, useValue, type Editor, type TLShapeId } from "tldraw";
-import { canvasCreationDraftSchema, emptyCanvasCreationDraft, isAvailableAssistantPanel, numberCreationDraft, type CanvasCreation, type CanvasCreationDraft, type CanvasCreationModule, type CreationInputBinding, type CreateCanvasCreationInput, type CreationResultView } from "@fashion/shared";
+import { canvasCreationDraftSchema, emptyCanvasCreationDraft, isAvailableAssistantPanel, numberCreationDraft, type CanvasCreation, type CanvasCreationDraft, type CanvasCreationModule, type CreationInputBinding, type CreationResultView } from "@fashion/shared";
 import { useDraftScope } from "../../../components/drafts/use-persistent-draft";
 import { userFacingError } from "../../../components/user-facing-error";
 import { importCanvasUpload, type CanvasUploadReceipt } from "./import-canvas-upload";
@@ -130,7 +130,6 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
   const composer = useRef<CreationComposerHandle>(null);
   const assistantScope = useRef(true);
   useEffect(() => { assistantScope.current = true; return () => { assistantScope.current = false; }; }, []);
-  const createPackets = useRef(new Map<string, CreateCanvasCreationInput>());
   const live = useRef({ graph, onGraph, onError, controller, drafts, flush });
   useLayoutEffect(() => { live.current = { graph, onGraph, onError, controller, drafts, flush }; }, [graph, onGraph, onError, controller, drafts, flush]);
   const refreshGraph = async () => {
@@ -367,16 +366,15 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     const occupied = editor.getCurrentPageShapes().flatMap((shape) => { const bounds = editor.getShapePageBounds(shape); return bounds ? [{ x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h }] : []; });
     const size = creationSize(module, draft);
     const available = emptyCreationPosition(occupied, position ?? { x: center.x - size.w / 2, y: center.y - size.h / 2 }, size);
-    const packet = createPackets.current.get(key) ?? { mutationId: stableId ?? crypto.randomUUID(), id: stableId ?? crypto.randomUUID(), module, title, draft, position: available };
-    createPackets.current.set(key, packet);
-    const item = controller.get(packet.id) ?? await controller.create(packet);
-    const id = creationShapeId(item.id);
-    if (!editor.getShape(id)) editor.createShape<CreationShape>({ id, type: CREATION_SHAPE_TYPE, x: item.position?.x ?? center.x - size.w / 2, y: item.position?.y ?? center.y - size.h / 2, props: { ...size, creationId: item.id, title: item.title, module, status: "draft" }, meta: { canvasCreationId: item.id } });
-    known.current.add(item.id);
-    if (focus) { editor.select(id); frameNewNode(editor, id); }
-    await flush();
-    createPackets.current.delete(key);
-    return item;
+    return controller.createAndPlace(key, () => ({
+      mutationId: stableId ?? crypto.randomUUID(), id: stableId ?? crypto.randomUUID(), module, title, draft, position: available,
+    }), async (item) => {
+      const id = creationShapeId(item.id);
+      if (!editor.getShape(id)) editor.createShape<CreationShape>({ id, type: CREATION_SHAPE_TYPE, x: item.position?.x ?? center.x - size.w / 2, y: item.position?.y ?? center.y - size.h / 2, props: { ...size, creationId: item.id, title: item.title, module, status: "draft" }, meta: { canvasCreationId: item.id } });
+      known.current.add(item.id);
+      if (focus) { editor.select(id); frameNewNode(editor, id); }
+      await flush();
+    });
   };
   const saveDraft = async (draft: CanvasCreationDraft, revision?: number) => {
     if (!selectedKey) throw new Error("请先选择图片或创作节点");

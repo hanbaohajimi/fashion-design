@@ -216,6 +216,76 @@ describe("创作命令回执与作用域", () => {
     expect(hook.result.current.error).toBeNull();
   });
 
+  it("新建时引用已失效，移除引用再添加节点会提交修正后的内容", async () => {
+    const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    const next = { id: crypto.randomUUID(), mutationId: crypto.randomUUID(), title: "图片节点 1", module: "image" as const, draft: emptyCanvasCreationDraft() };
+    const stale = { ...next, id: crypto.randomUUID(), mutationId: crypto.randomUUID(), draft: { ...next.draft, inputs: [{ id: "ref", nodeId: "removed" }] } };
+    const place = vi.fn(async () => {});
+    vi.mocked(createCreation).mockRejectedValueOnce(new CanvasApiError("引用已失效", 400)).mockResolvedValue({ ...initial, ...next });
+    await act(async () => {
+      await expect(hook.result.current.createAndPlace("add-image", () => stale, place)).rejects.toThrow("引用已失效");
+      await hook.result.current.createAndPlace("add-image", () => next, place);
+    });
+    expect(vi.mocked(createCreation).mock.calls[1]?.[1]).toEqual(next);
+    expect(place).toHaveBeenCalledTimes(1);
+  });
+
+  it("短时间内连续添加同一节点，只申请一次创建编号", async () => {
+    const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    const build = vi.fn(() => ({ id: crypto.randomUUID(), mutationId: crypto.randomUUID(), module: "image" as const, title: "图片节点 1", draft: initial.draft }));
+    const place = vi.fn(async () => {});
+    vi.mocked(createCreation).mockImplementation(async (_, input) => ({ ...initial, ...input, position: input.position ?? null }));
+    await act(async () => {
+      await Promise.all([hook.result.current.createAndPlace("add-image", build, place), hook.result.current.createAndPlace("add-image", build, place)]);
+    });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(createCreation).toHaveBeenCalledTimes(1);
+    expect(place).toHaveBeenCalledTimes(1);
+  });
+
+  it("创建回执不明确时复用原请求，确认后布局保存失败只重试放置", async () => {
+    const hook = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+    const packet = { id: crypto.randomUUID(), mutationId: crypto.randomUUID(), title: "图片节点 1", module: "image" as const, draft: initial.draft };
+    const next = { ...packet, id: crypto.randomUUID(), mutationId: crypto.randomUUID(), title: "图片节点 2" };
+    const place = vi.fn(async () => {}).mockRejectedValueOnce(new CanvasApiError("布局冲突", 409));
+    vi.mocked(createCreation).mockRejectedValueOnce(new TypeError("lost"))
+      .mockResolvedValueOnce({ ...initial, ...packet }).mockResolvedValue({ ...initial, ...next });
+    await act(async () => {
+      await expect(hook.result.current.createAndPlace("add-image", () => packet, place)).rejects.toThrow("lost");
+      await expect(hook.result.current.createAndPlace("add-image", () => next, place)).rejects.toThrow("布局冲突");
+      await hook.result.current.createAndPlace("add-image", () => next, place);
+      await hook.result.current.createAndPlace("add-image", () => next, place);
+    });
+    expect(vi.mocked(createCreation).mock.calls.map(call => call[1])).toEqual([packet, packet, next]);
+    expect(place).toHaveBeenCalledTimes(3);
+  });
+
+  it("重开后已读到新建结果，即使草稿键顺序变化也只恢复放置并清理待确认记录", async () => {
+    const first = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(first.result.current.loaded).toBe(true));
+    const packet = { id: crypto.randomUUID(), mutationId: crypto.randomUUID(), title: "文本节点 1", module: "text" as const,
+      draft: { ...emptyCanvasCreationDraft(), textMode: "ai" as const } };
+    const next = { ...packet, id: crypto.randomUUID(), mutationId: crypto.randomUUID(), draft: { textMode: "ai" as const, ...emptyCanvasCreationDraft() } };
+    const place = vi.fn(async () => {});
+    vi.mocked(createCreation).mockRejectedValueOnce(new TypeError("lost")).mockResolvedValue({ ...initial, ...next });
+    await act(async () => {
+      await expect(first.result.current.createAndPlace("add-text", () => packet, place)).rejects.toThrow("lost");
+    });
+    first.unmount();
+    const created = { ...initial, ...packet };
+    vi.mocked(fetchCreations).mockResolvedValue({ items: [created], canEdit: true });
+    const reopened = renderHook(() => useCanvasCreations("project", true), { wrapper });
+    await waitFor(() => expect(reopened.result.current.loaded).toBe(true));
+    await act(async () => { await reopened.result.current.createAndPlace("add-text", () => next, place); });
+    expect(place).toHaveBeenCalledWith(created);
+    expect(createCreation).toHaveBeenCalledTimes(1);
+    await act(async () => { await reopened.result.current.createAndPlace("add-text", () => next, place); });
+    expect(vi.mocked(createCreation).mock.calls[1]?.[1]).toEqual(next);
+  });
+
   it("离开工作区后停止后续动作，未知创建在重开后仍复用目标身份", async () => {
     const first = renderHook(() => useCanvasCreations("project", true), { wrapper });
     await waitFor(() => expect(first.result.current.loaded).toBe(true));

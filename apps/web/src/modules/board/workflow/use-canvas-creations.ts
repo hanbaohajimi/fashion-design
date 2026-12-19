@@ -6,6 +6,14 @@ import { useDraftScope } from "../../../components/drafts/use-persistent-draft";
 import { CanvasApiError, isRejectedCanvasCommand, isUnacceptedCreationRun } from "./canvas-api";
 import { createCreation, fetchCreations, runCreation, updateCreation } from "./creation-api";
 
+function isRejectedCreationWrite(cause: unknown) {
+  return isRejectedCanvasCommand(cause) || (cause instanceof CanvasApiError && cause.status === 409);
+}
+
+function creationSignature({ title, module, draft }: CreateCanvasCreationInput) {
+  return JSON.stringify({ title, module, draft });
+}
+
 export function useCanvasCreations(projectId: string, enabled: boolean) {
   const scope = useDraftScope();
   const pendingKey = scope ? `fashion:creation-pending:${scope.accountId}:${projectId}` : "";
@@ -15,7 +23,10 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
       const saved: unknown = typeof window === "undefined" || !pendingKey ? {} : JSON.parse(sessionStorage.getItem(pendingKey) ?? "{}");
       const record = saved && typeof saved === "object" && !Array.isArray(saved) ? saved as Record<string, unknown> : { runs: saved };
       for (const pair of Array.isArray(record.runs) ? record.runs : []) if (Array.isArray(pair) && typeof pair[0] === "string") { const value = runCanvasCreationSchema.safeParse(pair[1]); if (value.success) result.runs.set(pair[0], value.data); }
-      for (const pair of Array.isArray(record.creates) ? record.creates : []) if (Array.isArray(pair) && typeof pair[0] === "string") { const value = createCanvasCreationSchema.safeParse(pair[1]); if (value.success) result.creates.set(pair[0], value.data); }
+      for (const pair of Array.isArray(record.creates) ? record.creates : []) if (Array.isArray(pair) && typeof pair[0] === "string") {
+        const value = createCanvasCreationSchema.safeParse(pair[1]);
+        if (value.success) result.creates.set(creationSignature(value.data), value.data);
+      }
       for (const pair of Array.isArray(record.updates) ? record.updates : []) if (Array.isArray(pair) && typeof pair[0] === "string" && pair[1] && typeof pair[1].signature === "string") { const value = updateCanvasCreationSchema.safeParse(pair[1].input); if (value.success) result.updates.set(pair[0], { signature: pair[1].signature, input: value.data }); }
     } catch { /* Corrupt recovery data is never submitted. */ }
     return result;
@@ -29,6 +40,8 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
   const pending = useRef(initialPending.runs);
   const pendingUpdates = useRef(initialPending.updates);
   const pendingCreates = useRef(initialPending.creates);
+  const pendingPlacements = useRef(new Map<string, CreateCanvasCreationInput>());
+  const placementFlights = useRef(new Map<string, Promise<CanvasCreation>>());
   const [pendingIds, setPendingIds] = useState(() => [...initialPending.runs.keys()]);
   const [pendingUpdateIds, setPendingUpdateIds] = useState(() => [...initialPending.updates.keys()]);
   const lastPersisted = useRef<string | undefined>(undefined);
@@ -117,17 +130,43 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
     return task;
   }, []);
 
-  const create = useCallback((input: CreateCanvasCreationInput) => serialized(async () => {
-    const signature = JSON.stringify({ title: input.title, module: input.module, draft: input.draft });
+  const create = useCallback((input: CreateCanvasCreationInput, placementKey?: string) => serialized(async () => {
+    // Use the same field ordering as a request recovered from session storage.
+    const normalized = createCanvasCreationSchema.safeParse(input);
+    const signature = creationSignature(normalized.success ? normalized.data : input);
     const packet = pendingCreates.current.get(signature) ?? input;
+    if (placementKey) pendingPlacements.current.set(placementKey, packet);
+    const confirmed = live.current.items.find(item => item.id === packet.id);
+    if (confirmed) {
+      if (pendingCreates.current.delete(signature)) persistPending();
+      return confirmed;
+    }
     pendingCreates.current.set(signature, packet); persistPending();
     try {
       const result = await createCreation(projectId, packet); pendingCreates.current.delete(signature); persistPending(); return accept(result);
     } catch (cause) {
-      if (cause instanceof CanvasApiError && [400, 403, 404, 409, 422].includes(cause.status)) { pendingCreates.current.delete(signature); persistPending(); }
+      if (isRejectedCreationWrite(cause)) {
+        if (placementKey) pendingPlacements.current.delete(placementKey);
+        pendingCreates.current.delete(signature);
+        persistPending();
+      }
       throw cause;
     }
   }), [accept, persistPending, projectId, serialized]);
+
+  const createAndPlace = useCallback((key: string, build: () => CreateCanvasCreationInput, place: (item: CanvasCreation) => Promise<void>) => {
+    const existing = placementFlights.current.get(key);
+    if (existing) return existing;
+    const flight = create(pendingPlacements.current.get(key) ?? build(), key).then(async (item) => {
+      // A layout rejection must keep the confirmed creation for the next placement attempt.
+      await place(item);
+      pendingPlacements.current.delete(key);
+      return item;
+    }).finally(() => { placementFlights.current.delete(key); });
+    placementFlights.current.set(key, flight);
+    return flight;
+  }, [create]);
+
   const submitUpdate = useCallback(async (id: string, packet: UpdateCanvasCreationInput) => {
     try {
       const result = await updateCreation(projectId, id, packet);
@@ -135,7 +174,7 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
       if (result.revision > packet.expectedRevision + 1) throw new CanvasApiError("上次保存已确认，但其他窗口还有更新；当前输入仍保留，请核对后继续。", 409);
       return result;
     }
-    catch (cause) { if (cause instanceof CanvasApiError && [400, 403, 404, 409, 422].includes(cause.status)) { pendingUpdates.current.delete(id); persistPending(); } throw cause; }
+    catch (cause) { if (isRejectedCreationWrite(cause)) { pendingUpdates.current.delete(id); persistPending(); } throw cause; }
   }, [accept, persistPending, projectId]);
 
   const update = useCallback((id: string, input: Omit<UpdateCanvasCreationInput, "mutationId" | "expectedRevision">, expectedRevision?: number) => serialized(async () => {
@@ -195,6 +234,6 @@ export function useCanvasCreations(projectId: string, enabled: boolean) {
     saveRetries.current.set(packet.mutationId, retry);
     return retry;
   }, [serialized, submitUpdate]);
-  return { items, canEdit, loaded, error, refresh, accept, create, update, run, retrySave, get: (id: string) => live.current.items.find(item => item.id === id), hasPending: (id: string) => pendingIds.includes(id), hasPendingSave: (id: string) => pendingUpdateIds.includes(id), isSubmitting: (id: string) => submittingIds.includes(id) };
+  return { items, canEdit, loaded, error, refresh, accept, create, createAndPlace, update, run, retrySave, get: (id: string) => live.current.items.find(item => item.id === id), hasPending: (id: string) => pendingIds.includes(id), hasPendingSave: (id: string) => pendingUpdateIds.includes(id), isSubmitting: (id: string) => submittingIds.includes(id) };
 }
 export type CanvasCreationsController = ReturnType<typeof useCanvasCreations>;
