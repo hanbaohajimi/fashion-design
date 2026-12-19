@@ -361,7 +361,6 @@
   }
   .collectionTabs button {
     padding-inline: var(--space-1);
-    font-size: var(--text-sm);
   }
   .paletteRow {
     grid-template-columns: auto minmax(0, 1fr) auto;
