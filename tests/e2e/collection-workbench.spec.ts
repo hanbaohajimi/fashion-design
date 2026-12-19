@@ -36,6 +36,7 @@ test("选中已有系列结果可在图下修改并生成新节点", async ({ pa
   const state = await prepareNodeEntry(page);
   state.setCanvasDocument({ ...state.getCanvasDocument(), bindings: [] });
   const id = "collection-creation";
+  const runId = "collection-run";
   const title = "系列企划｜通勤配色";
   const draft = emptyCanvasCreationDraft();
   const result = {
@@ -47,6 +48,21 @@ test("选中已有系列结果可在图下修改并生成新节点", async ({ pa
     width: 1536,
     height: 1024,
   };
+  // The creations API reads the result name and dimensions from its workflow node.
+  const artwork = state.graph.nodes.find(node => node.id === result.nodeId);
+  if (!artwork) throw new Error("缺少系列结果节点");
+  Object.assign(artwork, {
+    title: result.title,
+    payload: {
+      assetId: result.assetId,
+      imageUrl: result.imageUrl,
+      width: result.width,
+      height: result.height,
+      canvasCreationId: id,
+      canvasCreationRunId: runId,
+      canvasPlacement: "manual",
+    },
+  });
   const item: CanvasCreation = {
     id,
     projectId: PROJECT,
@@ -59,7 +75,7 @@ test("选中已有系列结果可在图下修改并生成新节点", async ({ pa
     currentResultNodeId: result.nodeId,
     resource: { kind: "collection", id: "collection-1" },
     runs: [{
-      id: "collection-run",
+      id: runId,
       creationId: id,
       executionId: null,
       toolNodeId: null,

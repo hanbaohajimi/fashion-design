@@ -4,6 +4,16 @@ import { prepareZhiya, loadZhiya } from "./zhiya-fixture";
 import { useCanvasPhotograph } from "./canvas-photo-fixture";
 import { PROJECT } from "../visual/fixtures";
 
+const defaultCatalog = {
+  图片: [
+    "图片创作", "局部修改", "擦除", "移除背景",
+    "裁剪图片", "扩展画面", "旋转与翻转", "色彩与明暗",
+  ],
+  工作台: ["系列工作台", "服装秀"],
+  项目资料: ["试衣间", "面料库", "生成文件"],
+  画布管理: ["导出画布 PNG", "自由手绘", "画布操作说明", "画布对象"],
+};
+
 for (const viewport of [
   { width: 1440, height: 900 },
   { width: 760, height: 900 },
@@ -45,8 +55,20 @@ for (const viewport of [
     await expect(
       dialog.getByRole("searchbox", { name: "搜索功能" }),
     ).toBeFocused();
-    await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(["图片", "工作台", "项目资料", "画布管理"]);
-    await expect(dialog.getByRole("region").getByRole("button")).toHaveCount(15);
+    await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(
+      Object.keys(defaultCatalog),
+    );
+    await expect(dialog.getByRole("region")).toHaveCount(Object.keys(defaultCatalog).length);
+    for (const [name, titles] of Object.entries(defaultCatalog)) {
+      const buttons = dialog
+        .getByRole("region", { name, exact: true })
+        .getByRole("button");
+      await expect(buttons).toHaveCount(titles.length);
+      for (const [index, title] of titles.entries()) {
+        await expect(buttons.nth(index)).toHaveAccessibleName(title);
+        await expect(buttons.nth(index)).toHaveAccessibleDescription(/\S/u);
+      }
+    }
     const items = dialog
       .getByRole("region", { name: "图片", exact: true })
       .getByRole("button");
