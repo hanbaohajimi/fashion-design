@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { loadZhiya, openZhiya, prepareZhiya } from "./zhiya-fixture";
+import { expectAssistantDraft, loadZhiya, openZhiya, prepareZhiya } from "./zhiya-fixture";
 import { NOW } from "../visual/fixtures";
 
 for (const width of [1440, 320]) test(`${width}px 消息隐藏引用记录，保留正文和下一条草稿`, async ({ page }) => {
@@ -40,15 +40,7 @@ for (const width of [1440, 320]) test(`${width}px 消息隐藏引用记录，保
   await mkdir("output/playwright/assistant-visual-references", { recursive: true });
   await page.screenshot({ path: `output/playwright/assistant-visual-references/record-${width}.png` });
   await expect(input).toHaveValue("下一步单独看领口，保留这份草稿");
-  await expect.poll(() => page.evaluate(() => new Promise<boolean>((resolve, reject) => {
-    const open = indexedDB.open("fashion-workspace-drafts", 1);
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const db = open.result, request = db.transaction("drafts").objectStore("drafts").getAll();
-      request.onerror = () => { db.close(); reject(request.error); };
-      request.onsuccess = () => { const rows = request.result as { value?: { prompt?: string } }[]; db.close(); resolve(rows.some(row => row.value?.prompt === "下一步单独看领口，保留这份草稿")); };
-    };
-  }))).toBe(true);
+  await expectAssistantDraft(page, "下一步单独看领口，保留这份草稿");
   await page.reload();
   await expect(input).toHaveValue("下一步单独看领口，保留这份草稿");
   await expect(message.getByText("查看引用记录", { exact: true })).toHaveCount(0);

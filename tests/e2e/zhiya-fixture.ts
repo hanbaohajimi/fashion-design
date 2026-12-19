@@ -57,6 +57,26 @@ export async function prepareZhiya(page: Page, options: { count?: number; histor
 }
 
 export const zhiya = (page: Page) => page.locator("[data-zhiya]");
+export async function expectAssistantDraft(page: Page, prompt: string) {
+  const key = JSON.stringify(["visual-designer", PROJECT, "workspace", "assistant:visual-chat"]);
+  await expect.poll(() => page.evaluate(draftKey => new Promise<string | undefined>((resolve, reject) => {
+    const open = indexedDB.open("fashion-workspace-drafts", 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const request = db.transaction("drafts").objectStore("drafts").get(draftKey);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => resolve(request.result?.value?.prompt);
+      } catch (error) {
+        reject(error);
+      } finally {
+        db.close();
+      }
+    };
+  }), key), { message: "刷新前应已保存本账号、项目和对话的助手草稿" }).toBe(prompt);
+}
+
 export const assistantTool = (page: Page) => page.getByRole("button", { name: /^(?:展开)?设计助手$/u }).filter({ visible: true });
 export async function openZhiya(page: Page) {
   const input = page.getByRole("textbox", { name: "描述设计需求", exact: true });

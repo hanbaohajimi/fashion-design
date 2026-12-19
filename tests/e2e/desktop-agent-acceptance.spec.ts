@@ -1,6 +1,7 @@
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { openSurface } from "./desktop-agent-surfaces";
 import { assistantExecutionFixture } from "./assistant-execution-fixture";
+import { expectAssistantDraft } from "./zhiya-fixture";
 import { test, expect } from "@playwright/test";
 import { seedVisualApp, PROJECT } from "../visual/fixtures";
 import { workspaceFixture } from "../visual/workspace-fixture";
@@ -24,10 +25,7 @@ test("助手草稿刷新恢复且组合输入确认不会发送", async ({ page 
   });
   await input.press("Enter");
   expect(sends).toBe(0);
-  await expect.poll(() => page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => { const request = indexedDB.open("fashion-workspace-drafts", 1); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
-    return new Promise<boolean>(resolve => { const request = db.transaction("drafts").objectStore("drafts").getAll(); request.onsuccess = () => { resolve(request.result.some((row: { value: { prompt?: string } }) => row.value.prompt === "秋冬亚麻风衣，保留领型")); db.close(); }; });
-  })).toBe(true);
+  await expectAssistantDraft(page, "秋冬亚麻风衣，保留领型");
   await page.reload();
   await expect(input).toHaveValue("秋冬亚麻风衣，保留领型");
   await expect(page.getByRole("complementary", { name: "本机草稿恢复" })).toHaveCount(0);

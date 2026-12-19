@@ -6,6 +6,7 @@ import {
   prepareZhiya,
   elementBox,
   assistantTool,
+  expectAssistantDraft,
 } from "./zhiya-fixture";
 import { assistantResultsFixture } from "./assistant-results-fixture";
 import {
@@ -163,13 +164,20 @@ test("浮窗键盘移动缩放、取消及刷新恢复", async ({ page }) => {
   await start(page);
   const header = page.locator('header[aria-label="移动设计助手"]');
   const before = await elementBox(floating(page));
+  const launcher = await elementBox(assistantTool(page));
+  // Moving left can bring the window over the toolbar launcher. Keep its 16px clearance.
+  const expectedTop = (left: number) => left < launcher.x + launcher.width
+    ? Math.min(before.y, launcher.y - before.height - 16)
+    : before.y;
   await header.focus();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Enter");
-  expect((await elementBox(floating(page))).x).toBe(before.x - 8);
+  const moved = await elementBox(floating(page));
+  expect(moved).toEqual({ ...before, x: before.x - 8, y: expectedTop(before.x - 8) });
   await page.keyboard.press("ArrowUp");
+  expect(await elementBox(floating(page))).toEqual({ ...moved, y: moved.y - 8 });
   await page.keyboard.press("Escape");
-  expect((await elementBox(floating(page))).y).toBe(before.y);
+  expect(await elementBox(floating(page))).toEqual(moved);
   const resize = page.getByRole("separator", {
     name: "调整助手浮窗左边",
     exact: true,
@@ -177,11 +185,11 @@ test("浮窗键盘移动缩放、取消及刷新恢复", async ({ page }) => {
   await resize.focus();
   await page.keyboard.press("Shift+ArrowLeft");
   await page.keyboard.press("Enter");
-  expect((await elementBox(floating(page))).width).toBe(432);
   const saved = await elementBox(floating(page));
-  await input(page).fill("刷新后保留草稿。");
-  // The existing draft repository coalesces writes for 300ms.
-  await page.waitForTimeout(450);
+  expect(saved).toEqual({ ...moved, x: moved.x - 32, y: expectedTop(moved.x - 32), width: 432 });
+  const draft = "刷新后保留草稿。";
+  await input(page).fill(draft);
+  await expectAssistantDraft(page, draft);
   await expect
     .poll(() =>
       page.evaluate(
@@ -190,18 +198,13 @@ test("浮窗键盘移动缩放、取消及刷新恢复", async ({ page }) => {
             localStorage.getItem(
               "fashion:workspace-split:visual-designer:atelier-visual",
             ) ?? "{}",
-          ).floatingBounds?.width,
+          ).floatingBounds,
       ),
     )
-    .toBe(432);
+    .toEqual(saved);
   await page.reload();
-  await expect(input(page)).toHaveValue("刷新后保留草稿。");
-  expect(await elementBox(floating(page))).toMatchObject({
-    x: saved.x,
-    y: saved.y,
-    width: saved.width,
-    height: saved.height,
-  });
+  await expect(input(page)).toHaveValue(draft);
+  expect(await elementBox(floating(page))).toEqual(saved);
 });
 
 test("常用技能已移除，输入正文、引用与助手设置可用", async ({ page }) => {
