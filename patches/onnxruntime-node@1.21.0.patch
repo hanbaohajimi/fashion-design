@@ -1,0 +1,54 @@
+diff --git a/script/install.js b/script/install.js
+index 7fdaeb9..0e1e269 100644
+--- a/script/install.js
++++ b/script/install.js
+@@ -22,6 +22,7 @@ const fs = require('fs');
+ const https = require('https');
+ const path = require('path');
+ const tar = require('tar');
++const { pipeline } = require('node:stream/promises');
+ const { execFileSync } = require('child_process');
+ const { bootstrap: globalAgentBootstrap } = require('global-agent');
+ 
+@@ -118,30 +119,19 @@ Use "--onnxruntime-node-install-cuda=skip" to skip the installation. You will st
+         throw new Error(`unexpected content type: ${contentType}`);
+       }
+ 
+-      res
+-        .pipe(
+-          tar.t({
+-            strict: true,
+-            onentry: (entry) => {
+-              const filename = path.basename(entry.path);
+-              if (entry.type === 'File' && files.has(filename)) {
+-                console.log(`Extracting "${filename}" to "${dest}"...`);
+-                entry.pipe(fs.createWriteStream(path.join(dest, filename)));
+-                entry.on('finish', () => {
+-                  console.log(`Finished extracting "${filename}".`);
+-                });
+-              }
+-            },
+-          }),
+-        )
+-        .on('error', (err) => {
+-          throw new Error(`Failed to extract the binaries: ${err.message}.
+-
+-Use "--onnxruntime-node-install-cuda=skip" to skip the installation. You will still be able to use ONNX Runtime, but the CUDA EP will not be available.`);
+-        });
+-    });
++      extractLibraries(res, dest, files).then(resolve, reject);
++    }).on('error', reject);
+   });
+ }
+ 
++async function extractLibraries(input, dest, files) {
++  for await (const entry of tar.entries(input, { strict: true })) {
++    const filename = path.basename(entry.path);
++    if (entry.type === 'File' && files.has(filename)) {
++      await pipeline(entry.body, fs.createWriteStream(path.join(dest, filename)));
++    }
++  }
++}
++
+ function tryGetCudaVersion() {
+   // Should only return 11 or 12.

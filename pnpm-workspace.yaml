@@ -3,22 +3,25 @@ packages:
   - packages/*
 
 overrides:
-  dompurify: 3.4.17
+  dompurify: 3.5.1
+  cross-spawn@7.0.6: 7.1.2
   # Keep the Micromatch tooling on the locally verified Picomatch parser.
   "micromatch>picomatch": 4.0.7
   fast-uri: 3.1.9
   find-my-way: 9.7.0
-  # Fix aborted filesystem walks in Sentry's transitive dependency (GHSA-3g3m-2fjr-6pw4).
-  glob@13.0.6: 14.0.2
-  # Fix glob pattern amplification in the TypeScript ESLint parser (GHSA-g3hv-75wg-m249).
-  "@typescript-eslint/typescript-estree>minimatch": 11.0.4
+  # Sentry and the TypeScript ESLint parser must use the patched glob matchers.
+  glob@13.0.6: 14.0.9
+  "@typescript-eslint/typescript-estree>minimatch": 11.0.18
   nanoid@3.3.16: 3.3.18
   postcss: 8.5.23
   sharp: 0.35.5
-  tar: 7.5.22
+  tar: 8.1.9
+  terser@5.51.2: 5.51.4
+  protobufjs@7.6.5: 7.6.6
+  semver@6.3.1: 6.3.2
+  semver@7.8.5: 7.8.6
   valibot: 1.4.2
-  # Windows launch-editor escaping fix (GHSA-698v-4r3x-3vcv).
-  vite@8.1.5: 8.1.6
+  vite@8.1.5: 8.1.7
   # These upstream packages still pin vulnerable transitive dependencies.
   "@prisma/config>deepmerge-ts": 8.0.2
   "@prisma/config>effect": 3.22.1
@@ -70,6 +73,9 @@ overrides:
 patchedDependencies:
   braces@3.0.3: patches/braces@3.0.3.patch
   picomatch@4.0.7: patches/picomatch@4.0.7.patch
+  # These pinned installers still use tar 7's Node stream interface.
+  onnxruntime-node@1.21.0: patches/onnxruntime-node@1.21.0.patch
+  supabase@2.76.15: patches/supabase@2.76.15.patch
 
 auditConfig:
   ignoreGhsas:

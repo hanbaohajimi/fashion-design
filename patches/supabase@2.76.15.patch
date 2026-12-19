@@ -1,0 +1,67 @@
+diff --git a/scripts/postinstall.js b/scripts/postinstall.js
+index 517617f..97e5cba 100644
+--- a/scripts/postinstall.js
++++ b/scripts/postinstall.js
+@@ -12,7 +12,6 @@ import { Agent } from "https";
+ import { HttpsProxyAgent } from "https-proxy-agent";
+ import path from "path";
+ import { extract } from "tar";
+-import zlib from "zlib";
+ 
+ // Mapping from Node's `process.arch` to Golang's `$GOARCH`
+ const ARCH_MAPPING = {
+@@ -128,45 +127,16 @@ async function main() {
+   const url = getDownloadUrl(pkg);
+   console.info("Downloading", url);
+   const resp = await fetch(url, { agent });
+-  const hash = createHash("sha256");
+-  const pkgNameWithPlatform = `${pkg.name}_${platform}_${arch}.tar.gz`;
+-
+-  // Then, decompress the binary -- we will first Un-GZip, then we will untar.
+-  const ungz = zlib.createGunzip();
++  if (!resp.ok) throw new Error("Supabase CLI download failed: " + resp.status);
++  const archive = new Uint8Array(await resp.arrayBuffer());
+   const binName = path.basename(binPath);
+-  const untar = extract({ cwd: binDir }, [binName]);
+-
+-  // Update the hash with the binary data as it's being downloaded.
+-  resp.body
+-    .on("data", (chunk) => {
+-      hash.update(chunk);
+-    })
+-    // Pipe the data to the ungz stream.
+-    .pipe(ungz);
+-
+-  // After the ungz stream has ended, verify the checksum.
+-  ungz
+-    .on("end", () => {
+-      const expectedChecksum = checksumMap?.[pkgNameWithPlatform];
+-      // Skip verification if we can't find the file checksum
+-      if (!expectedChecksum) {
+-        console.warn("Skipping checksum verification");
+-        return;
+-      }
+-      const calculatedChecksum = hash.digest("hex");
+-      if (calculatedChecksum !== expectedChecksum) {
+-        throw errChecksum;
+-      }
+-      console.info("Checksum verified.");
+-    })
+-    // Pipe the data to the untar stream.
+-    .pipe(untar);
+-
+-  // Wait for the untar stream to finish.
+-  await new Promise((resolve, reject) => {
+-    untar.on("error", reject);
+-    untar.on("end", () => resolve());
+-  });
++  const pkgNameWithPlatform = `${pkg.name}_${platform}_${arch}.tar.gz`;
++  const expected = checksumMap?.[pkgNameWithPlatform];
++  if (!expected || createHash("sha256").update(archive).digest("hex") !== expected) {
++    throw new Error(errChecksum);
++  }
++  console.info("Checksum verified.");
++  await extract({ input: archive, cwd: binDir }, [binName]);
+ 
+   // Link the binaries in postinstall to support yarn
+   await binLinks({
