@@ -1,4 +1,8 @@
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
+import sharp from "../../apps/worker/node_modules/sharp";
 import { generatedVideoBytes } from "./generated-media-fixture";
 import {
   runwayActionSchema,
@@ -80,13 +84,13 @@ test.describe("本地视频缓冲反馈", () => {
 // Real Next.js UI with isolated API fixtures. No database, model or queue claim.
 async function prepare(
   page: Page,
-  { canEdit = true, empty = false, enabled = true } = {},
+  { canEdit = true, empty = false, enabled = true, initialRun = runwayRunFixture() } = {},
 ) {
   const data = studioFixture({
     capabilities: { edit: canEdit },
   });
-  let run = runwayRunFixture();
-  let shows = empty ? [] : [runwayShowFixture()];
+  let run = initialRun;
+  let shows = empty ? [] : [runwayShowFixture({ runs: [run] })];
   const creates: ReturnType<typeof runwayCreateShowSchema.parse>[] = [];
   const starts: { requestKey: string; expectedVersion: number }[] = [];
   const actions: RunwayAction[] = [];
@@ -453,8 +457,42 @@ test("只读项目可展开和下载原图，缩窄桌面面板无横向溢出",
   expect(state.unexpected).toEqual([]);
 });
 
-test("配对可以用键盘检查未选原图、下载并返回原选择", async ({ page, context }) => {
-  const state = await prepare(page);
+test("配对可以用键盘检查未选原图、下载并返回原选择", async ({ page }) => {
+  // Chromium may bypass page.route for downloads. Serve the same PNG for both links.
+  const path = "/runway/media/cloth-a/content";
+  const bytes = await sharp(Buffer.from(image)).resize(720, 1080).png().toBuffer();
+  const store = createServer((request, response) => {
+    const download = request.url === `${path}?download=1`;
+    if (!download && request.url !== path) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, {
+      "Content-Type": "image/png",
+      "Content-Length": bytes.length,
+      ...(download ? { "Content-Disposition": 'attachment; filename="cloth.png"' } : {}),
+      Connection: "close",
+    });
+    response.end(bytes);
+  });
+  store.listen(0, "127.0.0.1");
+  await once(store, "listening");
+  try {
+    const address = store.address();
+    if (!address || typeof address === "string") throw new Error("无法获取原图测试服务地址");
+    await checkOriginalPairing(page, `http://127.0.0.1:${address.port}${path}`, bytes);
+  } finally {
+    await new Promise<void>(resolve => store.close(() => resolve()));
+  }
+});
+
+async function checkOriginalPairing(page: Page, contentUrl: string, bytes: Buffer) {
+  const initialRun = runwayRunFixture();
+  const cloth = initialRun.media.find(item => item.id === "cloth-a");
+  if (!cloth) throw new Error("缺少第一件服装原图");
+  cloth.contentUrl = contentUrl;
+  cloth.sizeBytes = bytes.length;
+  const state = await prepare(page, { initialRun });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/project-1/studio?tab=runway&showId=show-1&runId=run-1");
   const first = page.getByRole("checkbox", { name: "模特 1 出场" });
@@ -484,15 +522,23 @@ test("配对可以用键盘检查未选原图、下载并返回原选择", async
   await originals.focus();
   await originals.press("Enter");
   const full = page.getByRole("link", { name: "查看服装 1的原图" });
-  await context.route("**/runway/media/cloth-a/content", route => route.fulfill({ contentType: "image/svg+xml", body: image }));
+  await expect(full).toHaveAttribute("href", contentUrl);
   const popupPromise = page.waitForEvent("popup");
   await full.press("Enter");
   const popup = await popupPromise;
   await expect(popup).toHaveURL(/cloth-a\/content$/);
+  await expect.poll(() => popup.locator("img").evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(720);
   await popup.close();
+  const link = page.getByRole("link", { name: "下载服装 1的原图" });
+  await expect(link).toHaveAttribute("href", `${contentUrl}?download=1`);
+  await expect(link).toHaveAttribute("download", "cloth.png");
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("link", { name: "下载服装 1的原图" }).click();
-  expect((await downloadPromise).suggestedFilename()).toBe("cloth.png");
+  await link.click();
+  const received = await downloadPromise;
+  expect(received.suggestedFilename()).toBe("cloth.png");
+  const file = await received.path();
+  if (!file) throw new Error("未取得服装原图");
+  expect(await readFile(file)).toEqual(bytes);
   await originals.press("Enter");
   await expect(first).not.toBeChecked();
   await page.getByRole("button", { name: "制作记录" }).click();
@@ -502,4 +548,4 @@ test("配对可以用键盘检查未选原图、下载并返回原选择", async
   await page.getByRole("button", { name: "确认搭配，开始试衣" }).click();
   await expect.poll(() => state.actions.length).toBe(1);
   expect(state.actions[0]?.pairings).toEqual([{ modelMediaId: "model-b", clothMediaId: "cloth-b" }]);
-});
+}
