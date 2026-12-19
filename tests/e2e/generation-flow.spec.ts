@@ -155,9 +155,13 @@ test("面料档案支持快捷搜索并可快速清空关键词", async ({ page 
   }).toPass({ timeout: 5000 });
   await search.fill("  亚麻  ");
   await expect.poll(() => requestedSearches).toContain("亚麻");
-  await expect(page.getByText("没有匹配“亚麻”的面料。")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "没有匹配的面料", exact: true })).toBeVisible();
+  await expect(page.getByText("可以更换“亚麻”或调整筛选条件。", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看全部面料", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(search).toHaveValue("");
+  await expect(page.getByRole("heading", { name: "还没有面料", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看全部面料", exact: true })).toHaveCount(0);
 });
 
 test("新建项目成功后立即进入新版无限白板", async ({ page }) => {
@@ -198,6 +202,12 @@ test("新建项目成功后立即进入新版无限白板", async ({ page }) => 
   );
   await page.route("**/api/projects/created-project/workflow/sync", route =>
     route.fulfill({ json: { projectId: project.id, revision: 0, layoutRevision: 0, nodes: [], edges: [] } }),
+  );
+  await page.route("**/api/projects/created-project/workflow/tools", route =>
+    route.fulfill({ json: { agentVersion: 2, tools: [] } }),
+  );
+  await page.route("**/api/projects/created-project/canvas/creations", route =>
+    route.fulfill({ json: { items: [], canEdit: true } }),
   );
   await page.route("**/api/projects/created-project/canvas{,/initialize}", route =>
     route.fulfill({
@@ -246,6 +256,11 @@ test("新建项目成功后立即进入新版无限白板", async ({ page }) => 
   await expect(canvas.getByRole("heading", { name: "从一个想法开始" })).toBeVisible();
   await expect(canvas.getByRole("button", { name: "描述设计想法", exact: true })).toBeVisible();
   await expect(canvas.getByRole("button", { name: "流程画布", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "添加节点", exact: true }).click();
+  const menu = page.getByRole("group", { name: "添加节点选项", exact: true });
+  for (const name of ["文本", "图片", "视频"]) {
+    await expect(menu.getByRole("button", { name, exact: true })).toBeEnabled();
+  }
 });
 
 test("独立面料库支持点击和拖放上传", async ({ page }) => {
