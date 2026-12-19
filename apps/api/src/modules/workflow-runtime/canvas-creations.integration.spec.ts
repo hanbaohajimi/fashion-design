@@ -3,6 +3,7 @@ import { prisma, type Prisma } from "@fashion/db";
 import { assistantCanvasEnvelopeSchema, assistantCanvasResultSchema, assistantShapeStamp, type AssistantCanvasAction, type AssistantCanvasObservation, canvasCreationDraftSchema, createCanvasCreationSchema } from "@fashion/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CanvasService } from "../canvas/canvas.service";
+import { ProjectsService } from "../projects/projects.service";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { WorkflowsService } from "../workflows/workflows.service";
 import type { GenerationCreateRequest } from "../generation/generation.schemas";
@@ -303,6 +304,58 @@ describe("真实数据库的创作目标与执行绑定", () => {
     expect(saved.draft.basedOnInputId).toBe(saved.draft.inputs[0]?.id);
     expect(saved.resource).toEqual({ kind: "collection", id: collection.id });
     expect(saved.runs[0]?.status).toBe("completed");
+  });
+
+  it("复制项目后系列创作绑定副本系列和核心款，原项目的排队任务与对话保持独立", async () => {
+    const f = await fixture();
+    const userId = f.user.id, projectId = f.project.id;
+    const collection = await prisma.collection.create({ data: {
+      projectId, name: "落肩外套系列", heroAssetId: f.asset.id,
+      dna: { create: { palette: [], fabrics: ["羊毛"], silhouettes: [], moodWords: [], referenceFileIds: [] } },
+      looks: { create: { designAssetId: f.asset.id, ordinal: 1, isHero: true } },
+    } });
+    const task = await prisma.generationTask.create({ data: {
+      projectId, userId, collectionId: collection.id, parentAssetId: f.asset.id,
+      taskType: "i2i", variationAxis: "DETAIL", input: { prompt: f.draft.prompt }, status: "QUEUED",
+    } });
+    const conversation = await prisma.agentConversation.create({ data: { projectId, createdById: userId, title: "调整袖口" } });
+    const target = await f.create({ module: "collections" });
+    const bound = await f.creations.update(userId, projectId, target.id, {
+      mutationId: randomUUID(), expectedRevision: target.revision, conversationId: conversation.id,
+      resource: { kind: "collection", id: collection.id },
+    });
+    expect(bound.runs).toMatchObject([{ status: "queued", conversationId: conversation.id }]);
+
+    const copy = await new ProjectsService(prisma, f.access).duplicate(userId, projectId, randomUUID());
+    const copiedCollection = await prisma.collection.findFirstOrThrow({ where: { projectId: copy.id } });
+    expect(copiedCollection.id).not.toBe(collection.id);
+    expect(copiedCollection.heroAssetId).not.toBe(f.asset.id);
+    const [copied] = (await f.creations.list(userId, copy.id)).items;
+    if (!copied) throw new Error("副本缺少系列创作");
+    expect(copied.id).not.toBe(target.id);
+    expect(copied.resource).toEqual({ kind: "collection", id: copiedCollection.id });
+    const input = copied.draft.inputs[0];
+    if (!input?.nodeId) throw new Error("副本缺少核心款输入节点");
+    expect(input.nodeId).not.toBe(f.sourceId);
+    const assetId = copiedCollection.heroAssetId;
+    expect(copied.draft).toMatchObject({
+      prompt: f.draft.prompt, inputs: [{ id: `source:${assetId}`, assetId }], basedOnInputId: `source:${assetId}`,
+    });
+    expect(await prisma.workflowNode.findUniqueOrThrow({ where: { id: input.nodeId } })).toMatchObject({
+      projectId: copy.id, payload: { assetId, imageUrl: `/api/design-assets/${assetId}/content` },
+    });
+    expect(copied.currentResult?.assetId).toBe(assetId);
+    expect(copied.runs).toMatchObject([{ status: "completed", conversationId: null, inputSnapshot: copied.draft.inputs }]);
+    expect(await prisma.generationTask.count({ where: { projectId: copy.id } })).toBe(0);
+    expect(await prisma.agentConversation.count({ where: { projectId: copy.id } })).toBe(0);
+
+    const original = await f.creations.read(userId, projectId, target.id);
+    expect(original.resource).toEqual({ kind: "collection", id: collection.id });
+    expect(original.draft).toEqual(bound.draft);
+    expect(original.runs).toMatchObject([{ status: "queued", conversationId: conversation.id }]);
+    expect(await prisma.generationTask.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({
+      projectId, collectionId: collection.id, status: "QUEUED",
+    });
   });
 
   it("手动文本保存为真实版本，重放不重复，修改失败不覆盖正文", async () => {

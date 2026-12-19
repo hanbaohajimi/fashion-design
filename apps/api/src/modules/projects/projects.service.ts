@@ -295,6 +295,9 @@ export class ProjectsService {
             source.designAssets.map((asset) => [asset.id, randomUUID()]),
           );
           const ids = new Map<string, string>(assetIdMap);
+          for (const [previous, next] of assetIdMap) {
+            ids.set(`source:${previous}`, `source:${next}`);
+          }
           const creations = source.canvasCreations ?? [];
           for (const creation of creations) {
             const id = randomUUID();
@@ -418,9 +421,9 @@ export class ProjectsService {
               });
             }
           }
-          if (source.collections.length) {
-            const collections = new Map(source.collections.map(collection => [collection.id, requiredMappedId(ids, collection.id)]));
-            await copyCurrentPlanningSlots(transaction, source.id, project.id, userId, collections, assetIdMap);
+          const collectionIds = new Map(source.collections.map(collection => [collection.id, requiredMappedId(ids, collection.id)]));
+          if (collectionIds.size) {
+            await copyCurrentPlanningSlots(transaction, source.id, project.id, userId, collectionIds, assetIdMap);
           }
           const completedRunIds = new Set<string>();
           if (source.workflowGraph) {
@@ -455,9 +458,13 @@ export class ProjectsService {
           // Copy durable drafts and finished results, without replaying source tasks or conversations.
           for (const creation of creations) {
             const creationId = requiredMappedId(ids, creation.id);
+            const resource = creation.resource;
+            const collectionId = resource && typeof resource === "object" && !Array.isArray(resource)
+              && resource.kind === "collection" && typeof resource.id === "string" ? collectionIds.get(resource.id) : undefined;
             await transaction.canvasCreation.create({ data: {
               id: creationId, projectId: project.id, createdById: userId, title: creation.title,
               module: creation.module, draft: remapStructuredValue(creation.draft, ids, true) as Prisma.InputJsonValue,
+              resource: collectionId ? { kind: "collection", id: collectionId } : Prisma.DbNull,
               position: creation.position === null ? Prisma.DbNull : creation.position as Prisma.InputJsonValue,
               currentResultNodeId: creation.currentResultNodeId ? ids.get(creation.currentResultNodeId) ?? null : null,
               removedAt: creation.removedAt, createdAt: creation.createdAt,
