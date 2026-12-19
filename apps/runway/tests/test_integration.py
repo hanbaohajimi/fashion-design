@@ -110,7 +110,9 @@ def test_postgres_restart_review_and_complete(environment, music_outage, tmp_pat
                             "-of", "json", str(saved)], capture_output=True, check=True, timeout=30)
     info = json.loads(probe.stdout)
     video = next(stream for stream in info["streams"] if stream["codec_type"] == "video")
-    assert (video["codec_name"], video["width"], video["height"]) == ("h264", 720, 1080)
+    # Both mock shots are 360×540. Composition keeps the largest input canvas.
+    assert (video["codec_name"], video["width"], video["height"]) == ("h264", 360, 540)
+    assert video["pix_fmt"] == "yuv420p"
     assert [stream["codec_name"] for stream in info["streams"] if stream["codec_type"] == "audio"] == ([] if music_outage else ["aac"])
     assert abs(float(info["format"]["duration"]) * 1000 - record["duration_ms"]) < 50
     events = environment["repository"].connection.execute("SELECT sequence FROM runway_events WHERE run_id=%s ORDER BY sequence", (run["id"],)).fetchall()
