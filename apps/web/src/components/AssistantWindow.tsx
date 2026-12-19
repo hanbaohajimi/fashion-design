@@ -27,6 +27,7 @@ import styles from "./workspace-split.module.css";
 
 export interface AssistantWindowControls {
   mode: "floating" | "docked" | "mobile";
+  floatingSurface: RefObject<HTMLDialogElement | null> | null;
   canDock: boolean;
   setPresentation: (value: AssistantPresentation) => void;
   close: () => void;

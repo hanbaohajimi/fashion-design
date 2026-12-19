@@ -98,7 +98,11 @@ export function WorkspaceSplit({ children, docked, open, onOpenChange, projectId
     return () => { mobile.removeEventListener("change", update); if (dialog.open) dialog.close(); };
   }, [docked, open, panelLabel, focusInputOnOpen, hasAssistantWindow, floating, embedded]);
   const panels = Children.toArray(children);
-  return <AssistantWindowContext.Provider value={assistantWindow ? { mode: assistantWindow.mode, canDock: assistantWindow.canDock, setPresentation: assistantWindow.onPresentationChange, close: assistantWindow.onClose, reset: floatingWindow.reset, dragProps: floatingWindow.dragProps } : null}><div {...props} ref={host} className={`${props.className ?? ""} ${styles.root}`} data-assistant-window={assistantWindow?.mode} data-split-docked={docked}>
+  return <AssistantWindowContext.Provider value={assistantWindow ? {
+    mode: assistantWindow.mode, canDock: assistantWindow.canDock, floatingSurface: floating && open ? overlay : null,
+    setPresentation: assistantWindow.onPresentationChange, close: assistantWindow.onClose,
+    reset: floatingWindow.reset, dragProps: floatingWindow.dragProps,
+  } : null}><div {...props} ref={host} className={`${props.className ?? ""} ${styles.root}`} data-assistant-window={assistantWindow?.mode} data-split-docked={docked}>
     <Group className={styles.group} groupRef={group} disabled={!docked} resizeTargetMinimumSize={{ fine: 8, coarse: 44 }} onLayoutChanged={(layout, meta) => {
       if (!meta.isUserInteraction || canceled.current) { canceled.current = false; return; }
       const size = Math.round((layout.assistant ?? 0) * Math.max(0, (host.current?.clientWidth ?? 1256) - 6) / 100);

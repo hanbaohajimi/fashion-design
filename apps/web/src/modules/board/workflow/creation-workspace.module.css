@@ -20,7 +20,13 @@
 .composer button { border: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; border-radius: 8px; min-height: 32px; padding: 5px 8px; white-space: nowrap; }
 .composer button:hover { background: var(--surface-1); }
 .nodeToolbar button:disabled, .composer button:disabled { opacity: .45; cursor: default; }
-.composer { display: flex; flex-direction: column; padding: 12px 14px; min-height: 214px; max-height: min(410px, 60dvh); border-radius: 20px; }
+.composer {
+  --composer-inset-left: 0px;
+  --composer-inset-right: 0px;
+  display: flex; flex-direction: column;
+  padding: 12px calc(14px + var(--composer-inset-right)) 12px calc(14px + var(--composer-inset-left));
+  min-height: 214px; max-height: min(410px, 60dvh); border-radius: 20px;
+}
 .composerActions { display: flex; gap: 5px; align-items: center; min-height: 32px; }
 .composer .referenceChip { height: 28px; min-height: 28px; padding: 0 8px; gap: 5px; background: var(--assistant-reference-surface); color: var(--assistant-reference-ink); font-size: 12px; }
 .referenceChip svg { width: 15px; height: 15px; }
@@ -30,7 +36,10 @@
 .composer[data-guide] textarea:focus-visible { outline: none; }
 .composer textarea::placeholder { color: var(--color-ink-secondary); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--color-action) 48%, var(--color-border)); }
-.composerFooter { display: flex; gap: 6px; align-items: center; margin-top: auto; flex: none; padding-top: 4px; }
+.composerFooter { container-type: inline-size; display: flex; gap: 6px; align-items: center; margin-top: auto; flex: none; padding-top: 4px; }
+@container (max-width: 330px) {
+  .creationKind > span, .qualityValue { display: none; }
+}
 .creationKind { display: inline-flex; gap: 7px; align-items: center; flex: none; font-size: 12px; color: var(--color-ink-secondary); padding-right: 12px; border-right: .5px solid var(--color-border); }
 .creationKind svg { width: 16px; height: 16px; }
 .footerSpacer { flex: 1; }
@@ -55,7 +64,7 @@
 .referenceThumbnail img { display: block; width: 48px; height: 48px; object-fit: contain; }
 .previewActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .previewActions button { min-height: 44px; }
-.voiceFeedback { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); max-height: 140px; overflow: auto; padding: 8px 12px; border-radius: 12px; background: var(--surface-3); box-shadow: var(--shadow-panel-v3); }
+.voiceFeedback { position: absolute; left: var(--composer-inset-left); right: var(--composer-inset-right); bottom: calc(100% + 8px); max-height: 140px; overflow: auto; padding: 8px 12px; border-radius: 12px; background: var(--surface-3); box-shadow: var(--shadow-panel-v3); }
 .voiceFeedback:empty { display: none; }
 .composer[data-expanded="true"] .voiceFeedback { position: static; flex: none; max-height: min(140px, 30dvh); margin: 4px 0; padding: 0 4px; border-radius: 8px; box-shadow: none; overscroll-behavior: contain; }
 .composer[data-voice-active="true"] .creationKind, .composer[data-voice-active="true"] .composerFooter > .parameterTrigger { display: none; }
@@ -66,7 +75,7 @@
 .referenceRemove svg, .referenceMention svg { width: 14px; height: 14px; }
 .referenceThumbnails li:hover .referenceRemove, .referenceThumbnails li:hover .referenceMention, .referenceRemove:focus-visible, .referenceMention:focus-visible { opacity: 1; }
 @media (max-width: 767px), (pointer: coarse), (hover: none) { .composer .referenceRemove, .composer .referenceMention { display: none; } }
-.referencePicker { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); background: var(--surface-3); border: .5px solid var(--color-border); border-radius: 10px; padding: 8px; box-shadow: var(--shadow-panel-v3); }
+.referencePicker { position: absolute; left: calc(12px + var(--composer-inset-left)); right: calc(12px + var(--composer-inset-right)); bottom: calc(100% + 8px); background: var(--surface-3); border: .5px solid var(--color-border); border-radius: 10px; padding: 8px; box-shadow: var(--shadow-panel-v3); }
 .referencePicker > div:first-child { display: flex; gap: 8px; }
 .referencePicker input { min-width: 0; flex: 1; border: .5px solid var(--color-border); background: transparent; padding: 8px; font: inherit; font-size: 14px; border-radius: 5px; }
 .referencePicker [role="listbox"] { max-height: 220px; overflow: auto; }
@@ -77,8 +86,8 @@
 .referencePicker [data-compact-reference] svg { width: 18px; height: 18px; }
 @media (max-width: 767px), (any-pointer: coarse) { .referencePicker [role="option"] { min-height: 44px; } }
 .settings {
-  position: absolute; bottom: 58px; left: 12px; z-index: 3;
-  display: grid; gap: 12px; width: min(410px, calc(100% - 24px)); max-height: min(320px, calc(100dvh - 140px));
+  position: absolute; bottom: 58px; left: calc(12px + var(--composer-inset-left)); z-index: 3;
+  display: grid; gap: 12px; width: min(410px, calc(100% - 24px - var(--composer-inset-left) - var(--composer-inset-right))); max-height: min(320px, calc(100dvh - 140px));
   overflow: auto; padding: 16px; border: 1px solid var(--surface-menu-border); border-radius: 14px;
   background: var(--surface-menu); box-shadow: var(--shadow-popup);
 }

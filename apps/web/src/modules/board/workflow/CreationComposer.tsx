@@ -3,6 +3,8 @@
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { canvasCreationDraftSchema, emptyCanvasCreationDraft, missingReferenceMark, numberCreationDraft, type CanvasCreation, type CanvasCreationDraft, type CreationInputBinding, type CreationResultView } from "@fashion/shared";
 import { createImeGuard } from "../../../components/assistant-ime";
+import { useAssistantWindow } from "../../../components/AssistantWindow";
+import { fitComposerBesideAssistant, type ScreenRect } from "./creation-layout";
 import { isUnacceptedCreationRun } from "./canvas-api";
 import { VoicePill } from "../../../components/VoicePill";
 import { insertDictation, type DictationAnchor } from "../../../components/browser-voice";
@@ -95,16 +97,38 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
   const [settings, setSettings] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const surface = useRef<HTMLElement>(null);
+  const floatingSurface = useAssistantWindow()?.floatingSurface;
+  const [space, setSpace] = useState<{ width: number; assistant: ScreenRect } | null>(null);
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
     const element = surface.current;
-    if (!element || bottomLimit === undefined || typeof ResizeObserver === "undefined") return;
-    const measure = () => setHeight(element.offsetHeight);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [bottomLimit]);
+    const dialog = floatingSurface?.current;
+    if (!element || (!dialog && bottomLimit === undefined)) return;
+    // Measure in the same coordinates as the artwork. Panning only changes
+    // style.left and style.top and must not force a layout read each frame.
+    const parent = element.offsetParent;
+    const measureAssistant = () => {
+      if (!dialog || !parent || dialog.hasAttribute("data-adjusting")) return;
+      const box = parent.getBoundingClientRect();
+      const panel = dialog.getBoundingClientRect();
+      setSpace({ width: box.width, assistant: {
+        x: panel.left - box.left, y: panel.top - box.top, w: panel.width, h: panel.height,
+      } });
+    };
+    setHeight(element.offsetHeight);
+    measureAssistant();
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(entries => {
+      for (const entry of entries) {
+        if (entry.target === parent) measureAssistant();
+        else setHeight(entry.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight);
+      }
+    });
+    resize?.observe(element);
+    if (dialog && parent) resize?.observe(parent);
+    const move = dialog ? new MutationObserver(measureAssistant) : null;
+    if (dialog) move?.observe(dialog, { attributeFilter: ["style", "data-adjusting"] });
+    return () => { resize?.disconnect(); move?.disconnect(); };
+  }, [bottomLimit, floatingSurface]);
   const settingsId = useId();
   const settingsPanel = useRef<HTMLDivElement>(null);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
@@ -279,7 +303,15 @@ export function CreationComposer({ ref, creation, source, resultEditing, value, 
   };
   const top = typeof style.top === "number" && bottomLimit !== undefined && height
     ? Math.max(0, Math.min(style.top, bottomLimit - height)) : style.top;
-  return <section ref={surface} className={styles.composer} style={expanded ? { ...style, top: 80, left: 20, width: "calc(100% - 40px)", height: "calc(100% - 176px)" } : { ...style, top }} aria-label={creation?.module === "text" ? "文本创作框" : "图片创作框"} data-expanded={expanded} data-voice-active={voiceBusy || undefined} data-guide="workspace-creation" onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape" && settings) { event.preventDefault(); setSettings(false); settingsTrigger.current?.focus({ preventScroll: true }); } else if (event.key === "Escape" && expanded) { event.preventDefault(); setExpanded(false); } }}>
+  const placement = expanded
+    ? { ...style, top: 80, left: 20, width: "calc(100% - 40px)", height: "calc(100% - 176px)" }
+    : { ...style, top };
+  const fit = floatingSurface && space && typeof style.left === "number" && typeof style.width === "number" && typeof top === "number"
+    ? fitComposerBesideAssistant(expanded
+      ? { x: 20, y: 80, w: space.width - 40, h: height }
+      : { x: style.left, y: top, w: style.width, h: height }, space.assistant, expanded)
+    : null;
+  return <section ref={surface} className={styles.composer} style={fit ? { ...placement, ...fit } : placement} aria-label={creation?.module === "text" ? "文本创作框" : "图片创作框"} data-expanded={expanded} data-voice-active={voiceBusy || undefined} data-guide="workspace-creation" onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape" && settings) { event.preventDefault(); setSettings(false); settingsTrigger.current?.focus({ preventScroll: true }); } else if (event.key === "Escape" && expanded) { event.preventDefault(); setExpanded(false); } }}>
     <div className={styles.composerActions}>
       <CanvasAction className={styles.referenceChip} label="上传参考" text="上传" icon="add" disabled={disabled || transform || maskedEdit} onClick={() => files.current?.click()} />
       <CanvasAction className={styles.referenceChip} label="画布参考" text="画布参考" icon="reference" disabled={disabled || transform || maskedEdit} aria-expanded={picker} onClick={() => { setPicker(!picker); setMention(null); setQuery(""); }} />

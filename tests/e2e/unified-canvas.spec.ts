@@ -4,7 +4,7 @@ import { useCanvasPhotograph } from "./canvas-photo-fixture";
 import { canvasAction } from "./canvas-workspace-controls";
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { canvasCreationDraftSchema, emptyCanvasCreationDraft, type CanvasCreation, type CanvasCreationDraft, type CreateCanvasCreationInput, type UpdateCanvasCreationInput } from "../../packages/shared/src/canvas-creations";
-import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
+import { elementBox, loadZhiya, openZhiya, prepareZhiya } from "./zhiya-fixture";
 import { PROJECT, NOW } from "../visual/fixtures";
 import { studioFixture } from "../../apps/web/src/modules/studio/studio-test-fixtures";
 
@@ -223,6 +223,69 @@ for (const width of [1440, 1280, 390]) test(`${width}px 单一画布、图下创
   await expect(prompt).toHaveValue("保留图1版型，将主色改为墨绿");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(state.runs).toEqual([]); expect(state.errors).toEqual([]);
+});
+
+test("图片创作框避让浮动助手，收起助手后恢复原宽并保留草稿", async ({ page }, testInfo) => {
+  const state = await prepare(page, 1440, true, 1);
+  await loadZhiya(page);
+  await openZhiya(page);
+  const assistant = page.locator('dialog[data-floating="true"][open]');
+  const image = page.getByRole("group", { name: "通勤外套 1", exact: true });
+  const before = await elementBox(image);
+  await selectImage(page);
+  const composer = page.getByRole("region", { name: "图片创作框", exact: true });
+  const prompt = composer.getByRole("textbox", { name: "本次创作要求", exact: true });
+  await prompt.fill("把袖口改成深蓝色");
+  const submit = composer.getByRole("button", { name: "生成", exact: true });
+  const expectClear = async () => {
+    await expect.poll(async () => {
+      const panel = await elementBox(composer);
+      return Math.round((await elementBox(assistant)).x - panel.x - panel.width);
+    }).toBeGreaterThanOrEqual(16);
+    await submit.click({ trial: true });
+  };
+  await expectClear();
+  const artwork = await elementBox(image);
+  const panel = await elementBox(composer);
+  expect(artwork.x + artwork.width / 2).toBeCloseTo(before.x + before.width / 2, 0);
+  expect(panel.x + panel.width / 2).toBeCloseTo(artwork.x + artwork.width / 2, 0);
+  expect(panel.y - artwork.y - artwork.height).toBeCloseTo(16, 0);
+  await page.screenshot({ path: testInfo.outputPath("image-composer-with-assistant.png") });
+  await composer.getByRole("button", { name: "展开创作框" }).click();
+  await expectClear();
+  await composer.getByRole("button", { name: "收起创作框" }).click();
+  await expectClear();
+  await page.getByRole("button", { name: "收起设计助手", exact: true }).click();
+  await expect.poll(async () => (await elementBox(composer)).width).toBe(660);
+  await openZhiya(page);
+  await expectClear();
+  const header = assistant.locator('header[aria-label="移动设计助手"]');
+  await header.focus();
+  await header.press("ArrowLeft");
+  await header.press("Enter");
+  await expectClear();
+  for (const width of [1280, 1024, 900, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(async () => {
+      const box = await elementBox(image);
+      return Math.abs(box.x + box.width / 2 - (await elementBox(page.getByLabel("无限白板", { exact: true }))).width / 2);
+    }).toBeLessThan(3);
+    await expect.poll(async () => {
+      const control = await elementBox(submit);
+      return (await elementBox(assistant)).x - control.x - control.width;
+    }).toBeGreaterThanOrEqual(16);
+    await submit.click({ trial: true });
+    expect((await elementBox(submit)).width).toBe(38);
+    await composer.getByRole("button", { name: "展开创作框" }).click({ trial: true });
+    await composer.getByRole("button", { name: "生成参数" }).click();
+    const settings = await elementBox(composer.getByRole("group", { name: "生成参数" }));
+    expect(settings.x + settings.width).toBeLessThanOrEqual((await elementBox(assistant)).x);
+    await page.keyboard.press("Escape");
+    await page.screenshot({ path: testInfo.outputPath(`image-composer-with-assistant-${width}.png`) });
+  }
+  await expect(prompt).toHaveValue("把袖口改成深蓝色");
+  expect(state.runs).toEqual([]);
+  expect(state.errors).toEqual([]);
 });
 
 test("图片创作框在拖动、平移和缩放时跟随图片并可移出可视区", async ({ page }, testInfo) => {

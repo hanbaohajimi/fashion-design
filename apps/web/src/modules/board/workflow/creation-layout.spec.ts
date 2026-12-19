@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyCanvasCreationDraft } from "@fashion/shared";
-import { creationConnectionLines, creationOverlayLayout, emptyCreationPosition } from "./creation-layout";
+import { creationConnectionLines, creationOverlayLayout, emptyCreationPosition, fitComposerBesideAssistant } from "./creation-layout";
 
 describe("创作界面定位", () => {
   it("紧凑视口为文本和视频工具保留显示区域", () => {
@@ -21,6 +21,35 @@ describe("创作界面定位", () => {
         expect(imageComposer.left + width / 2).toBe(rect.x + rect.w / 2);
         expect(imageComposer.top - (rect.y + rect.h)).toBe(16);
       }
+    }
+  });
+  it("浮窗在任意一侧时对称收窄图片创作框，保留 16px 间距", () => {
+    const panel = { x: 396, y: 159, w: 660, h: 233 };
+    const assistant = { x: 1015, y: 244, w: 400, h: 640 };
+    expect(fitComposerBesideAssistant(panel, assistant, false)).toEqual({ left: 453, width: 546 });
+    expect(fitComposerBesideAssistant(panel, { ...assistant, x: 37 }, false)).toEqual({ left: 453, width: 546 });
+  });
+  it("展开后在助手左右选择可用空间更大的一侧", () => {
+    const panel = { x: 20, y: 80, w: 1400, h: 724 };
+    const assistant = { x: 1015, y: 244, w: 400, h: 640 };
+    expect(fitComposerBesideAssistant(panel, assistant, true)).toEqual({ left: 20, width: 979 });
+    expect(fitComposerBesideAssistant(panel, { ...assistant, x: 25 }, true)).toEqual({ left: 441, width: 979 });
+  });
+  it("窄窗口在被遮挡的一侧留白，保留可操作宽度且不移动创作框中心", () => {
+    const panel = { x: 178, y: 536, w: 660, h: 233 };
+    const assistant = { x: 600, y: 176, w: 400, h: 640 };
+    expect(fitComposerBesideAssistant(panel, assistant, false)).toEqual({
+      left: 204, width: 608, "--composer-inset-right": "228px",
+    });
+    expect(fitComposerBesideAssistant(panel, { ...assistant, x: 16 }, false)).toEqual({
+      left: 204, width: 608, "--composer-inset-left": "228px",
+    });
+  });
+  it("没有遮挡或宽度不足时保留原布置，不把控件压缩到不可用", () => {
+    const panel = { x: 396, y: 159, w: 660, h: 233 };
+    const assistant = { x: 1015, y: 244, w: 400, h: 640 };
+    for (const rect of [{ ...assistant, w: 0 }, { ...assistant, y: 392 }, { ...assistant, x: 1056 }, { ...assistant, x: 610 }]) {
+      expect(fitComposerBesideAssistant(panel, rect, false)).toBeNull();
     }
   });
   it("新增目标避开已有素材，不调整原来的布局", () => {

@@ -31,6 +31,36 @@ export function creationOverlayLayout(rect: ScreenRect, viewport: { w: number; h
   };
 }
 
+/** Keep attached controls centered. An expanded editor can use either side of the assistant. */
+export function fitComposerBesideAssistant(panel: ScreenRect, assistant: ScreenRect, expanded: boolean) {
+  const gap = 16;
+  if (assistant.w <= 0 || assistant.h <= 0 ||
+      panel.y + panel.h <= assistant.y || panel.y >= assistant.y + assistant.h ||
+      panel.x + panel.w <= assistant.x || panel.x >= assistant.x + assistant.w) return null;
+
+  const left = assistant.x - gap;
+  const right = assistant.x + assistant.w + gap;
+  const before = left - panel.x;
+  const after = panel.x + panel.w - right;
+  const available = Math.max(before, after);
+  if (available < 272) return null; // Even the compact footer needs room for its actions.
+  if (expanded) return before >= after ? { left: panel.x, width: before } : { left: right, width: after };
+
+  const center = panel.x + panel.w / 2;
+  const minimum = Math.min(380, available);
+  const centered = 2 * Math.max(left - center, center - right);
+  if (centered >= minimum) return { left: center - centered / 2, width: centered };
+
+  // In a narrow window the surface can extend behind the assistant. Keep
+  // its center on the image and reserve the covered part as empty padding.
+  const inset = minimum - centered;
+  const width = minimum + inset;
+  return {
+    left: center - width / 2, width,
+    [before >= after ? "--composer-inset-right" : "--composer-inset-left"]: `${inset}px`,
+  };
+}
+
 export function connectionCurve(from: { x: number; y: number }, to: { x: number; y: number }) {
   const bend = Math.max(60, Math.abs(to.x - from.x) * 0.45);
   return `M${from.x},${from.y} C${from.x + bend},${from.y} ${to.x - bend},${to.y} ${to.x},${to.y}`;
