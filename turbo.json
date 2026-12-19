@@ -81,6 +81,10 @@
     "typecheck": {
       "dependsOn": ["^build"]
     },
+    "@fashion/web#typecheck": {
+      "dependsOn": ["^build"],
+      "outputs": ["next-env.d.ts", ".next/types/**"]
+    },
     "test": {
       "cache": false,
       "dependsOn": ["^build"]

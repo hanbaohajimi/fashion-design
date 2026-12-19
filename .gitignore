@@ -2,6 +2,7 @@ node_modules/
 .turbo/
 .next/
 .next-*/
+/apps/web/next-env.d.ts
 dist/
 coverage/
 output/playwright/
