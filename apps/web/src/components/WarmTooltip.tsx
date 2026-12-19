@@ -102,9 +102,9 @@ function TooltipLayer({ id, entry, container, travel, onClose }: { id: string; e
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       dismiss();
-      // Dialogs own Escape for their native cancel event or keyboard handler.
-      const dialog = entry.anchor.closest('dialog[open],[role="dialog"][aria-modal="true"]');
-      if (!dialog && !event.defaultPrevented && (entry.anchor.contains(document.activeElement) || document.activeElement === document.body)) {
+      // Dialogs and controls with an explicit Escape handler dismiss in the same keystroke.
+      const escapeOwner = entry.anchor.closest('dialog[open],[role="dialog"][aria-modal="true"],[data-tooltip-escape-owner]');
+      if (!escapeOwner && !event.defaultPrevented && (entry.anchor.contains(document.activeElement) || document.activeElement === document.body)) {
         event.preventDefault();
         event.stopPropagation();
       }

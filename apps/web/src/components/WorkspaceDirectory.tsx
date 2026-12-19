@@ -112,6 +112,7 @@ export function ArchiveNavigation({
         <TooltipButton
           className={styles.toggle}
           type="button"
+          data-tooltip-escape-owner
           aria-label="收起工作区目录"
           onClick={(event) => close(event.detail > 0)}
         >

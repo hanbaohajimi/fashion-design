@@ -170,7 +170,9 @@ test("缩放桌面窗口时目录与工作区并排，收起后释放宽度", as
   await reopen.scrollIntoViewIfNeeded();
   await expectDirectoryBesideTitle(page);
   await reopen.press("Enter");
-  await close.press("Escape");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(rail).toBeHidden();
   await expect(reopen).toBeFocused();
   await page.reload();
   await expect(reopen).toBeVisible();
