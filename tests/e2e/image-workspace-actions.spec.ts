@@ -10,6 +10,10 @@ async function boundsFor(locator: Locator) {
   if (!bounds) throw new Error("图片或查看区域不可见");
   return bounds;
 }
+async function expectRoundImageAction(button: Locator, diameter: number) {
+  await expect(button).toHaveCSS("border-radius", "50%");
+  expect(await boundsFor(button)).toMatchObject({ width: diameter, height: diameter });
+}
 test.beforeAll(async () => { await mkdir(output, { recursive: true }); });
 
 test("单击图标直接下载当前图片，读取失败后可以重试", async ({ page }) => {
@@ -31,7 +35,7 @@ test("单击图标直接下载当前图片，读取失败后可以重试", async
   const workspace = page.getByRole("dialog", { name: "图片工作区", exact: true });
   await expect(workspace.getByRole("alert").filter({ hasText: "图片加载失败" })).toBeVisible();
   const download = workspace.getByRole("button", { name: "下载图片", exact: true });
-  await expect(download).toHaveCSS("border-radius", "50%");
+  await expectRoundImageAction(download, 38);
   const filenames: string[] = [];
   page.on("download", file => filenames.push(file.suggestedFilename()));
   await download.click();
@@ -69,6 +73,9 @@ for (const width of [1440, 320]) test(`${width}px 私有图片下载与键盘复
   await expect(workspace.getByRole("button", { name: "设计过程", exact: true })).toBeFocused();
   const download = workspace.getByRole("button", { name: "下载图片", exact: true });
   await expect(download).toBeInViewport({ ratio: 1 });
+  const diameter = width === 320 ? 34 : 38;
+  await expectRoundImageAction(download, diameter);
+  await expectRoundImageAction(workspace.getByRole("button", { name: "关闭图片工作区", exact: true }), diameter);
   const downloaded = page.waitForEvent("download");
   await download.click();
   expect((await downloaded).suggestedFilename()).toBe("藏蓝通勤外套.png");

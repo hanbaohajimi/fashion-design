@@ -112,7 +112,13 @@
 .nameBar .imageInfoMenu svg { width: 11px; height: 11px; }
 .headerMenu summary svg:last-child { width: 11px; }
 .headerMenu summary span { font-variant-numeric: tabular-nums; }
-.topbar .download, .topbar .closeWorkspace { width: 38px; padding: 0; border-radius: 50%; }
+.topbar .topActions > :is(.download, .closeWorkspace) {
+  width: 38px;
+  min-width: var(--control-height-compact);
+  min-height: var(--control-height-compact);
+  padding: 0;
+  border-radius: 50%;
+}
 .notices {
   position: absolute;
   inset: 50px 8px auto;
@@ -561,7 +567,7 @@
   .topbar { inset-inline: 4px; gap: 4px; }
   .topbar .topActions > button, .topbar .headerMenu summary { padding-inline: 8px; }
   .nameBar { padding-inline: 8px 2px; }
-  .topbar .download, .topbar .closeWorkspace { width: 34px; padding: 0; }
+  .topbar .topActions > :is(.download, .closeWorkspace) { width: 34px; height: 34px; }
   .leftRail { left: 4px; }
 }
 
