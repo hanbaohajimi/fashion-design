@@ -51,6 +51,15 @@ describe("项目缓存按操作隔离", () => {
     expect(current(client)?.items).toEqual([{ ...item("a"), name: "新的名称" }]);
     expect(current(client)?.total).toBe(1);
   });
+  it("创建重试命中已有项目时移除临时记录，保留顺序且总数不重复", async () => {
+    const client = new QueryClient();
+    const existing = item("saved");
+    client.setQueryData(key, page([item("newer"), existing]));
+    const confirmed = { ...existing, assetCount: 1 };
+    await projectTransaction(client, "user-a", "temp", () => item("temp"), async () => confirmed, value => value);
+    expect(current(client)?.items).toEqual([item("newer"), confirmed]);
+    expect(current(client)?.total).toBe(2);
+  });
   it("同ID写操作串行，恢复等待归档确认；其他用户缓存不变", async () => {
     const client = new QueryClient();
     const other = projectKeys.list("", "active", "user-b");

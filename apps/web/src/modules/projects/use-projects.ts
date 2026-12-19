@@ -50,7 +50,8 @@ export function useUpdateProject() {
       readonly input: { readonly archived?: boolean; readonly name?: string };
       readonly source?: Project;
     }) => projectTransaction(client, session?.user.id, id,
-      (old) => old ? { ...old, ...input, updatedAt: new Date().toISOString() } : undefined,
+      // 搜索中的重命名可能让卡片离开列表，先保留编辑器直到服务端确认。
+      input.name !== undefined ? null : (old) => old ? { ...old, ...input, updatedAt: new Date().toISOString() } : undefined,
       () => updateProject(id, input), (updated) => updated, source),
   });
 }
@@ -60,8 +61,8 @@ export function useDuplicateProject() {
   const { session } = useAuth();
   return useMutation({
     mutationFn: ({ idempotencyKey, projectId, signal }: { readonly idempotencyKey: string; readonly projectId: string; readonly signal?: AbortSignal }) =>
-      projectTransaction(client, session?.user.id, projectId, (old) => old,
-        () => duplicateProject(projectId, idempotencyKey, signal), (_created, original) => original),
+      projectTransaction(client, session?.user.id, projectId, null,
+        () => duplicateProject(projectId, idempotencyKey, signal), null),
   });
 }
 
@@ -69,5 +70,5 @@ export function useDeleteProject() {
   const client = useQueryClient();
   const { session } = useAuth();
   return useMutation({ mutationFn: (id: string) => projectTransaction(client, session?.user.id, id,
-    () => undefined, () => deleteProject(id), () => undefined) });
+    null, () => deleteProject(id), () => undefined) });
 }

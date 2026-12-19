@@ -87,3 +87,16 @@ it("按服务端 UTF-16 长度拒绝超过 80 的 emoji 名称", () => {
   expect(rename).not.toHaveBeenCalled();
   expect(screen.getByRole("alert").textContent).toContain("3–80");
 });
+it("确认删除期间不可打开其他操作，选择保留后恢复菜单焦点", () => {
+  render(<ProjectCard project={project} index={0} duplicating={false}
+    onRename={vi.fn()} onDelete={vi.fn()} onArchive={vi.fn()} onDuplicate={vi.fn()} onRestore={vi.fn()} />);
+  const trigger = screen.getByLabelText("原有设计项目 项目操作");
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "删除" }));
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("button", { name: "重命名" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "保留" }));
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  expect(screen.getByRole("button", { name: "重命名" })).toBeTruthy();
+});

@@ -39,6 +39,10 @@ function locate(cache: ProjectCache | undefined, id: string) {
 /** 只补偿本次操作涉及的记录，不用旧整页覆盖另一项目的成功操作。 */
 export function replaceProject(cache: ProjectCache | undefined, id: string, next?: Project, position?: Position): ProjectCache | undefined {
   if (!cache?.pages.length) return cache;
+  // 创建重试可能拿到缓存中已有的正式项目。先撤下占位卡，再原位更新正式记录。
+  if (next && next.id !== id && locate(cache, next.id)) {
+    return replaceProject(replaceProject(cache, id), next.id, next);
+  }
   const old = locate(cache, id);
   if (!old && !next) return cache;
   const destination = position ?? old ?? { page: 0, index: 0 };
@@ -47,7 +51,7 @@ export function replaceProject(cache: ProjectCache | undefined, id: string, next
   return {
     ...cache,
     pages: cache.pages.map((page, pageIndex) => {
-      const items = page.items.filter((item) => item.id !== id && item.id !== next?.id);
+      const items = page.items.filter((item) => item.id !== id);
       if (next && pageIndex === targetPage) items.splice(Math.min(destination.index, items.length), 0, next);
       return { ...page, items, total: Math.max(0, page.total + delta) };
     }),
@@ -67,13 +71,14 @@ function coordinator(client: QueryClient) {
   }
   return state;
 }
+/** 回调为 null 时跳过该阶段的缓存写入。回调返回 undefined 时才移除记录。 */
 export function projectTransaction<T>(
   client: QueryClient,
   userId: string | undefined,
   id: string,
-  optimistic: (source: Project | undefined) => Project | undefined,
+  optimistic: ((source: Project | undefined) => Project | undefined) | null,
   request: () => Promise<T>,
-  result: (value: T, original: Project | undefined) => Project | undefined,
+  result: ((value: T, original: Project | undefined) => Project | undefined) | null,
   source?: Project,
 ): Promise<T> {
   const accountSignal = privateRequestSignal();
@@ -86,14 +91,16 @@ export function projectTransaction<T>(
   } };
   const task = previous.catch(() => undefined).then(async () => {
     accountSignal.throwIfAborted();
-    await client.cancelQueries(filter);
-    accountSignal.throwIfAborted();
+    if (optimistic) {
+      await client.cancelQueries(filter);
+      accountSignal.throwIfAborted();
+    }
     const token = Symbol(id);
     state.tokens.set(id, token);
-    const caches = client.getQueriesData<ProjectCache>(filter);
+    const caches = optimistic ? client.getQueriesData<ProjectCache>(filter) : [];
     const snapshots = caches.map(([key, data]) => ({ key, before: locate(data, id) }));
     const original = snapshots.find((entry) => entry.before)?.before?.item ?? source;
-    const next = optimistic(original);
+    const next = optimistic?.(original);
     for (const [key] of caches) {
       client.setQueryData<ProjectCache>(key, (data) =>
         replaceProject(data, id, next && matchesList(next, key) ? next : undefined));
@@ -102,7 +109,11 @@ export function projectTransaction<T>(
       accountSignal.throwIfAborted();
       const value = await request();
       accountSignal.throwIfAborted();
-      if (state.tokens.get(id) === token) {
+      if (result && state.tokens.get(id) === token) {
+        if (!optimistic) {
+          await client.cancelQueries(filter);
+          accountSignal.throwIfAborted();
+        }
         const saved = result(value, original);
         for (const [key] of client.getQueriesData<ProjectCache>(filter)) {
           client.setQueryData<ProjectCache>(key, (data) =>

@@ -79,11 +79,11 @@ export function ProjectCard({
     project.assetCount ? `${project.assetCount} 张设计图` : "",
   ].filter(Boolean).join("，");
   useLayoutEffect(() => {
-    if (!renaming && restoreFocus.current) {
+    if (!renaming && !confirmingDelete && restoreFocus.current) {
       restoreFocus.current = false;
       menuTrigger.current?.focus();
     }
-  }, [renaming]);
+  }, [renaming, confirmingDelete]);
   const finishRename = () => { restoreFocus.current = true; setRenaming(false); };
   const cancelRename = () => {
     if (renameFlight.current) return;
@@ -203,7 +203,7 @@ export function ProjectCard({
             </form>
           ) : (
             <h2>
-              {project.optimistic ? project.name : (
+              {project.optimistic || deletePending ? project.name : (
                 <Link className={styles.projectOpen} href={`/${project.id}`} aria-label={`打开项目 ${project.name}`}>
                   {project.name}
                 </Link>
@@ -212,7 +212,7 @@ export function ProjectCard({
           )}
 
           {!project.optimistic && !renaming ? (
-            <Menu triggerRef={menuTrigger} className={styles.cardMenu} label={`${project.name} 项目操作`} tooltip trigger={<span aria-hidden="true">•••</span>}>
+            <Menu disabled={confirmingDelete} triggerRef={menuTrigger} className={styles.cardMenu} label={`${project.name} 项目操作`} tooltip trigger={<span aria-hidden="true">•••</span>}>
                 <button
                   onClick={() => {
                     setName(project.name);
@@ -311,7 +311,10 @@ export function ProjectCard({
               <button
                 autoFocus
                 disabled={deletePending}
-                onClick={() => setConfirmingDelete(false)}
+                onClick={() => {
+                  restoreFocus.current = true;
+                  setConfirmingDelete(false);
+                }}
                 type="button"
               >
                 保留
