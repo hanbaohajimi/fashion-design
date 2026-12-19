@@ -41,12 +41,12 @@ function harness() {
     assistantDelegation: {
       count: vi.fn(),
       create: vi.fn(),
-      delete: vi.fn(),
+      deleteMany: vi.fn(),
       findFirst: vi.fn(),
       findMany: vi.fn(),
       findUnique: vi.fn(),
       findUniqueOrThrow: vi.fn(),
-      update: vi.fn(),
+      updateManyAndReturn: vi.fn(),
       updateMany: vi.fn(),
     },
   };
@@ -59,6 +59,71 @@ function harness() {
 afterEach(() => vi.restoreAllMocks());
 
 describe("AssistantDelegationsService", () => {
+  it.each(["PAUSED", "ACTIVE", "delete"] as const)("读取后委托被认领，%s 不得覆盖或删除运行中的委托", async action => {
+    const { db, service } = harness();
+    const snapshot = record({ status: action === "ACTIVE" ? "PAUSED" : "ACTIVE" });
+    const delegations = db.assistantDelegation;
+    delegations.findFirst.mockResolvedValue(snapshot);
+    const claimed = { ...snapshot, status: "RUNNING", leaseToken: "new-lease" };
+    const matches = (where: Partial<typeof claimed>) =>
+      Object.entries(where).every(([key, value]) => claimed[key as keyof typeof claimed] === value);
+    delegations.updateManyAndReturn.mockImplementation(({ where, data }) =>
+      matches(where) ? [{ ...claimed, ...data }] : []);
+    delegations.deleteMany.mockImplementation(({ where }) => ({ count: matches(where) ? 1 : 0 }));
+
+    const pending = action === "delete"
+      ? service.remove(snapshot.ownerId, snapshot.id)
+      : service.updateState(snapshot.ownerId, snapshot.id, action);
+    await expect(pending).rejects.toMatchObject({
+      status: 409, response: { code: "ASSISTANT_DELEGATION_CHANGED" },
+    });
+    const write = action === "delete" ? delegations.deleteMany : delegations.updateManyAndReturn;
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0]?.[0].where).toMatchObject({
+      id: snapshot.id, ownerId: snapshot.ownerId, projectId: snapshot.projectId,
+      status: snapshot.status, updatedAt: snapshot.updatedAt, runCount: snapshot.runCount, leaseToken: null,
+    });
+  });
+
+  it("已处于执行中的委托在读到后即拒绝编辑和删除", async () => {
+    const { db, service } = harness();
+    const running = record({ status: "RUNNING", leaseToken: "lease" });
+    db.assistantDelegation.findFirst.mockResolvedValue(running);
+    const conflict = { status: 409, response: { code: "ASSISTANT_DELEGATION_RUNNING" } };
+    await expect(service.updateState(running.ownerId, running.id, "PAUSED")).rejects.toMatchObject(conflict);
+    await expect(service.remove(running.ownerId, running.id)).rejects.toMatchObject(conflict);
+    expect(db.assistantDelegation.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(db.assistantDelegation.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("正常恢复时清除错误并返回本次写入的结果，后续可删除该委托", async () => {
+    const { db, service } = harness();
+    const paused = record({ status: "PAUSED", lastError: "待确认" });
+    const resumed = record();
+    db.assistantDelegation.findFirst.mockResolvedValueOnce(paused).mockResolvedValueOnce(resumed);
+    db.assistantDelegation.updateManyAndReturn.mockResolvedValue([resumed]);
+    db.assistantDelegation.deleteMany.mockResolvedValue({ count: 1 });
+    await expect(service.updateState(paused.ownerId, paused.id, "ACTIVE")).resolves.toMatchObject({
+      id: paused.id, status: "ACTIVE", lastError: null,
+    });
+    expect(db.assistantDelegation.updateManyAndReturn.mock.calls[0]?.[0].data).toMatchObject({
+      status: "ACTIVE", lastError: null,
+    });
+    await expect(service.remove(resumed.ownerId, resumed.id)).resolves.toEqual({ ok: true });
+  });
+
+  it("暂停先完成时，过时的立即执行请求不能认领新状态", async () => {
+    const { db, service, assistant } = harness();
+    const active = record();
+    db.assistantDelegation.findFirst.mockResolvedValueOnce(active).mockResolvedValueOnce(record({ status: "PAUSED" }));
+    db.assistantDelegation.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.runNow(active.ownerId, active.id)).resolves.toMatchObject({ status: "PAUSED" });
+    expect(db.assistantDelegation.updateMany.mock.calls[0]?.[0].where).toMatchObject({
+      id: active.id, ownerId: active.ownerId, status: active.status, updatedAt: active.updatedAt, runCount: 0,
+    });
+    expect(assistant.send).not.toHaveBeenCalled();
+  });
+
   it("过期租约直接换发持有者，不重设计划时间或将正在执行的委托暂改为空闲", async () => {
     const { db, service, assistant } = harness();
     const running = record({ status: "RUNNING", leaseToken: "old-lease" });
@@ -71,6 +136,10 @@ describe("AssistantDelegationsService", () => {
       { leaseExpiresAt: { lte: expect.any(Date) }, status: "RUNNING" },
     ] } }));
     const write = db.assistantDelegation.updateMany.mock.calls[0]?.[0];
+    expect(write.where).toMatchObject({
+      id: running.id, ownerId: running.ownerId, status: "RUNNING", updatedAt: running.updatedAt,
+      runCount: running.runCount, leaseToken: "old-lease",
+    });
     expect(write.data).toMatchObject({ status: "RUNNING", leaseToken: expect.any(String) });
     expect(write.data).not.toHaveProperty("nextRunAt");
     expect(assistant.send).not.toHaveBeenCalled();

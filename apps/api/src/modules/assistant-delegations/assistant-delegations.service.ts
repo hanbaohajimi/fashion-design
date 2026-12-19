@@ -41,6 +41,19 @@ type DelegationRecord = Awaited<
   ReturnType<PrismaClient["assistantDelegation"]["findUniqueOrThrow"]>
 >;
 
+// A recurring run can return to ACTIVE before a pending edit reaches the database.
+function observedState(row: DelegationRecord) {
+  const { id, ownerId, projectId, status, updatedAt, runCount, leaseToken } = row;
+  return { id, ownerId, projectId, status, updatedAt, runCount, leaseToken };
+}
+
+function stateChanged() {
+  return new ConflictException({
+    code: "ASSISTANT_DELEGATION_CHANGED",
+    message: "设计委托状态已变化，请刷新后重试",
+  });
+}
+
 function fingerprint(input: AssistantDelegationInput): string {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
 }
@@ -199,14 +212,15 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
       });
     }
     const now = new Date();
-    const updated = await this.database.assistantDelegation.update({
-      where: { id: delegation.id },
+    const [updated] = await this.database.assistantDelegation.updateManyAndReturn({
+      where: observedState(delegation),
       data: {
         lastError: status === "ACTIVE" ? null : delegation.lastError,
         nextRunAt: status === "ACTIVE" && delegation.nextRunAt <= now ? now : delegation.nextRunAt,
         status,
       },
     });
+    if (!updated) throw stateChanged();
     return asView(updated);
   }
 
@@ -218,7 +232,10 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
         message: "当前委托正在执行，完成后才能删除",
       });
     }
-    await this.database.assistantDelegation.delete({ where: { id: delegation.id } });
+    const deleted = await this.database.assistantDelegation.deleteMany({
+      where: observedState(delegation),
+    });
+    if (!deleted.count) throw stateChanged();
     return { ok: true };
   }
 
@@ -227,11 +244,7 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
     if (delegation.status === DbStatus.RUNNING) return asView(delegation);
     const token = randomUUID();
     const claimed = await this.database.assistantDelegation.updateMany({
-      where: {
-        id: delegation.id,
-        ownerId: userId,
-        status: { in: [DbStatus.ACTIVE, DbStatus.PAUSED, DbStatus.FAILED, DbStatus.COMPLETED] },
-      },
+      where: observedState(delegation),
       data: {
         lastError: null,
         leaseExpiresAt: new Date(Date.now() + LEASE_MS),
@@ -267,7 +280,7 @@ export class AssistantDelegationsService implements OnModuleInit, OnModuleDestro
     await Promise.all(due.map(async (row) => {
       const token = randomUUID();
       const claimed = await this.database.assistantDelegation.updateMany({
-        where: { id: row.id, ...eligible },
+        where: { ...observedState(row), ...eligible },
         data: { leaseExpiresAt: new Date(Date.now() + LEASE_MS), leaseToken: token, status: DbStatus.RUNNING },
       });
       if (claimed.count) await this.execute(row.id, token);
