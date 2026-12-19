@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
 
+permissions:
+  contents: read
+
 env:
   EXPORT_PDF_FONT_PATH: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
   EXPORT_PDF_FONT_FAMILY: NotoSansCJKsc-Regular
@@ -29,17 +32,19 @@ jobs:
     steps:
       - &checkout
         name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - &setup-pnpm
         name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.9.0
 
       - &setup-node
         name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -65,7 +70,7 @@ jobs:
       - &restore-font
         name: Restore export font
         id: export-font
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fashion-ci/fonts
           key: ubuntu-24.04-noto-cjk-regular-v1
@@ -125,16 +130,6 @@ jobs:
       - name: Test runway persistence and private storage in isolation
         run: pnpm runway:test:integration
 
-      - name: Save browser and application diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: trial-diagnostics
-          path: |
-            output/playwright/
-            output/trial-runtime/*.log
-          retention-days: 7
-
       - name: Stop integration infrastructure
         if: always()
         run: docker compose down -v
@@ -170,7 +165,7 @@ jobs:
 
       - &restore-browser
         name: Restore Playwright browser
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: ubuntu-24.04-${{ runner.arch }}-playwright-${{ steps.playwright-version.outputs.version }}-headless
@@ -187,7 +182,7 @@ jobs:
 
       - name: Save browser diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-diagnostics-${{ matrix.shard }}
           path: output/playwright/
@@ -210,7 +205,7 @@ jobs:
 
       - name: Save visual diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: visual-diagnostics
           path: output/playwright/
@@ -246,7 +241,7 @@ jobs:
 
       - name: Save real application diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: real-app-diagnostics
           path: |
