@@ -17,6 +17,7 @@ function createHarness(imageCount = 1) {
     id: "task-a",
     userId: "user-a",
     projectId: "project-a",
+    project: { deletedAt: null, workspace: { ownerId: "user-a" } },
     collectionId: "collection-a",
     parentAssetId: null,
     attemptCount: 0,
@@ -61,7 +62,15 @@ function createHarness(imageCount = 1) {
   ];
   const database = {
     $transaction: vi.fn(),
-    $queryRaw: vi.fn().mockResolvedValue([]),
+    $queryRaw: vi.fn(async (query: TemplateStringsArray | { values: unknown[] }, ...parameters: unknown[]) => {
+      // The project and collection locks use a tagged template and Prisma.sql respectively.
+      if ("raw" in query) {
+        const [projectId, ownerId] = parameters;
+        return projectId === task.projectId && ownerId === task.project.workspace.ownerId && !task.project.deletedAt
+          ? [{ id: task.projectId }] : [];
+      }
+      return query.values[0] === task.collectionId ? [{ id: task.collectionId }] : [];
+    }),
     generationTask: {
       findUnique: vi.fn(async () => ({ ...task })),
       update: vi.fn().mockResolvedValue({}),

@@ -36,6 +36,7 @@ describe("generation moderation state transition", () => {
       moderationStatus: ContentModerationStatus.PENDING,
       parentAssetId: null,
       projectId: "project-a",
+      project: { deletedAt: null, workspace: { ownerId: "user-a" } },
       providerJob,
       startedAt: null,
       status: GenerationTaskStatus.QUEUED,
@@ -58,6 +59,9 @@ describe("generation moderation state transition", () => {
           .fn()
           .mockResolvedValueOnce(task)
           .mockResolvedValue({
+            userId: task.userId,
+            projectId: task.projectId,
+            project: task.project,
             attemptCount: task.attemptCount + 1,
             status: GenerationTaskStatus.RUNNING,
           }),
@@ -146,6 +150,7 @@ describe("generation moderation state transition", () => {
       output: null,
       parentAssetId: null,
       projectId: "project-a",
+      project: { deletedAt: null, workspace: { ownerId: "user-a" } },
       providerJob,
       startedAt: null,
       status: GenerationTaskStatus.QUEUED,
@@ -166,6 +171,9 @@ describe("generation moderation state transition", () => {
           .fn()
           .mockResolvedValueOnce(task)
           .mockResolvedValue({
+            userId: task.userId,
+            projectId: task.projectId,
+            project: task.project,
             attemptCount: task.attemptCount + 1,
             status: GenerationTaskStatus.RUNNING,
           }),
