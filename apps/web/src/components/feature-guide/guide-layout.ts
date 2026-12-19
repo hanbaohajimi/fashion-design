@@ -3,6 +3,7 @@ export interface GuideViewport extends GuideRect { readonly mobile: boolean; }
 
 const GAP = 16;
 const EDGE = 16;
+const MIN_CARD_WIDTH = 200;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, Math.max(low, high)));
 
 function overlap(a: GuideRect, b: GuideRect): number {
@@ -36,6 +37,18 @@ export function placeGuideCard(target: GuideRect, card: { width: number; height:
   if (available >= 180) {
     const reducedHeight = Math.min(height, available);
     return { x: clamp(center, left, right), y: below >= above ? target.y + target.height + GAP : target.y - GAP - reducedHeight, width, height: reducedHeight };
+  }
+  // A tall navigation rail can leave no usable space above or below the target.
+  const before = target.x - GAP - left;
+  const after = viewport.x + viewport.width - EDGE - (target.x + target.width + GAP);
+  const sideWidth = Math.min(width, Math.max(before, after));
+  if (sideWidth >= MIN_CARD_WIDTH) {
+    return {
+      x: after >= before ? target.x + target.width + GAP : target.x - GAP - sideWidth,
+      y: clamp(target.y + (target.height - height) / 2, top, bottom),
+      width: sideWidth,
+      height,
+    };
   }
   return best;
 }

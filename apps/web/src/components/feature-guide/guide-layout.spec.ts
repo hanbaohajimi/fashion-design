@@ -101,6 +101,25 @@ describe("高亮区域的可见边界", () => {
     expect(card.height).toBeLessThan(280);
   });
 
+  it.each(["左", "右"])("短窗口的%s侧目录占满纵向空间时，缩窄说明卡并保留操作区", (side) => {
+    const viewport = { x: 12, y: 80, width: 311, height: 480, mobile: true };
+    const railWidth = 64;
+    const target = {
+      x: viewport.x + (side === "左" ? 4 : viewport.width - railWidth - 4),
+      y: viewport.y + 105,
+      width: railWidth,
+      height: 304,
+    };
+    const placed = placeGuideCard(target, { width: 279, height: 500 }, viewport);
+    expectInside(placed, viewport);
+    expectNotCovering(placed, target);
+    expect(placed.width).toBeGreaterThanOrEqual(200);
+    expect(placed.width).toBeLessThan(279);
+    expect(placed.height).toBe(viewport.height - 32);
+    if (side === "左") expect(placed.x).toBe(target.x + target.width + 16);
+    else expect(placed.x + placed.width).toBe(target.x - 16);
+  });
+
   it("对超出屏幕四边的目标裁剪高亮，不绘制到可见视口之外", () => {
     for (const target of [
       { x: -30, y: -20, width: 160, height: 80 },

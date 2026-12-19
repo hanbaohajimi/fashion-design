@@ -338,14 +338,12 @@
     margin-bottom: 20px;
   }
   .typeTabs {
-    flex-wrap: nowrap;
-    gap: 0;
     width: 100%;
-    justify-content: space-between;
   }
   .typeTabs button {
+    flex: 1 0 auto;
     min-height: 44px;
-    padding: 6px 9px;
+    padding: 6px;
     gap: 4px;
   }
   .filters {
