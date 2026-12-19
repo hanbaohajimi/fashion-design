@@ -134,9 +134,6 @@ interface CollectionRecord {
   };
   readonly id: string;
   readonly name: string;
-  readonly project: {
-    readonly workspace: { readonly ownerId: string };
-  };
   readonly projectId: string;
   readonly sourceGarmentTypeCode: string | null;
   readonly sourceGarmentTypeLabel: string | null;
@@ -165,9 +162,6 @@ const collectionInclude = {
   dna: true,
   heroAsset: {
     select: { id: true, thumbnailUrl: true, url: true },
-  },
-  project: {
-    select: { workspace: { select: { ownerId: true } } },
   },
 } as const;
 
@@ -561,13 +555,9 @@ export class CollectionsService {
   private async ownedHero(userId: string, heroAssetId: string, projectId?: string) {
     const hero = await this.database.designAsset.findUnique({
       where: { id: heroAssetId, ...(projectId === undefined ? {} : { projectId }) },
-      include: {
-        project: {
-          select: {
-            name: true,
-            workspace: { select: { ownerId: true } },
-          },
-        },
+      select: {
+        projectId: true,
+        project: { select: { name: true } },
       },
     });
     if (!hero) {

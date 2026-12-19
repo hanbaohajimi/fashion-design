@@ -42,7 +42,6 @@ function collectionRecord(overrides: Record<string, unknown> = {}) {
     heroAssetId: "hero-1",
     id: "collection-1",
     name: "系列 · HERO-1",
-    project: { workspace: { ownerId: "user-1" } },
     projectId: "project-1",
     sourceGarmentTypeCode: null,
     sourceGarmentTypeLabel: null,
@@ -85,11 +84,8 @@ function setup() {
     },
     designAsset: {
       findUnique: vi.fn().mockResolvedValue({
-        id: "hero-1",
-        project: { name: "春夏企划", workspace: { ownerId: "user-1" } },
+        project: { name: "春夏企划" },
         projectId: "project-1",
-        thumbnailUrl: "https://cdn.test/hero-thumb.png",
-        url: "https://cdn.test/hero.png",
       }),
     },
     fileAsset: {
@@ -173,14 +169,21 @@ describe("CollectionsService", () => {
 
     const created = await service.createFromHero("user-1", "hero-1");
 
+    expect(database.designAsset.findUnique).toHaveBeenCalledWith({
+      where: { id: "hero-1" },
+      select: { projectId: true, project: { select: { name: true } } },
+    });
     expect(extractor.extract).toHaveBeenCalledWith(
       "https://cdn.test/hero-thumb.png",
     );
-    expect(database.collection.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
-      heroAssetId: "hero-1", projectId: "project-1", name: "春夏企划 · 系列",
-      dna: { create: expect.objectContaining({ extractionPhase: "running", palette: [] }) },
-      looks: { create: expect.objectContaining({ designAssetId: "hero-1", ordinal: 1, isHero: true }) },
-    }) }));
+    expect(database.collection.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        heroAssetId: "hero-1", projectId: "project-1", name: "春夏企划 · 系列",
+        dna: { create: expect.objectContaining({ extractionPhase: "running", palette: [] }) },
+        looks: { create: expect.objectContaining({ designAssetId: "hero-1", ordinal: 1, isHero: true }) },
+      }),
+      include: { dna: true, heroAsset: { select: { id: true, thumbnailUrl: true, url: true } } },
+    }));
     expect(database.collectionDna.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
       extractionStatus: DnaExtractionStatus.READY, palette: [...extractedDna.palette],
     }) }));
@@ -205,14 +208,6 @@ describe("CollectionsService", () => {
 
   it("私有 Hero 使用缩略图字节调用 VLM，避免外部模型访问本机签名 URL", async () => {
     const { database, extractor, service, storage } = setup();
-    database.collection.findUnique.mockResolvedValue(null);
-    database.designAsset.findUnique.mockResolvedValue({
-      id: "hero-1",
-      project: { name: "春夏企划", workspace: { ownerId: "user-1" } },
-      projectId: "project-1",
-      thumbnailUrl: "s3://generated/hero/thumbnail.webp",
-      url: "s3://generated/hero/source.png",
-    });
     storage.head.mockResolvedValue({
       checksumSha256: undefined,
       contentLength: 3,
@@ -224,7 +219,6 @@ describe("CollectionsService", () => {
       name: data.name,
       dna: { ...collectionRecord().dna, ...data.dna.create },
     }));
-    database.collection.findUnique.mockReset();
     database.collection.findUnique
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)
@@ -428,6 +422,19 @@ describe("CollectionsService", () => {
     expect(database.collection.findUnique).not.toHaveBeenCalled();
     expect(extractor.extract).not.toHaveBeenCalled();
     expect(database.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("项目归属变化后，原用户不能再读取系列或发起扩款", async () => {
+    const { database, service, generation } = setup();
+    database.collection.findUnique.mockResolvedValue(collectionRecord());
+    await expect(service.get("user-1", "collection-1")).resolves.toMatchObject({ projectId: "project-1" });
+
+    database.project.findUnique.mockResolvedValue({ deletedAt: null, workspace: { ownerId: "user-2" } });
+    const forbidden = { status: 403, response: { code: "PROJECT_FORBIDDEN" } };
+    await expect(service.get("user-1", "collection-1")).rejects.toMatchObject(forbidden);
+    await expect(service.createLook("user-1", "collection-1", { variationAxis: "detail" }, "denied-look"))
+      .rejects.toMatchObject(forbidden);
+    expect(generation.createForCollection).not.toHaveBeenCalled();
   });
 
   it("按锁内最新名称比较，丢回执重试原样返回，改名不会清空已有品类", async () => {
