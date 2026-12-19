@@ -174,22 +174,32 @@ test("工作室经目录离开时保留草稿确认与返回画布", async ({ pa
 });
 
 for (const width of [1440, 390])
-  test(`连续进入项目、工作台和技术包 ${width}`, async ({ page }) => {
+  test(`从首页进入项目和系列工作台，返回画布后可回到主页 ${width}`, async ({ page }) => {
     await prepareZhiya(page, { count: 1, realClock: true, viewport: { width, height: 900 } });
-    await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: workspaceFixture() }));
+    const data = workspaceFixture();
+    await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
+    const records = await seedCollectionWorkbench(page, PROJECT, data);
     await page.goto("/");
     await page.getByRole("link", { name: /秋冬通勤服装设计/ }).click();
     await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
     await expect(page.locator("[data-archive-navigation]")).toHaveCount(0);
-    await openCanvasFunction(page, "技术包");
-    await expect(page.getByLabel("技术包名称", { exact: true })).toHaveValue(
-      "褶线夹克技术资料",
-    );
+    await page.getByRole("button", { name: "全部功能模块", exact: true }).click();
+    const catalog = page.getByRole("dialog", { name: "全部功能模块", exact: true });
+    await expect(catalog.getByRole("button", { name: "系列工作台", exact: true })).toBeVisible();
+    await expect(catalog.getByRole("button", { name: "技术包", exact: true })).toHaveCount(0);
+    await catalog.getByRole("searchbox", { name: "搜索功能" }).fill("技术包");
+    await expect(catalog.getByRole("status")).toHaveText("没有找到相关功能");
+    await openCanvasFunction(page, "系列工作台");
     await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
-    const dialog = page.getByRole("dialog", { name: "技术包", exact: true });
+    const dialog = page.getByRole("dialog", { name: "系列工作台", exact: true });
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "城市漫步 · 秋冬", exact: true })).toBeVisible();
+    await expect(dialog.getByRole("tab", { name: "设计方向", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(dialog.getByRole("textbox", { name: /面料关键词/ })).toHaveValue("哑光棉尼龙");
     await dialog.getByRole("button", { name: "返回画布", exact: true }).click();
     await expect(dialog).toBeHidden();
+    await expect(page.getByLabel("无限白板", { exact: true })).toBeVisible();
+    expect(records.writes).toEqual([]);
     await page.getByRole("button", { name: "项目菜单", exact: true }).click();
     await page.getByRole("button", { name: "回到主页", exact: true }).click();
     await expect(page).toHaveURL(/\/$/);
