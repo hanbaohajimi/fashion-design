@@ -25,7 +25,12 @@ test("工具栏入口与同一聊天：首访、草稿光标、阅读位置与�
       const board = element.closest('[aria-label="无限白板"]')?.getBoundingClientRect();
       const art = element.getBoundingClientRect();
       if (!board) throw new Error("白板几何信息缺失");
-      return { x: art.x + art.width / 2 - board.x - board.width / 2, y: art.y + art.height / 2 - board.y - board.height / 2, width: art.width };
+      return {
+        x: art.x + art.width / 2 - board.x - board.width / 2,
+        y: art.y + art.height / 2 - board.y - board.height / 2,
+        width: art.width,
+        boardWidth: board.width,
+      };
     });
   };
   const before = await relativeArtwork();
@@ -38,7 +43,8 @@ test("工具栏入口与同一聊天：首访、草稿光标、阅读位置与�
   expect(Math.abs(after.y - before.y)).toBeLessThan(3);
   expect(Math.abs(after.width - before.width)).toBeLessThan(1);
   const sidebar = page.getByRole("complementary", { name: "设计助手", exact: true });
-  expect(Math.abs((await elementBox(sidebar)).width - 400)).toBeLessThan(3);
+  const initialAssistantWidth = (await elementBox(sidebar)).width;
+  expect(Math.abs(initialAssistantWidth - 400)).toBeLessThan(3);
   await input.fill("下一轮的中文设计草稿，先不要发送");
   await input.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(4, 8));
   const original = await input.elementHandle();
@@ -59,8 +65,18 @@ test("工具栏入口与同一聊天：首访、草稿光标、阅读位置与�
   await expect.poll(async () => Math.abs((await relativeArtwork()).x - before.x)).toBeLessThan(3);
   const separator = page.getByRole("separator", { name: "调整侧栏宽度" });
   await page.getByRole("button", { name: "停靠到右侧", exact: true }).click();
+  await expect(separator).toBeVisible();
+  // The board shrinks immediately, but tldraw reports its new viewport on a throttled resize.
+  // Check docking against the original view before recording the baseline for the drag.
+  const dockedBoardWidth = before.boardWidth - initialAssistantWidth - (await elementBox(separator)).width;
+  await expect.poll(async () => Math.abs((await relativeArtwork()).boardWidth - dockedBoardWidth)).toBeLessThan(3);
+  await expect.poll(async () => Math.abs((await relativeArtwork()).x - before.x), {
+    message: "停靠助手后应保持白板中心",
+  }).toBeLessThan(3);
   const docked = await elementBox(sidebar);
   const beforeResize = await relativeArtwork();
+  expect(Math.abs(beforeResize.y - before.y)).toBeLessThan(3);
+  expect(Math.abs(beforeResize.width - before.width)).toBeLessThan(1);
   const resizeY = docked.y + 180;
   const expectTransparentSeparator = async () => {
     await expect(separator).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
