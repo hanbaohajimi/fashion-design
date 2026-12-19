@@ -120,7 +120,10 @@ for (const width of [1440, 390]) {
       return route.fulfill({ json: { ...project(PROJECT), name } });
     });
     await loadZhiya(page);
-    await expect(page.locator("[data-canvas-chrome] > *")).toHaveCount(1);
+    const chrome = page.locator("[data-canvas-chrome]");
+    await expect(page.locator("[data-canvas-chrome] > *")).toHaveCount(width < 768 ? 2 : 1);
+    await expect(chrome.getByRole("button", { name: "项目菜单", exact: true })).toBeVisible();
+    await expect(chrome.getByRole("button", { name: "展开设计助手", exact: true })).toHaveCount(width < 768 ? 1 : 0);
     await expect(page.locator("[data-project-tasks]")).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "返回首页", exact: true }),

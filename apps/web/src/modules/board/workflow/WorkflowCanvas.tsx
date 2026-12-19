@@ -931,6 +931,13 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
           >
             <div className={styles.canvasChrome} data-canvas-chrome hidden={Boolean(focusedEditor) || layoutMode === "mobile" && sidebarOpen}>
               <CanvasProjectMenu projectId={projectId} projectName={projectName} canEdit={canvasCanEdit} onRename={setProjectName} />
+              {layoutMode === "mobile" && !sidebarOpen && !focusedEditor ? (
+                <DesignAssistantEntry
+                  variant="collapsed"
+                  panelId={ASSISTANT_PANEL_ID}
+                  onClick={event => openAssistant(event.detail === 0 || assistantPointer.current !== "touch")}
+                />
+              ) : null}
             </div>
             {session ? <CanvasShortcutEntry key={`${session.user.id}:${projectId}`} accountId={session.user.id} projectId={projectId}
               canvasReady={Boolean(sourceEditor) && !canvasInitializing && !canvasInitError} functionsReady={functionsReady} onOpen={openShortcut} /> : null}
@@ -955,15 +962,6 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                   使用所选图片
                 </Button>
               </section>
-            ) : null}
-            {layoutMode === "mobile" && !sidebarOpen && !focusedEditor ? (
-              <div className={styles.canvasAssistantEntry}>
-                <DesignAssistantEntry
-                  variant="collapsed"
-                  panelId={ASSISTANT_PANEL_ID}
-                  onClick={event => openAssistant(event.detail === 0 || assistantPointer.current !== "touch")}
-                />
-              </div>
             ) : null}
             {!focusedEditor && !(layoutMode === "mobile" && sidebarOpen) ? <CanvasSourceRecovery key={projectId} projectId={projectId} graph={graph}
               editor={sourceEditor}

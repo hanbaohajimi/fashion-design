@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { prepareNodeEntry } from "./node-entry-fixture";
-import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
+import { elementBox, loadZhiya, prepareZhiya } from "./zhiya-fixture";
 import { PROJECT } from "../visual/fixtures";
 import { generatedVideoBytes } from "./generated-media-fixture";
 import { openCanvasFunction } from "./canvas-function-navigation";
@@ -102,6 +102,14 @@ for (const width of [1440, 1280, 390, 320]) test(`${width}px 添加节点菜单�
   await page.getByRole("toolbar", { name: "创作操作", exact: true }).getByRole("button", { name: "AI 起草", exact: true }).click();
   const composer = page.getByRole("region", { name: "文本创作框", exact: true });
   await composer.getByRole("textbox", { name: "本次创作要求" }).fill("写一句轻盈春夏系列的文案");
+  if (width < 768) {
+    const launcher = page.getByRole("button", { name: "展开设计助手", exact: true });
+    await expect(launcher).toBeInViewport({ ratio: 1 });
+    const menu = await elementBox(page.getByRole("button", { name: "项目菜单", exact: true }));
+    const entry = await elementBox(launcher);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(entry.x);
+    expect(entry.y + entry.height).toBeLessThanOrEqual((await elementBox(composer)).y);
+  }
   await composer.getByRole("button", { name: /^(重新)?起草$/ }).click();
   await expect.poll(() => state.aiCalls()).toBe(1);
   await expect(node).toContainText("AI 起草的春夏设计文案");
