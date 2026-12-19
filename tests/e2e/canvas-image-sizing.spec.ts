@@ -8,6 +8,7 @@ const shape = (page: Page) => page.locator('.tl-shape[data-shape-id="shape:canva
 const visibleImage = (page: Page) => shape(page).locator("[data-canvas-image=plain]");
 const objects = (page: Page) => page.getByRole("region", { name: "画布对象", exact: true });
 const imageRow = (page: Page) => objects(page).locator('[data-canvas-object-id="shape:canvas-material-0"]');
+const exportDialog = (page: Page) => page.getByRole("dialog", { name: "导出画布 PNG", exact: true });
 
 async function selectImage(page: Page) {
   await openCanvasFunction(page, "画布对象");
@@ -46,11 +47,11 @@ async function loaded(page: Page) {
   await expect.poll(() => shape(page).locator("img").evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
 }
 
-async function exportPixels(page: Page, name: string) {
-
+async function exportPixels(page: Page, name: string, start = () => openCanvasFunction(page, "导出画布 PNG")) {
   const pending = page.waitForEvent("download");
-  await openCanvasFunction(page, "导出画布 PNG");
+  await start();
   const download = await pending;
+  await expect(exportDialog(page)).toBeHidden();
   await mkdir(proofDirectory, { recursive: true });
   await download.saveAs(`${proofDirectory}/${name}.png`);
   const encoded = (await readFile(`${proofDirectory}/${name}.png`)).toString("base64");
@@ -236,8 +237,11 @@ test("图片读取失败不下载缺图文件，恢复后可用同一地址重�
   let downloads = 0; page.on("download", () => downloads++);
 
   await openCanvasFunction(page, "导出画布 PNG");
-  await expect(page.getByRole("alert").filter({ hasText: "暂时无法导出" })).toBeVisible();
+  const dialog = exportDialog(page);
+  await expect(dialog.getByRole("alert")).toContainText("暂时无法导出");
   expect(downloads).toBe(0);
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(dialog).toBeHidden();
   available = true;
   await shape(page).getByRole("button", { name: "重新加载图片", exact: true }).click(); await loaded(page);
   for (const count of Object.values(await exportPixels(page, "恢复后完整导出"))) expect(count).toBeGreaterThan(40);
@@ -265,9 +269,13 @@ test("导出等待期间图片版本更新时，提示重试并避免混用新�
   await page.evaluate(() => window.dispatchEvent(new Event("fashion-workflow:refresh")));
   await expect(shape(page).locator("img")).toHaveAttribute("src", "/canvas-image-size-v2.svg");
   release();
-  await expect(page.getByRole("alert").filter({ hasText: "图片已更新，请重新导出当前画布" })).toBeVisible();
+  const dialog = exportDialog(page);
+  await expect(dialog.getByRole("alert")).toContainText("图片已更新，请重新导出当前画布");
   expect(downloads).toBe(0);
-  for (const count of Object.values(await exportPixels(page, "更新期间重试"))) expect(count).toBeGreaterThan(0);
+  await expect(dialog.getByRole("radio", { name: "整张画布", exact: true })).toBeChecked();
+  const retry = dialog.getByRole("button", { name: "下载 PNG", exact: true });
+  const colors = await exportPixels(page, "更新期间重试", () => retry.click());
+  for (const count of Object.values(colors)) expect(count).toBeGreaterThan(0);
   expect(downloads).toBe(1);
   expect(state.mutations).toEqual([]); expect(state.errors).toEqual([]);
 });

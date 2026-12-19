@@ -178,9 +178,8 @@ test("选区可单独下载 PNG，范围外的未完成节点不会阻断", asyn
   await expect(target).toBeVisible();
   await selectTarget(page, text.id);
   await openCanvasFunction(page, "导出画布 PNG");
-  await expect(page.getByRole("alert").filter({ hasText: "尚未产生结果" })).toBeVisible();
-  await openCanvasFunction(page, "导出画布 PNG", "选择范围");
   const options = page.getByRole("dialog", { name: "导出画布 PNG", exact: true });
+  await expect(options.getByRole("alert")).toContainText("尚未产生结果");
   await expect(options.getByRole("radio")).toHaveCount(2);
   await expect(options.getByRole("radio", { name: "画框", exact: true })).toHaveCount(0);
   await options.getByRole("radio", { name: "所选对象", exact: true }).click();
