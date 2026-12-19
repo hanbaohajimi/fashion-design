@@ -68,6 +68,19 @@ describe("项目生成文件", () => {
     expect(storage.createDownloadUrl).toHaveBeenCalledWith("private/original", 60, "生成设计-id.webp");
     expect(db.designAsset.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { AND: expect.arrayContaining([expect.objectContaining({ projectId: "p" }), { id: "id", operation: { not: "IMPORTED" } }]) } }));
   });
+  it("生成图在读取存储期间失去访问权时停止下载，签名服务异常时可重试", async () => {
+    const { db, access, storage, service } = setup();
+    db.designAsset.findFirst.mockResolvedValue({ operation: "GENERATED", url: "s3://private/image" });
+    storage.head.mockImplementationOnce(async () => {
+      access.require.mockRejectedValueOnce(new ForbiddenException());
+      return { contentLength: 1234 };
+    });
+    await expect(service.download("user", "project", "asset", "image")).rejects.toMatchObject({ status: 403 });
+    expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+    storage.createDownloadUrl.mockRejectedValueOnce(new Error("Signing unavailable"));
+    await expect(service.download("user", "project", "asset", "image")).rejects.toMatchObject({ status: 503 });
+    await expect(service.download("user", "project", "asset", "image")).resolves.toMatchObject({ fileName: "生成设计-image.webp" });
+  });
   it("来源已删除的导出保留记录，不跳转到无关展示稿", async () => {
     const { db, service } = setup();
     db.exportJob.findMany.mockResolvedValue([{ id: "orphan", createdAt: at, status: "EXPIRED", expiresAt: at, fileName: "旧稿.pdf", format: "PDF", studioRevisionId: "deleted-revision" }]);

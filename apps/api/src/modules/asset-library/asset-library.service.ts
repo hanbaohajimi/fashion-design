@@ -217,13 +217,18 @@ export class AssetLibraryService {
     let mimeType = row.mime_type;
     try {
       const head = await this.storage.head(key);
-      if (head.contentLength < 1) throw new Error("Empty file");
+      if (head.contentLength < 1 || (row.size_bytes !== null && head.contentLength !== Number(row.size_bytes)))
+        throw new Error("File size mismatch");
       mimeType ??= head.contentType ?? null;
     } catch {
       throw new ServiceUnavailableException(
         "文件暂时无法读取，请重试；资产记录仍已保留。",
       );
     }
+    // A project or its last reference may disappear while storage responds.
+    const current = await this.readable(userId, domain, id);
+    if (current.object_key !== row.object_key || current.size_bytes !== row.size_bytes)
+      throw new NotFoundException("资产已变更，请刷新列表后重试。");
     const extension = (
       {
         "image/png": "png",
@@ -246,13 +251,11 @@ export class AssetLibraryService {
       ? Math.min(60, Math.floor((row.expires_at.getTime() - Date.now()) / 1000))
       : 60;
     if (expiry < 1) throw new GoneException("文件已过期，请回到来源重新导出。");
-    return {
-      url: await this.storage.createDownloadUrl(
-        key,
-        expiry,
-        attachment ? fileName : undefined,
-      ),
-      fileName,
-    };
+    try {
+      const url = await this.storage.createDownloadUrl(key, expiry, attachment ? fileName : undefined);
+      return { url, fileName };
+    } catch {
+      throw new ServiceUnavailableException("文件暂时无法读取，请重试；资产记录仍已保留。");
+    }
   }
 }

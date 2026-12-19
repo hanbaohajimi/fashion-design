@@ -124,9 +124,13 @@ export class ProjectGeneratedFilesService {
       key = media.objectKey;
       fileName = media.originalName;
       await this.fileHead(key, media.sizeBytes);
-      await this.access.require(userId, projectId);
     }
-    return { url: await this.storage.createDownloadUrl(key, 60, fileName), fileName };
+    await this.access.require(userId, projectId);
+    try {
+      return { url: await this.storage.createDownloadUrl(key, 60, fileName), fileName };
+    } catch {
+      throw new ServiceUnavailableException("文件暂时无法读取，请稍后重试；生成记录仍已保留。");
+    }
   }
 
   private async fileHead(key: string, expectedSize?: number) {
