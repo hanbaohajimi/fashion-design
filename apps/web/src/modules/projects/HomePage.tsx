@@ -70,7 +70,7 @@ export function WorkspaceHome() {
               <span className={styles.studyCaption}>参考单品</span>
             </span>
             <span className={styles.studyModel}>
-              <Image src={lookImage(0, true)} width={571} height={1010} alt="" unoptimized />
+              <Image src={lookImage(0, true)} width={571} height={1010} alt="" loading="eager" unoptimized />
               <i /><i /><i /><i />
             </span>
           </span>
