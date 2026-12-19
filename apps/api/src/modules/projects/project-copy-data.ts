@@ -1,5 +1,5 @@
 import type { Prisma } from "@fashion/db";
-import { NotFoundException } from "@nestjs/common";
+import { ConflictException, NotFoundException } from "@nestjs/common";
 import { studioAssetVisibility } from "../studio/studio-asset-visibility";
 
 const documentFields = { snapshot: true, formatVersion: true } as const;
@@ -24,6 +24,7 @@ type CopySource = Prisma.ProjectGetPayload<{ include: {
 } }> & {
   looks: Prisma.CollectionLookGetPayload<true>[];
   similarities: Prisma.CollectionLookSimilarityGetPayload<true>[];
+  internalAssetIds: Set<string>;
 };
 
 /** All reads share the caller's RepeatableRead snapshot and one PostgreSQL connection. */
@@ -48,13 +49,30 @@ export async function readProjectCopySource(tx: Prisma.TransactionClient, projec
   const graph = await tx.workflowGraph.findUnique({ where, select: { nodes: true } });
   const workflowGraph = graph ? { nodes: graph.nodes, edges: await tx.workflowEdge.findMany({ where }) } : null;
   const designContext = await tx.projectDesignContext.findUnique({ where, select: { state: true } });
-  return { ...project, canvasDocument, canvasBindings, canvasCreations, collections, looks, similarities, workflowGraph, designContext };
+  // Legacy collections and canvas nodes can still depend on a hidden intermediate.
+  // Keep only referenced inputs, and never turn an ID from another project into a local asset.
+  const dependencies = new Set(collections.map(row => row.heroAssetId));
+  for (const look of looks) dependencies.add(look.designAssetId);
+  for (const { kind, payload } of graph?.nodes ?? []) {
+    if (kind === "asset" && payload && typeof payload === "object" && !Array.isArray(payload) && typeof payload.assetId === "string") {
+      dependencies.add(payload.assetId);
+    }
+  }
+  for (const asset of project.designAssets) dependencies.delete(asset.id);
+  const internalAssets = dependencies.size
+    ? await tx.designAsset.findMany({ where: { projectId, id: { in: [...dependencies] } } })
+    : [];
+  const internalAssetIds = new Set(internalAssets.map(asset => asset.id));
+  return {
+    ...project, designAssets: [...project.designAssets, ...internalAssets], internalAssetIds,
+    canvasDocument, canvasBindings, canvasCreations, collections, looks, similarities, workflowGraph, designContext,
+  };
 }
 
 export function requiredMappedId(idMap: ReadonlyMap<string, string>, sourceId: string): string {
   const mapped = idMap.get(sourceId);
   if (!mapped) {
-    throw new Error(`项目复制缺少资产映射: ${sourceId}`);
+    throw new ConflictException({ code: "PROJECT_COPY_REFERENCE_UNAVAILABLE", message: "项目引用的素材不可用，请核对后再复制" });
   }
   return mapped;
 }

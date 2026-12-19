@@ -17,7 +17,7 @@ import {
 } from "./projects.schemas";
 
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
-import { studioAssetVisibility } from "../studio/studio-asset-visibility";
+import { internalCopyTool, studioAssetVisibility } from "../studio/studio-asset-visibility";
 import { copyProjectCanvasMedia } from "../runway/project-canvas-media";
 import { projectCopyContext, projectCopyName } from "./project-copy-metadata";
 import { copyProjectCollections, readProjectCopySource, requiredMappedId } from "./project-copy-data";
@@ -329,7 +329,7 @@ export class ProjectsService {
           for (const item of [...source.collections, ...(source.workflowGraph?.nodes ?? []), ...(source.workflowGraph?.edges ?? [])]) {
             if (item.id) ids.set(item.id, randomUUID());
           }
-          const remappedCoverAssetId = source.coverAssetId
+          const remappedCoverAssetId = source.coverAssetId && !source.internalAssetIds.has(source.coverAssetId)
             ? (assetIdMap.get(source.coverAssetId) ?? null)
             : null;
           const project = await transaction.project.create({
@@ -369,6 +369,15 @@ export class ProjectsService {
                   width: asset.width,
                 };
               }),
+            });
+          }
+          if (source.internalAssetIds.size) {
+            // Preserve the visibility of legacy inputs without copying private task details.
+            await transaction.designStep.createMany({
+              data: Array.from(source.internalAssetIds, id => ({
+                projectId: project.id, outputAssetId: requiredMappedId(assetIdMap, id),
+                actor: "project_copy", tool: internalCopyTool, intent: "保留内部素材引用", inputSnapshot: {},
+              })),
             });
           }
           const collectionIds = new Map(source.collections.map(collection => [collection.id, requiredMappedId(ids, collection.id)]));

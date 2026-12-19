@@ -1,5 +1,6 @@
 import { Prisma } from "@fashion/db";
 import { exportNameSearchAlternatives } from "@fashion/shared";
+import { internalStudioTools } from "../studio/studio-asset-visibility";
 import type { AssetCursor, AssetQuery } from "./asset-library.schemas";
 
 /** One authorized projection shared by listing, rating and file signing. No per-project fan-out. */
@@ -11,7 +12,7 @@ export function assetLibraryCte(userId: string): Prisma.Sql {
     SELECT a.id, a.project_id, a.source_file_id, a.archived_at, a.operation, a.created_at, a.url, a.width, a.height, ds.intent
     FROM design_assets a JOIN readable_projects p ON p.id = a.project_id
     LEFT JOIN design_steps ds ON ds.output_asset_id = a.id LEFT JOIN generation_tasks gt ON gt.id = a.generation_task_id
-    WHERE (ds.tool IS NULL OR ds.tool NOT IN ('wardrobe-material-mask', 'wardrobe-material-detail', 'wardrobe-correction-guide'))
+    WHERE (ds.tool IS NULL OR ds.tool NOT IN (${Prisma.join(internalStudioTools)}))
       AND NOT COALESCE((gt.compiled_prompt->'notes') @> '["wardrobe-material-alpha-probe:v1"]'::jsonb, false)
   ), visible_file_nodes AS (
     SELECT n.project_id, n.payload->>'fileAssetId' AS file_id, n.payload->>'fabricId' AS fabric_id

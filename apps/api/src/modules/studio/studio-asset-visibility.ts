@@ -1,9 +1,14 @@
 import { Prisma } from "@fashion/db";
 
+export const internalCopyTool = "project-copy-internal";
+export const internalStudioTools = [
+  "wardrobe-material-mask", "wardrobe-material-detail", "wardrobe-correction-guide", internalCopyTool,
+];
+
 /** For relations already scoped by their parent project. */
 export const studioAssetVisibility: Prisma.DesignAssetWhereInput = {
   AND: [
-    { OR: [{ designStep: { is: null } }, { designStep: { is: { tool: { notIn: ["wardrobe-material-mask", "wardrobe-material-detail", "wardrobe-correction-guide"] } } } }] },
+    { OR: [{ designStep: { is: null } }, { designStep: { is: { tool: { notIn: internalStudioTools } } } }] },
     { OR: [
       { generationTask: { is: null } },
       { generationTask: { is: { compiledPrompt: { equals: Prisma.AnyNull } } } },

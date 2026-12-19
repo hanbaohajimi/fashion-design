@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { prisma, type SimilarityAnalysisStatus } from "@fashion/db";
 import { canvasMediaUrl, canvasMediaPayloadSchema } from "@fashion/shared";
 import { expect, it, vi } from "vitest";
+import { assetQuerySchema } from "../asset-library/asset-library.schemas";
+import { AssetLibraryService } from "../asset-library/asset-library.service";
 import { CollectionsService } from "../collections/collections.service";
 import { RunwayService } from "../runway/runway.service";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
@@ -60,6 +62,80 @@ it("项目封面、作品统计和副本排除内部蒙版及探针，保留归�
     expect(list.items.find(item => item.id === internal.id)).toMatchObject({ assetCount: 0, coverUrl: null });
     expect(await projects.get(user.id, internal.id)).toMatchObject({ assetCount: 0, coverAssetId: null });
     expect(await prisma.designAsset.count({ where: { projectId: source.id } })).toBe(3);
+  } finally {
+    await prisma.user.delete({ where: { id: user.id } });
+  }
+});
+
+it("旧系列引用的内部底图可再次复制，始终不作为封面或独立作品发布", async () => {
+  const user = await prisma.user.create({
+    data: {
+      email: `copy-internal-${crypto.randomUUID()}@example.invalid`,
+      ownedWorkspaces: { create: { name: "旧工作室", projects: { create: { name: "旧底图" } } } },
+    },
+    include: { ownedWorkspaces: { include: { projects: true } } },
+  });
+  try {
+    const source = fixtureAt(fixtureAt(user.ownedWorkspaces, 0).projects, 0);
+    const mask = crypto.randomUUID();
+    const url = "s3://design/internal.png";
+    await prisma.designAsset.create({ data: {
+      id: mask, projectId: source.id, rootAssetId: mask, operation: "GENERATED", url,
+      designStep: { create: { projectId: source.id, actor: "wardrobe", tool: "wardrobe-material-detail", intent: "内部细节", inputSnapshot: {} } },
+    } });
+    await prisma.collection.create({ data: {
+      name: "历史关联", projectId: source.id, heroAssetId: mask,
+      looks: { create: { designAssetId: mask, isHero: true, ordinal: 1 } },
+    } });
+    const projects = new ProjectsService(prisma);
+    const first = await projects.duplicate(user.id, source.id, crypto.randomUUID());
+    const second = await projects.duplicate(user.id, first.id, crypto.randomUUID());
+    for (const copy of [first, second]) {
+      expect(copy).toMatchObject({ assetCount: 0, coverAssetId: null });
+      const copied = await prisma.collection.findFirstOrThrow({
+        where: { projectId: copy.id }, include: { heroAsset: true, looks: true },
+      });
+      expect(copied.heroAssetId).not.toBe(mask);
+      expect(copied.heroAsset).toMatchObject({ projectId: copy.id, generationTaskId: null, url });
+      expect(copied.looks).toMatchObject([{ designAssetId: copied.heroAssetId }]);
+      expect(await prisma.generationTask.count({ where: { projectId: copy.id } })).toBe(0);
+    }
+    const library = new AssetLibraryService(prisma, new ProjectAccessPolicy(prisma), {} as never);
+    expect((await library.list(user.id, assetQuerySchema.parse({}))).items).toEqual([]);
+  } finally {
+    await prisma.user.delete({ where: { id: user.id } });
+  }
+});
+
+it("系列引用其他项目的核心款时回滚整个副本，更正后可用原编号重试", async () => {
+  const user = await prisma.user.create({
+    data: {
+      email: `copy-cross-project-${crypto.randomUUID()}@example.invalid`,
+      ownedWorkspaces: { create: { name: "工作室", projects: { create: [{ name: "源项目" }, { name: "对照项目" }] } } },
+    },
+    include: { ownedWorkspaces: { include: { projects: true } } },
+  });
+  try {
+    const workspace = fixtureAt(user.ownedWorkspaces, 0);
+    const [source, other] = workspace.projects;
+    if (!source || !other) throw new Error("缺少对照项目");
+    const local = crypto.randomUUID(), foreign = crypto.randomUUID();
+    await prisma.designAsset.createMany({ data: [
+      { id: local, rootAssetId: local, projectId: source.id, operation: "GENERATED", url: "s3://design/local.png" },
+      { id: foreign, rootAssetId: foreign, projectId: other.id, operation: "GENERATED", url: "s3://design/foreign.png" },
+    ] });
+    const collection = await prisma.collection.create({ data: {
+      projectId: source.id, name: "待核对", heroAssetId: foreign,
+    } });
+    const key = crypto.randomUUID();
+    const projects = new ProjectsService(prisma);
+    await expect(projects.duplicate(user.id, source.id, key)).rejects.toMatchObject({
+      status: 409, response: { code: "PROJECT_COPY_REFERENCE_UNAVAILABLE" },
+    });
+    expect(await prisma.project.count({ where: { wsId: workspace.id } })).toBe(2);
+    await prisma.collection.update({ where: { id: collection.id }, data: { heroAssetId: local } });
+    const copy = await projects.duplicate(user.id, source.id, key);
+    expect(await prisma.designAsset.findMany({ where: { projectId: copy.id } })).toMatchObject([{ url: "s3://design/local.png" }]);
   } finally {
     await prisma.user.delete({ where: { id: user.id } });
   }
