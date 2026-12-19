@@ -13,6 +13,56 @@ vi.mock("node:crypto", async (load) => {
   return { ...crypto, randomUUID: vi.fn(crypto.randomUUID) };
 });
 
+it("复制多个系列保留手工编辑与锁定项，不继承原项目的提取任务", async () => {
+  const user = await prisma.user.create({
+    data: {
+      email: `copy-dna-${crypto.randomUUID()}@example.invalid`,
+      ownedWorkspaces: { create: { name: "工作室", projects: { create: { name: "设计方向" } } } },
+    },
+    include: { ownedWorkspaces: { include: { projects: true } } },
+  });
+  const source = fixtureAt(fixtureAt(user.ownedWorkspaces, 0).projects, 0);
+  const collections = new CollectionsService(prisma, {} as never, {} as never, {} as never);
+  try {
+    const attemptId = crypto.randomUUID();
+    const deadline = new Date(Date.now() + 60_000);
+    for (const name of ["手工系列", "提取中系列"]) {
+      const id = crypto.randomUUID();
+      await prisma.designAsset.create({ data: {
+        id, projectId: source.id, rootAssetId: id, operation: "GENERATED", url: `s3://design/${id}.png`,
+      } });
+      const manual = name === "手工系列";
+      const collection = await prisma.collection.create({ data: {
+        name, projectId: source.id, heroAssetId: id,
+        dna: { create: {
+          extractionStatus: "FAILED", palette: [], fabrics: [], silhouettes: [], moodWords: [], referenceFileIds: [],
+          ...(!manual && { extractionPhase: "running", extractionAttemptId: attemptId, extractionDeadlineAt: deadline }),
+        } },
+        looks: { create: { designAssetId: id, ordinal: 1, isHero: true } },
+      } });
+      if (manual) await collections.updateDna(user.id, collection.id, {
+        fabrics: ["手织羊毛"], locks: { fabrics: true },
+      });
+    }
+    const projects = new ProjectsService(prisma);
+    const copy = await projects.duplicate(user.id, source.id, crypto.randomUUID());
+    const items = await collections.list(user.id, copy.id);
+    expect(items).toHaveLength(2);
+    expect(items.find(item => item.name === "手工系列")?.dna).toMatchObject({
+      extractionStatus: "manual", extractionRetryable: false, fabrics: ["手织羊毛"], locks: { fabrics: true },
+    });
+    expect(items.find(item => item.name === "提取中系列")?.dna).toMatchObject({
+      extractionStatus: "failed", extractionRetryable: true, extractionDeadlineAt: null, fabrics: [],
+    });
+    expect(await prisma.collectionDna.count({ where: { collection: { projectId: copy.id }, extractionAttemptId: { not: null } } })).toBe(0);
+    expect(await prisma.collectionDna.findUnique({ where: { extractionAttemptId: attemptId } })).toMatchObject({
+      extractionPhase: "running", extractionDeadlineAt: deadline,
+    });
+  } finally {
+    await prisma.user.delete({ where: { id: user.id } });
+  }
+});
+
 it("复制系列保留已得分数，未完成的扩展款可单独重试，矩阵使用副本的资产顺序", async () => {
   const user = await prisma.user.create({ data: { email: `copy-looks-${crypto.randomUUID()}@example.invalid`,
     ownedWorkspaces: { create: { name: "工作室", projects: { create: { name: "春季系列" } } } } },

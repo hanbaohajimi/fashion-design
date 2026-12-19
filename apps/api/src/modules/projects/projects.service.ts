@@ -368,6 +368,8 @@ export class ProjectsService {
                 data: {
                   collectionId,
                   extractionStatus: dna.extractionStatus,
+                  // Preserve the designer's edits without inheriting another project's extraction attempt.
+                  extractionPhase: dna.extractionPhase === "manual" ? "manual" : null,
                   fabrics: dna.fabrics,
                   fabricsLocked: dna.fabricsLocked,
                   moodWords: dna.moodWords,
