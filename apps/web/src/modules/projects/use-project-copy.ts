@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { notifyOperation } from "../../components/operation-notice";
 import { userFacingError } from "../../components/user-facing-error";
 import { privateRequestSignal } from "../auth/private-fetch";
-import { ProjectApiError } from "./projects-api";
+import { isProjectCreationRejected } from "./projects-api";
 import { useDuplicateProject } from "./use-projects";
 
 interface CopyFlight {
@@ -12,7 +12,6 @@ interface CopyFlight {
   readonly result: Promise<void>;
 }
 
-const knownRejections = new Set([400, 409, 422]);
 const emptyActivity: ReadonlySet<string> = new Set();
 const copyKey = (accountId: string, projectId: string) =>
   `fashion:project-copy:${JSON.stringify([accountId, projectId])}`;
@@ -77,7 +76,7 @@ export function useProjectCopy(accountId: string | undefined, setNotice: (messag
       .catch((error: unknown) => {
         if (signal.aborted) return;
         const message = userFacingError(error, "暂时无法核对复制结果。");
-        if (error instanceof ProjectApiError && knownRejections.has(error.status)) {
+        if (isProjectCreationRejected(error)) {
           clearKey();
           setNotice(message);
         } else {

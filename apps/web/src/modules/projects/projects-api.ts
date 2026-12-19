@@ -15,6 +15,11 @@ export class ProjectApiError extends Error {
   }
 }
 
+/** 服务端明确拒绝创建或复制时，下一次手动重试才可使用新编号。 */
+export function isProjectCreationRejected(error: unknown): boolean {
+  return error instanceof ProjectApiError && [400, 409, 422].includes(error.status);
+}
+
 async function requestJson<T>(
   input: RequestInfo | URL,
   init?: RequestInit,

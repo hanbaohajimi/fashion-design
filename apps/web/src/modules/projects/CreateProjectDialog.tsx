@@ -15,6 +15,7 @@ import { WorkspaceToolIcon } from "./WorkspaceToolIcon";
 import styles from "./projects.module.css";
 import motion from "./project-motion.module.css";
 import { useProjectNameValidation } from "./project-name";
+import { isProjectCreationRejected } from "./projects-api";
 
 interface CreateProjectDialogProps {
   readonly onClose: () => void;
@@ -54,6 +55,7 @@ export function CreateProjectDialog({
       pending.current = false;
       close();
     } catch (cause) {
+      if (isProjectCreationRejected(cause)) creation.current = null;
       setError(
         cause instanceof Error ? cause.message : "创建项目失败，请稍后重试。",
       );

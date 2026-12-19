@@ -13,6 +13,7 @@ import { useGuardedRouter } from "../use-guarded-router";
 import { navigateAfterSave } from "../navigation";
 import { Button } from "../../components/ui";
 import { useCreateProject } from "./use-projects";
+import { isProjectCreationRejected } from "./projects-api";
 import {
   homeShortcutHref,
   projectDestinationHref,
@@ -74,15 +75,27 @@ function ProjectEntrySession({
     intent.current = next;
     setCreating(true);
     setError(null);
+    // 此提供者跨页面保留。原入口的回执不能打断用户后来打开的页面。
+    const origin = window.location.pathname + window.location.search;
+    const isCurrent = () => alive.current && window.location.pathname + window.location.search === origin;
+    const target = "shortcut" in next ? `canvas:${next.shortcut}` : next.destination;
+    const storageKey = `fashion:quick-project:${accountId}:${target}`;
+    const clearKey = () => {
+      const key = requestKeys.current.get(storageKey);
+      requestKeys.current.delete(storageKey);
+      try {
+        if (sessionStorage.getItem(storageKey) === key) sessionStorage.removeItem(storageKey);
+      } catch {
+        /* Storage can become unavailable during the request. */
+      }
+    };
     try {
       if (!(await navigateAfterSave(() => undefined))) {
-        if (alive.current) setError("当前修改尚未保存，请处理保存问题后重试。");
+        if (isCurrent()) setError("当前修改尚未保存，请处理保存问题后重试。");
         return;
       }
-      if (!alive.current) return;
+      if (!isCurrent()) return;
       // Keep the original shortcut key so an unfinished creation can retry after a route change.
-      const target = "shortcut" in next ? `canvas:${next.shortcut}` : next.destination;
-      const storageKey = `fashion:quick-project:${accountId}:${target}`;
       let key = requestKeys.current.get(storageKey);
       if (!key) {
         try {
@@ -102,20 +115,15 @@ function ProjectEntrySession({
         name: "未命名项目",
         idempotencyKey: key,
       });
-      if (!alive.current) return;
+      if (!isCurrent()) return;
       const href = "shortcut" in next
         ? homeShortcutHref(project.id, next.shortcut)
         : projectDestinationHref(project.id, next.destination);
-      if (await router.push(href)) {
-        requestKeys.current.delete(storageKey);
-        try {
-          sessionStorage.removeItem(storageKey);
-        } catch {
-          /* Creation and navigation are confirmed. */
-        }
-      } else setError("项目已创建，请保存当前修改后重试进入。");
+      if (await router.push(href)) clearKey();
+      else if (isCurrent()) setError("项目已创建，请保存当前修改后重试进入。");
     } catch (cause) {
-      if (alive.current)
+      if (isProjectCreationRejected(cause)) clearKey();
+      if (isCurrent())
         setError(
           cause instanceof Error ? cause.message : "项目创建失败，请重试。",
         );
