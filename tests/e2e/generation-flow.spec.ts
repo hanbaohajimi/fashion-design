@@ -1,4 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
+import sharp from "../../apps/worker/node_modules/sharp";
+import type { WorkflowConversationContext } from "../../apps/web/src/modules/board/agent/agent-api";
 
 
 test("项目库可以安全退出并返回登录页", async ({ page }) => {
@@ -243,10 +245,28 @@ test("新建项目成功后立即进入新版无限白板", async ({ page }) => 
   await page.route("**/api/agent-conversations/*/messages*", (route) =>
     route.fulfill({ json: { items: [], nextCursor: null } }),
   );
+  const contextUrl = "**/api/agent-conversations/created-project-conversation/context";
+  const emptyContext: WorkflowConversationContext = {
+    revision: 0,
+    graphRevision: 0,
+    summaryRevision: 0,
+    currentObjective: null,
+    objectiveOrigin: null,
+    currentTask: null,
+    focusNodeIds: [],
+    requirements: [],
+    preferences: [],
+    state: { requirements: [], preferences: [] },
+    scopedMemory: [],
+    nodes: [],
+    visualCoverage: { total: 0, ready: 0, pending: 0, failed: 0, attachedNodeIds: [], unreadNodeIds: [] },
+  };
+  await page.route(contextUrl, (route) => route.fulfill({ json: emptyContext }));
 
   await page.goto("/projects");
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
   await page.getByRole("textbox", { name: "项目名称" }).fill(project.name);
+  const contextLoaded = page.waitForResponse(contextUrl);
   await page.getByRole("button", { name: "创建项目", exact: true }).click();
 
   await expect(page).toHaveURL(/\/created-project$/u);
@@ -261,10 +281,32 @@ test("新建项目成功后立即进入新版无限白板", async ({ page }) => 
   for (const name of ["文本", "图片", "视频"]) {
     await expect(menu.getByRole("button", { name, exact: true })).toBeEnabled();
   }
+  await page.keyboard.press("Escape");
+  await canvas.getByRole("button", { name: "描述设计想法", exact: true }).click();
+  expect((await contextLoaded).ok()).toBe(true);
+  const prompt = page.getByRole("textbox", { name: "描述设计需求", exact: true });
+  await expect(prompt).toBeEditable();
+  await expect(prompt).toHaveValue("");
+  await expect(page.locator("[data-discussion-references]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "重新读取", exact: true })).toHaveCount(0);
 });
+
+async function fabricSample(name: string, width: number, height: number, background: string) {
+  const buffer = await sharp({ create: { width, height, channels: 3, background } }).png().toBuffer();
+  return { name, width, height, buffer };
+}
+
+async function expectFabricImage(image: Locator, sample: { width: number; height: number }) {
+  await expect(image).toBeVisible();
+  await expect(image).toHaveJSProperty("naturalWidth", sample.width);
+  await expect(image).toHaveJSProperty("naturalHeight", sample.height);
+}
 
 test("独立面料库支持点击和拖放上传", async ({ page }) => {
   const userFabrics: Array<Record<string, unknown>> = [];
+  const click = await fabricSample("click-fabric", 24, 16, "#263950");
+  const drop = await fabricSample("drop-fabric", 16, 24, "#947042");
+  const images = new Map<string, Buffer>();
   let uploadCount = 0;
 
   await page.route("**/api/me", (route) =>
@@ -289,7 +331,25 @@ test("独立面料库支持点击和拖放上传", async ({ page }) => {
       json: { items, limit: 48, page: 1, total: items.length, totalPages: 1 },
     });
   });
+  await page.route("**/api/fabrics/*/image", (route) => {
+    const body = images.get(new URL(route.request().url()).pathname);
+    if (!body) throw new Error("未找到已上传的面料图片");
+    return route.fulfill({ contentType: "image/png", body });
+  });
   await page.route(/\/api\/fabrics$/u, async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("POST");
+    const body = request.postDataBuffer();
+    if (!body) throw new Error("面料上传请求缺少表单");
+    const form = await new Response(new Uint8Array(body), {
+      headers: { "content-type": request.headers()["content-type"] ?? "" },
+    }).formData();
+    const file = form.get("mainImage");
+    if (!file || typeof file === "string") throw new Error("面料上传缺少主图");
+    const sample = uploadCount === 0 ? click : drop;
+    expect(file.name).toBe(`${sample.name}.png`);
+    expect(file.type).toBe("image/png");
+    expect(form.get("tags")).toBe(JSON.stringify([sample.name]));
     uploadCount += 1;
     const created = {
       attributes: {
@@ -303,12 +363,13 @@ test("独立面料库支持点击和拖放上传", async ({ page }) => {
       id: `fabric-upload-${uploadCount}`,
       mainFileId: `file-upload-${uploadCount}`,
       mainImageUrl: `/api/fabrics/fabric-upload-${uploadCount}/image`,
-      name: uploadCount === 1 ? "click-fabric" : "drop-fabric",
+      name: sample.name,
       scope: "user",
       subCategory: null,
-      tags: [uploadCount === 1 ? "click-fabric" : "drop-fabric"],
+      tags: [sample.name],
       updatedAt: "2026-08-03T00:00:00.000Z",
     };
+    images.set(created.mainImageUrl, sample.buffer);
     userFabrics.unshift(created);
     await route.fulfill({ json: created, status: 201 });
   });
@@ -322,16 +383,19 @@ test("独立面料库支持点击和拖放上传", async ({ page }) => {
   await uploadPanel.getByRole("button", { name: /添加面料/u }).click();
   const fileChooser = await fileChooserPromise;
   await fileChooser.setFiles({
-    buffer: Buffer.from([137, 80, 78, 71]),
+    buffer: click.buffer,
     mimeType: "image/png",
     name: "click-fabric.png",
   });
+  const preview = uploadPanel.getByRole("img", { name: "待上传面料预览", exact: true });
+  await expectFabricImage(preview, click);
   await uploadPanel.getByRole("textbox", { name: "标签" }).fill("click-fabric");
   await uploadPanel.getByRole("button", { name: "保存到面料库" }).click();
   await expect.poll(() => uploadCount).toBe(1);
   const clickFabricCard = page.getByRole("article", {
     name: "click-fabric，面料卡片",
   });
+  await expectFabricImage(clickFabricCard.getByRole("img", { name: click.name, exact: true }), click);
   await clickFabricCard.getByRole("button", { name: "查看面料规格：click-fabric" }).click();
 
   const manageFabricButton = clickFabricCard.getByRole("button", {
@@ -340,6 +404,7 @@ test("独立面料库支持点击和拖放上传", async ({ page }) => {
   await manageFabricButton.click();
   const fabricDialog = page.getByRole("dialog", { name: "管理或删除面料" });
   await expect(fabricDialog.getByText("#click-fabric")).toBeVisible();
+  await expectFabricImage(fabricDialog.getByRole("img", { name: click.name, exact: true }), click);
   const closeFabricDialog = fabricDialog.getByRole("button", { name: "关闭" });
   await expect(closeFabricDialog).toBeFocused();
   await page.keyboard.press("Shift+Tab");
@@ -350,10 +415,10 @@ test("独立面料库支持点击和拖放上传", async ({ page }) => {
   await expect(fabricDialog).toHaveCount(0);
   await expect(manageFabricButton).toBeFocused();
 
-  await uploadPanel.evaluate((target) => {
+  await uploadPanel.evaluate((target, bytes) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(
-      new File([new Uint8Array([137, 80, 78, 71])], "drop-fabric.png", {
+      new File([new Uint8Array(bytes)], "drop-fabric.png", {
         type: "image/png",
       }),
     );
@@ -371,12 +436,12 @@ test("独立面料库支持点击和拖放上传", async ({ page }) => {
         dataTransfer,
       }),
     );
-  });
+  }, Array.from(drop.buffer));
+  await expectFabricImage(preview, drop);
   await uploadPanel.getByRole("textbox", { name: "标签" }).fill("drop-fabric");
   await uploadPanel.getByRole("button", { name: "保存到面料库" }).click();
   await expect.poll(() => uploadCount).toBe(2);
-  await expect(
-    page.getByRole("article", { name: "drop-fabric，面料卡片" })
-      .getByRole("button", { name: "查看面料规格：drop-fabric" }),
-  ).toBeVisible();
+  const dropFabricCard = page.getByRole("article", { name: "drop-fabric，面料卡片" });
+  await expect(dropFabricCard.getByRole("button", { name: "查看面料规格：drop-fabric" })).toBeVisible();
+  await expectFabricImage(dropFabricCard.getByRole("img", { name: drop.name, exact: true }), drop);
 });
