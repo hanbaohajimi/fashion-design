@@ -31,6 +31,16 @@ async function preview(page: Page) {
     .press("Enter");
   await expect(dialog(page)).toBeVisible();
 }
+async function expectPlacementConfirmed(page: Page) {
+  // 刷新后画布可能已有图片，只有待确认回执清除后状态才会更新。
+  await expect(dialog(page).getByRole("status")).toHaveText("已放入画布");
+  await expect(
+    dialog(page).getByRole("button", { name: "继续确认放置", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    dialog(page).getByRole("button", { name: "在画布中查看", exact: true }),
+  ).toBeVisible();
+}
 
 for (const width of [1440, 320])
   test(`${width}px聊天参考先预览，明确放入画布只增加一份且不发送`, async ({
@@ -57,9 +67,7 @@ for (const width of [1440, 320])
     await dialog(page)
       .getByRole("button", { name: "放入画布", exact: true })
       .click();
-    await expect(
-      dialog(page).getByRole("button", { name: "在画布中查看", exact: true }),
-    ).toBeVisible();
+    await expectPlacementConfirmed(page);
     expect(state.placements).toHaveLength(1);
     expect(state.sends).toEqual([]);
     await dialog(page)
@@ -107,10 +115,8 @@ test("回执丢失后刷新不自动放置，继续使用原编号和位置", as
   await dialog(page)
     .getByRole("button", { name: "继续确认放置", exact: true })
     .click();
-  await expect(
-    dialog(page).getByRole("button", { name: "继续确认放置", exact: true }),
-  ).toHaveCount(0);
-  expect(state.placements[1]).toEqual(command);
+  await expectPlacementConfirmed(page);
+  expect(state.placements).toEqual([command, command]);
   await dialog(page)
     .getByRole("button", { name: "关闭预览", exact: true })
     .click();
@@ -134,9 +140,8 @@ test("明确拒绝可核对权限后重试，原草稿与引用继续保留", as
   await dialog(page)
     .getByRole("button", { name: "放入画布", exact: true })
     .click();
-  await expect(
-    dialog(page).getByRole("button", { name: "在画布中查看", exact: true }),
-  ).toBeVisible();
+  await expectPlacementConfirmed(page);
+  expect(state.placements).toHaveLength(2);
   expect(state.placements[1]?.mutationId).not.toBe(
     state.placements[0]?.mutationId,
   );
@@ -161,6 +166,7 @@ test("关闭预览中断迟到应用，重开继续核对同一操作", async ({
     .getByRole("button", { name: "放入画布", exact: true })
     .click();
   await expect.poll(() => state.placements.length).toBe(1);
+  const command = state.placements[0];
   await dialog(page)
     .getByRole("button", { name: "关闭预览", exact: true })
     .click();
@@ -173,10 +179,8 @@ test("关闭预览中断迟到应用，重开继续核对同一操作", async ({
   await dialog(page)
     .getByRole("button", { name: "继续确认放置", exact: true })
     .click();
-  await expect(
-    dialog(page).getByRole("button", { name: "在画布中查看", exact: true }),
-  ).toBeVisible();
-  expect(state.placements[1]).toEqual(state.placements[0]);
+  await expectPlacementConfirmed(page);
+  expect(state.placements).toEqual([command, command]);
   expect(state.sends).toEqual([]);
   expect(state.errors).toEqual([]);
 });
@@ -261,9 +265,7 @@ test("放置前画布保存失败时不发送命令，原引用与正文仍可�
   await dialog(page)
     .getByRole("button", { name: "放入画布", exact: true })
     .click();
-  await expect(
-    dialog(page).getByRole("button", { name: "在画布中查看", exact: true }),
-  ).toBeVisible();
+  await expectPlacementConfirmed(page);
   await dialog(page)
     .getByRole("button", { name: "关闭预览", exact: true })
     .click();
