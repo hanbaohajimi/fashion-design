@@ -89,7 +89,7 @@ export class AmuxClaudeClient implements AmuxClaudeJsonClient {
       tools: [
         {
           description: "Submit the final structured result for this request.",
-          input_schema: request.jsonSchema,
+          input_schema: toolInputSchema(request.jsonSchema),
           name: request.schemaName,
           strict: true,
           ...(onDelta ? { eager_input_streaming: true } : {}),
@@ -156,6 +156,15 @@ async function streamingTransport(url: string, request: AmuxClaudeTransportReque
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   if (!stopped) throw new Error("Amux Claude 响应流意外中断");
   return { stop_reason: stopReason, content: [...blocks.values()].map((block) => block.type === "tool_use" ? { type: block.type, name: block.name, input: block.json ? JSON.parse(block.json) as unknown : block.input } : { type: block.type, text: block.text }) };
+}
+
+/** The strict tool gateway rejects maxItems. Keep the original schema for local decoding and validation. */
+export function toolInputSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(toolInputSchema);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => key !== "maxItems" || value.type !== "array")
+    .map(([key, child]) => [key, toolInputSchema(child)]));
 }
 
 /** Some gateways serialize nested containers. Decode only where the declared schema requires one. */

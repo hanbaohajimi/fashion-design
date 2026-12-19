@@ -6,7 +6,7 @@ import {
   type VisualSummaryJobData,
 } from "@fashion/shared";
 
-import type { AmuxClaudeJsonClient } from "./amux-claude.client";
+import { toolInputSchema, type AmuxClaudeJsonClient } from "./amux-claude.client";
 
 const observations = z.array(z.string().trim().min(1).max(350)).max(12);
 export const imageVisualDescriptionSchema = z.object({
@@ -59,7 +59,7 @@ export async function describeImage(
     parse: (value) => imageVisualDescriptionSchema.parse(value),
     prompt: JSON.stringify({
       task: "客观描述图片的主体、廓形、可见结构、色彩和表面外观。维度不适用时返回空数组；uncertainties必须包含‘真实纤维成分未知，无法仅凭图片确认’。禁止列举任何可能的纤维成分。按responseSchema输出JSON。",
-      responseSchema,
+      responseSchema: toolInputSchema(responseSchema),
     }),
     schemaName: "describe_visible_image",
   });

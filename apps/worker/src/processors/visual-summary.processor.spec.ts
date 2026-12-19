@@ -1,4 +1,10 @@
-import { amuxClaudeClientConfigFromEnv, visualSummaryFingerprint } from "@fashion/ai";
+import {
+  AmuxClaudeClient,
+  amuxClaudeClientConfigFromEnv,
+  describeImage,
+  visualSummaryFingerprint,
+  type AmuxClaudeTransport,
+} from "@fashion/ai";
 import { VISUAL_SUMMARY_SCHEMA_VERSION } from "@fashion/shared";
 import { describe, expect, it, vi } from "vitest";
 
@@ -24,6 +30,33 @@ function setup() {
 }
 
 describe("visual summary processor", () => {
+  it("严格工具请求不传网关拒绝的 maxItems，视觉摘要仍在本地校验条目上限", async () => {
+    const result = (colors: string[]) => ({
+      content: [{ type: "tool_use", name: "describe_visible_image", input: { ...summary, colors } }],
+      stop_reason: "tool_use",
+    });
+    const transport = vi.fn<AmuxClaudeTransport>()
+      .mockResolvedValueOnce(result(summary.colors))
+      .mockResolvedValueOnce(result(Array(13).fill("蓝色")));
+    const client = new AmuxClaudeClient({
+      apiKey: () => "test", baseUrl: "https://example.invalid", model: "test", timeoutMs: 1000,
+    }, transport);
+    await expect(describeImage(client, bytes)).resolves.toEqual(summary);
+    const tools = transport.mock.calls[0]?.[1].body.tools;
+    expect(tools).toMatchObject([{
+      name: "describe_visible_image",
+      strict: true,
+      input_schema: { properties: {
+        colors: { type: "array", items: { type: "string" } },
+        uncertainties: { type: "array", minItems: 1 },
+      } },
+    }]);
+    expect(JSON.stringify(tools).includes('"maxItems"')).toBe(false);
+    await expect(describeImage(client, bytes)).rejects.toMatchObject({
+      issues: [expect.objectContaining({ code: "too_big", maximum: 12, path: ["colors"] })],
+    });
+  });
+
   it("用图片内容、模型与摘要版本创建缓存，只有客观结构化观察进入 READY", async () => {
     const { processor, data, database, client } = setup(); await processor(data);
     expect(database.imageVisualSummary.upsert).toHaveBeenCalledWith(expect.objectContaining({
