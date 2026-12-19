@@ -6,11 +6,63 @@ import { CollectionsService } from "../collections/collections.service";
 import { RunwayService } from "../runway/runway.service";
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { StudioService } from "../studio/studio.service";
+import { listProjectsSchema } from "./projects.schemas";
 import { ProjectsService } from "./projects.service";
 
 vi.mock("node:crypto", async (load) => {
   const crypto = await load<typeof import("node:crypto")>();
   return { ...crypto, randomUUID: vi.fn(crypto.randomUUID) };
+});
+
+it("项目封面、作品统计和副本排除内部蒙版及探针，保留归档作品", async () => {
+  const user = await prisma.user.create({
+    data: {
+      email: `copy-visible-${crypto.randomUUID()}@example.invalid`,
+      ownedWorkspaces: { create: { name: "工作室", projects: { create: [{ name: "成衣" }, { name: "只有内部素材" }] } } },
+    },
+    include: { ownedWorkspaces: { include: { projects: true } } },
+  });
+  try {
+    const projects = new ProjectsService(prisma);
+    const [source, internal] = fixtureAt(user.ownedWorkspaces, 0).projects;
+    if (!source || !internal) throw new Error("缺少源项目");
+    const original = crypto.randomUUID();
+    const archivedAt = new Date("2026-10-01T12:00:00Z");
+    await prisma.designAsset.create({ data: {
+      id: original, projectId: source.id, rootAssetId: original, operation: "GENERATED", url: "s3://design/look.png",
+      createdAt: archivedAt, archivedAt,
+    } });
+    for (const { id: projectId } of [source, internal]) {
+      const mask = crypto.randomUUID();
+      await prisma.designAsset.create({ data: {
+        id: mask, projectId, rootAssetId: mask, operation: "GENERATED", url: "s3://design/mask.png",
+        designStep: { create: { projectId, actor: "wardrobe", tool: "wardrobe-material-mask", intent: "内部蒙版", inputSnapshot: {} } },
+      } });
+      const task = await prisma.generationTask.create({ data: {
+        projectId, userId: user.id, taskType: "i2i", input: {},
+        compiledPrompt: { notes: ["wardrobe-material-alpha-probe:v1"] }, status: "SUCCEEDED",
+      } });
+      const probe = crypto.randomUUID();
+      await prisma.designAsset.create({ data: {
+        id: probe, projectId, rootAssetId: probe, generationTaskId: task.id, operation: "GENERATED", url: "s3://design/probe.png",
+      } });
+      if (projectId === internal.id) {
+        await prisma.project.update({ where: { id: projectId }, data: { coverAssetId: mask } });
+      }
+    }
+    const copy = await projects.duplicate(user.id, source.id, crypto.randomUUID());
+    const copiedAssets = await prisma.designAsset.findMany({ where: { projectId: copy.id } });
+    expect(copiedAssets).toMatchObject([{ url: "s3://design/look.png", archivedAt }]);
+    expect(copy.coverAssetId).toBe(copiedAssets[0]?.id);
+    const list = await projects.list(user.id, listProjectsSchema.parse({}));
+    expect(list.stats).toEqual({ activeProjects: 3, totalAssets: 2, coverRate: 67 });
+    expect(list.items.find(item => item.id === source.id)).toMatchObject({ assetCount: 1, coverAssetId: original });
+    expect(list.items.find(item => item.id === internal.id)).toMatchObject({ assetCount: 0, coverUrl: null });
+    expect(await projects.get(user.id, internal.id)).toMatchObject({ assetCount: 0, coverAssetId: null });
+    expect(await prisma.designAsset.count({ where: { projectId: source.id } })).toBe(3);
+  } finally {
+    await prisma.user.delete({ where: { id: user.id } });
+  }
 });
 
 it("复制多个系列保留手工编辑与锁定项，不继承原项目的提取任务", async () => {
@@ -105,7 +157,8 @@ it("复制系列保留已得分数，未完成的扩展款可单独重试，矩�
 
     // Force every remapped pair to reverse. The database enforces left_asset_id < right_asset_id.
     const orderedReads = prisma.$extends({ query: { project: { findUnique({ args, query }) {
-      if (args.include?.designAssets === true) args.include.designAssets = { orderBy: { id: "asc" } };
+      const assets = args.include?.designAssets;
+      if (assets && typeof assets === "object" && !assets.take) assets.orderBy = { id: "asc" };
       return query(args);
     } } } });
     const mappedIds = ids.map(() => crypto.randomUUID()).sort().reverse();

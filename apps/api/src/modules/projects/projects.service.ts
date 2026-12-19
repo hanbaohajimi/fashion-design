@@ -17,6 +17,7 @@ import {
 } from "./projects.schemas";
 
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
+import { studioAssetVisibility } from "../studio/studio-asset-visibility";
 import { copyProjectCanvasMedia } from "../runway/project-canvas-media";
 import { projectCopyContext, projectCopyName } from "./project-copy-metadata";
 
@@ -47,9 +48,9 @@ interface ProjectRecord {
 }
 
 const projectSummary = {
-  _count: { select: { designAssets: true, canvasCreations: true } },
+  _count: { select: { designAssets: { where: studioAssetVisibility }, canvasCreations: true } },
   canvasDocument: { select: { objectCount: true } },
-  designAssets: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true }, take: 1 },
+  designAssets: { where: studioAssetVisibility, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true }, take: 1 },
 } satisfies Prisma.ProjectInclude;
 
 const projectReceipt = {
@@ -78,9 +79,8 @@ function confirmProjectReplay(project: Prisma.ProjectGetPayload<{ include: typeo
   return project;
 }
 
-function toProjectResponse(project: ProjectRecord) {
-  const coverAssetId =
-    project.coverAssetId ?? project.designAssets?.[0]?.id ?? null;
+function toProjectResponse(project: ProjectRecord, covers: ReadonlyMap<string, string>) {
+  const coverAssetId = covers.get(project.id) ?? project.designAssets?.[0]?.id ?? null;
   return {
     archived: project.archived,
     assetCount: project._count?.designAssets ?? 0,
@@ -104,6 +104,26 @@ export class ProjectsService {
     @Inject(PROJECTS_DB) private readonly database: ProjectsDatabase,
     @Inject(ProjectAccessPolicy) private readonly access: ProjectAccessPolicy = new ProjectAccessPolicy(database),
   ) {}
+
+  // A historical cover can be missing, internal, or no longer belong to this project.
+  // Only explicit overrides need another read, shared by the entire page.
+  private async confirmedCovers(projects: readonly ProjectRecord[]) {
+    const coverKeys = projects.flatMap(project =>
+      project.coverAssetId && project.coverAssetId !== project.designAssets?.[0]?.id
+        ? [{ projectId: project.id, id: project.coverAssetId }]
+        : [],
+    );
+    if (!coverKeys.length) return new Map<string, string>();
+    const rows = await this.database.designAsset.findMany({
+      where: { ...studioAssetVisibility, OR: coverKeys },
+      select: { id: true, projectId: true },
+    });
+    return new Map(rows.map(row => [row.projectId, row.id]));
+  }
+
+  private async projectResponse(project: ProjectRecord) {
+    return toProjectResponse(project, await this.confirmedCovers([project]));
+  }
 
   async list(userId: string, input: ListProjectsInput) {
     const cursor = readProjectPageCursor(userId, input);
@@ -141,23 +161,24 @@ export class ProjectsService {
         this.database.project.count({ where }),
         this.database.project.count({ where: statsProjectWhere }),
         this.database.designAsset.count({
-          where: { project: statsProjectWhere },
+          where: { project: statsProjectWhere, ...studioAssetVisibility },
         }),
         this.database.project.count({
           where: {
             ...statsProjectWhere,
-            designAssets: { some: {} },
+            designAssets: { some: studioAssetVisibility },
           },
         }),
       ]);
 
     const items = projects.slice(0, input.limit);
+    const covers = await this.confirmedCovers(items);
     const hasMore = projects.length > input.limit;
     const last = items.at(-1);
     return {
       hasMore,
       nextCursor: hasMore && last ? projectPageCursor(userId, input, page + 1, last) : null,
-      items: items.map(toProjectResponse),
+      items: items.map(project => toProjectResponse(project, covers)),
       page,
       pageSize: input.limit,
       stats: {
@@ -173,7 +194,7 @@ export class ProjectsService {
   }
 
   async get(userId: string, projectId: string) {
-    return toProjectResponse(await this.assertOwnership(userId, projectId));
+    return this.projectResponse(await this.assertOwnership(userId, projectId));
   }
 
   async create(
@@ -204,7 +225,7 @@ export class ProjectsService {
     });
 
     if (existing) {
-      return toProjectResponse(confirmProjectReplay(existing, "create", fingerprint));
+      return this.projectResponse(confirmProjectReplay(existing, "create", fingerprint));
     }
 
     try {
@@ -219,7 +240,7 @@ export class ProjectsService {
         },
       });
 
-      return toProjectResponse(project);
+      return this.projectResponse(project);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -234,7 +255,7 @@ export class ProjectsService {
         });
 
         if (duplicated) {
-          return toProjectResponse(confirmProjectReplay(duplicated, "create", fingerprint));
+          return this.projectResponse(confirmProjectReplay(duplicated, "create", fingerprint));
         }
       }
 
@@ -253,7 +274,7 @@ export class ProjectsService {
           ...(input.name === undefined ? {} : { name: input.name, lastEditedAt: new Date() }),
         },
       });
-      return toProjectResponse(project);
+      return this.projectResponse(project);
     } catch (error) {
       // Deletion or an ownership change can win the race after the first check.
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
@@ -284,7 +305,7 @@ export class ProjectsService {
               canvasBindings: true,
               canvasCreations: { include: { runs: true } },
               collections: { include: { dna: true, looks: true, similarities: true } },
-              designAssets: true,
+              designAssets: { where: studioAssetVisibility },
               workflowGraph: { include: { nodes: true, edges: true } },
               designContext: true,
             },
@@ -506,7 +527,7 @@ export class ProjectsService {
             include: projectSummary,
           });
         }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
-      return toProjectResponse(duplicated);
+      return this.projectResponse(duplicated);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -518,7 +539,7 @@ export class ProjectsService {
           where: { idempotencyKey, wsId: scope.wsId },
         });
         if (concurrent && (!scope.deletedAt || concurrent.requestFingerprint != null)) {
-          return toProjectResponse(confirmProjectReplay(concurrent, "duplicate", fingerprint));
+          return this.projectResponse(confirmProjectReplay(concurrent, "duplicate", fingerprint));
         }
       }
       throw error;

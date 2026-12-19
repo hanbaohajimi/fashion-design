@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ProjectsService } from "./projects.service";
 import { listProjectsSchema, projectPageCursor } from "./projects.schemas";
+import { studioAssetVisibility } from "../studio/studio-asset-visibility";
 
 const now = new Date("2026-07-27T08:00:00.000Z");
 
@@ -78,9 +79,10 @@ describe("ProjectsService ownership and soft deletion", () => {
     expect(database.project.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         include: {
-          _count: { select: { designAssets: true, canvasCreations: true } },
+          _count: { select: { designAssets: { where: studioAssetVisibility }, canvasCreations: true } },
           canvasDocument: { select: { objectCount: true } },
           designAssets: {
+            where: studioAssetVisibility,
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             select: { id: true },
             take: 1,
@@ -88,6 +90,32 @@ describe("ProjectsService ownership and soft deletion", () => {
         },
       }),
     );
+  });
+
+  it("单页只需一次查询核对指定封面，失效时回退到最新可见作品", async () => {
+    const database = {
+      designAsset: {
+        count: vi.fn().mockResolvedValue(3),
+        findMany: vi.fn().mockResolvedValue([{ id: "selected", projectId: "a" }]),
+      },
+      project: {
+        count: vi.fn().mockResolvedValue(3),
+        findMany: vi.fn().mockResolvedValue([
+          projectFixture({ id: "a", coverAssetId: "selected", designAssets: [{ id: "latest-a" }] }),
+          projectFixture({ id: "b", coverAssetId: "selected", designAssets: [{ id: "latest-b" }] }),
+          projectFixture({ id: "c", coverAssetId: "internal", designAssets: [] }),
+        ]),
+      },
+    };
+    const result = await new ProjectsService(database as never).list("owner", listProjectsSchema.parse({}));
+    expect(result.items.map(item => item.coverAssetId)).toEqual(["selected", "latest-b", null]);
+    expect(database.designAsset.findMany).toHaveBeenCalledTimes(1);
+    expect(database.designAsset.findMany).toHaveBeenCalledWith({
+      where: { ...studioAssetVisibility, OR: [
+        { id: "selected", projectId: "a" }, { id: "selected", projectId: "b" }, { id: "internal", projectId: "c" },
+      ] },
+      select: { id: true, projectId: true },
+    });
   });
 
   it("returns an owned project detail for the board header", async () => {
