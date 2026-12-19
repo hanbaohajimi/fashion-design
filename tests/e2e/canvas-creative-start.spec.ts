@@ -137,7 +137,7 @@ test("起步区上传与草图入口可用，退出后仍为原白板", async ({
   expect(state.errors).toEqual([]);
 });
 
-test("快捷起步链接为设计助手预填未发送简报", async ({ page }) => {
+test("快捷起步链接为设计助手预填待发送的内容", async ({ page }) => {
   const state = await prepareZhiya(page, { count: 0, realClock: true });
   await loadZhiya(page, "/atelier-visual?starter=collection");
   await openZhiya(page);
@@ -147,7 +147,7 @@ test("快捷起步链接为设计助手预填未发送简报", async ({ page }) 
     page.getByRole("textbox", { name: "描述设计需求", exact: true }),
   ).toHaveValue(/秋冬通勤/);
   await expect(
-    page.getByText("已根据你的创作方向准备一份未发送的设计需求，可以先修改再发送。", {
+    page.getByText("已填入待发送的内容，可以先修改。", {
       exact: true,
     }),
   ).toBeVisible();
@@ -155,18 +155,34 @@ test("快捷起步链接为设计助手预填未发送简报", async ({ page }) 
   expect(state.errors).toEqual([]);
 });
 
-test("已有方案可一键准备设计审阅上下文且不自动发送", async ({ page }) => {
-  const state = await prepareZhiya(page, { count: 3, realClock: true });
+test("已有方案使用“分析参考素材”预填要求，只保留所选引用且不自动发送", async ({ page }) => {
+  const state = await prepareZhiya(page, { count: 4, realClock: true });
   await loadZhiya(page);
   await openZhiya(page);
 
-  await page.getByRole("button", { name: "审阅当前方案", exact: true }).click();
-  await expect(
-    page.getByRole("textbox", { name: "描述设计需求", exact: true }),
-  ).toHaveValue(/审阅当前画布/);
-  await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("通勤外套 1");
-  await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("通勤外套 2");
-  await expect(page.getByLabel("正在讨论", { exact: true })).toContainText("通勤外套 3");
+  const starters = page.getByRole("group", { name: "设计起步示例" });
+  const analyze = starters.getByRole("button", { name: "分析参考素材", exact: true });
+  await expect(starters).toBeVisible();
+  await expect(analyze).toHaveCount(0);
+  await page.getByRole("button", { name: "添加素材", exact: true }).click();
+  await page.getByRole("button", { name: "添加引用", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "添加引用", exact: true });
+  const titles = ["通勤外套 1", "通勤外套 2", "通勤外套 3"];
+  for (const name of titles) {
+    await picker.getByRole("checkbox", { name }).check();
+  }
+  await picker.getByRole("button", { name: "使用所选引用", exact: true }).click();
+  await expect(picker).toBeHidden();
+  await analyze.click();
+  const input = page.getByRole("textbox", { name: "描述设计需求", exact: true });
+  await expect(input).toHaveValue(/请分析我引用的参考素材.*暂不生成图片。/);
+  await expect(input).toBeFocused();
+  const discussion = page.getByLabel("正在讨论", { exact: true });
+  await expect(discussion.locator("[data-assistant-reference-id]")).toHaveCount(titles.length);
+  for (const name of titles) {
+    await expect(discussion.getByRole("button", { name, exact: true })).toBeVisible();
+  }
+  await expect(starters.getByRole("button", { name: "规划一个小系列" })).toBeDisabled();
   expect(state.mutations).toEqual([]);
   expect(state.errors).toEqual([]);
 });
