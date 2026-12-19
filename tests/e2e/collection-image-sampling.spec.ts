@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
-import sharp from "sharp";
+import sharp from "../../apps/worker/node_modules/sharp";
 import { loadZhiya, prepareZhiya } from "./zhiya-fixture";
 import { openCanvasFunction } from "./canvas-function-navigation";
 import { seedCollectionWorkbench } from "./collection-workbench-fixture";
