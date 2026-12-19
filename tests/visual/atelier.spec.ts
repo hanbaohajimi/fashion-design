@@ -1,10 +1,10 @@
-import { randomUUID, webcrypto } from "node:crypto";
+import type { Page } from "@playwright/test";
 import { test, expect, seedVisualApp, settleImages, PROJECT } from "./fixtures";
 import {
   contrastFailures,
   controlFontFailures,
 } from "../e2e/review-accessibility";
-import { workspaceFixture, experimentFixture } from "./workspace-fixture";
+import { workspaceFixture } from "./workspace-fixture";
 import { seedCollectionWorkbench } from "../e2e/collection-workbench-fixture";
 
 test.beforeEach(async ({ page }) => {
@@ -12,18 +12,34 @@ test.beforeEach(async ({ page }) => {
   await seedCollectionWorkbench(page, PROJECT, workspaceFixture());
 });
 
+async function expectInitialCanvas(page: Page) {
+  const canvas = page.getByRole("region", { name: "设计工作流画布" });
+  await expect(canvas.getByRole("button", { name: "全部功能模块" })).toBeVisible();
+  await expect(canvas.getByRole("textbox", { name: "文本内容" })).toHaveValue(/藏蓝配色/u);
+  const look = canvas.getByRole("group", { name: "藏蓝通勤外套" });
+  await expect(look.getByRole("button", { name: "重命名作品 藏蓝通勤外套" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "历史对话", exact: true })).toHaveText("外套设计");
+  const assistant = page.locator('dialog[data-floating="true"][open]');
+  await expect(assistant).toBeVisible();
+  await expect(look).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => {
+    const [artwork, panel] = await Promise.all([look.boundingBox(), assistant.boundingBox()]);
+    return !!artwork && !!panel && artwork.x + artwork.width <= panel.x;
+  }, { message: "初次进入画布时，默认助手浮窗不应遮挡作品" }).toBe(true);
+}
+
 for (const width of [1440]) {
   test(`素材选择器 ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
       route.fulfill({ json: workspaceFixture() }),
     );
-    await page.goto(`/${PROJECT}/studio?tab=styles`);
-    await page
-      .getByRole("button", { name: /更换或添加图片/ })
-      .first()
-      .click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.goto(`/${PROJECT}/studio?tab=planning`);
+    await page.getByRole("button", { name: "切换系列", exact: true }).click();
+    await page.getByRole("button", { name: "新建系列", exact: true }).click();
+    await page.getByRole("button", { name: "选择项目设计图", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "选择系列核心款" });
+    await expect(dialog.getByRole("button", { name: /^选择图片 \d+$/u })).toHaveCount(3);
     await settleImages(page);
     await expect(page).toHaveScreenshot(`asset-picker-${width}.png`);
   });
@@ -53,21 +69,18 @@ for (const viewport of [
         await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
           route.fulfill({ json: workspaceFixture() }),
         );
-        await page.route(`**/api/projects/${PROJECT}/experiments`, (route) =>
-          route.fulfill({ json: experimentFixture(PROJECT) }),
-        );
         await page.goto(
           `/${PROJECT}/studio?tab=${tab}${tab === "runway" ? "&showId=show-1&runId=run-1" : ""}`,
         );
-        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        if (tab === "planning") await expect(page.getByRole("region", { name: "系列工作台" })).toBeVisible();
-        if (tab === "experiments") {
-          await expect(
-            page.getByRole("heading", { name: "藏蓝方案", exact: true }),
-          ).toBeVisible();
-          await expect(
-            page.getByRole("button", { name: "重试此方案", exact: true }),
-          ).toBeVisible();
+        // Retired tabs all return to the same project canvas.
+        const redirected = tab !== "runway" && tab !== "planning";
+        if (redirected) {
+          await expect(page).toHaveURL(`/${PROJECT}`);
+          await expectInitialCanvas(page);
+        } else {
+          await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+          await expect(page.locator(`main[data-studio-page="${tab}"][data-guide-ready="true"]`)).toBeVisible();
+          if (tab === "planning") await expect(page.getByRole("region", { name: "系列工作台" })).toBeVisible();
         }
         await settleImages(page);
         expect(
@@ -78,7 +91,7 @@ for (const viewport of [
         expect(await controlFontFailures(page)).toEqual([]);
         expect(await contrastFailures(page, true)).toEqual([]);
         await expect(page).toHaveScreenshot(
-          `workspace-${tab}-${viewport.width}.png`,
+          `workspace-${redirected ? "canvas" : tab}-${viewport.width}.png`,
           { fullPage: true },
         );
       });
@@ -218,132 +231,60 @@ test("项目管理保留命名创建链接与对话框", async ({ page }) => {
 });
 
 
-for (const tab of ["tasks", "experiments"]) {
-  test(`${tab} readonly workspace`, async ({ page }) => {
-    const data = workspaceFixture();
+for (const tab of ["设计方向", "系列扩展"]) {
+  test(`系列工作台只读视图 · ${tab}`, async ({ page }) => {
     await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-      route.fulfill({
-        json: {
-          ...data,
-          capabilities: { edit: false },
-        },
-      }),
+      route.fulfill({ json: { ...workspaceFixture(), capabilities: { edit: false }, role: "VIEWER" } }),
     );
-    await page.route(`**/api/projects/${PROJECT}/experiments`, (route) =>
-      route.fulfill({ json: experimentFixture(PROJECT) }),
-    );
-    await page.goto(`/${PROJECT}/studio?tab=${tab}`);
-    await expect(
-      page.getByText("只读工作区", { exact: true }).first(),
-    ).toBeVisible();
-    await expect(
-      page.locator('main button[data-variant="primary"]:enabled'),
-    ).toHaveCount(0);
+    await page.goto(`/${PROJECT}/studio?tab=planning`);
+    await expect(page.getByText("只读", { exact: true }).first()).toBeVisible();
+    const target = page.getByRole("tab", { name: tab, exact: true });
+    await target.click();
+    await expect(target).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: "城市漫步 · 秋冬", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "重命名系列" })).toHaveCount(0);
+    await expect(page.locator('main button[data-variant="primary"]:enabled')).toHaveCount(0);
     await settleImages(page);
     expect(await contrastFailures(page, true)).toEqual([]);
-    await expect(page).toHaveScreenshot(`workspace-${tab}-readonly.png`, {
+    await expect(page).toHaveScreenshot(`workspace-${tab === "设计方向" ? "direction" : "looks"}-readonly.png`, {
       fullPage: true,
     });
   });
 }
 
-test("task request failure retains the complete draft", async ({ page }) => {
-  // The Docker HTTP origin lacks secure-context crypto. Use native Node crypto
-  // only in this failure-view fixture; localhost/HTTPS regressions use browser APIs.
-  await page.exposeFunction("visualSha256", async (bytes: number[]) =>
-    Array.from(
-      new Uint8Array(
-        await webcrypto.subtle.digest("SHA-256", new Uint8Array(bytes)),
-      ),
-    ),
+test("系列保存失败保留可重试的完整草稿", async ({ page }) => {
+  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: workspaceFixture() }));
+  await page.route("**/api/collections/collection-1/dna", route =>
+    route.fulfill({ status: 503, json: { message: "设计方向暂时无法保存，请重试" } }),
   );
-  await page.addInitScript((requestKey) => {
-    if (typeof crypto.randomUUID !== "function") {
-      Object.defineProperty(crypto, "randomUUID", { value: () => requestKey });
-    }
-    if (!crypto.subtle) {
-      const bridge = window as unknown as {
-        visualSha256: (bytes: number[]) => Promise<number[]>;
-      };
-      Object.defineProperty(crypto, "subtle", {
-        value: {
-          digest: async (
-            algorithm: AlgorithmIdentifier,
-            data: BufferSource,
-          ) => {
-            if (
-              (typeof algorithm === "string" ? algorithm : algorithm.name) !==
-              "SHA-256"
-            )
-              throw new Error("Unsupported visual fixture digest");
-            const bytes = ArrayBuffer.isView(data)
-              ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-              : new Uint8Array(data);
-            return new Uint8Array(await bridge.visualSha256(Array.from(bytes)))
-              .buffer;
-          },
-        },
-      });
-    }
-  }, randomUUID());
-  await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-    route.fulfill({ json: workspaceFixture() }),
-  );
-  await page.route(`**/api/projects/${PROJECT}/canvas/commands`, (route) =>
-    route.fulfill({
-      status: 503,
-      json: { message: "任务暂时无法提交，请重试" },
-    }),
-  );
-  await page.goto(`/${PROJECT}/studio?tab=tasks`);
-  await page
-    .getByLabel("本次任务", { exact: true })
-    .fill("保持夹克廓形并调整袖口");
-  await page.getByLabel(/^必须保留/u).fill("双口袋和肩线");
-  await page.getByRole("button", { name: "选择图片 1", exact: true }).click();
-  await page
-    .getByRole("button", { name: "进入设计工作台", exact: true })
-    .click();
-  await expect(
-    page.getByText("任务暂时无法提交，请重试", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("textbox", { name: "本次任务", exact: true }),
-  ).toHaveValue("保持夹克廓形并调整袖口");
+  await page.goto(`/${PROJECT}/studio?tab=planning`);
+  const field = page.getByRole("textbox", { name: "面料关键词，以逗号或换行分隔" });
+  await field.fill("哑光棉尼龙，细斜纹");
+  await expect(page.getByRole("button", { name: "重试保存", exact: true })).toBeEnabled();
+  await expect(field).toHaveValue("哑光棉尼龙，细斜纹");
+  await expect(page.getByRole("img", { name: "系列核心款", exact: true })).toBeVisible();
+  await field.blur();
   await settleImages(page);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
   expect(await contrastFailures(page, true)).toEqual([]);
-  await expect(page).toHaveScreenshot("workspace-task-request-failure.png", {
-    fullPage: true,
-  });
+  await expect(page).toHaveScreenshot("workspace-dna-save-failure.png", { fullPage: true });
 });
 
-test("design preview failure keeps the editor and retry available", async ({
-  page,
-}) => {
-  await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
-    route.fulfill({ json: workspaceFixture() }),
+test("核心款预览失败保留编辑区，刷新资料可恢复原图", async ({ page }) => {
+  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: workspaceFixture() }));
+  let offline = true;
+  await page.route("**/visual-garment.svg", route =>
+    offline ? route.fulfill({ status: 503, body: "" }) : route.fallback(),
   );
-  await page.route("**/visual-garment.svg", (route) =>
-    route.fulfill({ status: 503, body: "" }),
-  );
-  await page.goto(`/${PROJECT}/studio?tab=styles`);
-  await expect(
-    page.getByRole("button", { name: "重试预览", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByLabel("款式名称", { exact: true })).toBeVisible();
+  await page.goto(`/${PROJECT}/studio?tab=planning`);
+  await expect(page.getByRole("img", { name: "系列核心款预览暂不可用" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "面料关键词，以逗号或换行分隔" })).toBeEditable();
+  await settleImages(page);
   expect(await contrastFailures(page, true)).toEqual([]);
-  await expect(page).toHaveScreenshot("workspace-style-image-failure.png", {
-    fullPage: true,
-  });
+  await expect(page).toHaveScreenshot("workspace-hero-image-failure.png", { fullPage: true });
+  offline = false;
+  await page.getByRole("button", { name: "刷新资料" }).click();
+  await expect(page.getByRole("img", { name: "系列核心款", exact: true })).toBeVisible();
 });
-
 
 test.describe("studio desktop", () => {
   test.use({
@@ -353,6 +294,8 @@ test.describe("studio desktop", () => {
     page,
   }) => {
     await page.goto(`/${PROJECT}`);
+    await expectInitialCanvas(page);
+    await settleImages(page);
     const send = page.getByRole("button", { name: "发送需求", exact: true });
     await expect(send).toBeInViewport({ ratio: 1 });
     for (const target of [

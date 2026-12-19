@@ -164,10 +164,14 @@ export async function controlFontFailures(page: Page, scope = page.locator("main
             (element.textContent?.trim() ||
               element.matches("input,textarea,select")),
         )
-        .filter(
-          (element) =>
-            Number.parseFloat(getComputedStyle(element).fontSize) < 14,
-        )
+        .filter((element) => {
+          const size = Number.parseFloat(getComputedStyle(element).fontSize);
+          // DESIGN.md specifies a zoom-compensated 13px caption, even when editable.
+          if (element.matches('[data-canvas-image="plain"] [data-image-caption] button[aria-label^="重命名作品 "]')) {
+            return size !== 13;
+          }
+          return size < 14;
+        })
         .map((element) => ({
           text: element.textContent?.trim().slice(0, 60),
           size: getComputedStyle(element).fontSize,

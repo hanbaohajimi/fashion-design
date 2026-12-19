@@ -121,6 +121,17 @@ test("Atelier 登录图形加载失败时仍显示英文名并可申请注册", 
 });
 
 test("Atelier 品牌在图标、导航、确认页中一致", async ({ page }) => {
+  await page.route("**/api/assets?**", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({
+          json: {
+            items: [],
+            counts: { all: 0, image: 0, video: 0, audio: 0, document: 0 },
+            nextCursor: null,
+          },
+        })
+      : route.fallback(),
+  );
   await page.goto("/");
   await expect(page).toHaveTitle("Atelier · 从灵感到交付的服装设计工作室");
   await expect(page.locator('meta[name="application-name"]')).toHaveAttribute(
@@ -157,6 +168,7 @@ test("Atelier 品牌在图标、导航、确认页中一致", async ({ page }) =
     }
   }
   await page.getByRole("link", { name: "资产库", exact: true }).click();
+  await expect(page).toHaveURL("/assets");
   await expect(
     page
       .getByRole("navigation", { name: "工作区导航" })
