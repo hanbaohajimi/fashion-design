@@ -214,7 +214,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   border:1px solid var(--line);border-radius:999px;font-size:14px;color:var(--ink2);
   transition:.25s;background:#fff;
 }
-.fbtn:hover{border-color:var(--ink3);color:var(--ink)}
+.fbtn:disabled{opacity:.5;cursor:not-allowed}
+.fbtn:enabled:hover{border-color:var(--ink3);color:var(--ink)}
 .fbtn.on{background:var(--ink);border-color:var(--ink);color:#fff}
 .fbtn i{width:7px;height:7px;border-radius:50%;display:inline-block}
 .legend-list{margin-top:26px;border-top:1px solid var(--line)}
@@ -664,7 +665,7 @@ footer .fr{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
       </div>
 
       <aside class="filters">
-        <h4>按维度筛选</h4>
+        <h4 id="filterTitle" aria-live="polite">按维度筛选</h4>
         <div id="filters">
           <button class="fbtn on" data-dim="all">全部</button>
           <button class="fbtn" data-dim="color"><i style="background:#C07870"></i>色彩</button>
@@ -1491,6 +1492,7 @@ function initModes(){
       b.classList.add('on');
       cloudState.mode = b.dataset.mode;
       document.getElementById('compass').classList.toggle('mood', b.dataset.mode === 'mood');
+      syncFilters();
       layoutCloud();
       drawCloud();
     };
@@ -1513,12 +1515,23 @@ function initLooks(){
   });
 }
 
+function syncFilters(){
+  const hot = cloudState.mode === 'hot';
+  $('#filterTitle').textContent = hot ? '切换到“趋势结构词”可按维度筛选' : '按维度筛选';
+  $$('#filters .fbtn').forEach(b=>{
+    const selected = !hot && b.dataset.dim === cloudState.dim;
+    b.disabled = hot;
+    b.classList.toggle('on', selected);
+    b.setAttribute('aria-pressed', String(selected));
+  });
+}
+
 function initFilters(){
+  syncFilters();
   $$('#filters .fbtn').forEach(b=>{
     b.onclick = ()=>{
-      $$('#filters .fbtn').forEach(x=>x.classList.remove('on'));
-      b.classList.add('on');
       cloudState.dim = b.dataset.dim;
+      syncFilters();
       drawCloud();
     };
   });

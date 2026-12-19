@@ -91,6 +91,19 @@ test("保留罗盘、四季切换、原文色卡和秀场灯箱交互", async ({
   await frame.getByRole("button", { name: "色彩", exact: true }).click();
   await expect(frame.locator("#filters .on")).toHaveText("色彩");
 
+  await frame.getByRole("button", { name: "搜索热词" }).click();
+  await expect(frame.locator("#filters button:enabled")).toHaveCount(0);
+  await expect(frame.locator("#filters .on")).toHaveCount(0);
+  await expect(frame.locator("#filterTitle")).toContainText("趋势结构词");
+  await frame.getByRole("button", { name: "趋势结构词" }).click();
+  await expect(frame.locator("#filters button:enabled")).toHaveCount(7);
+  await expect(frame.locator("#filters .on")).toHaveText("色彩");
+  await expect(frame.locator('#filters [aria-pressed="true"]')).toHaveText(
+    "色彩",
+  );
+  await frame.getByRole("button", { name: "面料", exact: true }).click();
+  await expect(frame.locator("#filters .on")).toHaveText("面料");
+
   await links.getByRole("link", { name: "四季", exact: true }).click();
   await expect(frame.locator("#seasons h2.sec-title")).toBeInViewport();
   await frame.getByRole("button", { name: "下一季" }).click();
