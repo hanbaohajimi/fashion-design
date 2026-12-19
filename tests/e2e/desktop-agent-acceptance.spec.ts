@@ -1,5 +1,6 @@
 import { openCanvasFunction } from "./canvas-function-navigation";
-import { prepareZhiya } from "./zhiya-fixture";
+import { openSurface } from "./desktop-agent-surfaces";
+import { assistantExecutionFixture } from "./assistant-execution-fixture";
 import { test, expect } from "@playwright/test";
 import { seedVisualApp, PROJECT } from "../visual/fixtures";
 import { workspaceFixture } from "../visual/workspace-fixture";
@@ -56,33 +57,55 @@ test("助手浮窗Escape恢复，键盘调整后可刷新恢复", async ({ page 
   await expect.poll(async () => Math.abs(((await separator.boundingBox())?.x ?? 0) - (changed?.x ?? 0))).toBeLessThan(2);
 });
 
-test("工作室表单本机恢复", async ({ page }) => {
-  await page.goto(`/${PROJECT}/studio?tab=presentation`);
-  const name = page.getByRole("textbox", { name: "展示包名称" });
-  await expect(name).toBeVisible();
-  await name.fill("本机未保存展示包");
+test("旧展示包入口回到画布，服装秀表单本机恢复且不自动提交", async ({ page }) => {
+  await openSurface(page, "presentation", `/${PROJECT}/studio?tab=presentation`);
+  const writes: string[] = [];
+  await page.route(`**/api/projects/${PROJECT}/runway/shows**`, route => {
+    if (route.request().method() !== "GET") writes.push(route.request().url());
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  await page.goto(`/${PROJECT}/studio?tab=runway`);
+  const name = page.getByRole("textbox", { name: "服装秀名称" });
+  const prompt = page.getByRole("textbox", { name: "秀场需求" });
+  await expect(page.getByRole("button", { name: "服装", exact: true })).toBeEnabled();
+  await name.fill("本机未保存服装秀");
+  await prompt.fill("晨光庭院里的亚麻外套");
   await expect.poll(async () => page.evaluate(async () => {
     const request = indexedDB.open("fashion-workspace-drafts", 1);
     const db = await new Promise<IDBDatabase>(resolve => { request.onsuccess = () => resolve(request.result); });
-    return new Promise<boolean>(resolve => { const read = db.transaction("drafts").objectStore("drafts").getAll(); read.onsuccess = () => { resolve(JSON.stringify(read.result).includes("本机未保存展示包")); db.close(); }; });
+    return new Promise<boolean>(resolve => { const read = db.transaction("drafts").objectStore("drafts").getAll(); read.onsuccess = () => {
+      resolve(read.result.some(row => row.value?.title === "本机未保存服装秀" && row.value?.draft?.prompt === "晨光庭院里的亚麻外套"));
+      db.close();
+    }; });
   })).toBe(true);
   page.once("dialog", dialog => dialog.accept());
   await page.reload();
-  await expect(name).toHaveValue("本机未保存展示包");
+  await expect(name).toHaveValue("本机未保存服装秀");
+  await expect(prompt).toHaveValue("晨光庭院里的亚麻外套");
+  expect(writes).toEqual([]);
 });
 
-test("项目任务抽屉按真实能力停止并恢复焦点", async ({ page }) => {
-  await prepareZhiya(page, { count: 1, realClock: true });
-  let canceled = false;
-  await page.route(`**/api/projects/${PROJECT}/tasks*`, route => route.fulfill({ json: { items: [{ id: "generation:task-1", domain: "generation", title: "图片生成", rawStatus: canceled ? "CANCELED" : "RUNNING", status: canceled ? "canceled" : "running", group: canceled ? "ended" : "running", createdAt: "2026-10-27T00:00:00Z", updatedAt: "2026-10-27T00:00:00Z", objectId: null, conversationId: null, href: `/${PROJECT}`, actions: canceled ? [] : [{ kind: "cancel_generation", targetId: "task-1" }] }], counts: { running: canceled ? 0 : 1, attention: 0 }, nextCursor: null } }));
-  await page.route("**/api/generations/task-1", route => { canceled = true; return route.fulfill({ json: { status: "CANCELED" } }); });
-  await page.goto(`/${PROJECT}`);
+test("项目任务按真实能力停止，操作说明关闭后恢复焦点", async ({ page }) => {
+  const state = await assistantExecutionFixture(page);
+  state.progress.cancelTaskIds = ["task-1"];
+  state.update();
+  await state.open();
+  const stop = page.locator("[data-assistant-task]").getByRole("button", { name: "停止生成", exact: true });
+  await expect(stop).toBeEnabled();
+  await stop.click();
+  await expect.poll(() => state.cancelRequests).toEqual(["task-1"]);
+  await expect(page.getByText("已停止生成。", { exact: true })).toHaveCount(0);
+  state.finish("canceled");
+  await expect(page.getByText("已停止生成。", { exact: true })).toBeVisible();
+  await expect(stop).toHaveCount(0);
+  expect(state.executionRequests).toEqual([]);
+  expect(state.errors).toEqual([]);
+
   const trigger = page.getByRole("button", { name: "全部功能模块", exact: true });
-  await openCanvasFunction(page, "项目任务");
-  const dialog = page.getByRole("dialog", { name: "项目任务" });
-  await expect(dialog.getByText("处理中", { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: "停止后续处理" }).click();
-  await expect(dialog.getByText("已取消", { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await openCanvasFunction(page, "画布操作说明");
+  const dialog = page.getByRole("dialog", { name: "工作室使用帮助", exact: true });
+  await expect(dialog.getByText("生成与改图", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "关闭画布操作说明", exact: true }).click();
+  await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
 });

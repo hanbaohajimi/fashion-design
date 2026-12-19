@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 import { PROJECT, seedVisualApp } from "../visual/fixtures";
 import { workspaceFixture } from "../visual/workspace-fixture";
 import { contrastFailures } from "./review-accessibility";
+import { openSurface } from "./desktop-agent-surfaces";
 
 test("流式正文逐字呈现、输入响应与立即显示", async ({ page }) => {
   await seedVisualApp(page);
@@ -45,8 +46,11 @@ for (const width of [320, 390, 768, 1280, 1440]) {
     await seedVisualApp(page);
     await page.route(`**/api/projects/${PROJECT}/studio`, (route) => route.fulfill({ json: workspaceFixture() }));
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.goto(`/${PROJECT}/studio?tab=brand`);
-    const field = page.getByLabel("品牌名称", { exact: true });
+    await openSurface(page, "brand", `/${PROJECT}/studio?tab=brand`);
+    await page.route(`**/api/projects/${PROJECT}/runway/shows?**`, route =>
+      route.fulfill({ json: { items: [], nextCursor: null } }));
+    await page.goto(`/${PROJECT}/studio?tab=runway`);
+    const field = page.getByLabel("服装秀名称", { exact: true });
     await expect(field).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await field.scrollIntoViewIfNeeded();
@@ -57,7 +61,13 @@ for (const width of [320, 390, 768, 1280, 1440]) {
     const after = await field.boundingBox(); expect(before).not.toBeNull(); expect(after).not.toBeNull();
     expect(Math.abs((after?.width ?? 0) - (before?.width ?? 0))).toBeLessThan(.5);
     expect(Math.abs((after?.height ?? 0) - (before?.height ?? 0))).toBeLessThan(.5);
-    const disclosure = page.locator("details[data-grid-expanded]").first();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await contrastFailures(page, true)).toEqual([]);
+    await page.emulateMedia({ forcedColors: "active" });
+    await expect(field).toHaveCSS("border-style", "dashed");
+    await page.emulateMedia({ forcedColors: "none" });
+    await openSurface(page, "runway", `/${PROJECT}/studio?tab=runway&showId=show-1&runId=run-1`);
+    const disclosure = page.locator("details[data-grid-expanded]").filter({ hasText: "查看模特和服装原图" });
     const summary = disclosure.locator(":scope > summary");
     if (await summary.getAttribute("aria-expanded") === "true") await summary.click();
     await expect(disclosure.locator("[inert]").first()).toHaveAttribute("aria-hidden", "true");
@@ -67,11 +77,9 @@ for (const width of [320, 390, 768, 1280, 1440]) {
     await expect.poll(async () => disclosure.locator("[data-expanded]").first().getAttribute("data-expanded")).toBe("true");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await contrastFailures(page, true)).toEqual([]);
-    await field.focus();
-    await page.emulateMedia({ forcedColors: "active" });
-    expect(await field.evaluate((element) => getComputedStyle(element).borderStyle)).toBe("dashed");
+    await expect(disclosure.getByRole("link", { name: "查看模特 1的原图" })).toBeVisible();
     await page.emulateMedia({ forcedColors: "none", reducedMotion: "reduce" });
     await mkdir("output/ui-refinement/screenshots", { recursive: true });
-    await page.screenshot({ path: `output/ui-refinement/screenshots/brand-${browserName}-${width}.png`, fullPage: true });
+    await page.screenshot({ path: `output/ui-refinement/screenshots/runway-${browserName}-${width}.png`, fullPage: true });
   });
 }

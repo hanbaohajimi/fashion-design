@@ -1,34 +1,17 @@
-import { chooseValue, expectValue } from "./choice-control";
 import { test, expect } from "@playwright/test";
 import { seedVisualApp, settleImages, PROJECT } from "../visual/fixtures";
-import {
-  workspaceFixture,
-  experimentFixture,
-} from "../visual/workspace-fixture";
+import { workspaceFixture } from "../visual/workspace-fixture";
 import { controlFontFailures, contrastFailures } from "./review-accessibility";
 import { seedCollectionWorkbench } from "./collection-workbench-fixture";
+import { openSurface, studioSurfaces } from "./desktop-agent-surfaces";
+import { seedFittingRoom } from "./fitting-room-fixture";
 
-const tabs = [
-  "tasks",
-  "styles",
-  "experiments",
-  "patterns",
-  "presentation",
-  "runway",
-  "planning",
-  "tech",
-  "samples",
-  "team",
-  "brand",
-];
 test.beforeEach(async ({ page }) => {
   await seedVisualApp(page);
+  await seedFittingRoom(page);
   await seedCollectionWorkbench(page, PROJECT, workspaceFixture());
   await page.route(`**/api/projects/${PROJECT}/studio`, (route) =>
     route.fulfill({ json: workspaceFixture() }),
-  );
-  await page.route(`**/api/projects/${PROJECT}/experiments`, (route) =>
-    route.fulfill({ json: experimentFixture(PROJECT) }),
   );
 });
 
@@ -37,41 +20,16 @@ for (const width of [1440, 1280, 1024, 768, 375, 320]) {
     test.setTimeout(180_000);
     await page.setViewportSize({ width, height: 900 });
     const pages = [
-      ...tabs.map((tab) => ({
-        name: tab,
-        url: `/${PROJECT}/studio?tab=${tab}${tab === "runway" ? "&showId=show-1&runId=run-1" : ""}`,
-      })),
-      { name: "projects", url: "/" },
+      ...studioSurfaces,
+      { name: "home", url: "/" },
+      { name: "projects", url: "/projects" },
       { name: "fabrics", url: "/fabrics" },
       { name: "login", url: "/login" },
       { name: "confirm", url: "/auth/confirm" },
       { name: "workbench", url: `/${PROJECT}` },
     ];
     for (const surface of pages) {
-      await page.goto(surface.url);
-      await expect(page.locator("main")).toBeVisible();
-      if (tabs.includes(surface.name))
-        await expect(
-          page.locator('[role="tabpanel"]:not([hidden]) h2').first(),
-        ).toBeVisible();
-      if (surface.name === "fabrics")
-        await expect(
-          page
-            .getByRole("img", { name: "棉布、哑光、通勤", exact: true })
-            .first(),
-        ).toBeVisible();
-      if (surface.name === "archive")
-        await expect(
-          page.getByRole("heading", { name: "克制的都市通勤廓形" }),
-        ).toBeVisible();
-      if (surface.name === "runway")
-        await expect(
-          page.getByRole("list", { name: "服装秀制作阶段" }),
-        ).toBeVisible();
-      if (surface.name === "workbench")
-        await expect(
-          page.getByRole("heading", { name: "方案与灵感" }),
-        ).toBeVisible();
+      await openSurface(page, surface.name, surface.url);
       await settleImages(page);
       const overflow = await page.evaluate(() =>
         document.documentElement.scrollWidth <= innerWidth
@@ -116,20 +74,34 @@ for (const width of [1440, 1280, 1024, 768, 375, 320]) {
 }
 
 test("素材目录搜索、取消、确认与焦点恢复", async ({ page }) => {
-  await page.goto(`/${PROJECT}/studio?tab=styles`);
-  const trigger = page.getByRole("button", { name: /更换或添加图片/ }).first();
+  await openSurface(page, "styles", `/${PROJECT}/studio?tab=styles`);
+  const data = workspaceFixture();
+  data.collections = [];
+  data.slots = [];
+  const { writes } = await seedCollectionWorkbench(page, PROJECT, data);
+  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
+  await page.goto(`/${PROJECT}/studio?tab=planning`);
+  const form = page.getByRole("region", { name: "建立系列" });
+  const trigger = form.getByRole("button", { name: "选择项目设计图" });
+  await expect(form.getByAltText("核心款：设计图片 1")).toBeVisible();
   await trigger.click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("搜索设计图片").fill("不存在的素材");
+  const dialog = page.getByRole("dialog", { name: "选择系列核心款" });
+  await dialog.getByRole("button", { name: "选择图片 2", exact: true }).click();
+  const search = dialog.getByLabel("搜索设计图片");
+  await search.fill("不存在的素材");
   await expect(dialog.getByText("没有匹配的图片，请调整搜索。")).toBeVisible();
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(dialog.getByRole("button", { name: "选择图片 2", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
+  await expect(form.getByAltText("核心款：设计图片 1")).toBeVisible();
   await trigger.click();
   await dialog.getByRole("button", { name: "选择图片 2", exact: true }).click();
   await dialog.getByRole("button", { name: /确认选择/ }).click();
-  await expect(
-    page.getByText("有未保存的修改", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(form.getByAltText("核心款：设计图片 2")).toBeVisible();
+  expect(writes).toEqual([]);
   await expect(trigger).toBeFocused();
 });
 

@@ -1,8 +1,10 @@
-import { expect, test, type Page, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
-import { seedVisualApp, PROJECT } from "../visual/fixtures";
+import { NOW, PROJECT, seedVisualApp } from "../visual/fixtures";
 import { workspaceFixture } from "../visual/workspace-fixture";
-import { chooseValue, valueControl } from "./choice-control";
+import { seedCollectionWorkbench } from "./collection-workbench-fixture";
+import { openSurface } from "./desktop-agent-surfaces";
+import { seedFittingRoom } from "./fitting-room-fixture";
 
 const artifacts = "output/choice-governance/screenshots";
 
@@ -10,32 +12,23 @@ test.beforeEach(async ({ page }) => {
   await seedVisualApp(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mkdir(artifacts, { recursive: true });
-  await page.route(`**/api/projects/${PROJECT}/studio`, (route) => {
-    const data = workspaceFixture();
-    const brand = data.brandProfiles[0];
-    if (!brand) throw new Error("测试资料缺少品牌");
-    data.brandProfiles = Array.from({ length: 12 }, (_, index) => ({
-      ...brand,
-      id: `brand-${index + 1}`,
-      currentRevision: {
-        ...brand.currentRevision,
-        id: `brand-revision-${index + 1}`,
-        payload: {
-          ...brand.currentRevision.payload,
-          name: `品牌资料 ${index + 1}`,
-        },
-      },
-    }));
-    return route.fulfill({ json: data });
-  });
 });
 
+async function paletteChoices(page: Page) {
+  const data = workspaceFixture();
+  const { writes } = await seedCollectionWorkbench(page, PROJECT, data);
+  await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: data }));
+  await openSurface(page, "planning", `/${PROJECT}/studio?tab=planning`);
+  await page.getByRole("button", { name: "探索配色", exact: true }).click();
+  const panel = page.getByRole("region", { name: "配色探索" });
+  return {
+    panel, writes,
+    amount: panel.getByRole("button", { name: "追加数量", exact: true }),
+  };
+}
+
 async function noOverflow(page: Page) {
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
 async function boundsOf(control: Locator) {
@@ -44,92 +37,125 @@ async function boundsOf(control: Locator) {
   return bounds;
 }
 
-test("桌面短选项平铺，任务类型回显但不提交，弹层最多264px", async ({
-  page,
-}) => {
+test("旧任务入口回到画布，配色短选项平铺，追加数量回显但不提交，弹层最多264px", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const writes: string[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "POST") writes.push(request.url());
+  await openSurface(page, "tasks", `/${PROJECT}/studio?tab=tasks`);
+  const submissions: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST") submissions.push(request.url());
   });
-  await page.goto(`/${PROJECT}/studio?tab=tasks`);
-  const task = valueControl(page, "任务类型");
-  await task.click();
-  await expect(page.getByRole("listbox", { name: "任务类型" })).toBeVisible();
+  const { amount, panel, writes } = await paletteChoices(page);
+  const strategy = panel.getByRole("radiogroup", { name: "配色策略" });
+  await expect(strategy.getByRole("radio")).toHaveCount(3);
+  await strategy.getByRole("radio", { name: "互补色" }).click();
+  await expect(strategy.getByRole("radio", { name: "互补色" })).toBeChecked();
+  await amount.click();
+  const list = page.getByRole("listbox", { name: "追加数量" });
+  await expect(list).toBeVisible();
   const popup = page.locator('[data-popup-kind="anchored"]');
   expect((await boundsOf(popup)).height).toBeLessThanOrEqual(264);
-  await page.screenshot({ path: `${artifacts}/desktop-task-select.png` });
-  await page.getByRole("option", { name: /服装细节改款/ }).click();
-  await expect(task).toContainText("服装细节改款");
+  await page.screenshot({ path: `${artifacts}/desktop-palette-select.png` });
+  await list.getByRole("option", { name: "2 色", exact: true }).click();
+  await expect(amount).toHaveText("2 色");
+  await expect(panel.getByRole("list", { name: "建议颜色" }).getByRole("listitem")).toHaveCount(2);
+  expect(submissions).toEqual([]);
   expect(writes).toEqual([]);
   await noOverflow(page);
 });
 
-test("长列表搜索中文、空结果和取消不修改当前品牌", async ({ page }) => {
-  await page.goto(`/${PROJECT}/studio?tab=tasks`);
-  await page.locator("summary").filter({ hasText: "品牌关联" }).click();
-  const brand = valueControl(page, "采用品牌资料");
-  await brand.click();
-  const search = page.getByRole("combobox", { name: "搜索采用品牌资料" });
+async function projectChoices(page: Page) {
+  await seedFittingRoom(page);
+  const projects = Array.from({ length: 12 }, (_, index) => ({
+    id: index === 0 ? PROJECT : `collection-${index + 1}`,
+    name: `羊绒系列 ${index + 1}`, archived: false, assetCount: 0, coverAssetId: null,
+    coverUrl: null, createdAt: NOW, updatedAt: NOW, lastEditedAt: NOW,
+  }));
+  await page.route("**/api/projects?**", route => route.fulfill({ json: {
+    items: projects, total: projects.length, hasMore: false, page: 1, nextCursor: null,
+  } }));
+  for (const project of projects) {
+    await page.route(`**/api/projects/${project.id}`, route => route.fulfill({ json: project }));
+  }
+  await page.goto(`/fitting-room?projectId=${PROJECT}`);
+  const current = page.getByRole("button", { name: "试衣间项目" });
+  await expect(current).toHaveText("羊绒系列 1");
+  return current;
+}
+
+test("试衣间长列表搜索中文、空结果和取消后保留当前项目", async ({ page }) => {
+  const current = await projectChoices(page);
+  await current.click();
+  const search = page.getByRole("combobox", { name: "搜索试衣间项目" });
   await expect(search).toBeFocused();
-  await search.fill("品牌资料 12");
-  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("option")).toHaveCount(12);
   const popup = page.locator('[data-popup-kind="anchored"]');
   expect((await boundsOf(popup)).height).toBeLessThanOrEqual(264);
-  await page.screenshot({ path: `${artifacts}/desktop-brand-search.png` });
-  await search.fill("不存在的品牌");
-  await expect(
-    page.getByRole("status").filter({ hasText: "没有匹配的已加载选项" }),
-  ).toBeVisible();
+  await search.fill("羊绒系列 12");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await page.screenshot({ path: `${artifacts}/desktop-project-search.png` });
+  await search.fill("不存在的项目");
+  await expect(page.getByRole("status").filter({ hasText: "没有匹配的已加载选项" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(brand).toBeFocused();
-  await expect(brand).toContainText("本次不关联品牌");
-  await chooseValue(brand, "brand-12");
-  await expect(brand).toContainText("品牌资料 12");
+  await expect(current).toBeFocused();
+  await expect(current).toHaveText("羊绒系列 1");
+  await expect(page).toHaveURL(`/fitting-room?projectId=${PROJECT}`);
+  await current.click();
+  await search.fill("羊绒系列 12");
+  await page.getByRole("option", { name: "羊绒系列 12" }).click();
+  await expect(current).toHaveText("羊绒系列 12");
+  await expect(page).toHaveURL("/fitting-room?projectId=collection-12");
 });
 
-test("手机上方往下展开，底部使用Sheet且缩小视口不改变形态", async ({
-  page,
-}) => {
+test("窄窗口上方往下展开，底部使用抽屉且缩小视口不改变形态", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`/${PROJECT}/studio?tab=tasks`);
-  const task = valueControl(page, "任务类型");
-  await expect(task).toBeVisible();
-  await task.scrollIntoViewIfNeeded();
-  await task.click();
-  const topPopup = page.locator('[data-popup-kind="anchored"]');
-  await expect(topPopup).toBeVisible();
-  expect((await boundsOf(topPopup)).height).toBeLessThanOrEqual(264);
-  const triggerBox = await boundsOf(task);
-  expect((await boundsOf(topPopup)).y).toBeGreaterThanOrEqual(
-    triggerBox.y + triggerBox.height,
-  );
-  await page.screenshot({ path: `${artifacts}/phone-top-select.png` });
-  await page.keyboard.press("Escape");
-  await page.locator("summary").filter({ hasText: "品牌关联" }).click();
-  const brand = valueControl(page, "采用品牌资料");
-  await brand.scrollIntoViewIfNeeded();
-  await brand.evaluate((element) => {
-    const bounds = element.getBoundingClientRect();
-    window.scrollBy(0, bounds.bottom - innerHeight + 100);
-  });
-  await brand.click();
-  const sheet = page.getByRole("dialog", { name: "采用品牌资料", exact: true });
+  const { amount, writes } = await paletteChoices(page);
+  await expect(amount).toBeVisible();
+  await amount.evaluate(element => element.scrollIntoView({ block: "end", behavior: "instant" }));
+  const lower = await boundsOf(amount);
+  expect(lower.y + lower.height / 2).toBeGreaterThanOrEqual(844 / 2);
+  await amount.click();
+  const sheet = page.getByRole("dialog", { name: "追加数量", exact: true });
   await expect(sheet).toBeVisible();
   await expect(sheet.locator('[data-popup-kind="sheet"]')).toBeVisible();
-  await page
-    .getByRole("combobox", { name: "搜索采用品牌资料" })
-    .fill("品牌资料 12");
+  await expect(sheet.getByRole("option")).toHaveCount(5);
   await page.setViewportSize({ width: 390, height: 500 });
   await expect(sheet.locator('[data-popup-kind="sheet"]')).toBeVisible();
   const bounds = await boundsOf(sheet);
   expect(bounds.y).toBeGreaterThanOrEqual(0);
   expect(bounds.y + bounds.height).toBeLessThanOrEqual(500);
-  await page.screenshot({
-    path: `${artifacts}/phone-bottom-sheet-keyboard.png`,
-  });
+  await page.screenshot({ path: `${artifacts}/phone-bottom-sheet-keyboard.png` });
   await page.keyboard.press("Escape");
-  await expect(brand).toBeFocused();
-  await expect(brand).toContainText("本次不关联品牌");
+  await expect(amount).toBeFocused();
+  await expect(amount).toHaveText("3 色");
+  expect(writes).toEqual([]);
+  await noOverflow(page);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const current = await projectChoices(page);
+  const triggerBox = await boundsOf(current);
+  expect(triggerBox.y + triggerBox.height / 2).toBeLessThan(844 / 2);
+  await current.click();
+  const topPopup = page.locator('[data-popup-kind="anchored"]');
+  await expect(topPopup).toBeVisible();
+  expect((await boundsOf(topPopup)).height).toBeLessThanOrEqual(264);
+  expect((await boundsOf(topPopup)).y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height);
+  await page.screenshot({ path: `${artifacts}/phone-top-select.png` });
+  await page.keyboard.press("Escape");
+  await expect(current).toBeFocused();
+
+  // The same trigger opens a sheet when there is no longer room below.
+  await page.setViewportSize({ width: 390, height: 300 });
+  await current.click();
+  const projects = page.getByRole("dialog", { name: "试衣间项目", exact: true });
+  await projects.getByRole("combobox", { name: "搜索试衣间项目" }).fill("羊绒系列 12");
+  await page.setViewportSize({ width: 390, height: 260 });
+  await expect(projects.locator('[data-popup-kind="sheet"]')).toBeVisible();
+  await expect(projects.getByRole("option")).toHaveCount(1);
+  const resized = await boundsOf(projects);
+  expect(resized.y).toBeGreaterThanOrEqual(0);
+  expect(resized.y + resized.height).toBeLessThanOrEqual(260);
+  await page.keyboard.press("Escape");
+  await expect(current).toBeFocused();
+  await expect(current).toHaveText("羊绒系列 1");
   await noOverflow(page);
 });

@@ -35,10 +35,10 @@ test("压力资料：500条历史、100个节点及1000条面料", async ({ page
   await expect(page.locator('[data-message-id="history-499"]')).toBeVisible();
   const input = page.getByRole("textbox", { name: "描述设计需求" });
   await input.focus();
-  await page.evaluate(() => {
+  await input.evaluate(element => {
     const samples: number[] = [];
     Object.assign(window, { inputPaintSamples: samples });
-    document.querySelector("textarea")?.addEventListener("input", () => {
+    element.addEventListener("input", () => {
       const started = performance.now();
       requestAnimationFrame(() => requestAnimationFrame(() => samples.push(performance.now() - started)));
     }, { capture: true });
@@ -49,6 +49,7 @@ test("压力资料：500条历史、100个节点及1000条面料", async ({ page
     await page.keyboard.insertText("衣");
     driverRoundTripSamples.push(await page.evaluate(start => new Promise<number>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now() - start)))), started));
   }
+  await expect(input).toHaveValue("衣".repeat(25));
   await expect.poll(() => page.evaluate(() => (window as unknown as { inputPaintSamples: number[] }).inputPaintSamples.length)).toBe(25);
   const inputSamples = await page.evaluate(() => (window as unknown as { inputPaintSamples: number[] }).inputPaintSamples);
   const profile = await page.evaluate(() => (window as unknown as { workspaceProfile: { actualDuration: number; phase: string }[] }).workspaceProfile);
@@ -62,7 +63,11 @@ test("压力资料：500条历史、100个节点及1000条面料", async ({ page
   } }));
   await page.goto("/fabrics");
   await expect(page.getByText("1000 项面料", { exact: false })).toBeVisible();
-  const renderedCards = await page.locator('article').count();
+  const cards = page.getByRole("region", { name: "面料列表", exact: true }).getByRole("article");
+  await expect(cards.first()).toHaveAccessibleName("棉麻、面料 1，面料卡片");
+  await expect(cards.first()).toBeInViewport();
+  const renderedCards = await page.locator("article").count();
+  expect(renderedCards).toBeGreaterThan(0);
   expect(renderedCards).toBeLessThan(1000);
   await mkdir("output/desktop-agent-ui/performance", { recursive: true });
   await writeFile("output/desktop-agent-ui/performance/stress.json", JSON.stringify({ browser: page.context().browser()?.version(), runtime: "Next development / Windows / fixture", history: 500, nodes: 100, fabrics: 1000, renderedCards, inputSamples, inputP95, driverRoundTripSamples, driverRoundTripP95: percentile(driverRoundTripSamples), reactUpdateP95: updateP95, profile }, null, 2));

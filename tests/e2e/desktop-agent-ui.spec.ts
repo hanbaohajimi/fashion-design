@@ -2,10 +2,11 @@ import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { seedVisualApp, settleImages, PROJECT } from "../visual/fixtures";
-import { workspaceFixture, experimentFixture } from "../visual/workspace-fixture";
+import { workspaceFixture } from "../visual/workspace-fixture";
 import { seedCollectionWorkbench } from "./collection-workbench-fixture";
+import { openSurface, studioSurfaces } from "./desktop-agent-surfaces";
+import { seedFittingRoom } from "./fitting-room-fixture";
 
-const tabs = ["tasks", "styles", "experiments", "patterns", "presentation", "runway", "planning", "tech", "samples", "team", "brand"];
 const clipAudit = readFileSync("scripts/manual/clip-audit.js", "utf8");
 const phase = process.env.DESKTOP_UI_PHASE ?? "after";
 
@@ -17,22 +18,19 @@ for (const width of [1920, 1440, 1366, 1024, 768, 390]) {
     const studio = workspaceFixture();
     await seedCollectionWorkbench(page, PROJECT, studio);
     await page.route(`**/api/projects/${PROJECT}/studio`, route => route.fulfill({ json: studio }));
-    await page.route(`**/api/projects/${PROJECT}/experiments`, route => route.fulfill({ json: experimentFixture(PROJECT) }));
+    await seedFittingRoom(page);
     await page.setViewportSize({ width, height: width < 768 ? 844 : width === 1920 ? 1080 : width === 1440 ? 900 : 768 });
     const directory = `output/desktop-agent-ui/${phase}/${width}`;
     await mkdir(directory, { recursive: true });
     for (const [name, url] of [
-      ["projects", "/"], ["workbench", `/${PROJECT}`], ["fabrics", "/fabrics"],
-      ...tabs.map(tab => [tab, `/${PROJECT}/studio?tab=${tab}${tab === "runway" ? "&showId=show-1&runId=run-1" : ""}`] as const),
+      ["home", "/"], ["projects", "/projects"], ["workbench", `/${PROJECT}`], ["fabrics", "/fabrics"],
+      ...studioSurfaces.map(({ name, url }) => [name, url] as const),
       ["login", "/login"], ["confirm", "/auth/confirm"],
     ] as const) {
-      await page.goto(url);
-      await expect(page.locator("main")).toBeVisible();
-      if (url.includes("/studio?")) await expect(page.locator('[role="tabpanel"]:not([hidden]) h2').first()).toBeVisible();
+      await openSurface(page, name, url);
       if (name === "workbench") {
-        await expect(page.getByRole("heading", { name: "方案与灵感" })).toBeVisible();
         await writeFile(`${directory}/geometry.json`, JSON.stringify(await page.evaluate(() => Array.from(document.querySelectorAll("main, [data-split-docked], [data-group], [data-panel], [aria-label='设计作品工作台']")).map(node => ({ tag: node.tagName, class: node.className, rect: node.getBoundingClientRect().toJSON(), display: getComputedStyle(node).display, flex: getComputedStyle(node).flex, overflow: getComputedStyle(node).overflow }))), null, 2));
-        await expect(page.getByRole("heading", { name: "方案与灵感" })).toBeInViewport();
+        await expect(page.getByRole("region", { name: "设计工作流画布" })).toBeInViewport();
       }
       await settleImages(page);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), name).toBe(true);
