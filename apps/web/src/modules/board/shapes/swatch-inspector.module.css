@@ -14,7 +14,7 @@
   aspect-ratio: 1;
   border-radius: 50%;
   background:
-    linear-gradient(rgb(0 0 0 / var(--picker-shade)), rgb(0 0 0 / var(--picker-shade))),
+    linear-gradient(var(--picker-shade), var(--picker-shade)),
     radial-gradient(circle closest-side, white, rgb(255 255 255 / 0)),
     conic-gradient(in srgb, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
   cursor: crosshair;
@@ -37,7 +37,7 @@
   height: 14px;
   border: 2px solid white;
   border-radius: 50%;
-  outline: 1px solid black;
+  outline: 1px solid var(--color-ink);
   transform: translate(-50%, -50%);
   pointer-events: none;
 }

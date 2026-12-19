@@ -93,7 +93,7 @@
 .previewHeader h4 { margin: 0; }
 .previewHeader span { color: var(--color-ink-secondary); font-size: 12px; }
 .strip { display: flex; gap: 1px; margin: 0; padding: 0; list-style: none; }
-.strip li { flex: 1; display: flex; align-items: center; min-width: 0; height: 34px; border: var(--border-hairline) solid rgb(0 0 0 / 12%); }
+.strip li { flex: 1; display: flex; align-items: center; min-width: 0; height: 34px; border: var(--border-hairline) solid var(--border-thin-strong); }
 .strip li span { padding-inline: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .strip li:first-child { border-radius: 6px 0 0 6px; }
 .strip li:last-child { border-radius: 0 6px 6px 0; }

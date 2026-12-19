@@ -23,7 +23,7 @@
   border: 1px solid rgb(255 255 255 / 8%);
   border-radius: 12px;
   background: #212121;
-  box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+  box-shadow: 0 2px 6px rgb(24 29 36 / 12%);
   color: #e6e6e6;
   user-select: none;
 }
@@ -69,7 +69,7 @@
   background: var(--color-paper);
   border: var(--border-hairline) solid var(--color-border);
   border-radius: 14px;
-  box-shadow: 0 2px 6px rgb(0 0 0 / 7%);
+  box-shadow: 0 2px 6px rgb(24 29 36 / 7%);
 }
 .toolStrip button {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
@@ -110,14 +110,14 @@
 .commentLayer .commentPin {
   position: absolute; pointer-events: auto; transform: translate(-50%, -50%) scale(calc(1 / var(--pin-scale)));
   width: 31px; height: 31px; min-height: 0; padding: 0; border: 1px solid #fff; border-radius: 50% 50% 50% 4px;
-  background: #a96712; color: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 16%); font: 600 13px/1 var(--font-sans);
+  background: #a96712; color: #fff; box-shadow: 0 1px 3px rgb(24 29 36 / 16%); font: 600 13px/1 var(--font-sans);
 }
 .commentLayer .commentPin[aria-expanded=true] { background: #8d540d; z-index: 1; }
 .commentLayer .commentPin:disabled { background: #806540; color: white; }
 .pinEditor {
   position: absolute; z-index: 6; box-sizing: border-box; display: flex; align-items: center; gap: 4px;
   min-height: 46px; padding: 5px 7px 5px 14px; border: 1px solid var(--color-border); border-radius: 23px;
-  background: var(--color-paper); box-shadow: 0 2px 8px rgb(0 0 0 / 9%); user-select: text;
+  background: var(--color-paper); box-shadow: 0 2px 8px rgb(24 29 36 / 9%); user-select: text;
 }
 .pinEditor textarea {
   --shadow-input-focus: none;
@@ -139,7 +139,7 @@
   border-radius: 12px;
   color: #343434;
   background: #fff;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+  box-shadow: 0 2px 8px rgb(24 29 36 / 8%);
 }
 .popover[data-below=true] { bottom: auto; top: calc(100% + 7px); }
 .shapes, .swatches { display: grid; grid-template-columns: repeat(4, 35px); gap: 1px; }
@@ -218,13 +218,13 @@
   opacity: 0.45;
 }
 .surface .onImageText { position: absolute; transform: translateY(-.9em); width: 16em; min-width: 3em; height: 2.6em; resize: none; padding: 0; border: 1px dashed #888; border-radius: 2px; background: rgb(255 255 255 / 86%); line-height: 1.2; font-family: sans-serif; }
-.slider { flex: none; height: clamp(92px, 24vh, 228px); padding: 16px 12px; display: grid; border: 1px solid var(--color-border); border-radius: 28px; background: rgb(255 255 255 / 94%); box-shadow: 0 1px 4px rgb(0 0 0 / 7%); }
+.slider { flex: none; height: clamp(92px, 24vh, 228px); padding: 16px 12px; display: grid; border: 1px solid var(--color-border); border-radius: 28px; background: rgb(255 255 255 / 94%); box-shadow: 0 1px 4px rgb(24 29 36 / 7%); }
 .slider input { appearance: none; writing-mode: vertical-lr; direction: rtl; width: 18px; height: 100%; margin: 0; background: transparent; cursor: pointer; }
 .slider input::-webkit-slider-runnable-track { width: 2px; height: 100%; background: #cecece; border-radius: 2px; }
-.slider input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-left: -7px; border: 1px solid #bababa; border-radius: 50%; background: white; box-shadow: 0 1px 3px rgb(0 0 0 / 12%); }
+.slider input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-left: -7px; border: 1px solid #bababa; border-radius: 50%; background: white; box-shadow: 0 1px 3px rgb(24 29 36 / 12%); }
 .slider input::-moz-range-track { width: 2px; height: 100%; background: #cecece; }
 .slider input::-moz-range-thumb { border: 1px solid #bababa; border-radius: 50%; background: white; }
-.composer { z-index: 3; flex: none; align-self: center; display: flex; align-items: center; gap: 8px; width: min(768px, calc(100% - 32px)); min-height: 52px; margin: 0; padding: 5px 7px 5px 16px; border: 1px solid var(--color-border); border-radius: 28px; background: var(--color-paper); box-shadow: 0 2px 8px rgb(0 0 0 / 5%); }
+.composer { z-index: 3; flex: none; align-self: center; display: flex; align-items: center; gap: 8px; width: min(768px, calc(100% - 32px)); min-height: 52px; margin: 0; padding: 5px 7px 5px 16px; border: 1px solid var(--color-border); border-radius: 28px; background: var(--color-paper); box-shadow: 0 2px 8px rgb(24 29 36 / 5%); }
 .composer:focus-within { border-color: var(--color-control-border); }
 @media (forced-colors: active) { .composer:focus-within { outline: 2px solid Highlight; } }
 .composer textarea { --shadow-input-focus: none; display: block; flex: 1; min-width: 0; min-height: 24px; max-height: 92px; field-sizing: content; resize: none; border: 0; padding: 2px 0; background: transparent; line-height: 20px; }

@@ -1362,7 +1362,7 @@
 }
 
 .heatmapScroll td {
-  background: rgb(93 128 155 / var(--similarity-alpha));
+  background: rgb(93 128 155 / var(--similarity-alpha, 0));
   color: var(--color-success);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;

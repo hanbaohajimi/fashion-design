@@ -44,7 +44,8 @@ export function SwatchColorPicker({ color, showSelection, onPick, onBrightnessCh
       data-autofocus
       tabIndex={0}
       style={{
-        "--picker-shade": 1 - color.brightness,
+        // HSV 明度将色盘的每个 RGB 通道等比例缩放，不能混入界面主题的色相。
+        "--picker-shade": `rgb(0 0 0 / ${1 - color.brightness})`,
         "--picker-x": `${(1 + markerX) * 50}%`,
         "--picker-y": `${(1 + markerY) * 50}%`,
       } as CSSProperties}

@@ -18,11 +18,18 @@ function sourcesIn(directory: string): string[] {
 function activeStyles() {
   const visited = new Set<string>();
   const styles = new Map<string, string>();
+  const inlineProperties = new Set<string>();
   const visit = (path: string) => {
     if (visited.has(path)) return;
     visited.add(path);
     const source = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
     if (path.endsWith(".css")) styles.set(path, source);
+    // Only count inline style declarations in components reachable from a route.
+    if (path.endsWith(".tsx")) {
+      for (const [, name] of source.matchAll(/["'](--[\w-]+)["']\s*:/gu)) {
+        if (name) inlineProperties.add(name);
+      }
+    }
     const imports = path.endsWith(".css")
       ? [...source.matchAll(/@import\s+["']([^"']+)["']/gu)]
       : [
@@ -51,12 +58,12 @@ function activeStyles() {
     (path) => path.endsWith(".tsx"),
   ))
     visit(route);
-  return styles;
+  return { styles, inlineProperties };
 }
 
 describe("active design token contract", () => {
   it("keeps workspace surfaces ordered and pairs the sky action and lilac reference with readable ink", () => {
-    const styles = activeStyles();
+    const { styles } = activeStyles();
     const theme = styles.get(resolve(process.cwd(), "src/styles/design-system.css")) ?? "";
     const colors = Object.fromEntries([...theme.matchAll(/(--[\w-]+):\s*(#[\da-f]{6});/giu)].map(([, name, value]) => [name, value]));
     const surfaces = [0, 1, 2, 3].map((n) => colors[`--surface-${n}`]);
@@ -75,21 +82,15 @@ describe("active design token contract", () => {
     }
   });
   it("resolves required tokens from styles actually imported by a route", () => {
-    const styles = activeStyles();
+    const { styles, inlineProperties } = activeStyles();
     expect(
       styles.has(resolve(process.cwd(), "src/styles/design-system.css")),
     ).toBe(true);
     expect(
       styles.has(resolve(process.cwd(), "src/styles/design-tokens.css")),
     ).toBe(false);
-    const supplied = [
-      "--cover-color",
-      "--similarity-alpha",
-      "--refine-stage",
-      "--studio-sidebar-width",
-    ];
     const defined = new Set([
-      ...supplied,
+      ...inlineProperties,
       ...[...styles.values()].flatMap((text) =>
         [...text.matchAll(/(--[\w-]+)\s*:/gu)].map((match) => match[1]),
       ),
