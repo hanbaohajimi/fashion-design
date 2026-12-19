@@ -428,7 +428,6 @@ export class AssistantCanvasExecutor {
       }
       this.journal.set(envelope.id, { proof, stage: "applied" });
       this.persist();
-      return await finishCanvasAction(envelope, "succeeded", proof);
     } catch (cause) {
       if (applied && this.journal.get(envelope.id)?.stage === "staged") {
         this.refreshProof(proof);
@@ -454,6 +453,9 @@ export class AssistantCanvasExecutor {
     } finally {
       container.inert = wasInert;
     }
+    // The assistant launcher lives inside the editor. Unlock it once the edit
+    // is saved, but keep this action in flight until the receipt is confirmed.
+    return finishCanvasAction(envelope, "succeeded", proof);
   }
 }
 

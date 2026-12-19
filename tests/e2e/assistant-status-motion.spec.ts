@@ -380,6 +380,7 @@ test("执行期间收起、离屏和后台暂停，恢复后不重新播放已�
   await expect(mark(page)).toHaveAttribute("data-motion", "false");
   expect(await runningAnimations(page)).toBe(0);
   await openZhiya(page);
+  await expect(mark(page)).toHaveAttribute("data-status", "running");
   await expect(mark(page)).toHaveAttribute("data-motion", "true");
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", {
@@ -397,7 +398,9 @@ test("执行期间收起、离屏和后台暂停，恢复后不重新播放已�
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect(mark(page)).toHaveAttribute("data-motion", "true");
+  await expect(mark(page)).toHaveAttribute("data-status", "done");
   expect(await runningAnimations(page)).toBe(0);
+  expect(f.actions).toEqual({ claim: 1, receipt: 1 });
   expect(f.state.errors).toEqual([]);
 });
 
