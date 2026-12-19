@@ -25,6 +25,9 @@ describe("内置面料登记", () => {
 
     expect(storage.uploadBuffer).toHaveBeenCalledTimes(30);
     expect(database.$transaction).toHaveBeenCalledOnce();
+    expect(database.user.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({ name: "Atelier 面料库" })],
+    }));
     const files = database.fileAsset.createMany.mock.calls[0]?.[0];
     expect(files.skipDuplicates).toBe(true);
     expect(files.data).toHaveLength(10);

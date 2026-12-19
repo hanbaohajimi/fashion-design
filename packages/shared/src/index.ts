@@ -1,5 +1,5 @@
 export { workflowReferenceSummarySchema, type WorkflowReferenceSummary } from "./workflow-reference-summary";
-export const PLATFORM_NAME = "AI 服装设计平台";
+export const PLATFORM_NAME = "Atelier服装设计系统";
 export * from "./visual-context";
 export * from "./lookbook-snapshot";
 export * from "./workflow-tools";

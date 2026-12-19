@@ -585,6 +585,7 @@ async function createLookbookPdf(input: {
     bufferPages: true,
     info: {
       Author: input.projectName || PLATFORM_NAME,
+      Creator: PLATFORM_NAME,
       Subject: "Collection Lookbook",
       Title: input.collectionName,
     },

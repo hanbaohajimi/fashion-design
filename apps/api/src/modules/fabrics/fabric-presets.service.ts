@@ -73,7 +73,7 @@ export class FabricPresetsService implements OnModuleInit, OnModuleDestroy {
     // Publish records only after the images and thumbnails have been uploaded.
     await this.database.$transaction([
       this.database.user.createMany({
-        data: [{ id: OWNER_ID, email: "fabric-library@catalog.invalid", name: "森织面料库", deletedAt: new Date() }],
+        data: [{ id: OWNER_ID, email: "fabric-library@catalog.invalid", name: "Atelier 面料库", deletedAt: new Date() }],
         skipDuplicates: true,
       }),
       this.database.fileAsset.createMany({ data: files, skipDuplicates: true }),

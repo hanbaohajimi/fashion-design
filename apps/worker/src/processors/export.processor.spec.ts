@@ -365,6 +365,7 @@ describe("export processor", () => {
   });
 
   it("单图 PDF 使用打印页并保留当前比例裁切", async () => {
+    const pdfEnd = vi.spyOn(PDFDocument.prototype, "end");
     database.exportJob.findUnique.mockResolvedValue(
       exportRecord({ aspect: ExportAspect.PORTRAIT, format: ExportFormat.PDF }),
     );
@@ -376,6 +377,7 @@ describe("export processor", () => {
 
     await processExport("export-a");
 
+    expect(pdfEnd.mock.contexts[0]).toMatchObject({ info: { Creator: "Atelier服装设计系统" } });
     const output = storage.putTemporary.mock.calls[0]?.[1] as Buffer;
     expect(output.subarray(0, 5).toString()).toBe("%PDF-");
     expect(storage.putTemporary).toHaveBeenCalledWith(
@@ -470,6 +472,7 @@ describe("export processor", () => {
 
 
   it("Lookbook PDF 含系列 Look 网格并输出 PDF", async () => {
+    const pdfEnd = vi.spyOn(PDFDocument.prototype, "end");
     mockLegacyCollection({
           projectId: "project-a",
           dna: {
@@ -502,6 +505,7 @@ describe("export processor", () => {
 
     await processExport("export-a");
 
+    expect(pdfEnd.mock.contexts[0]).toMatchObject({ info: { Creator: "Atelier服装设计系统" } });
     const output = storage.putTemporary.mock.calls[0]?.[1] as Buffer;
     expect(output.subarray(0, 5).toString()).toBe("%PDF-");
     expect(output.byteLength).toBeGreaterThan(5_000);
