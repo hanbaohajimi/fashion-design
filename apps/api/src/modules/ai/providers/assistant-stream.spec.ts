@@ -49,4 +49,23 @@ describe("真实结构化流解析", () => {
     expect(decoder.push(": ping\r\nid: 1-0\r\nevent: assistant\r\ndata: first\r")).toEqual([]);
     expect(decoder.push("\ndata: second\r\n\r\n")).toEqual([{ id: "1-0", event: "assistant", data: "first\nsecond" }]);
   });
+  it("混合换行和空分块不重复分发事件，空事件名回退到默认类型", () => {
+    const stream = "id: 1-0\revent: reply\rdata: 第一行\r\ndata: 第二行\r\revent:\ndata: 完成\r\n\r\n";
+    const expected = [
+      { id: "1-0", event: "reply", data: "第一行\n第二行" },
+      { id: "1-0", event: "message", data: "完成" },
+    ];
+    for (let i = 0; i <= stream.length; i++) {
+      const decoder = new SseDecoder();
+      expect([stream.slice(0, i), "", stream.slice(i)].flatMap(part => decoder.push(part))).toEqual(expected);
+    }
+  });
+  it("长度上限按单条事件计，允许批量到达，拒绝跨分块累积的超长事件", () => {
+    const line = "data: " + "字".repeat(1_000_000);
+    const decoder = new SseDecoder();
+    expect(decoder.push((line + "\n\n").repeat(2))).toHaveLength(2);
+    expect(decoder.push(line + "\n")).toEqual([]);
+    expect(() => decoder.push(line)).toThrow("流式事件超过长度限制");
+    expect(() => new SseDecoder().push((line + "\n").repeat(2))).toThrow("流式事件超过长度限制");
+  });
 });
