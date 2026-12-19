@@ -4,12 +4,14 @@ on:
   pull_request:
   push:
 
+env:
+  EXPORT_PDF_FONT_PATH: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+  EXPORT_PDF_FONT_FAMILY: NotoSansCJKsc-Regular
+
 jobs:
-  quality:
-    name: quality + integration + browser contract
+  core:
+    name: quality + integration
     runs-on: ubuntu-24.04
-    # The serial browser suite now contains about 1,000 contracts, followed by
-    # pinned screenshot comparisons. Preserve enough time to finish both.
     timeout-minutes: 180
     env:
       API_INTERNAL_URL: http://127.0.0.1:3001
@@ -24,30 +26,33 @@ jobs:
       S3_HEALTHCHECK_OBJECT_KEY: .health/ready
       S3_REGION: us-east-1
       S3_SECRET_ACCESS_KEY: fashion_minio_dev_secret
-      EXPORT_PDF_FONT_PATH: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
-      EXPORT_PDF_FONT_FAMILY: NotoSansCJKsc-Regular
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
+      - &setup-pnpm
+        name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 11.9.0
 
-      - name: Setup Node.js
+      - &setup-node
+        name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
 
-      - name: Install dependencies
+      - &install-deps
+        name: Install dependencies
         env:
           # GitHub-hosted runners use the bundled CPU execution provider.
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
         run: pnpm install --frozen-lockfile
 
-      - name: Configure official Ubuntu mirrors
+      - &configure-mirrors
+        name: Configure official Ubuntu mirrors
         run: |
           printf '%s\n' 'https://archive.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt
           printf '%s\n' 'https://security.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-security-mirrors.txt
@@ -57,14 +62,16 @@ jobs:
           Acquire::https::Timeout "30";
           EOF
 
-      - name: Restore export font
+      - &restore-font
+        name: Restore export font
         id: export-font
         uses: actions/cache@v4
         with:
           path: ~/.cache/fashion-ci/fonts
           key: ubuntu-24.04-noto-cjk-regular-v1
 
-      - name: Install export font
+      - &install-font
+        name: Install export font
         timeout-minutes: 5
         run: |
           font_cache="$HOME/.cache/fashion-ci/fonts/NotoSansCJK-Regular.ttc"
@@ -118,28 +125,6 @@ jobs:
       - name: Test runway persistence and private storage in isolation
         run: pnpm runway:test:integration
 
-      - name: Resolve Playwright version
-        id: playwright-version
-        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Playwright browser
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ubuntu-24.04-${{ runner.arch }}-playwright-${{ steps.playwright-version.outputs.version }}-headless
-
-      - name: Install Playwright browser
-        timeout-minutes: 10
-        run: pnpm exec playwright install --with-deps --only-shell chromium
-
-      - name: Run browser contract tests
-        # A failing contract still fails the job; stop repeated failures early
-        # so diagnostics are uploaded instead of losing the result to timeout.
-        run: pnpm test:e2e --max-failures=10
-
-      - name: Compare Atelier screenshots in pinned Chromium environment
-        run: pnpm test:e2e:visual
-
       - name: Save browser and application diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -154,6 +139,83 @@ jobs:
         if: always()
         run: docker compose down -v
 
+  browser:
+    name: browser contract (${{ matrix.shard }}/8)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env: &browser-env
+      API_INTERNAL_URL: http://127.0.0.1:3001
+      APP_ORIGIN: http://localhost:3000
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install-deps
+      - *configure-mirrors
+      - *restore-font
+      - *install-font
+
+      - &build-browser-deps
+        name: Build workspace packages for the web app and image fixtures
+        run: pnpm --filter @fashion/shared --filter @fashion/image run build
+
+      - &playwright-version
+        name: Resolve Playwright version
+        id: playwright-version
+        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+
+      - &restore-browser
+        name: Restore Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ubuntu-24.04-${{ runner.arch }}-playwright-${{ steps.playwright-version.outputs.version }}-headless
+
+      - &install-browser
+        name: Install Playwright browser
+        timeout-minutes: 10
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      - name: Run browser contract tests
+        # A failing contract still fails the job; stop repeated failures early
+        # so diagnostics are uploaded instead of losing the result to timeout.
+        run: pnpm test:e2e --workers=1 --shard=${{ matrix.shard }}/${{ strategy.job-total }} --max-failures=10
+
+      - name: Save browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-diagnostics-${{ matrix.shard }}
+          path: output/playwright/
+          retention-days: 7
+
+  visual:
+    name: visual regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: *browser-env
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install-deps
+      - *build-browser-deps
+
+      - name: Compare Atelier screenshots in pinned Chromium environment
+        run: pnpm test:e2e:visual
+
+      - name: Save visual diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diagnostics
+          path: output/playwright/
+          retention-days: 7
+
   trial:
     name: real application with isolated infrastructure
     runs-on: ubuntu-24.04
@@ -161,70 +223,17 @@ jobs:
     env:
       # Match supabase/setup-cli for pinned CLI versions without registry fallbacks.
       SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
-      EXPORT_PDF_FONT_PATH: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
-      EXPORT_PDF_FONT_FAMILY: NotoSansCJKsc-Regular
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11.9.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        env:
-          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-        run: pnpm install --frozen-lockfile
-
-      - name: Configure official Ubuntu mirrors
-        run: |
-          printf '%s\n' 'https://archive.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt
-          printf '%s\n' 'https://security.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-security-mirrors.txt
-          sudo tee /etc/apt/apt.conf.d/80-ci-network >/dev/null <<'EOF'
-          Acquire::Retries "3";
-          Acquire::http::Timeout "30";
-          Acquire::https::Timeout "30";
-          EOF
-
-      - name: Restore export font
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/fashion-ci/fonts
-          key: ubuntu-24.04-noto-cjk-regular-v1
-
-      - name: Install export font
-        timeout-minutes: 5
-        run: |
-          font_cache="$HOME/.cache/fashion-ci/fonts/NotoSansCJK-Regular.ttc"
-          if [ ! -s "$font_cache" ]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-            mkdir -p "$(dirname "$font_cache")"
-            cp "$EXPORT_PDF_FONT_PATH" "$font_cache"
-          fi
-          sudo install -D -m 644 "$font_cache" "$EXPORT_PDF_FONT_PATH"
-          test -s "$EXPORT_PDF_FONT_PATH"
-
-      - name: Resolve Playwright version
-        id: playwright-version
-        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Playwright browser
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ubuntu-24.04-${{ runner.arch }}-playwright-${{ steps.playwright-version.outputs.version }}-headless
-
-      - name: Install Playwright browser
-        timeout-minutes: 10
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install-deps
+      - *configure-mirrors
+      - *restore-font
+      - *install-font
+      - *playwright-version
+      - *restore-browser
+      - *install-browser
 
       - name: Run isolated real application browser flow
         run: pnpm test:e2e:real
@@ -244,3 +253,17 @@ jobs:
             output/playwright/
             output/trial-runtime/*.log
           retention-days: 7
+
+  quality:
+    name: quality + integration + browser contract
+    needs: [core, browser, visual, trial]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all checks and every browser shard to succeed
+        run: |
+          test "${{ needs.core.result }}" = success
+          test "${{ needs.browser.result }}" = success
+          test "${{ needs.visual.result }}" = success
+          test "${{ needs.trial.result }}" = success
