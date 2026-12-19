@@ -1,4 +1,5 @@
 import { prisma, type Prisma } from "@fashion/db";
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 import { WorkflowsService } from "../workflows/workflows.service";
@@ -88,9 +89,11 @@ describe("WorkflowRuntimeService integration", () => {
     });
     const project = user.ownedWorkspaces[0]?.projects[0];
     if (!project) throw new Error("test project missing");
+    const original = Buffer.from("garment-data");
+    const checksum = createHash("sha256").update(original).digest();
     const file = await prisma.fileAsset.create({ data: {
-      ownerId: user.id, originalName: "garment.png", mimeType: "image/png", sizeBytes: 12,
-      sha256: crypto.randomUUID(), objectKey: `workflow-upload-edit/${crypto.randomUUID()}.png`, status: "READY", width: 768, height: 1024,
+      ownerId: user.id, originalName: "garment.png", mimeType: "image/png", sizeBytes: original.length,
+      sha256: checksum.toString("hex"), objectKey: `workflow-upload-edit/${crypto.randomUUID()}.png`, status: "READY", width: 768, height: 1024,
     } });
     const mask = await prisma.fileAsset.create({ data: {
       ownerId: user.id, originalName: "mask.png", mimeType: "image/png", sizeBytes: 12,
@@ -110,7 +113,12 @@ describe("WorkflowRuntimeService integration", () => {
       const task = await prisma.generationTask.findUniqueOrThrow({ where: { id: taskId } });
       return { id: task.id, status: task.status.toLowerCase(), output: task.output, error: null };
     }) };
-    const storage = { createDownloadUrl: vi.fn(async (key: string) => `https://storage.example.test/${key}`) };
+    const storage = {
+      head: vi.fn().mockResolvedValue({
+        contentLength: original.length, contentType: "image/png", checksumSha256: checksum.toString("base64"),
+      }),
+      createDownloadUrl: vi.fn(async (key: string) => `https://storage.example.test/${key}`),
+    };
     const assets = new DesignAssetsService(prisma, storage as never);
     const runtime = new WorkflowRuntimeService(prisma, workflows, generation as never, {} as never, storage as never, assets);
     try {
@@ -129,6 +137,7 @@ describe("WorkflowRuntimeService integration", () => {
         await runtime.execute(user.id, project.id, toolId, { mutationId });
       }
       const imported = await prisma.designAsset.findUniqueOrThrow({ where: { projectId_sourceFileId: { projectId: project.id, sourceFileId: file.id } }, include: { designStep: true } });
+      expect(storage.head).toHaveBeenCalledExactlyOnceWith(file.objectKey);
       expect(imported).toMatchObject({ operation: "IMPORTED", rootAssetId: imported.id });
       expect(imported.designStep?.inputSnapshot).toMatchObject({ sources: [expect.objectContaining({ fileAssetId: file.id, role: "import_source" })] });
       expect(await prisma.designAsset.count({ where: { projectId: project.id, sourceFileId: file.id } })).toBe(1);
