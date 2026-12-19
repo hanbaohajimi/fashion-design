@@ -557,6 +557,7 @@ export function WorkflowAssistantPanel({
       setPreviewReferenceId(null);
       setResultPreview(null);
       setCorrectionError(null);
+      onError(null);
       setLoading(Boolean(id) && !cached);
     },
     [projectId, setNewMessages, starterPrompt],
@@ -1026,10 +1027,12 @@ export function WorkflowAssistantPanel({
       setContextError(null);
       return true;
     } catch (error) {
-      if (activeId.current === conversationId) {
-        const message =
-          error instanceof Error ? error.message : "修改未保存，请重试";
-        setCorrectionError(message);
+      if (activeId.current === conversationId && contextEpoch.current === epoch) {
+        if (change.focusNodeIds !== undefined) {
+          onError(userFacingError(error, "讨论素材保存失败，请重试。"));
+        } else {
+          setCorrectionError(userFacingError(error, "修改未保存，请重试。"));
+        }
         void refreshContext().catch(() => undefined);
       }
       return false;
@@ -1621,7 +1624,17 @@ export function WorkflowAssistantPanel({
                           aria-describedby={`${inputId}-reference-${index}`}
                           disabled={!node}
                           onClick={event => { if (!node || !nodeImageUrl(node) || event.detail === 0 || matchMedia("(hover: none), (pointer: coarse), (max-width: 767px)").matches) setPreviewReferenceId(id); }}
-                          onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); if (!onVisitReference?.(id, draftInstances[id])) setPreviewReferenceId(id); }}
+                          onDoubleClick={async event => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            const trigger = event.currentTarget;
+                            // 定位后可能立即刷新，先完成本机草稿的防抖写入。存储失败仍允许查看引用。
+                            if (onVisitReference && draftScope && !loading && localDraft.ready) {
+                              await localDraft.checkpoint(draftValue, emptyConversationDraft);
+                            }
+                            if (!trigger.isConnected || trigger.closest("[hidden],[inert]") || activeId.current !== conversationId) return;
+                            if (!onVisitReference?.(id, draftInstances[id])) setPreviewReferenceId(id);
+                          }}
                           onContextMenu={event => { event.preventDefault(); setPreviewReferenceId(id); }}
                           onKeyDown={event => {
                             if ((event.key === "Delete" || event.key === "Backspace") && !collaborationReadOnly && !referenceRemovalBusy) {

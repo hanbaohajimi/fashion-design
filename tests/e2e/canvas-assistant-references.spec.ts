@@ -239,11 +239,17 @@ test("缩略图右上角可移除当前对话的讨论素材，保存失败时�
   await firstThumb.hover();
   await page.locator("[data-discussion-references]").screenshot({ path: "output/playwright/canvas-assistant-references/remove-reference.png" });
   await removeFirst.click();
-  await expect(page.getByRole("alert").filter({ hasText: "讨论素材保存失败，请重试。" })).toBeVisible();
+  const failure = page.getByRole("alert").filter({ hasText: "讨论素材保存失败，请重试。" });
+  await expect(failure).toBeVisible();
+  expect(attempts).toBe(1);
+  await expect(removeFirst).toBeEnabled();
+  await expect(removeSecond).toBeEnabled();
   await expect(composer(page)).toHaveValue("对照图2的面料");
   await firstThumb.hover();
   await removeFirst.click();
   await expect(firstThumb).toHaveCount(0);
+  await expect(failure).toHaveCount(0);
+  expect(attempts).toBe(2);
   await expect(composer(page)).toBeFocused();
   await expect(composer(page)).toHaveValue("对照图1的面料");
 
