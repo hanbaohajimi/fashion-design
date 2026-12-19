@@ -20,6 +20,7 @@ import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { studioAssetVisibility } from "../studio/studio-asset-visibility";
 import { copyProjectCanvasMedia } from "../runway/project-canvas-media";
 import { projectCopyContext, projectCopyName } from "./project-copy-metadata";
+import { copyProjectCollections, readProjectCopySource, requiredMappedId } from "./project-copy-data";
 
 export const PROJECTS_DB = Symbol("PROJECTS_DB");
 
@@ -57,6 +58,18 @@ const projectReceipt = {
   ...projectSummary,
   canvasDocument: { select: { objectCount: true, initializedFrom: true } },
 } satisfies Prisma.ProjectInclude;
+
+async function readCopyReceipt(tx: Prisma.TransactionClient, projectId: string) {
+  const project = await tx.project.findUniqueOrThrow({
+    where: { id: projectId },
+    include: { _count: projectReceipt._count, canvasDocument: projectReceipt.canvasDocument },
+  });
+  const designAssets = await tx.designAsset.findMany({
+    ...projectReceipt.designAssets,
+    where: { projectId, ...studioAssetVisibility },
+  });
+  return { ...project, designAssets };
+}
 
 type ProjectOperation = "create" | "duplicate";
 
@@ -291,28 +304,14 @@ export class ProjectsService {
       const duplicated = await this.database.$transaction(async (transaction) => {
           const scope = await this.copyScope(userId, projectId, transaction);
           const existing = await transaction.project.findFirst({
-            include: projectReceipt,
+            select: { id: true, requestFingerprint: true },
             where: { idempotencyKey, wsId: scope.wsId },
           });
           if (existing && (!scope.deletedAt || existing.requestFingerprint != null)) {
-            return confirmProjectReplay(existing, "duplicate", fingerprint);
+            return confirmProjectReplay(await readCopyReceipt(transaction, existing.id), "duplicate", fingerprint);
           }
           if (scope.deletedAt) throw new NotFoundException({ code: "PROJECT_NOT_FOUND", message: "项目不存在" });
-          const source = await transaction.project.findUnique({
-            where: { id: projectId },
-            include: {
-              canvasDocument: true,
-              canvasBindings: true,
-              canvasCreations: { include: { runs: true } },
-              collections: { include: { dna: true, looks: true, similarities: true } },
-              designAssets: { where: studioAssetVisibility },
-              workflowGraph: { include: { nodes: true, edges: true } },
-              designContext: true,
-            },
-          });
-          if (!source || source.deletedAt) {
-            throw new NotFoundException({ code: "PROJECT_NOT_FOUND", message: "项目不存在" });
-          }
+          const source = await readProjectCopySource(transaction, projectId);
           const assetIdMap = new Map(
             source.designAssets.map((asset) => [asset.id, randomUUID()]),
           );
@@ -320,7 +319,7 @@ export class ProjectsService {
           for (const [previous, next] of assetIdMap) {
             ids.set(`source:${previous}`, `source:${next}`);
           }
-          const creations = source.canvasCreations ?? [];
+          const creations = source.canvasCreations;
           for (const creation of creations) {
             const id = randomUUID();
             ids.set(creation.id, id);
@@ -372,79 +371,9 @@ export class ProjectsService {
               }),
             });
           }
-          for (const sourceCollection of source.collections) {
-            const collectionId = requiredMappedId(ids, sourceCollection.id);
-            await transaction.collection.create({
-              data: {
-                heroAssetId: requiredMappedId(
-                  assetIdMap,
-                  sourceCollection.heroAssetId,
-                ),
-                id: collectionId,
-                name: sourceCollection.name,
-                projectId: project.id,
-                sourceGarmentTypeCode: sourceCollection.sourceGarmentTypeCode,
-                sourceGarmentTypeLabel: sourceCollection.sourceGarmentTypeLabel,
-              },
-            });
-            if (sourceCollection.dna) {
-              const dna = sourceCollection.dna;
-              await transaction.collectionDna.create({
-                data: {
-                  collectionId,
-                  extractionStatus: dna.extractionStatus,
-                  // Preserve the designer's edits without inheriting another project's extraction attempt.
-                  extractionPhase: dna.extractionPhase === "manual" ? "manual" : null,
-                  fabrics: dna.fabrics,
-                  fabricsLocked: dna.fabricsLocked,
-                  moodWords: dna.moodWords,
-                  moodWordsLocked: dna.moodWordsLocked,
-                  palette: dna.palette as Prisma.InputJsonValue,
-                  paletteLocked: dna.paletteLocked,
-                  referenceFileIds: dna.referenceFileIds,
-                  signatureDetails: dna.signatureDetails,
-                  silhouettes: dna.silhouettes,
-                  silhouettesLocked: dna.silhouettesLocked,
-                },
-              });
-            }
-            if (sourceCollection.looks.length > 0) {
-              await transaction.collectionLook.createMany({
-                data: sourceCollection.looks.map((look) => ({
-                  // A copy has its own assets and no job for the source analysis.
-                  analysisStatus: !look.isHero && look.designAssetId !== sourceCollection.heroAssetId &&
-                    (look.analysisStatus === "PENDING" || look.analysisStatus === "RUNNING") ? "FAILED" : look.analysisStatus,
-                  collectionId,
-                  designAssetId: requiredMappedId(
-                    assetIdMap,
-                    look.designAssetId,
-                  ),
-                  isHero: look.isHero,
-                  garmentTypeCode: look.garmentTypeCode,
-                  garmentTypeLabel: look.garmentTypeLabel,
-                  ordinal: look.ordinal,
-                  similarityScore: look.similarityScore,
-                  slotKey: look.slotKey,
-                  variationAxis: look.variationAxis,
-                  warningIgnored: look.warningIgnored,
-                })),
-              });
-            }
-            if (sourceCollection.similarities.length > 0) {
-              await transaction.collectionLookSimilarity.createMany({
-                data: sourceCollection.similarities.map((similarity) => {
-                  const pair: [string, string] = [
-                    requiredMappedId(assetIdMap, similarity.leftAssetId),
-                    requiredMappedId(assetIdMap, similarity.rightAssetId),
-                  ];
-                  const [leftAssetId, rightAssetId] = pair.sort();
-                  return { collectionId, leftAssetId, rightAssetId, score: similarity.score };
-                }),
-              });
-            }
-          }
           const collectionIds = new Map(source.collections.map(collection => [collection.id, requiredMappedId(ids, collection.id)]));
           if (collectionIds.size) {
+            await copyProjectCollections(transaction, source, project.id, collectionIds, assetIdMap);
             await copyCurrentPlanningSlots(transaction, source.id, project.id, userId, collectionIds, assetIdMap);
           }
           const completedRunIds = new Set<string>();
@@ -522,10 +451,7 @@ export class ProjectsService {
               data: { projectId: project.id, state: projectCopyContext(source.designContext.state) },
             });
           }
-          return transaction.project.findUniqueOrThrow({
-            where: { id: project.id },
-            include: projectSummary,
-          });
+          return readCopyReceipt(transaction, project.id);
         }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
       return this.projectResponse(duplicated);
     } catch (error) {
@@ -693,17 +619,6 @@ async function copyCurrentPlanningSlots(
     }];
   });
   if (data.length) await transaction.studioDocument.createMany({ data });
-}
-
-function requiredMappedId(
-  idMap: ReadonlyMap<string, string>,
-  sourceId: string,
-): string {
-  const mapped = idMap.get(sourceId);
-  if (!mapped) {
-    throw new Error(`项目复制缺少资产映射: ${sourceId}`);
-  }
-  return mapped;
 }
 
 function remapStructuredValue(

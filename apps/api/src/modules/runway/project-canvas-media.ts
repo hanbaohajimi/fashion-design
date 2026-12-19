@@ -33,16 +33,11 @@ export async function copyProjectCanvasMedia(
     if (mediaUrl === canvasMediaUrl(sourceProjectId, mediaId)) ids.add(mediaId);
   }
   if (ids.size === 0) return ids;
-  const [generated, copied] = await Promise.all([
-    transaction.runwayMedia.findMany({
-      where: { projectId: sourceProjectId, id: { in: [...ids] } },
-      select: { ...snapshotFields, source: true },
-    }),
-    transaction.projectMediaSnapshot.findMany({
-      where: { projectId: sourceProjectId, id: { in: [...ids] } },
-      select: snapshotFields,
-    }),
-  ]);
+  const where = { projectId: sourceProjectId, id: { in: [...ids] } };
+  const generated = await transaction.runwayMedia.findMany({
+    where, select: { ...snapshotFields, source: true },
+  });
+  const copied = await transaction.projectMediaSnapshot.findMany({ where, select: snapshotFields });
   const rows = new Map(copied.filter(playable).map(media => [media.id, media]));
   for (const { source, ...media } of generated) {
     if (playable(media) && !mediaIsInput(source)) rows.set(media.id, media);

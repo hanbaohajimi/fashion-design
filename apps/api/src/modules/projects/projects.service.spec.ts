@@ -397,23 +397,23 @@ describe("ProjectsService ownership and soft deletion", () => {
     const boardElementCreateMany = vi.fn().mockResolvedValue({ count: 1 });
     const boardSnapshotCreate = vi.fn().mockResolvedValue({});
     const transaction = {
-      canvasCreation: { create: vi.fn().mockResolvedValue({}) },
+      canvasCreation: { findMany: vi.fn().mockResolvedValue(source.canvasCreations), create: vi.fn().mockResolvedValue({}) },
       canvasCreationRun: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
-      canvasDocument: { create: vi.fn().mockResolvedValue({}) },
-      canvasObjectBinding: { createMany: vi.fn() },
+      canvasDocument: { findUnique: vi.fn().mockResolvedValue(source.canvasDocument), create: vi.fn().mockResolvedValue({}) },
+      canvasObjectBinding: { findMany: vi.fn().mockResolvedValue(source.canvasBindings), createMany: vi.fn() },
       boardElement: { createMany: boardElementCreateMany },
       boardSnapshot: { create: boardSnapshotCreate },
-      collection: { create: vi.fn() },
-      collectionDna: { create: vi.fn() },
+      collection: { findMany: vi.fn().mockResolvedValue(source.collections), createMany: vi.fn() },
+      collectionDna: { createMany: vi.fn() },
       collectionLook: { createMany: vi.fn() },
       collectionLookSimilarity: { createMany: vi.fn() },
-      designAsset: { createMany: designAssetCreateMany },
+      designAsset: { findMany: vi.fn().mockResolvedValue([{ id: "asset-copy" }]), createMany: designAssetCreateMany },
       $queryRaw: vi.fn().mockResolvedValue([]),
-      workflowGraph: { create: vi.fn() },
+      workflowGraph: { findUnique: vi.fn().mockResolvedValue(source.workflowGraph), create: vi.fn() },
       workflowNode: { createMany: vi.fn() },
-      workflowEdge: { createMany: vi.fn() },
+      workflowEdge: { findMany: vi.fn().mockResolvedValue(source.workflowGraph.edges), createMany: vi.fn() },
       workflowNodeVersion: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn(async ({ data }) => ({ ...data, id: crypto.randomUUID() })), updateMany: vi.fn() },
-      projectDesignContext: { create: vi.fn() },
+      projectDesignContext: { findUnique: vi.fn().mockResolvedValue(source.designContext), create: vi.fn() },
       project: {
         findUnique: vi.fn().mockResolvedValue(source),
         findFirst: vi.fn().mockResolvedValue(null),
@@ -483,14 +483,21 @@ describe("ProjectsService ownership and soft deletion", () => {
     expect(transaction.workflowNodeVersion.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { origin: "project_copy" } }));
     expect(boardElementCreateMany).not.toHaveBeenCalled();
     expect(boardSnapshotCreate).not.toHaveBeenCalled();
+    expect(transaction.canvasCreation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { projectId: "project-a" },
+      select: expect.objectContaining({ runs: expect.objectContaining({ where: { projectId: "project-a" } }) }),
+    }));
+    expect(transaction.collection.createMany).not.toHaveBeenCalled();
   });
 
   it("replays a project copy without loading its graph or canvas snapshot again", async () => {
     const source = { ...projectFixture(), workspace: { ownerId: "user-a" } };
     const transaction = {
+      designAsset: { findMany: vi.fn().mockResolvedValue([]) },
       project: {
         findUnique: vi.fn().mockResolvedValue(source),
         findFirst: vi.fn().mockResolvedValue(projectFixture({ id: "existing-copy" })),
+        findUniqueOrThrow: vi.fn().mockResolvedValue(projectFixture({ id: "existing-copy" })),
       },
     };
     const service = new ProjectsService({
