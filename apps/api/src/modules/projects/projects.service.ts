@@ -242,17 +242,25 @@ export class ProjectsService {
   }
 
   async update(userId: string, projectId: string, input: UpdateProjectInput) {
-    await this.assertOwnership(userId, projectId);
-    const project = await this.database.project.update({
-      where: { id: projectId },
-      include: projectSummary,
-      data: {
-        ...(input.archived === undefined ? {} : { archived: input.archived }),
-        ...(input.name === undefined ? {} : { name: input.name, lastEditedAt: new Date() }),
-      },
-    });
-
-    return toProjectResponse(project);
+    await this.access.require(userId, projectId);
+    try {
+      const project = await this.database.project.update({
+        where: { ...this.access.readableWhere(userId), id: projectId },
+        include: projectSummary,
+        data: {
+          ...(input.archived === undefined ? {} : { archived: input.archived }),
+          ...(input.name === undefined ? {} : { name: input.name, lastEditedAt: new Date() }),
+        },
+      });
+      return toProjectResponse(project);
+    } catch (error) {
+      // Deletion or an ownership change can win the race after the first check.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        await this.access.require(userId, projectId);
+        throw new ConflictException({ code: "PROJECT_CHANGED", message: "项目状态已变化，请刷新后重试" });
+      }
+      throw error;
+    }
   }
 
   async duplicate(userId: string, projectId: string, idempotencyKey: string) {

@@ -1,3 +1,4 @@
+import { Prisma } from "@fashion/db";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 
@@ -211,6 +212,43 @@ describe("ProjectsService ownership and soft deletion", () => {
       service.update("user-a", "project-a", { name: "删除后的项目" }),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(database.project.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { input: { name: "秋季系列" }, deletedAt: now, ownerId: "user-a", status: 404 },
+    { input: { archived: true }, deletedAt: null, ownerId: "user-b", status: 403 },
+  ])("项目在写入前被删除或变更所有者时，更新应返回 $status", async ({ input, deletedAt, ownerId, status }) => {
+    const project = { ...projectFixture(), workspace: { ownerId: "user-a" } };
+    const findUnique = vi.fn().mockResolvedValue(project);
+    const update = vi.fn().mockImplementation(async ({ where }) => {
+      findUnique.mockResolvedValue({ ...project, deletedAt, workspace: { ownerId } });
+      if ((where.deletedAt === null && deletedAt) || (where.workspace && where.workspace.ownerId !== ownerId)) {
+        throw new Prisma.PrismaClientKnownRequestError("No matching project", {
+          clientVersion: "7.9.0",
+          code: "P2025",
+        });
+      }
+      return { ...project, ...input };
+    });
+    const service = new ProjectsService({ project: { findUnique, update } } as never);
+    await expect(service.update("user-a", "project-a", input)).rejects.toMatchObject({ status });
+    expect(update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { id: "project-a", deletedAt: null, workspace: { ownerId: "user-a" } },
+    }));
+  });
+
+  it("仅归档项目时保留编辑时间，数据库异常原样传出", async () => {
+    const project = { ...projectFixture(), workspace: { ownerId: "user-a" }, lastEditedAt: now };
+    const update = vi.fn().mockResolvedValue({ ...project, archived: true });
+    const service = new ProjectsService({
+      project: { findUnique: vi.fn().mockResolvedValue(project), update },
+    } as never);
+    await expect(service.update("user-a", "project-a", { archived: true }))
+      .resolves.toMatchObject({ archived: true, lastEditedAt: now });
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { archived: true } }));
+    const failure = new Error("database unavailable");
+    update.mockRejectedValueOnce(failure);
+    await expect(service.update("user-a", "project-a", { name: "春季外套" })).rejects.toBe(failure);
   });
 
   it("returns the existing project when an idempotency key is retried", async () => {
