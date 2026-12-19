@@ -352,7 +352,15 @@ export class FilesService {
   }
 
   async contentUrl(userId: string, fileId: string) {
-    return this.storage.createDownloadUrl((await this.readyFile(userId, fileId)).objectKey, 300);
+    return this.signDownload((await this.readyFile(userId, fileId)).objectKey, 300);
+  }
+
+  private async signDownload(key: string, seconds: number) {
+    try {
+      return await this.storage.createDownloadUrl(key, seconds);
+    } catch (error) {
+      throw new ServiceUnavailableException("文件暂时无法读取，请稍后重试", { cause: error });
+    }
   }
 
   private async readyFile(userId: string, fileId: string) {
@@ -366,26 +374,27 @@ export class FilesService {
     fileId: string,
     size: "256" | "1024",
   ): Promise<string> {
-    return this.storage.createDownloadUrl(await this.thumbnailKey(userId, fileId, size), 60);
+    return this.signDownload(await this.thumbnailKey(userId, fileId, size), 60);
   }
 
   async inlineImage(userId: string, fileId: string, size?: "256" | "1024", display = false) {
     const key = size ? await this.thumbnailKey(userId, fileId, size) : (await this.readyFile(userId, fileId)).objectKey;
     const result = await readPrivateRaster(this.storage, key, display);
-    if (result.convertedFromHeif) await this.confirmDisplaySource(userId, fileId, key);
+    await this.confirmDisplaySource(userId, fileId, key, size);
     return result;
   }
 
   async displayContent(userId: string, fileId: string) {
     const file = await this.readyFile(userId, fileId);
-    if (!isHeifContentType(file.mimeType)) return this.storage.createDownloadUrl(file.objectKey, 300);
+    if (!isHeifContentType(file.mimeType)) return this.signDownload(file.objectKey, 300);
     const result = await readPrivateRaster(this.storage, file.objectKey, true);
     await this.confirmDisplaySource(userId, fileId, file.objectKey);
     return result;
   }
 
-  private async confirmDisplaySource(userId: string, fileId: string, key: string) {
-    if ((await this.readyFile(userId, fileId)).objectKey !== key) {
+  private async confirmDisplaySource(userId: string, fileId: string, key: string, size?: "256" | "1024") {
+    const currentKey = size ? await this.thumbnailKey(userId, fileId, size) : (await this.readyFile(userId, fileId)).objectKey;
+    if (currentKey !== key) {
       throw new ConflictException("预览期间图源已变化，请重新打开图片");
     }
   }
@@ -394,7 +403,7 @@ export class FilesService {
     const file = await requireProjectFile(this.database, this.access, userId, fileId);
     const objectKey =
       size === "1024" ? file.thumbnail1024Key : file.thumbnail256Key;
-    if (!objectKey) {
+    if (file.status !== FileStatus.READY || !objectKey) {
       throw new NotFoundException({
         code: "THUMBNAIL_NOT_READY",
         message: "缩略图尚未生成",
@@ -478,10 +487,10 @@ export class FilesService {
       name: file.originalName,
       size: file.sizeBytes,
       status: file.status,
-      thumbnail1024Url: file.thumbnail1024Key
+      thumbnail1024Url: file.status === FileStatus.READY && file.thumbnail1024Key
         ? `/api/files/${encodeURIComponent(file.id)}/thumbnail/1024`
         : null,
-      thumbnail256Url: file.thumbnail256Key
+      thumbnail256Url: file.status === FileStatus.READY && file.thumbnail256Key
         ? `/api/files/${encodeURIComponent(file.id)}/thumbnail/256`
         : null,
       width: file.width,

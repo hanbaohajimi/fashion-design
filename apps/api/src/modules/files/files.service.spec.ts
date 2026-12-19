@@ -541,6 +541,52 @@ describe("FilesService", () => {
     ).toBe(false);
   });
 
+  it.each([undefined, "256", "1024"] as const)("内联读取后复核对应的原图或缩略图 %s", async size => {
+    const ready = fileRecord({ status: FileStatus.READY, thumbnail256Key: "small", thumbnail1024Key: "large" });
+    const field = size ? `thumbnail${size}Key` as const : "objectKey";
+    database.fileAsset.findUnique.mockResolvedValue(ready);
+    const image = Buffer.from("picture");
+    storage.head.mockResolvedValue({ contentLength: image.length, contentType: "image/png" });
+    storage.readPrefix.mockResolvedValue(image);
+    await expect(service.inlineImage("user-a", ready.id, size)).resolves.toMatchObject({ body: image });
+    expect(storage.readPrefix).toHaveBeenCalledWith(ready[field], image.length);
+    storage.readPrefix.mockImplementationOnce(async () => {
+      database.fileAsset.findUnique.mockResolvedValue({ ...ready, [field]: "replaced" });
+      return image;
+    });
+    await expect(service.inlineImage("user-a", ready.id, size)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("读取原图期间失去项目引用时不返回已读取的图片", async () => {
+    const ready = fileRecord({ ownerId: "other", status: FileStatus.READY });
+    database.fileAsset.findUnique.mockResolvedValue(ready);
+    database.project.findFirst.mockResolvedValueOnce({ id: "project-a" });
+    storage.readPrefix.mockResolvedValueOnce(Buffer.alloc(input.size));
+    await expect(service.inlineImage("user-a", ready.id)).rejects.toMatchObject({ status: 403 });
+    expect(storage.readPrefix).toHaveBeenCalledOnce();
+  });
+
+  it("失败上传的旧缩略图不会出现在记录里，也不能再签名或读取", async () => {
+    const failed = fileRecord({ status: FileStatus.FAILED, thumbnail256Key: "old/small", thumbnail1024Key: "old/large" });
+    database.fileAsset.findUnique.mockResolvedValue(failed);
+    await expect(service.get("user-a", failed.id)).resolves.toMatchObject({ thumbnail256Url: null, thumbnail1024Url: null });
+    await expect(service.thumbnailUrl("user-a", failed.id, "256")).rejects.toMatchObject({ status: 404 });
+    await expect(service.inlineImage("user-a", failed.id, "1024")).rejects.toMatchObject({ status: 404 });
+    expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+    expect(storage.head).not.toHaveBeenCalled();
+  });
+
+  it("下载签名临时失败时可重试，保留原图和缩略图各自的有效期", async () => {
+    const ready = fileRecord({ status: FileStatus.READY, thumbnail256Key: "small" });
+    database.fileAsset.findUnique.mockResolvedValue(ready);
+    storage.createDownloadUrl.mockRejectedValueOnce(new Error("storage unavailable")).mockResolvedValue("signed");
+    await expect(service.displayContent("user-a", ready.id)).rejects.toMatchObject({ status: 503 });
+    await expect(service.contentUrl("user-a", ready.id)).resolves.toBe("signed");
+    expect(storage.createDownloadUrl).toHaveBeenLastCalledWith(ready.objectKey, 300);
+    await expect(service.thumbnailUrl("user-a", ready.id, "256")).resolves.toBe("signed");
+    expect(storage.createDownloadUrl).toHaveBeenLastCalledWith("small", 60);
+  });
+
   it("用户 A 不能读取用户 B 的文件", async () => {
     database.fileAsset.findUnique.mockResolvedValue(
       fileRecord({ ownerId: "user-b" }),
