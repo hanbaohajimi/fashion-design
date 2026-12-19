@@ -347,7 +347,7 @@ describe("ProjectsService ownership and soft deletion", () => {
         { id: "ref-source", kind: "asset", type: "candidate", title: "结果", payload: { assetId: "asset-source", canvasCreationId: "creation-source", canvasCreationRunId: "run-source", generationTaskId: "old-task", attemptId: "old-attempt", imageUrl: "/api/design-assets/asset-source/content" }, status: "completed", x: 4, y: 5 },
         { id: "running-source", kind: "tool", type: "generate_design", title: "处理中", payload: {}, status: "running", x: 7, y: 8 },
       ], edges: [{ id: "edge-source", sourceNodeId: "tool-source", targetNodeId: "ref-source", sourcePort: "out", targetPort: "source" }] },
-      designContext: { state: { currentObjective: "春季通勤", preferences: [] } },
+      designContext: { state: { currentObjective: "春季通勤", objectiveOrigin: "inferred", preferences: [] } },
       designAssets: [
         {
           archivedAt: null,
@@ -423,6 +423,9 @@ describe("ProjectsService ownership and soft deletion", () => {
     ).resolves.toMatchObject({ assetCount: 1, id: "project-copy" });
 
     const duplicatedAsset = designAssetCreateMany.mock.calls[0]?.[0].data[0];
+    expect(transaction.projectDesignContext.create).toHaveBeenCalledWith({
+      data: { projectId: "project-copy", state: expect.objectContaining({ currentObjective: "春季通勤", objectiveOrigin: "inferred" }) },
+    });
     expect(duplicatedAsset.id).not.toBe("asset-source");
     expect(duplicatedAsset.projectId).toBe("project-copy");
     expect(duplicatedAsset.rootAssetId).toBe(duplicatedAsset.id);

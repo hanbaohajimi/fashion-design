@@ -18,6 +18,7 @@ import {
 
 import { ProjectAccessPolicy } from "../studio/project-access.policy";
 import { copyProjectCanvasMedia } from "../runway/project-canvas-media";
+import { projectCopyContext, projectCopyName } from "./project-copy-metadata";
 
 export const PROJECTS_DB = Symbol("PROJECTS_DB");
 
@@ -316,7 +317,7 @@ export class ProjectsService {
               coverAssetId: remappedCoverAssetId,
               idempotencyKey,
               requestFingerprint: fingerprint,
-              name: `${source.name} 副本`.slice(0, 80),
+              name: projectCopyName(source.name),
               wsId: source.wsId,
               workflowAgentVersion: source.workflowAgentVersion,
             },
@@ -496,13 +497,9 @@ export class ProjectsService {
           }));
           if (bindings.length) await transaction.canvasObjectBinding.createMany({ data: bindings });
           if (source.designContext) {
-            const state = source.designContext.state as Record<string, Prisma.JsonValue>;
-            const objective = Array.isArray(state.objectiveSourceNodeIds) && state.objectiveSourceNodeIds.length
-              ? null : state.currentObjective ?? null;
-            await transaction.projectDesignContext.create({ data: { projectId: project.id, state: {
-              version: "project-design-context/1", initialObjective: objective, currentObjective: objective,
-              objectiveOrigin: objective ? "explicit" : null, objectiveSourceMessageId: null, objectiveSourceNodeIds: [], objectiveSourceQuote: null, requirements: [], preferences: [],
-            } } });
+            await transaction.projectDesignContext.create({
+              data: { projectId: project.id, state: projectCopyContext(source.designContext.state) },
+            });
           }
           return transaction.project.findUniqueOrThrow({
             where: { id: project.id },
