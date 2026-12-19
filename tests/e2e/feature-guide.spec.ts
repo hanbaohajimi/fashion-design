@@ -422,11 +422,17 @@ test("完成同类页面指引后，切换项目不会重新自动介绍", async
     coverAssetId: null, coverUrl: null, createdAt: "2026-10-20T02:00:00.000Z", updatedAt: "2026-10-20T02:00:00.000Z",
   } }));
   await page.route("**/api/projects/second/studio", route => route.fulfill({ json: workspaceFixture() }));
+  await page.route("**/api/projects/second/runway/capabilities", route => route.fulfill({ json: {
+    enabled: true, workerOnline: true, mode: "live", canEdit: true,
+    capabilities: { llm: true, image: true, video: true, music: true },
+  } }));
+  await page.route("**/api/projects/second/runway/shows?**", route => route.fulfill({ json: { items: [], nextCursor: null } }));
   await page.goto(`/${PROJECT}/studio?tab=runway`);
   await openGuide(page);
   await finishGuide(page);
   await page.goto("/second/studio?tab=runway");
   await expect(page.locator('[data-guide-page="studio"][data-guide-ready="true"]')).toBeVisible();
+  await expect(page.getByRole("heading", { name: "新建服装秀", exact: true })).toBeVisible();
   await page.waitForTimeout(1000);
   await expect(guide(page)).toBeHidden();
 
