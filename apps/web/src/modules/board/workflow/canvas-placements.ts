@@ -30,6 +30,49 @@ export function visibleGeneratedFilePlacements(editor: Editor, graph: WorkflowGr
 export function fitCanvasContents(editor: Editor, options?: Parameters<Editor["zoomToBounds"]>[1]) {
   const bounds = visibleCanvasBounds(editor);
   if (bounds) editor.zoomToBounds(bounds, { ...options, targetZoom: 1, inset: Math.min(240, editor.getViewportScreenBounds().w * 0.3) });
+  return bounds;
+}
+
+/** Only an unpositioned first view can move to make room for a floating assistant. */
+export function initializeCanvasView(editor: Editor, personal: CanvasCamera | null, hasSession: boolean) {
+  if (personal) {
+    editor.setCamera(personal);
+    return;
+  }
+  if (hasSession) return;
+  const bounds = fitCanvasContents(editor);
+  if (!bounds || bounds.w <= 0) return;
+  const assistant = editor.getContainer()
+    .closest('[data-assistant-window="floating"]')
+    ?.querySelector('dialog[data-floating="true"][open]')
+    ?.getBoundingClientRect();
+  const viewport = editor.getViewportScreenBounds();
+  if (!assistant || !assistant.width || !assistant.height || !usableViewport(viewport)) return;
+
+  // zoomToBounds centers the visible shapes. Include the titles above their geometry.
+  const gap = 32;
+  const zoom = editor.getZoomLevel();
+  const left = assistant.left - viewport.x;
+  const right = viewport.x + viewport.w - assistant.right;
+  const room = Math.max(left, right);
+  const verticalMargin = (viewport.h - bounds.h * zoom) / 2;
+  if (room >= (viewport.w + bounds.w * zoom) / 2 + gap ||
+      assistant.bottom <= viewport.y + verticalMargin - gap ||
+      assistant.top >= viewport.y + viewport.h - verticalMargin + gap ||
+      room <= 2 * gap) return;
+
+  // Prefer panning. If the free strip is too narrow, keep at least 80% of the
+  // ordinary fit and let the window overlap rather than shrinking to a sliver.
+  const minimum = (editor.getCameraOptions().zoomSteps[0] ?? 0) * editor.getBaseZoom();
+  const z = Math.min(zoom, Math.max(minimum, zoom * 0.8, (room - 2 * gap) / bounds.w));
+  const offset = Math.max(room / 2, gap + bounds.w * z / 2);
+  if (offset >= viewport.w / 2) return;
+  const centerX = left >= right ? offset : viewport.w - offset;
+  editor.setCamera({
+    x: centerX / z - bounds.center.x,
+    y: viewport.h / (2 * z) - bounds.center.y,
+    z,
+  });
 }
 
 /** Containers expand only for an explicit selection, never into design relations. */

@@ -82,6 +82,7 @@ import { MAX_ASSISTANT_REFERENCES, resolveReferenceInstances, type CanvasDraftSe
 import {
   centerCameraForViewport,
   fitCanvasContents,
+  initializeCanvasView,
   placementNodeId,
   readCanvasCamera,
   selectedMaterialShapes,
@@ -169,7 +170,7 @@ const canvasUiOverrides: TLUiOverrides = {
     delete available["remove-frame"];
     delete available["fit-frame-to-content"];
     const fit = available["zoom-to-fit"];
-    if (fit) available["zoom-to-fit"] = { ...fit, onSelect: () => fitCanvasContents(editor) };
+    if (fit) available["zoom-to-fit"] = { ...fit, onSelect: () => { fitCanvasContents(editor); } };
     return available;
   },
 };
@@ -1115,16 +1116,10 @@ function WorkspaceDocument(props: Props) {
     void Promise.resolve().then(() => active ? loadDocument() : null)
       .then((data) => {
         if (!active || !data) return;
-        project(data, live.current.graph, document.current === null);
+        const firstLoad = document.current === null;
+        project(data, live.current.graph, firstLoad);
         setReady(true);
-        const savedCamera = readPersonalCamera(cameraKey, editor);
-        if (savedCamera) editor.setCamera(savedCamera);
-        else if (
-          !data.snapshot.session &&
-          editor.getCurrentPageShapes().length
-        ) {
-          fitCanvasContents(editor);
-        }
+        if (firstLoad) initializeCanvasView(editor, readPersonalCamera(cameraKey, editor), Boolean(data.snapshot.session));
       })
       .catch(() => {
         if (active) setLoadFailed(true);
