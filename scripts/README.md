@@ -30,8 +30,8 @@
 | `capture-ui-audit.mjs`、`create-ui-comparison.mjs`、`export-design-system.mjs` | 界面检查、前后对照与运行时设计变量导出 |
 | `manual/archive/render-painting-loaders.mjs` | 已退役的绘画等待媒体制作工具，仅输出到 `output/painting-loaders-archive/` |
 | `verify-file-pipeline.ts` | 文件直传和缩略图链路验收 |
-| `verify-workflow-pipeline.ts` | 通过当前画布创作验证生成、原图修改、重复请求与版本恢复。参数和环境见[项目 README](../README.md) |
-| `verify-workflow-assistant.ts` | 以已有图片验证助手引用、对话历史和项目目标继承。参数和环境见[项目 README](../README.md) |
+| `verify-workflow-pipeline.ts` | 通过当前画布创作验证生成、原图修改、重复请求与版本恢复。参数和环境见[真实模型验证](../doc/development/local-setup.md#真实模型验证) |
+| `verify-workflow-assistant.ts` | 以已有图片验证助手引用、对话历史和项目目标继承。参数和环境见[真实模型验证](../doc/development/local-setup.md#真实模型验证) |
 | `evaluate-workflow-fig8.ts`、`verify-trial-image-model.mjs`、`review-generation-crash-worker.ts` | 专项评估与诊断，按脚本说明显式运行 |
 | `trial-ai-server.mjs` | 试用模拟服务 |
 

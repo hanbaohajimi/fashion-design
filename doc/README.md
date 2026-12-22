@@ -1,5 +1,7 @@
 # 文档目录
 
+[项目首页](../README.md) · [《幕间蓝调》创作实录、手绘稿与提示词](demos/intermission-blue/README.md) · [本地启动与排障](development/local-setup.md)
+
 已清理的旧入口和当前保留的依赖见[旧版系统清理与留存](history/旧版系统留存清单-2026-11-21.md)。
 
 2026-11-21 的权限、依赖和流程修复，以及隔离环境真实 API 结果，见[全系统审核与真实 API 验收](history/全系统审核与真实API验收-2026-11-21.md)。
@@ -116,7 +118,8 @@
 
 | 资料 | 用途 |
 | --- | --- |
-| [项目 README](../README.md) | 本地启动、功能入口、升级和常用命令 |
+| [项目 README](../README.md) | 从手绘、局部改款到虚拟试衣、服装秀与系列款册的案例展示 |
+| [本地开发指南](development/local-setup.md) | Windows 一键启动、手动配置、模型开通、常见问题与升级 |
 | [Agent 架构](architecture/AGENT_ARCHITECTURE.md) | 当前设计协作框架、领域边界与实现依据 |
 | [本机工作区草稿](architecture/local-workspace-drafts.md) | 本机恢复、冲突、副本与账号隔离边界 |
 | [项目任务与助手取消](architecture/project-tasks.md) | 聚合接口、权限、取消竞态与部署顺序 |
@@ -135,7 +138,7 @@
 | --- | --- |
 | [architecture/](architecture/) | Agent 架构，以及[交互开发线与白板功能迁移](architecture/interaction-lines-and-migration.md)记录；后者核查日期为 2026-10-23 |
 | [product/](product/) | MVP Word 方案和 2026-08-02 面料库/趋势方案，作为产品演进参考 |
-| [demos/](demos/) | 三份演示视频拍摄流程书，保留可交付的原始 Word 文件 |
+| [demos/](demos/) | 《幕间蓝调》短片、画布、款册及三份演示视频拍摄流程书 |
 | [plans/](plans/README.md) | 2026-10-25 Web 审查、七项优化计划及[实施记录](plans/IMPLEMENTATION.md)；实施状态以各文件注明的基线为准 |
 | [history/](history/) | 各轮视觉、流程和稳定性实施记录，以及[本次目录整理记录](history/仓库目录整理-2026-10-25.md) |
 | [impeccable/](impeccable/) | 设计契约、方向比较、已归档基线和验收记录；[森织品牌验收](impeccable/森织品牌接入验收.md)为 2026-10-25 的检查结果 |
@@ -144,6 +147,7 @@
 
 ### 产品方案与演示文件
 
+- [《幕间蓝调》创作案例](demos/intermission-blue/README.md) · [92 秒中文实录](demos/intermission-blue/atelier.mp4?raw=1) · [系列款册 PDF](demos/intermission-blue/lookbook.pdf)
 - [AI 服装设计平台 MVP 方案](product/AI服装设计平台MVP方案.docx)
 - [面料库与趋势分析阶段方案](product/AI服装设计平台_面料库与趋势分析方案.md)
 - [演示 01：从一张面料图片入手](demos/演示视频01_从一张面料图片入手_拍摄流程书.docx)
@@ -151,6 +155,8 @@
 - [演示 03：从多参考图入手](demos/演示视频03_从多参考图入手_拍摄流程书.docx)
 
 ## 文件放置规则
+
+2026-12-22，根目录 `README.md` 的开发说明、迁移与验收记录完整迁至[旧版 README](history/README-2026-12-22.md)。现行启动、升级和检查步骤见[本地开发指南](development/local-setup.md)。
 
 正式文档按用途放入上述目录，图片与离线预览跟随对应资料。实施记录保留日期和验证边界；新增通用规范应从本页链接，不在仓库根目录继续堆放总结。
 
