@@ -57,6 +57,7 @@ export function CanvasWelcome({
 }) {
   const pointer = useRef("mouse");
   const welcome = useRef<HTMLElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const assistant = useAssistantWindow();
   const floatingSurface = assistant?.floatingSurface;
   const actionLabel = (label: string) =>
@@ -66,16 +67,20 @@ export function CanvasWelcome({
   // board. The assistant can keep a saved position on either side after resize.
   useLayoutEffect(() => {
     const frame = welcome.current;
+    const controls = content.current;
     const dialog = floatingSurface?.current;
-    if (!frame || !dialog) return;
+    if (!frame || !controls || !dialog) return;
     const place = () => {
       if (!dialog.open || dialog.hasAttribute("data-adjusting")) return;
       const board = frame.getBoundingClientRect();
       const panel = dialog.getBoundingClientRect();
       const left = Math.max(0, panel.left - board.left - 12);
       const right = Math.max(0, board.right - panel.right - 12);
-      frame.style.paddingLeft = right > left ? `${board.width - right}px` : "";
-      frame.style.paddingRight = right > left ? "" : `${board.width - left}px`;
+      // Reserve the available width for container queries in a single step.
+      // Only the controls' translation interpolates between the two centres.
+      const inset = Math.max(0, (board.width - Math.max(left, right)) / 2);
+      frame.style.paddingInline = `${inset}px`;
+      controls.style.transform = `translateX(${right > left ? inset : -inset}px)`;
     };
     place();
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
@@ -85,8 +90,8 @@ export function CanvasWelcome({
     return () => {
       resize?.disconnect();
       move.disconnect();
-      frame.style.paddingLeft = "";
-      frame.style.paddingRight = "";
+      frame.style.paddingInline = "";
+      controls.style.transform = "";
     };
   }, [floatingSurface]);
 
@@ -96,7 +101,7 @@ export function CanvasWelcome({
       className={styles.welcome}
       aria-label="开始创作"
     >
-      <div className={styles.content}>
+      <div ref={content} className={styles.content}>
         <PatternStudy />
         <h2>
           {!canEdit

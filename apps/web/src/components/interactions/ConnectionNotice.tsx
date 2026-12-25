@@ -9,7 +9,7 @@ export function ConnectionNotice() {
   const ref = useRef<HTMLSpanElement>(null);
   const presence = useAnimatedPresence<HTMLSpanElement>(state !== null, ref, {
     enter: { opacity: 0, transform: "translateY(-4px)" },
-    enterToken: "--motion-menu-enter", exitToken: "--motion-menu-enter", enterMs: 300, exitMs: 300,
+    enterToken: "--motion-menu-enter", exitToken: "--motion-menu-exit", enterMs: 180, exitMs: 120,
   });
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;

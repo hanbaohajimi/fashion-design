@@ -1373,6 +1373,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
             aria-label="设计助手"
             className={`${styles.sidebar} ${controls.controlSurface}`}
             hidden={!sidebarOpen}
+            inert={!sidebarOpen}
           >
             <div className={styles.assistantMount}>
               <WorkflowAssistantPanel

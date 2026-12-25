@@ -26,11 +26,13 @@ interface EntryActions {
   create: (destination?: ProjectDestination) => Promise<void>;
   start: (shortcut: HomeShortcut) => Promise<void>;
   creating: boolean;
+  pending: CreationIntent | null;
 }
 const EntryContext = createContext<EntryActions>({
   create: async () => undefined,
   start: async () => undefined,
   creating: false,
+  pending: null,
 });
 export const useProjectEntry = () => useContext(EntryContext);
 
@@ -57,7 +59,8 @@ function ProjectEntrySession({
 }) {
   const router = useGuardedRouter();
   const mutation = useCreateProject();
-  const [creating, setCreating] = useState(false);
+  const [pending, setPending] = useState<CreationIntent | null>(null);
+  const creating = pending !== null;
   const [error, setError] = useState<string | null>(null);
   const lock = useRef(false);
   const alive = useRef(true);
@@ -73,7 +76,7 @@ function ProjectEntrySession({
     if (lock.current || !accountId) return;
     lock.current = true;
     intent.current = next;
-    setCreating(true);
+    setPending(next);
     setError(null);
     // 此提供者跨页面保留。原入口的回执不能打断用户后来打开的页面。
     const origin = window.location.pathname + window.location.search;
@@ -129,7 +132,7 @@ function ProjectEntrySession({
         );
     } finally {
       lock.current = false;
-      if (alive.current) setCreating(false);
+      if (alive.current) setPending(null);
     }
   };
   return (
@@ -138,6 +141,7 @@ function ProjectEntrySession({
         create: (destination = "canvas") => runCreate({ destination }),
         start: (shortcut) => runCreate({ shortcut }),
         creating,
+        pending,
       }}
     >
       {children}

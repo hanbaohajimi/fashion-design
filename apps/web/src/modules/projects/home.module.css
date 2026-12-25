@@ -23,6 +23,7 @@
   color: var(--color-ink);
   text-align: start;
   cursor: pointer;
+  transition: opacity var(--t-state);
 }
 .createCanvas::before,
 .projectCover[data-empty]::before {
@@ -187,7 +188,7 @@
   color: var(--color-ink);
   text-align: start;
   cursor: pointer;
-  transition: border-color var(--t-state), background-color var(--t-state);
+  transition: border-color var(--t-state), background-color var(--t-state), opacity var(--t-state);
 }
 .shortcutIcon {
   display: grid;
@@ -225,7 +226,14 @@
 }
 .shortcut > svg { color: var(--color-ink-tertiary); }
 .shortcut:has(button:disabled),
-.createCanvas:disabled { cursor: progress; opacity: .65; }
+.createCanvas:disabled { cursor: progress; }
+.shortcut:has(button:disabled:not([aria-busy="true"])),
+.createCanvas:disabled:not([aria-busy="true"]) { opacity: .65; }
+.shortcut:has(button[aria-busy="true"]) {
+  background: var(--color-action-subtle);
+  border-color: var(--color-study-outline);
+}
+.shortcut:has(button[aria-busy="true"]) .shortcutCopy { color: var(--color-action); }
 .recent {
   margin-top: clamp(24px, 2.15vw, 36px);
   container-type: inline-size;
@@ -297,6 +305,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: color var(--t-state);
 }
 .projectInfo time {
   flex: none;
@@ -346,11 +355,17 @@
 .page :focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; }
 .shortcut .shortcutCopy button:focus-visible { outline: none; }
 .shortcut:has(button:focus-visible) { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; }
+.shortcut:has(button:is(:focus-visible, [aria-busy="true"])) .shortcutIcon {
+  background: var(--color-selection-bg);
+  color: var(--color-action);
+}
+.project:focus-visible strong { color: var(--color-action); }
+.project:focus-visible .projectCover::after { border-color: var(--color-study-outline); }
 @media (hover: hover) and (pointer: fine) {
   .createCanvas:hover:enabled .createMark { background: var(--color-primary-fill-hover); }
   .createCanvas:active:enabled .createMark { background: var(--color-primary-fill-active); }
-  .project:hover strong { color: var(--color-action); }
-  .project:hover .projectCover::after,
+  a.project:hover strong { color: var(--color-action); }
+  a.project:hover .projectCover::after,
   .shortcut:has(button:hover:enabled) { border-color: var(--color-study-outline); }
   .shortcut:has(button:active:enabled) { background: var(--color-action-subtle); }
   .shortcut:has(button:hover:enabled) .shortcutIcon {
@@ -359,18 +374,56 @@
   }
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .createMark {
+    transition: background-color var(--t-state), transform var(--motion-lift) var(--ease-enter);
+  }
+  .createMark > svg,
   .studyCard,
   .swatches,
-  .studyModel,
-  .shortcut > svg,
-  .sectionHeading a svg {
-    transition: transform 220ms var(--ease-enter);
+  .thread,
+  .studyModel {
+    transition: transform var(--motion-page-enter) var(--ease-enter);
   }
-  .createCanvas:hover:enabled .studyCard { transform: translate(-5px, -2px) rotate(-9deg); }
-  .createCanvas:hover:enabled .swatches { transform: translate(4px, 3px) rotate(4deg); }
-  .createCanvas:hover:enabled .studyModel { transform: translateX(4px) rotate(1deg); }
-  .shortcut:has(button:hover:enabled) > svg,
-  .sectionHeading a:hover svg { transform: translateX(3px); }
+  .createCanvas:enabled:hover:not(:focus-visible) .createMark { transform: translateY(-2px); }
+  .createCanvas:enabled:hover:not(:focus-visible) .createMark > svg { transform: rotate(90deg); }
+  .createCanvas:enabled:hover:not(:focus-visible) .studyCard { transform: translate(-10px, -2px) rotate(-10deg); }
+  .createCanvas:enabled:hover:not(:focus-visible) .swatches {
+    transform: translate(-3px, 4px) rotate(-1deg);
+    transition-delay: var(--motion-stagger-step);
+  }
+  .createCanvas:enabled:hover:not(:focus-visible) .thread {
+    transform: translate(4px, -2px) rotate(-4deg);
+    transition-delay: var(--motion-stagger-step);
+  }
+  .createCanvas:enabled:hover:not(:focus-visible) .studyModel {
+    transform: translate(8px, -2px) rotate(0deg);
+    transition-delay: calc(2 * var(--motion-stagger-step));
+  }
+  .createCanvas:enabled:hover:active:not(:focus-visible) .createMark {
+    transform: scale(.97);
+    transition-duration: var(--motion-press);
+  }
+  .shortcutIcon {
+    transition: background-color var(--t-state), color var(--t-state), transform var(--motion-lift) var(--ease-enter);
+  }
+  .shortcutIcon > svg,
+  .shortcut > svg,
+  .sectionHeading a svg,
+  .projectCover { transition: transform var(--motion-lift) var(--ease-enter); }
+  .shortcut:has(button[data-tool="fitting-room"]) .shortcutIcon > svg { transform-origin: 50% 25%; }
+  .shortcut:has(button[data-tool="fitting-room"]:hover:enabled:not(:focus-visible)) .shortcutIcon > svg { transform: rotate(-10deg); }
+  .shortcut:has(button[data-tool="runway"]:hover:enabled:not(:focus-visible)) .shortcutIcon > svg { transform: translateY(-2px); }
+  .shortcut:has(button:hover:enabled:not(:focus-visible)) > svg,
+  .sectionHeading a:hover:not(:focus-visible) svg { transform: translateX(3px); }
+  .shortcut:has(button:hover:active:enabled:not(:focus-visible)) .shortcutIcon {
+    transform: scale(.94);
+    transition-duration: var(--motion-press);
+  }
+  a.project:hover:not(:focus-visible) .projectCover { transform: translateY(-2px); }
+  a.project:hover:active:not(:focus-visible) .projectCover {
+    transform: scale(.985);
+    transition-duration: var(--motion-press);
+  }
 }
 @media (max-width: 1100px) {
   .study { right: 1%; }

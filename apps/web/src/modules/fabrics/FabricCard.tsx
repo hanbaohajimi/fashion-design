@@ -305,7 +305,7 @@ export function FabricCard({
     new Date(updatedFabric.updatedAt) >= new Date(sourceFabric.updatedAt)
       ? updatedFabric
       : sourceFabric;
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogPhase, setDialogPhase] = useState<"closed" | "open" | "closing">("closed");
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -324,7 +324,11 @@ export function FabricCard({
     setEditing(false);
     setEditTagText(fabric.tags.join("、"));
     setEditDetails(createFabricDetailsDraft(fabric.details));
-    setDialogOpen(true);
+    setDialogPhase("open");
+  };
+
+  const closeManager = (): void => {
+    if (!saving) setDialogPhase("closing");
   };
 
   const beginDrag = (event: ReactDragEvent<HTMLElement>): void => {
@@ -377,7 +381,7 @@ export function FabricCard({
     setSaving(true);
     try {
       await deleteFabric(fabric.id);
-      setDialogOpen(false);
+      setDialogPhase("closing");
       onChanged?.(fabric.id, null);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : "面料删除失败");
@@ -467,17 +471,21 @@ export function FabricCard({
       {onCompare && <button type="button" className={compareStyles.pick} aria-label={`对比选项：${label}`}
         aria-pressed={compared} disabled={compareFull && !compared}
         onClick={() => onCompare(fabric)}>
-        <span className={compareStyles.check} aria-hidden="true">{compared ? "✓" : ""}</span>
+        <span className={compareStyles.check} aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="m3 8 3.5 3.5L13 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
         <span className={compareStyles.pickLabel}>{label}</span>
       </button>}
-      {dialogOpen ? (
+      {dialogPhase !== "closed" ? (
         <Dialog
+          open={dialogPhase === "open"}
           busy={saving}
           label={manageable ? "管理或删除面料" : "面料档案"}
           className={styles.fabricDialog}
-          onClose={() => {
-            if (!saving) setDialogOpen(false);
-          }}
+          onClose={closeManager}
+          onAfterClose={() => setDialogPhase("closed")}
         >
           <header>
             <h2>{manageable ? "管理面料" : "面料档案"}</h2>
@@ -485,7 +493,7 @@ export function FabricCard({
               label="关闭"
               variant="ghost"
               disabled={saving}
-              onClick={() => setDialogOpen(false)}
+              onClick={closeManager}
               type="button"
             >
               <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">

@@ -131,10 +131,12 @@
   background: var(--surface-3);
   color: var(--color-action);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .entry,
-  .icon {
-    transition: color var(--t-state), background-color var(--t-state);
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .entry:enabled:hover:not(:focus-visible),
+  .entry:enabled:hover:not(:focus-visible) .icon {
+    transition:
+      color var(--motion-press) var(--ease-snappy),
+      background-color var(--motion-press) var(--ease-snappy);
   }
 }
 .entry:disabled {

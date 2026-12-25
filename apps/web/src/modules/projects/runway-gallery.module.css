@@ -280,23 +280,26 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .deck .pill, .deck .piece, .deck .catalogTab, .cursor i, .deck .close, .playback button, .viewSwitch button, .receiptSwitch button, .paperAction, .lineNumber {
-    transition: background-color .18s, border-color .18s, color .18s, transform .23s var(--runway-ease);
+    transition: background-color var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast),
+      transform .18s var(--runway-ease), scale var(--motion-press) var(--ease-enter);
   }
-  .deck[data-view="grid"] .lift { transition: opacity .18s; }
-  .deck .piece:active, .playback button:active, .viewSwitch button:active { scale: .97; }
-  .caption h2, .deck .piece { animation: arrive .55s var(--runway-ease) both; }
-  .deck .piece { animation-delay: calc(var(--order) * 65ms); }
-  .receipt { animation: print 1.05s steps(18,end) .12s backwards; }
-  .pin > span { animation: pin-in .45s var(--runway-ease) calc(.45s + var(--order) * .1s) backwards; }
-  .detailHead { animation: arrive .48s var(--runway-ease) .1s backwards; }
-  .gridName { animation: caption-in .45s ease .45s backwards; }
-  .catalog[open] { animation: catalog-in .45s var(--runway-ease); }
-  .openLook i { transition: transform .25s var(--runway-ease); }
+  .deck[data-view="grid"] .lift { transition: opacity var(--duration-fast); }
+  .deck .piece:active, .playback button:active, .viewSwitch button:active, .receiptSwitch button:active { scale: .97; }
+  .deck[data-enter="true"] .caption h2, .deck[data-enter="true"] .piece { animation: arrive .22s var(--runway-ease) backwards; }
+  .deck[data-enter="true"] .piece { animation-delay: calc(var(--order) * 28ms); }
+  .deck[data-enter="true"] .receipt { animation: print .42s steps(24,end) 32ms backwards; }
+  .deck[data-enter="true"] .pin { animation: pin-in .17s var(--runway-ease) calc(.16s + var(--order) * 35ms) backwards; }
+  .deck[data-enter="true"] .detailHead { animation: arrive .24s var(--runway-ease) backwards; }
+  .deck[data-enter="true"] .gridName { animation: caption-in .12s ease var(--caption-delay, 0ms) backwards; }
+  .catalog[open][data-instant="false"] { animation: catalog-in .28s var(--runway-ease); }
+  .openLook i { transition: transform .2s var(--runway-ease); }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .openLook:hover i { transform: rotate(90deg); }
 }
-@keyframes arrive { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes print { from { transform: translateY(-104%); } to { transform: none; } }
-@keyframes pin-in { from { opacity: 0; transform: scale(.65); } to { opacity: 1; transform: none; } }
+@keyframes pin-in { from { visibility: hidden; opacity: 0; } to { visibility: visible; opacity: 1; } }
 @keyframes caption-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes catalog-in { from { transform: translateX(-100%); } to { transform: none; } }
 @media (max-width: 1100px) {

@@ -61,7 +61,10 @@ describe("CanvasWelcome", () => {
     dialog.open = true;
     const measure = vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(new DOMRect(580, 16, 400, 440));
     rerender(welcome({ ...controls, floatingSurface: { current: dialog } }));
-    expect(frame.style.paddingRight).toBe("420px");
+    const content = screen.getByRole("heading").parentElement;
+    if (!content) throw new Error("未找到画布起步区");
+    expect(frame.style.paddingInline).toBe("210px");
+    expect(content.style.transform).toBe("translateX(-210px)");
 
     measure.mockClear().mockReturnValue(new DOMRect(20, 16, 400, 440));
     dialog.setAttribute("data-adjusting", "");
@@ -69,9 +72,12 @@ describe("CanvasWelcome", () => {
     await Promise.resolve();
     expect(measure).not.toHaveBeenCalled();
     dialog.removeAttribute("data-adjusting");
-    await waitFor(() => expect(frame.style.paddingLeft).toBe("420px"));
-    expect(frame.style.paddingRight).toBe("");
+    await waitFor(() => expect(content.style.transform).toBe("translateX(210px)"));
+    expect(frame.style.paddingInline).toBe("210px");
 
+    rerender(welcome(controls));
+    expect(frame.style.paddingInline).toBe("");
+    expect(content.style.transform).toBe("");
     unmount();
     expect(disconnect).toHaveBeenCalledOnce();
     measure.mockClear();

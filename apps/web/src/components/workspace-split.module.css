@@ -40,15 +40,16 @@
   padding: 0;
   border: 0;
   border-radius: 16px;
-  background: var(--surface-2);
+  background: transparent;
   color: var(--color-ink);
-  /* The floating window reserves a 16px gutter inside its clipping host. */
-  box-shadow: 0 1px 3px rgba(24, 29, 36, 0.06), 0 8px 20px -12px rgba(24, 29, 36, 0.16);
   overflow: visible;
   z-index: 30;
 }
 .overlay[data-floating="true"][open] { display: flex !important; }
-.overlay[data-floating="true"]:not([open]) { display: none !important; }
+.overlay[data-floating="true"]:not([open]) {
+  display: none !important;
+  pointer-events: none;
+}
 .overlay[data-floating="true"] > aside {
   position: relative !important;
   inset: auto !important;
@@ -56,8 +57,36 @@
   height: 100% !important;
   margin: 0 !important;
   border: 0 !important;
-  box-shadow: none !important;
+  /* Keep the shadow on the moving surface, within the 16px canvas gutter. */
+  box-shadow: 0 1px 3px rgba(24, 29, 36, 0.06), 0 8px 20px -12px rgba(24, 29, 36, 0.16) !important;
   border-radius: inherit;
+}
+
+/* The board measures the dialog to position the welcome and composer. Keep
+   that rectangle stable even when the visible card is still opening. */
+@media (prefers-reduced-motion: no-preference) {
+  .overlay[data-floating="true"] {
+    transition: display var(--motion-page-exit) allow-discrete;
+  }
+  .overlay[data-floating="true"] > aside {
+    transform-origin: center bottom;
+    transition-property: opacity, transform, display;
+    transition-duration: var(--motion-page-enter);
+    transition-timing-function: var(--ease-enter);
+    transition-behavior: allow-discrete;
+  }
+  .overlay[data-floating="true"] > aside[hidden] {
+    opacity: 0;
+    transform: translateY(6px) scale(.98);
+    transition-duration: var(--motion-page-exit);
+  }
+  @starting-style {
+    .overlay[data-floating="true"][open] > aside {
+      opacity: 0;
+      transform: translateY(6px) scale(.98);
+    }
+  }
+  .overlay[data-floating="true"][data-adjusting] > aside { transition: none; }
 }
 .overlay[data-adjusting] { user-select: none; }
 .root[data-assistant-window="mobile"] .overlay > aside {

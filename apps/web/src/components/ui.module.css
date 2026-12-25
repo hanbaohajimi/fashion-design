@@ -76,10 +76,13 @@
   border-color: var(--color-disabled-border);
   cursor: not-allowed;
 }
-.button:active:is(:enabled, :any-link) {
-  transform: translateY(0.5px) scale(0.985);
-  transition-duration: var(--motion-press, 90ms);
-  transition-timing-function: var(--ease-snappy);
+/* Spring and magnetic buttons already move their inner visual. */
+@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
+  .button:active:is(:enabled, :any-link):not(:focus-visible, [data-interaction="spring"], [data-interaction="magnetic"]) {
+    transform: translateY(0.5px) scale(0.985);
+    transition-duration: var(--motion-press);
+    transition-timing-function: var(--ease-snappy);
+  }
 }
 .button[data-interaction="ripple"][data-variant="primary"] {
   --interaction-ripple-ink: rgb(255 255 255 / 24%);
@@ -700,8 +703,23 @@ textarea.input {
   }
   opacity: var(--sheet-dim, 1);
 }
-.dialog[data-phase="opening"]::backdrop { animation: backdrop-in var(--motion-dialog-enter) var(--ease-enter) both; }
-.dialog[data-phase="closing"]::backdrop { animation: backdrop-in var(--motion-dialog-exit) var(--ease-exit) reverse both; }
+/* A transition reverses from the current dim level if the dialog changes direction. */
+@media (prefers-reduced-motion: no-preference) {
+  .dialog[data-phase="opening"]::backdrop {
+    transition: opacity var(--motion-dialog-enter) var(--ease-enter);
+  }
+  .dialog[data-phase="closing"]::backdrop {
+    opacity: 0;
+    transition: opacity var(--motion-dialog-exit) var(--ease-exit);
+  }
+  .dialog[data-variant="sheet"][data-phase="opening"]::backdrop { transition-duration: var(--motion-sheet-enter); }
+  .dialog[data-variant="sheet"][data-phase="closing"]::backdrop { transition-duration: var(--motion-sheet-exit); }
+  .dialog[data-variant="navigation"][data-phase="opening"]::backdrop { transition-duration: var(--motion-navigation-enter); }
+  .dialog[data-variant="navigation"][data-phase="closing"]::backdrop { transition-duration: var(--motion-navigation-exit); }
+  @starting-style {
+    .dialog[open]::backdrop { opacity: 0; }
+  }
+}
 .dialog[data-variant="sheet"] {
   margin: auto auto 0;
   width: min(100% - 16px, 640px);
@@ -724,12 +742,15 @@ textarea.input {
   box-shadow: none;
   overflow: hidden;
 }
-.dialog[data-variant="guide"]::backdrop { background: transparent; animation: none; }
-@keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+.dialog[data-variant="guide"]::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .feedbackLabel { transition: none; }
-  .feedbackSpinner, .feedbackCheck, .skeletonGroup > .skeletonSweep, .tabPanel[data-enter],
-  .dialog[data-phase]::backdrop { animation: none; }
+  .feedbackSpinner, .feedbackCheck, .skeletonGroup > .skeletonSweep, .tabPanel[data-enter] { animation: none; }
   .skeletonGroup > .skeletonSweep { display: none; }
 }
 @media (forced-colors: active) {
@@ -770,9 +791,6 @@ textarea.input {
   .menu summary,
   .menu button {
     transition: none;
-  }
-  .button:active:enabled {
-    transform: none;
   }
 }
 

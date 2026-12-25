@@ -58,6 +58,9 @@ export function useAnimatedPresence<T extends HTMLElement>(open: boolean, ref: R
     stopObserving = observeMotionCancellation(finish);
     return () => { epoch.current = sequence + 1; next.onfinish = null; stopObserving(); };
   }, [open, present, ref]);
-  useLayoutEffect(() => () => { animation.current?.cancel(); }, []);
+  useLayoutEffect(() => () => {
+    animation.current?.cancel();
+    animation.current = null;
+  }, []);
   return { present, phase };
 }

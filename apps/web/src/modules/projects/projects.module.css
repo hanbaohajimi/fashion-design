@@ -26,6 +26,9 @@
   border-radius: var(--radius-control);
   background: var(--color-selection-bg);
 }
+.statusFilters button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--color-navigation-border);
+}
 .statusFilters:has(> span[aria-hidden="true"]) button[aria-pressed="true"] {
   background: transparent;
 }
@@ -123,6 +126,19 @@
 }
 .projectCard:has(.projectOpen:is(:hover, :focus-visible)) .projectCover::after {
   border-color: var(--color-study-outline);
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  /* Position changes belong to the outer card. Keep the link hit area and menu still. */
+  .library[data-project-view="grid"] .projectCover {
+    transition: transform var(--motion-lift) var(--ease-enter);
+  }
+  .library[data-project-view="grid"] .projectCard:has(.projectOpen:hover:not(:focus-visible)) .projectCover {
+    transform: translateY(-2px);
+  }
+  .library[data-project-view="grid"] .projectCard:has(.projectOpen:hover:active:not(:focus-visible)) .projectCover {
+    transform: scale(.985);
+    transition-duration: var(--motion-press);
+  }
 }
 .cardBody {
   min-width: 0;

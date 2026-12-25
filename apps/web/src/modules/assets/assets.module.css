@@ -37,6 +37,7 @@
   min-width: 0;
 }
 .openAsset {
+  position: relative;
   display: block;
   width: 100%;
   padding: 0;
@@ -48,19 +49,29 @@
   text-align: start;
   cursor: pointer;
 }
+.openAsset::before,
 .preview {
   width: 100%;
   aspect-ratio: 3 / 4;
+  border-radius: var(--radius-workspace-card);
+}
+.openAsset::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  box-shadow: var(--shadow-card-hover);
+  opacity: 0;
+  pointer-events: none;
+}
+.preview {
   position: relative;
   display: grid;
   place-items: center;
   padding: 0;
   overflow: hidden;
   border: 0;
-  border-radius: var(--radius-workspace-card);
   background: var(--image-stage-background);
   color: var(--color-ink-secondary);
-  transition: box-shadow var(--t-state);
 }
 .preview::after {
   content: "";
@@ -91,10 +102,10 @@
   color: var(--color-ink);
   box-shadow: var(--shadow-card-rest);
   opacity: 0;
-  transition: opacity var(--t-state);
 }
 .openAsset:focus-visible .expandIcon {
   opacity: 1;
+  transition: none;
 }
 .typeBadge,
 .expiredBadge {
@@ -426,11 +437,12 @@
     background: var(--color-surface);
     color: var(--color-ink);
   }
-  .openAsset:hover .expandIcon {
+  .openAsset:hover .expandIcon,
+  .openAsset:hover::before {
     opacity: 1;
   }
-  .openAsset:hover .preview {
-    box-shadow: var(--shadow-card-hover);
+  .openAsset:active::before {
+    opacity: .45;
   }
   .openAsset:hover .preview::after {
     border-color: var(--color-selection-border);
@@ -442,6 +454,28 @@
     color: var(--color-action);
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .openAsset::before,
+  .preview,
+  .expandIcon {
+    transition: transform var(--motion-lift) var(--ease-enter), opacity var(--t-state);
+  }
+  .expandIcon {
+    transform: translate(-3px, 3px) scale(.94);
+  }
+  .openAsset:is(:hover, :focus-visible) .expandIcon {
+    transform: none;
+  }
+  .openAsset:hover:not(:focus-visible)::before,
+  .openAsset:hover:not(:focus-visible) .preview {
+    transform: translateY(-2px);
+  }
+  .openAsset:active:not(:focus-visible)::before,
+  .openAsset:active:not(:focus-visible) .preview {
+    transform: scale(.985);
+    transition-duration: var(--motion-press);
   }
 }
 @media (max-width: 1150px) {

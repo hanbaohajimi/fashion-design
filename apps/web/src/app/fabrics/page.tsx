@@ -23,6 +23,7 @@ import { FabricUploadPanel } from "../../modules/fabrics/FabricCard";
 import { FabricStructuredFilters } from "../../modules/fabrics/FabricStructuredFilters";
 import { FabricToolIcon } from "../../modules/fabrics/FabricToolIcon";
 import { FabricComparison, MAX_COMPARED_FABRICS } from "../../modules/fabrics/FabricComparison";
+import { useComparisonMotion } from "../../modules/fabrics/use-comparison-motion";
 import { fabricFilterHref, readFabricFilters } from "../../modules/fabrics/fabric-filters";
 import type {
   Fabric,
@@ -72,6 +73,7 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
   const [adding, setAdding] = useState<string | null>(null);
   const [addFeedback, setAddFeedback] = useState<{ id: string; error: string | null } | null>(null);
   const [compared, setCompared] = useState<Fabric[] | null>(null);
+  const { list: fabricList, capture: capturePositions } = useComparisonMotion(compared !== null);
   const toggleComparison = (fabric: Fabric) => setCompared(current => {
     if (!current) return current;
     if (current.some(item => item.id === fabric.id)) return current.filter(item => item.id !== fabric.id);
@@ -215,7 +217,10 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
           </details>
           <FabricStructuredFilters activeQuery={filters} onApply={specs => updateFilters({ specs })} />
           <Button className={toolbar.action} data-fabric-compare-mode aria-pressed={compared !== null}
-            onClick={() => setCompared(current => current ? null : [])}>
+            onClick={(event) => {
+              if (event.detail > 0) capturePositions();
+              setCompared(current => current ? null : []);
+            }}>
             <FabricToolIcon name="compare" />
             {compared ? "退出对比" : "对比面料"}
           </Button>
@@ -237,7 +242,7 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
           </Notice>
         ) : null}
         <div className={styles.libraryBody}>
-          <section className={styles.archivePanel} aria-label="面料列表">
+          <section ref={fabricList} className={styles.archivePanel} aria-label="面料列表">
             {fabrics.isLoading && !fabrics.items.length ? (
               <div
                 aria-label="正在读取面料档案"

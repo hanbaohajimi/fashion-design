@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { AppHeader } from "../../components/AppHeader";
+import { StatusMark } from "../../components/StatusMark";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import controls from "../../components/ui.module.css";
 import pageStyles from "../../components/workspace-page.module.css";
@@ -73,6 +74,9 @@ export function WorkspaceHome() {
       </main>
     );
   if (!session) return <PublicLanding />;
+  const { pending } = entry;
+  const creatingCanvas = pending && "destination" in pending && pending.destination === "canvas";
+  const creatingShortcut = pending && "shortcut" in pending ? pending.shortcut : null;
   const projects =
     query.data?.pages
       .flatMap((page) => page.items)
@@ -92,12 +96,17 @@ export function WorkspaceHome() {
           className={styles.createCanvas}
           data-guide="home-create"
           disabled={entry.creating}
-          aria-busy={entry.creating}
+          aria-busy={creatingCanvas || undefined}
           onClick={() => void entry.create()}
         >
           <span className={styles.createCopy}>
-            <strong>{entry.creating ? "正在创建项目…" : "新建项目创作"}</strong>
-            <span className={styles.createMark}><WorkspaceToolIcon name="plus" size={17} />打开空白画布</span>
+            <strong>{creatingCanvas ? "正在创建项目…" : "新建项目创作"}</strong>
+            <span className={styles.createMark}>
+              {creatingCanvas
+                ? <StatusMark status="running" size={17} decorative />
+                : <WorkspaceToolIcon name="plus" size={17} />}
+              打开空白画布
+            </span>
           </span>
           <ShirtStudy />
         </button>
@@ -109,7 +118,9 @@ export function WorkspaceHome() {
           {HOME_SHORTCUTS.map((tool) => (
             <div key={tool.value} className={styles.shortcut}>
               <span className={styles.shortcutIcon}>
-                <WorkspaceToolIcon name={tool.value} size={26} />
+                {creatingShortcut === tool.value
+                  ? <StatusMark status="running" size={26} decorative />
+                  : <WorkspaceToolIcon name={tool.value} size={26} />}
               </span>
               <span className={styles.shortcutCopy}>
                 <button
@@ -117,15 +128,17 @@ export function WorkspaceHome() {
                   data-tool={tool.value}
                   aria-describedby={`home-${tool.value}-hint`}
                   disabled={entry.creating}
-                  aria-busy={entry.creating || undefined}
+                  aria-busy={creatingShortcut === tool.value || undefined}
                   onClick={() => void entry.start(tool.value)}
                 >
                   {tool.label}
                 </button>
-                <span id={`home-${tool.value}-hint`}>
-                  {tool.value === "fitting-room"
-                    ? "搭配单品，预览试穿效果"
-                    : "选择造型，编排走秀分镜"}
+                <span id={`home-${tool.value}-hint`} role="status">
+                  {creatingShortcut === tool.value
+                    ? "正在创建项目…"
+                    : tool.value === "fitting-room"
+                      ? "搭配单品，预览试穿效果"
+                      : "选择造型，编排走秀分镜"}
                 </span>
               </span>
               <WorkspaceToolIcon name="arrow" size={20} />

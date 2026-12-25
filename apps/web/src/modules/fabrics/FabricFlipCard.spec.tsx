@@ -1,16 +1,23 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { animate, type MotionValue } from "motion/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FabricCard } from "./FabricCard";
 import type { Fabric } from "./fabric-types";
+
+vi.mock("motion/react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("motion/react")>();
+  return { ...actual, animate: vi.fn(actual.animate) };
+});
 
 const fabric: Fabric = {
   id: "fabric-flip",
@@ -37,17 +44,17 @@ const fabric: Fabric = {
   },
 };
 
+let preference: EventTarget & { matches: boolean };
+beforeEach(() => {
+  preference = Object.assign(new EventTarget(), {
+    matches: true,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  });
+  vi.stubGlobal("matchMedia", () => preference);
+});
+
 beforeAll(() => {
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn(() => ({
-      matches: true,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })),
-  );
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute("open", "");
   };
@@ -56,7 +63,11 @@ beforeAll(() => {
   };
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("面料库双面卡片", () => {
   it("正面只有图片，翻面后展示真实规格并将焦点移到当前面", () => {
@@ -124,6 +135,70 @@ describe("面料库双面卡片", () => {
         hidden: true,
       }),
     ).toBeTruthy();
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("系统偏好切换后沿用当前卡片，减弱动态立即结束正在进行的翻面", () => {
+    const spring = vi.mocked(animate).mockClear();
+    render(<FabricCard fabric={fabric} />);
+    const front = screen.getByRole("button", { name: "查看面料规格：棉麻斜纹" });
+    fireEvent.click(front);
+    expect(spring).not.toHaveBeenCalled();
+    preference.matches = false;
+    preference.dispatchEvent(new Event("change"));
+    fireEvent.click(screen.getByRole("button", { name: "返回面料图片：棉麻斜纹" }));
+    expect(spring).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), 0, expect.objectContaining({ stiffness: 170, damping: 20 }),
+    );
+    const turn = spring.mock.calls[0]?.[0] as MotionValue<number>;
+    preference.matches = true;
+    act(() => { preference.dispatchEvent(new Event("change")); });
+    expect(turn.get()).toBe(0);
+    fireEvent.click(front);
+    expect(turn.get()).toBe(180);
+    expect(spring).toHaveBeenCalledTimes(1);
+  });
+
+  it("档案退出期间保留原内容，完成后卸载并还焦给当前卡片", () => {
+    preference.matches = false;
+    const animations: { onfinish: (() => void) | null }[] = [];
+    vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) {
+      this.open = true;
+      this.animate = () => {
+        const animation = { onfinish: null, cancel: vi.fn() };
+        animations.push(animation);
+        return animation as unknown as Animation;
+      };
+    });
+    render(<FabricCard fabric={fabric} flipped />);
+    const trigger = screen.getByRole("button", { name: "完整档案：棉麻斜纹" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    act(() => animations.at(-1)?.onfinish?.());
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+    expect(dialog.dataset.phase).toBe("closing");
+    expect(dialog.isConnected).toBe(true);
+    act(() => animations.at(-1)?.onfinish?.());
+    expect(dialog.isConnected).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("勾选面料独立于翻面，满额时只允许移除已选项", () => {
+    const onCompare = vi.fn();
+    const { rerender } = render(<FabricCard fabric={fabric} onCompare={onCompare} />);
+    const pick = screen.getByRole("button", { name: "对比选项：棉麻斜纹" });
+    fireEvent.click(pick);
+    expect(onCompare).toHaveBeenCalledExactlyOnceWith(fabric);
+    rerender(<FabricCard fabric={fabric} onCompare={onCompare} compared compareFull />);
+    expect(pick.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(pick);
+    rerender(<FabricCard fabric={fabric} onCompare={onCompare} compareFull />);
+    expect(pick.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(pick);
+    expect(onCompare).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "查看面料规格：棉麻斜纹" })).toBeTruthy();
   });
 
   it("没有规格或图片加载失败时仍能查看背面，不推测面料物性", () => {

@@ -26,8 +26,8 @@ export function useSlidingIndicator(value: string, enabled: boolean) {
       prior.current = next;
       line.style.width = `${next.width}px`;
       line.style.transform = `translateX(${next.left}px)`;
-      const duration = motionTime("--motion-indicator", 350);
-      if (animate && old && next.width > 0 && duration && line.animate) {
+      const duration = animate && old && !button.matches(":focus-visible") ? motionTime("--motion-indicator", 220) : 0;
+      if (old && next.width > 0 && duration && line.animate) {
         const right = next.left > old.left;
         animation = line.animate([0, .37, .6, 1].map(progress => {
           const lead = Math.min(1, progress / .6);

@@ -449,7 +449,8 @@ export function ChoiceSelect({
         label={accessibleLabel ?? "选择选项"}
         onClose={close}
         id={`${id}-popup`}
-        motionVariant={motionVariant === "glide" && instantPopup ? "instant" : motionVariant}
+        motionVariant={motionVariant}
+        instant={instantPopup}
         className={[motionVariant === "glide" && styles.glidePopup, surface === "glass" && styles.glassPopup].filter(Boolean).join(" ")}
       >
         <div

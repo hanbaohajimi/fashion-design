@@ -9,6 +9,7 @@ import { WorkspaceToolIcon } from "../../projects/WorkspaceToolIcon";
 import type { CanvasCreationModule } from "@fashion/shared";
 import { WorkspaceIcon, type AssistantIconName } from "./WorkspaceIcon";
 import { CanvasPanelHeader } from "./CanvasPanelHeader";
+import { WorkflowDialog } from "./WorkflowDialog";
 import styles from "./creation-catalog-panel.module.css";
 
 const objectEntry = {
@@ -57,16 +58,7 @@ function searchRank(entry: CatalogEntry, query: string) {
   return query.split(/\s+/u).every(term => keywords.includes(term)) ? 3 : -1;
 }
 
-export function CreationCatalogPanel({
-  search,
-  recent,
-  editable,
-  onSearch,
-  onClose,
-  onOpen,
-  onOpenObjects,
-  projectFunctions = [],
-}: {
+interface CatalogProps {
   search: string;
   recent: readonly string[];
   editable: boolean;
@@ -75,7 +67,37 @@ export function CreationCatalogPanel({
   onOpen: (id: string) => void;
   onOpenObjects: () => void;
   projectFunctions?: readonly CanvasProjectFunction[];
-}) {
+}
+
+// Only a dismissal waits for the exit. Selecting a tool unmounts the catalog
+// immediately so the next panel owns focus and Escape from its first frame.
+export function CreationCatalogPanel({ onClose, ...props }: CatalogProps) {
+  const [open, setOpen] = useState(true);
+  const dismiss = () => setOpen(false);
+  return (
+    <WorkflowDialog
+      open={open}
+      label="全部功能模块"
+      className={styles.dialog}
+      returnFocusSelector='[data-guide="workspace-functions"]'
+      onClose={dismiss}
+      onAfterClose={onClose}
+    >
+      <CatalogContents {...props} onClose={dismiss} />
+    </WorkflowDialog>
+  );
+}
+
+function CatalogContents({
+  search,
+  recent,
+  editable,
+  onSearch,
+  onClose,
+  onOpen,
+  onOpenObjects,
+  projectFunctions = [],
+}: CatalogProps) {
   const entries: CatalogEntry[] = [...creationCatalog, ...projectFunctions, objectEntry];
   const id = useId();
   const searchInput = useRef<HTMLInputElement>(null);

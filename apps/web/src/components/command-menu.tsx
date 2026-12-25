@@ -76,6 +76,7 @@ export function Menu({
   const fromEnd = useRef(false);
   const id = useId();
   const [open, setOpen] = useState(false);
+  const [instant, setInstant] = useState(false);
   const [session, setSession] = useState<PopupSession | null>(null);
   const [query, setQuery] = useState("");
   useImperativeHandle(triggerRef, () => anchor.current as HTMLElement, []);
@@ -101,9 +102,10 @@ export function Menu({
     },
     [session],
   );
-  const show = (end = false) => {
+  const show = (keyboard: boolean, end = false) => {
     if (!anchor.current || disabled) return;
     fromEnd.current = end;
+    setInstant(keyboard);
     setQuery("");
     setSession(
       popupSession(
@@ -166,13 +168,13 @@ export function Menu({
       onClick={(event) => {
         event.preventDefault();
         if (open) close(true);
-        else show();
+        else show(event.detail === 0);
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
-          show(event.key === "ArrowUp");
+          show(true, event.key === "ArrowUp");
         }
         if (event.key === "Escape" && open) {
           event.preventDefault();
@@ -194,6 +196,7 @@ export function Menu({
         label={label}
         id={`${id}-popup`}
         align={align}
+        instant={instant}
         className={popupClassName ?? ""}
         onClose={close}
       >

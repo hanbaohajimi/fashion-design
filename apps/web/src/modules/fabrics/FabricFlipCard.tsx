@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  animate,
-  motion,
-  useMotionValue,
-  useReducedMotion,
-} from "motion/react";
+import { animate, motion, useMotionValue } from "motion/react";
 import {
   useEffect,
   useId,
@@ -17,7 +12,7 @@ import {
   type PointerEvent,
 } from "react";
 
-import { observeMotionCancellation } from "../../components/interactions/motion-policy";
+import { observeMotionCancellation, reducedMotion } from "../../components/interactions/motion-policy";
 import { ImagePreview } from "../../components/ui";
 import type { Fabric } from "./fabric-types";
 import styles from "./fabric-flip-card.module.css";
@@ -47,7 +42,6 @@ export function FabricFlipCard({
 }: FabricFlipCardProps) {
   const [innerFlipped, setInnerFlipped] = useState(false);
   const shown = flipped ?? innerFlipped;
-  const reduce = useReducedMotion();
   const turn = useMotionValue(shown ? 180 : 0);
   const frontTrigger = useRef<HTMLButtonElement>(null);
   const backTrigger = useRef<HTMLButtonElement>(null);
@@ -82,25 +76,28 @@ export function FabricFlipCard({
 
   useEffect(() => {
     const target = shown ? 180 : 0;
-    const animation =
-      reduce || document.hidden
-        ? null
-        : animate(turn, target, {
-            type: "spring",
-            stiffness: 170,
-            damping: 20,
-            restDelta: 0.05,
-          });
-    if (!animation) turn.jump(target);
-    const stop = observeMotionCancellation(() => {
-      animation?.stop();
+    // Restored virtual cells already face the right way. Observe only active turns.
+    if (turn.get() === target) return;
+    if (document.hidden || reducedMotion()) {
+      turn.jump(target);
+      return;
+    }
+    const animation = animate(turn, target, {
+      type: "spring",
+      stiffness: 170,
+      damping: 20,
+      restDelta: 0.05,
+    });
+    const unobserve = observeMotionCancellation(() => {
+      animation.stop();
       turn.jump(target);
     });
+    void animation.finished.then(unobserve, unobserve);
     return () => {
-      stop();
-      animation?.stop();
+      unobserve();
+      animation.stop();
     };
-  }, [reduce, shown, turn]);
+  }, [shown, turn]);
 
   useLayoutEffect(() => {
     if (!restoreFocus.current) return;
@@ -145,7 +142,6 @@ export function FabricFlipCard({
     <div
       className={styles.stage}
       data-flipped={shown}
-      data-reduced={Boolean(reduce)}
       data-has-add={Boolean(onAdd)}
       data-guide="fabrics-preview"
       onPointerDownCapture={beginPress}

@@ -23,6 +23,18 @@
   max-width: 100%;
   color: var(--color-action);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .content {
+    transition: transform var(--motion-page-enter) var(--ease-drawer);
+  }
+  .mark > g {
+    transition: translate var(--motion-material) var(--ease-enter);
+  }
+  @starting-style {
+    .mark > g:first-child { translate: 24px 0; }
+    .mark > g:nth-child(2) { translate: -24px 0; }
+  }
+}
 .content h2 {
   margin: 0;
   color: var(--color-ink);

@@ -197,6 +197,73 @@ it("locks a sheet drag to its initiating primary pointer", () => {
   expect(close).toHaveBeenCalledOnce();
 });
 
+it("opens all commands together from their trigger and skips motion for keyboard input", () => {
+  render(<Menu label="项目菜单" align="start"><button>打开</button><button>重命名</button></Menu>);
+  const trigger = screen.getByRole("button", { name: "项目菜单" });
+  fireEvent.keyDown(trigger, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(screen.getByText("重命名"));
+  expect(animations).toHaveLength(0);
+  fireEvent.keyDown(screen.getByText("重命名"), { key: "Escape" });
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger, { detail: 1 });
+  const popup = screen.getByRole("group", { name: "项目菜单选项" }).closest<HTMLElement>("[data-popup-kind]");
+  expect(popup?.style.transformOrigin).toBe("top left");
+  expect(animations).toHaveLength(1);
+  expect(vi.mocked(HTMLElement.prototype.animate).mock.calls[0]?.[1]).toMatchObject({ duration: 180 });
+});
+
+it("reverses a menu from the current presentation, including after its portal unmounts", () => {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.popupKind ? new DOMRect(0, 0, 184, 114) : original.call(this);
+  });
+  render(<Menu label="操作"><button>归档</button></Menu>);
+  const trigger = screen.getByText("操作");
+  fireEvent.click(trigger, { detail: 1 });
+  const halfway = () => {
+    const active = animations.at(-1);
+    if (!active) throw new Error("未启动菜单动效");
+    Object.assign(active, { effect: { getComputedTiming: () => ({ progress: .5 }) } });
+  };
+  halfway();
+  fireEvent.click(trigger, { detail: 1 });
+  const calls = vi.mocked(HTMLElement.prototype.animate).mock.calls;
+  expect(calls[1]?.[1]).toMatchObject({ duration: 60 });
+  expect(calls[1]?.[0]).toEqual([
+    { opacity: .5, transform: "translateY(-3px) scale(0.99)" },
+    { opacity: 0, transform: "translateY(-6px) scale(0.98)" },
+  ]);
+  halfway();
+  fireEvent.click(trigger, { detail: 1 });
+  expect(calls[2]?.[1]).toMatchObject({ duration: 135 });
+  expect(document.querySelector('[data-popup-kind][aria-hidden="true"]')).toBeNull();
+  expect(screen.getByRole("button", { name: "归档" })).toBe(document.activeElement);
+});
+
+it("releases motion observers and the exit copy when a mounted menu settles", () => {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.popupKind ? new DOMRect(0, 0, 184, 114) : original.call(this);
+  });
+  render(<Menu label="项目操作"><button>归档项目</button></Menu>);
+  const trigger = screen.getByRole("button", { name: "项目操作" });
+  const idle = preferences.size;
+  fireEvent.click(trigger, { detail: 1 });
+  expect(preferences.size).toBe(idle + 1);
+  act(() => animations.at(-1)?.onfinish?.());
+  expect(preferences.size).toBe(idle);
+  const action = screen.getByRole("button", { name: "归档项目" });
+  expect(action).toBe(document.activeElement);
+  fireEvent.keyDown(action, { key: "Escape" });
+  const copy = document.querySelector<HTMLElement>('[data-popup-kind][aria-hidden="true"]');
+  expect(copy?.inert).toBe(true);
+  expect(preferences.size).toBe(idle + 1);
+  act(() => animations.at(-1)?.onfinish?.());
+  expect(copy?.isConnected).toBe(false);
+  expect(preferences.size).toBe(idle);
+  expect(trigger).toBe(document.activeElement);
+});
+
 it("exits a repositioned portal menu at its current bounds inside the native modal", () => {
   render(<Dialog label="菜单宿主" onClose={() => {}}><Menu label="操作" portal><button>归档</button></Menu></Dialog>);
   const trigger = screen.getByText("操作");
@@ -206,7 +273,7 @@ it("exits a repositioned portal menu at its current bounds inside the native mod
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return this.getAttribute("aria-label") === "操作选项" ? new DOMRect(0, 0, 200, 100) : original.call(this);
   });
-  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  fireEvent.click(trigger, { detail: 1 });
   const menu = screen.getByRole("group", { name: "操作选项" });
   top = 720;
   fireEvent.scroll(window);

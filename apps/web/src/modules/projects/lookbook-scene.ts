@@ -2,6 +2,14 @@ import { looks, wrapLook } from "./lookbook-data";
 
 export type RunwayView = "ring" | "grid" | "focus";
 
+const enterEase = "cubic-bezier(.16,1,.3,1)";
+const ringFrequency = 14; // Critically damped, in radians per second.
+const gridTiming = {
+  enter: { duration: 540, step: 42 },
+  leave: { duration: 460, step: 32 },
+  reverse: { duration: 340, step: 16 },
+};
+
 // Every pose uses the same origin at the soles. The same DOM figure travels
 // through the ring, contact sheet and close-up, including a reversed transition.
 export function createLookbookScene(stage: HTMLElement) {
@@ -12,12 +20,14 @@ export function createLookbookScene(stage: HTMLElement) {
   let base = 1;
   let unit = 1;
   let view: RunwayView = "ring";
+  let fromGrid = false;
   let current = 0;
   let position = preference.matches ? 0 : -.9;
   let goal = 0;
   let velocity = 0;
   let raf = 0;
   let previous = 0;
+  let dragging = false;
   let visible = true;
   let transitions: Animation[] = [];
   const distance = (from: number, to: number) =>
@@ -26,11 +36,12 @@ export function createLookbookScene(stage: HTMLElement) {
   function pose(index: number) {
     const dimension = (x: number, y: number, scale: number, blur = 0, opacity = 1) =>
       ({ x, y, scale, blur, opacity });
-    if (view === "grid") {
+    if (view === "grid" || (view === "focus" && fromGrid && index !== current)) {
       const top = 80 * unit;
       const row = (height - top - 96 * unit) / 3;
       return dimension(width * ((index % 3) + .5) / 3, top + row * (Math.floor(index / 3) + 1) - 32 * unit,
-        Math.max(42, Math.min(row - 40 * unit, width / 3 * 7 / 4 * .92)) / base);
+        Math.max(42, Math.min(row - 40 * unit, width / 3 * 7 / 4 * .92)) / base,
+        0, view === "focus" ? 0 : 1);
     }
     if (view === "focus" && index === current) {
       const stacked = width <= 620;
@@ -70,9 +81,27 @@ export function createLookbookScene(stage: HTMLElement) {
     });
   }
 
+  function capture() {
+    return figures.map((figure) => {
+      const css = getComputedStyle(figure);
+      return { figure, from: { transform: css.transform, filter: css.filter, opacity: css.opacity } };
+    });
+  }
+
+  const transitioning = () => transitions.some((animation) => animation.playState === "running");
+
   function cancelTransitions() {
     transitions.forEach((animation) => animation.cancel());
     transitions = [];
+  }
+
+  function resumeRing() {
+    if (!transitioning()) return;
+    const before = capture();
+    cancelTransitions();
+    // The implicit end frame follows the live ring as the user drags or steps.
+    transitions = before.map(({ figure, from }) =>
+      figure.animate([from, {}], { duration: 180, easing: enterEase }));
   }
 
   function stopSpring() {
@@ -83,19 +112,25 @@ export function createLookbookScene(stage: HTMLElement) {
 
   function snap() {
     stopSpring();
+    dragging = false;
     position = goal;
     velocity = 0;
     draw();
   }
 
   function tick(time: number) {
+    if (dragging) {
+      raf = 0;
+      draw();
+      return;
+    }
     const dt = Math.min((time - (previous || time - 16)) / 1000, .034) / 3;
     previous = time;
     for (let i = 0; i < 3; i++) {
-      velocity += ((goal - position) * 95 - 2 * Math.sqrt(95) * velocity) * dt;
+      velocity += ((goal - position) * ringFrequency ** 2 - 2 * ringFrequency * velocity) * dt;
       position += velocity * dt;
     }
-    if (Math.abs(goal - position) < .0005 && Math.abs(velocity) < .0005) return snap();
+    if (Math.abs(goal - position) < .0005 && Math.abs(velocity) < .01) return snap();
     draw();
     raf = requestAnimationFrame(tick);
   }
@@ -104,26 +139,31 @@ export function createLookbookScene(stage: HTMLElement) {
     const old = view;
     const changing = next !== old;
     const animate = !instant && !preference.matches && visible && !document.hidden;
-    const before = changing && animate ? figures.map((node) => {
-      const css = getComputedStyle(node);
-      return { figure: node, from: { transform: css.transform, filter: css.filter, opacity: css.opacity } };
-    }) : [];
-    if (changing || transitions.length) cancelTransitions();
+    if (!changing && animate && !dragging && current === index && position === goal) return;
+    const reversing = transitioning();
+    const before = changing && animate ? capture() : [];
+    if (changing && next === "focus") fromGrid = old === "grid";
     view = next;
     current = index;
     goal = position + distance(position, index);
     if (!changing && next === "ring" && animate) {
+      if (!dragging) resumeRing();
+      dragging = false;
       if (!raf) raf = requestAnimationFrame(tick);
       return;
     }
+    cancelTransitions();
     snap();
     if (!before.length) return;
     const gridSwitch = (old === "grid" || next === "grid") && old !== "focus" && next !== "focus";
+    const timing = gridTiming[reversing ? "reverse" : next === "grid" ? "enter" : "leave"];
     transitions = before.map(({ figure, from }, i) => {
-      const delay = gridSwitch ? Math.round(Math.abs(distance(index, i))) * (next === "grid" ? 115 : 80) : 0;
+      const delay = gridSwitch ? Math.round(Math.abs(distance(index, i))) * timing.step : 0;
+      const duration = gridSwitch ? timing.duration : i === index ? 460 : 200;
+      if (next === "grid") figure.style.setProperty("--caption-delay", `${delay + duration - 100}ms`);
       return figure.animate([from, { transform: figure.style.transform, opacity: figure.style.opacity, filter: figure.style.filter }], {
-        delay, fill: "backwards", duration: gridSwitch ? 890 : (i === index ? 820 : 320),
-        easing: gridSwitch ? "cubic-bezier(.7,0,.15,1)" : "cubic-bezier(.16,1,.3,1)",
+        delay, fill: "backwards", duration,
+        easing: gridSwitch ? "cubic-bezier(.45,0,.18,1)" : enterEase,
       });
     });
   }
@@ -156,11 +196,12 @@ export function createLookbookScene(stage: HTMLElement) {
     show,
     read: () => position,
     drag(value: number) {
-      cancelTransitions();
-      stopSpring();
+      if (!dragging) resumeRing();
+      dragging = true;
+      previous = 0;
       velocity = 0;
       goal = position = value;
-      draw();
+      if (!raf) raf = requestAnimationFrame(tick);
     },
     destroy() {
       stopSpring(); cancelTransitions(); size.disconnect(); inView.disconnect();

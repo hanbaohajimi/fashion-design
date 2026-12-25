@@ -694,8 +694,12 @@
     0 8px 24px -8px rgba(24,29,36,.14),
     0 16px 40px -16px rgba(24,29,36,.10));
   overflow: hidden;
-  /* 入场动画调整为轻滑入（12px，原 24px 过重） */
-  animation: slideInFromRight var(--motion-page-enter, 220ms) var(--ease-enter, cubic-bezier(0.23,1,0.32,1)) backwards;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workspace:not([data-assistant-window="floating"]) .sidebar {
+    animation: slideInFromRight var(--motion-page-enter) var(--ease-enter) backwards;
+  }
 }
 
 @keyframes slideInFromRight {

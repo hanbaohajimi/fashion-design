@@ -55,10 +55,12 @@ export function MotionDialog({ open = true, label, children, onClose, onAfterClo
     if (focus instanceof HTMLElement) { if (!focus.hasAttribute("tabindex") && focus === fallback) focus.tabIndex = -1; focus.focus({ preventScroll: variant === "guide" }); }
   };
   const presence = useAnimatedPresence<HTMLDialogElement>(open, ref, {
-    enter: { opacity: 0, transform: variant === "guide" ? "none" : variant === "navigation" ? "translateX(-100%)" : variant === "sheet" ? "translateY(100%)" : "translateY(8px) scale(.98)" },
+    enter: { opacity: 0, transform: variant === "guide" ? "none" : variant === "navigation" ? "translateX(-100%)" : variant === "sheet" ? "translateY(100%)" : "translateY(6px) scale(.985)" },
+    ...(variant === "dialog" && { exit: { opacity: 0, transform: "translateY(4px) scale(.99)" } }),
     enterToken: variant === "guide" ? "--motion-guide-enter" : variant === "navigation" ? "--motion-navigation-enter" : variant === "sheet" ? "--motion-sheet-enter" : "--motion-dialog-enter",
     exitToken: variant === "guide" ? "--motion-guide-exit" : variant === "navigation" ? "--motion-navigation-exit" : variant === "sheet" ? "--motion-sheet-exit" : "--motion-dialog-exit",
-    enterMs: variant === "guide" ? 150 : variant === "navigation" ? 180 : variant === "sheet" ? 400 : 350, exitMs: variant === "guide" || variant === "navigation" ? 120 : variant === "sheet" ? 300 : 250,
+    enterMs: variant === "guide" ? 150 : variant === "navigation" ? 180 : variant === "sheet" ? 400 : 220,
+    exitMs: variant === "guide" || variant === "navigation" ? 120 : variant === "sheet" ? 300 : 150,
     onOpening() {
       const dialog = ref.current;
       if (!dialog) return;

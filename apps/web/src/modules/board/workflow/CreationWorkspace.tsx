@@ -20,7 +20,6 @@ import { CreationWorkspaceContext } from "./creation-context";
 import { artworkDisplayTitle, imageDisplayTitle } from "../image-display-title";
 import { creationCatalog } from "./creation-catalog";
 import { CreationCatalogPanel } from "./CreationCatalogPanel";
-import catalogStyles from "./creation-catalog-panel.module.css";
 import type { ImageToolEntry } from "./image-tool-entry";
 import type { CanvasToolActions } from "./CanvasTools";
 import { WorkflowDialog } from "./WorkflowDialog";
@@ -798,12 +797,10 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       <CanvasAction label="查看成果" icon="history" disabled={!selectedCreation.runs.length} onClick={() => setHistory(selectedCreation.id)} />
     </div> : null}
     {resourceSession ? <CanvasResourcePicker key={JSON.stringify([scope?.accountId, projectId, resourceSession.targetId, resourceSession.tab])} projectId={projectId} graph={graph} creations={controller.items} pending={Boolean(imports.pending)} importing={imports.importing} onRetry={() => imports.execute()} kind={resourceSession.kind} initialTab={resourceSession.tab} onClose={closeResources} onChoose={chooseResource} uploadTarget={resourceSession.targetId ?? "canvas"} uploadCache={uploadCache} onUpload={importFile} /> : null}
-    {functionsOpen ? <WorkflowDialog label="全部功能模块" className={catalogStyles.dialog} onClose={() => setFunctionsOpen(false)}>
-      <CreationCatalogPanel search={search} onSearch={setSearch} recent={recent} editable={editable}
-        projectFunctions={imageCreationHistory ? [...actions.projectFunctions ?? [], imageCreationHistory] : actions.projectFunctions ?? []}
-        onClose={() => setFunctionsOpen(false)} onOpen={entryId => report(openEntry(entryId))}
-        onOpenObjects={() => { setFunctionsOpen(false); preferences(showConnections, ["canvas-objects", ...recent.filter(id => id !== "canvas-objects")].slice(0, 5)); objectsOpener.current?.(); }} />
-    </WorkflowDialog> : null}
+    {functionsOpen ? <CreationCatalogPanel search={search} onSearch={setSearch} recent={recent} editable={editable}
+      projectFunctions={imageCreationHistory ? [...actions.projectFunctions ?? [], imageCreationHistory] : actions.projectFunctions ?? []}
+      onClose={() => setFunctionsOpen(false)} onOpen={entryId => report(openEntry(entryId))}
+      onOpenObjects={() => { setFunctionsOpen(false); preferences(showConnections, ["canvas-objects", ...recent.filter(id => id !== "canvas-objects")].slice(0, 5)); objectsOpener.current?.(); }} /> : null}
     {history ? <WorkflowDialog label="创作历史" onClose={closeHistory}><div className={styles.history}>
       <header><h2>{historyItem ? `${historyItem.title}的历史` : "创作历史"}</h2><button type="button" onClick={closeHistory}>关闭</button></header>
       {!historyItem ? <p role="status">{controller.error ? "暂时无法查看创作记录。" : controller.loaded ? "找不到这份创作记录。" : "正在读取创作记录…"}</p> : null}

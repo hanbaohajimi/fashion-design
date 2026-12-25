@@ -1,7 +1,8 @@
 "use client";
 import { Dialog } from "../../../components/ui";
 import controls from "../../../components/ui.module.css";
-import type { ReactNode } from "react";
-export function WorkflowDialog(props: { readonly children: ReactNode; readonly label: string; readonly onClose: () => void; readonly returnFocusSelector?: string; readonly className?: string | undefined }) {
+import type { ComponentProps } from "react";
+
+export function WorkflowDialog(props: ComponentProps<typeof Dialog>) {
   return <Dialog {...props} className={`${controls.controlSurface} ${props.className ?? ""}`} />;
 }

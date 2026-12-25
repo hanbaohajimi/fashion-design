@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FabricVirtualGrid } from "./FabricVirtualGrid";
 import type { Fabric } from "./fabric-types";
+import { useComparisonMotion } from "./use-comparison-motion";
 
 vi.mock("react-virtuoso", () => ({
   VirtuosoGrid: ({
@@ -23,7 +24,7 @@ vi.mock("react-virtuoso", () => ({
   ),
 }));
 
-beforeAll(() => {
+beforeEach(() => {
   vi.stubGlobal(
     "matchMedia",
     vi.fn(() => ({
@@ -36,7 +37,10 @@ beforeAll(() => {
   );
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function sample(id: string): Fabric {
   return {
@@ -53,6 +57,37 @@ function sample(id: string): Fabric {
 }
 
 describe("面料虚拟列表的翻面状态", () => {
+  it("切换对比模式只移动可见卡片，减弱动态立即取消并跳过后续位移", () => {
+    const preference = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal("matchMedia", () => preference);
+    const { container } = render(<FabricVirtualGrid fabrics={[sample("A"), sample("B")]} />);
+    const [visible, offscreen] = screen.getAllByRole("article");
+    if (!visible || !offscreen) throw new Error("样布卡片未挂载");
+    let top = 100;
+    visible.getBoundingClientRect = () => new DOMRect(0, top, 200, 300);
+    offscreen.getBoundingClientRect = () => new DOMRect(0, top + window.innerHeight, 200, 300);
+    const cancel = vi.fn();
+    visible.animate = vi.fn(() => ({ cancel, finished: new Promise(() => {}) }) as unknown as Animation);
+    offscreen.animate = vi.fn();
+    const { result, rerender } = renderHook((active) => useComparisonMotion(active), { initialProps: false });
+    result.current.list.current = container;
+    result.current.capture();
+    top += 68;
+    rerender(true);
+    expect(visible.animate).toHaveBeenCalledExactlyOnceWith(
+      [{ transform: "translateY(-68px)" }, { transform: "none" }],
+      expect.objectContaining({ duration: 180 }),
+    );
+    expect(offscreen.animate).not.toHaveBeenCalled();
+    preference.matches = true;
+    preference.dispatchEvent(new Event("change"));
+    expect(cancel).toHaveBeenCalledOnce();
+    result.current.capture();
+    top -= 68;
+    rerender(false);
+    expect(visible.animate).toHaveBeenCalledOnce();
+  });
+
   it("按面料ID独立保留状态，卸载重挂及排序不会串卡片", () => {
     const a = sample("面料A");
     const b = sample("面料B");

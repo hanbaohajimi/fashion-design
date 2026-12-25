@@ -28,9 +28,21 @@
   color: var(--color-selection-ink);
 }
 
+.entry:active {
+  border-color: var(--color-study-outline);
+  box-shadow: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .entry {
-    transition: border-color var(--t-state), box-shadow var(--t-state);
+    transition: border-color var(--t-state), box-shadow var(--t-state), color var(--t-state);
+  }
+  .orb {
+    transition: transform var(--motion-lift) var(--ease-enter);
+  }
+  .entry:active:not(:focus-visible) .orb {
+    transform: scale(.95);
+    transition-duration: var(--motion-press);
   }
 }
 

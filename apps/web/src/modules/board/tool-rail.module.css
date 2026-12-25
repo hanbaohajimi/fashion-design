@@ -103,10 +103,9 @@
   display: grid;
   place-items: center;
   transition:
-    background var(--motion-press, 90ms) var(--ease-snappy, cubic-bezier(0.2,0,0,1)),
-    border-color var(--motion-press, 90ms) var(--ease-snappy, cubic-bezier(0.2,0,0,1)),
-    color var(--motion-press, 90ms) var(--ease-snappy, cubic-bezier(0.2,0,0,1)),
-    transform var(--motion-press, 90ms) var(--ease-snappy, cubic-bezier(0.2,0,0,1));
+    background-color var(--motion-press) var(--ease-snappy),
+    border-color var(--motion-press) var(--ease-snappy),
+    color var(--motion-press) var(--ease-snappy);
 }
 
 .toolButton:hover:not(:disabled) {
@@ -132,7 +131,6 @@
   border-color: var(--color-primary-fill);
   color: var(--color-on-primary-fill);
   box-shadow: none;
-  transform: scale(0.93);
 }
 
 .toolButton:disabled {
@@ -167,14 +165,29 @@
 .toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton[aria-pressed="true"] {
   box-shadow: var(--shadow-ui);
 }
-.toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton:hover:enabled {
+.toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton:hover:enabled:where(:not([aria-pressed="true"])) {
   border-color: transparent;
   background: var(--color-action-subtle);
   color: var(--color-action);
 }
 .toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton:active:enabled {
   background: var(--color-selection-bg);
-  transform: scale(.97);
+}
+
+/* Keep hit areas and tooltip anchors stationary throughout a press. */
+.toolGroup summary[aria-expanded="true"] > svg {
+  rotate: 45deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toolRail :is(.toolButton, summary, [data-canvas-menu-trigger]):not(:focus-visible) > svg {
+    transition:
+      transform var(--motion-lift) var(--ease-enter),
+      rotate var(--motion-lift) var(--ease-enter);
+  }
+  .toolRail :is(.toolButton, summary, [data-canvas-menu-trigger]):active:not(:disabled, [aria-disabled="true"], :focus-visible) > svg {
+    transform: scale(.95);
+    transition-duration: var(--motion-press);
+  }
 }
 
 .toolButton.selectButton[aria-pressed="true"] {
@@ -190,9 +203,6 @@
   .toolRail[data-embedded="true"],
   .toolRail[data-embedded="true"] .toolButton {
     transition: none;
-  }
-  .toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton:active:enabled {
-    transform: none;
   }
 }
 

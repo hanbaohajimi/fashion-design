@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectEntryProvider, useProjectEntry } from "./ProjectEntryProvider";
 
@@ -29,6 +29,33 @@ function entry() {
     ),
   });
 }
+
+it("并发点击不会替换正在创建的入口，失败重试仍指向原快捷功能", async () => {
+  const response = Promise.withResolvers<Response>();
+  const retry = Promise.withResolvers<Response>();
+  const fetch = vi.fn().mockReturnValueOnce(response.promise).mockReturnValueOnce(retry.promise);
+  vi.stubGlobal("fetch", fetch);
+  const { result } = entry();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = result.current.start("runway");
+    await result.current.start("fitting-room");
+  });
+  expect(result.current.pending).toEqual({ shortcut: "runway" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  response.resolve(Response.json({ message: "服务暂不可用" }, { status: 503 }));
+  await act(() => pending);
+  expect(result.current.pending).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "重试创建" }));
+  expect(result.current.pending).toEqual({ shortcut: "runway" });
+  await act(async () => {
+    retry.resolve(Response.json({ id: "retried", name: "未命名项目" }));
+    await retry.promise;
+  });
+  expect(push).toHaveBeenCalledExactlyOnceWith("/retried?openTool=runway");
+  expect(result.current.pending).toBeNull();
+});
 
 it("快捷创建回执中断时刷新后沿用原编号，确认旧项目已删除后重试换新编号", async () => {
   const keys: string[] = [];

@@ -87,7 +87,7 @@ function Receipt({ index, selected, onSelect, onStep }: {
 }
 
 interface Drag {
-  id: number; x: number; y: number; base: number; moving: boolean;
+  id: number; x: number; y: number; base: number; stride: number; moving: boolean;
   samples: { x: number; t: number }[];
 }
 
@@ -96,6 +96,7 @@ export function RunwayGallery() {
   const [active, setActive] = useState(0);
   const [selected, setSelected] = useState(0);
   const [playing, setPlaying] = useState(true);
+  const [animateEntry, setAnimateEntry] = useState(true);
   const reduced = useSyncExternalStore(watchMotion, motionReduced, serverMotion);
   const stage = useRef<HTMLDivElement>(null);
   const scene = useRef<ReturnType<typeof createLookbookScene> | null>(null);
@@ -116,9 +117,20 @@ export function RunwayGallery() {
     return () => { instance.destroy(); scene.current = null; };
   }, []);
 
+  useLayoutEffect(() => {
+    if (view === "focus") {
+      closeButton.current?.focus({ preventScroll: true });
+    } else if (origin.current) {
+      stage.current?.parentElement
+        ?.querySelector<HTMLButtonElement>(`[data-return-focus="${origin.current}"]`)?.focus({ preventScroll: true });
+      origin.current = "";
+    }
+  }, [view]);
+
   function display(mode: RunwayView, index: number, instant = false) {
     const next = wrapLook(index);
     scene.current?.show(mode, next, instant);
+    if (mode !== view || instant) setAnimateEntry(!instant);
     setView(mode);
     setActive(next);
     if (cursor.current) cursor.current.dataset.state = "off";
@@ -130,13 +142,10 @@ export function RunwayGallery() {
     origin.current = trigger.dataset.returnFocus ?? "";
     setSelected(item);
     display("focus", index, instant);
-    requestAnimationFrame(() => closeButton.current?.focus({ preventScroll: true }));
   }
 
   function closeLook(instant = false) {
     display(previousView.current, active, instant);
-    requestAnimationFrame(() => stage.current?.parentElement
-      ?.querySelector<HTMLButtonElement>(`[data-return-focus="${origin.current}"]`)?.focus({ preventScroll: true }));
   }
 
   const advance = useEffectEvent(() => display("ring", active + 1));
@@ -204,11 +213,14 @@ export function RunwayGallery() {
     if (!session.moving) {
       if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { drag.current = null; return; }
       if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+      // A turn may have advanced since pointerdown, before the drag threshold.
+      session.base = scene.current?.read() ?? active;
+      session.stride = Math.max(100, node.clientWidth * .3);
       session.moving = true;
       setPlaying(false);
       node.setPointerCapture(event.pointerId);
     }
-    const next = session.base - dx / Math.max(100, node.clientWidth * .3);
+    const next = session.base - dx / session.stride;
     scene.current?.drag(next);
     setActive(wrapLook(Math.round(next)));
     session.samples.push({ x: event.clientX, t: event.timeStamp });
@@ -228,7 +240,7 @@ export function RunwayGallery() {
     const speed = !canceled && first && last && event.timeStamp - last.t <= 110
       ? (last.x - first.x) / Math.max(1, last.t - first.t) : 0;
     const base = Math.round(session.base);
-    let to = Math.round((scene.current?.read() ?? base) - speed * 160 / Math.max(100, node.clientWidth * .3));
+    let to = Math.round((scene.current?.read() ?? base) - speed * 160 / session.stride);
     if (to === base && Math.abs(speed) > .3) to -= Math.sign(speed);
     display("ring", Math.max(base - 2, Math.min(base + 2, to)));
   }
@@ -244,8 +256,9 @@ export function RunwayGallery() {
     stage.current?.querySelector<HTMLButtonElement>(`[data-figure="${next}"] [data-hit]`)?.focus({ preventScroll: true });
   }
 
-  function openCatalog() {
+  function openCatalog(event: React.MouseEvent<HTMLButtonElement>) {
     setPlaying(false);
+    if (catalog.current) catalog.current.dataset.instant = String(event.detail === 0);
     catalog.current?.showModal();
     catalog.current?.querySelector<HTMLElement>('[aria-current="true"]')?.focus();
   }
@@ -278,8 +291,8 @@ export function RunwayGallery() {
   }
 
   return (
-    <section id="inspiration" className={s.deck} data-lookbook data-view={view} aria-label={`${BRAND_NAME} 系列秀场`}
-      onKeyDown={detailKeys}>
+    <section id="inspiration" className={s.deck} data-lookbook data-view={view} data-enter={animateEntry}
+      aria-label={`${BRAND_NAME} 系列秀场`} onKeyDownCapture={() => setAnimateEntry(false)} onKeyDown={detailKeys}>
       <h1 className={s.sr}>{BRAND_NAME} AI 服装设计工作室 · 系列秀场</h1>
       <header className={s.header}>
         <a className={s.brand} href="#top" aria-label={`${BRAND_NAME} 首页`}>
@@ -298,7 +311,7 @@ export function RunwayGallery() {
         onPointerDown={(event) => {
           if (view !== "ring" || !event.isPrimary || event.button !== 0) return;
           setPlaying(false);
-          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, base: scene.current?.read() ?? active,
+          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, base: 0, stride: 1,
             moving: false, samples: [{ x: event.clientX, t: event.timeStamp }] };
         }}
         onPointerMove={pointerMove} onPointerUp={(event) => finishDrag(event)}
@@ -374,10 +387,10 @@ export function RunwayGallery() {
                 <Arrow />
               </TooltipButton>
             </div>
-            <h2 key={active} lang="en">{look.name}</h2>
+            <h2 lang="en">{look.name}</h2>
           </div>
-          <div className={s.pieces} key={look.name} aria-label="当前造型的单品">
-            {look.pieces.map((piece, item) => <button className={s.piece} key={piece.english} type="button" data-return-focus={`piece-${item}`} aria-label={`查看${piece.name}`}
+          <div className={s.pieces} aria-label="当前造型的单品">
+            {look.pieces.map((piece, item) => <button className={s.piece} key={item} type="button" data-return-focus={`piece-${item}`} aria-label={`查看${piece.name}`}
               style={{ "--order": item } as CSSProperties} onClick={(event) => openLook(active, item, event.currentTarget, event.detail === 0)}>
               <PieceThumb index={active} item={item} /><span><strong>{piece.name}</strong><small lang="en">{piece.english}</small></span>
             </button>)}

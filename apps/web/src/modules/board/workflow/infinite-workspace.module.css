@@ -79,8 +79,7 @@
 .status button:hover {
   background: var(--color-surface);
 }
-.drawingSettings button[aria-pressed="true"],
-.railExtras > [data-warm-tooltip-trigger] > button[aria-expanded="true"] {
+.drawingSettings button[aria-pressed="true"] {
   background: var(--color-navigation-selected);
   color: var(--color-action);
 }
@@ -104,12 +103,16 @@
   background: var(--color-action-subtle);
   color: var(--color-action);
 }
-.railExtras > [data-warm-tooltip-trigger] > button:active:enabled {
+.railExtras > [data-warm-tooltip-trigger] > button:active:enabled,
+.railExtras > [data-warm-tooltip-trigger] > button[aria-expanded="true"]:enabled {
   background: var(--color-selection-bg);
+  color: var(--color-selection-ink);
 }
 @media (prefers-reduced-motion: no-preference) {
   .railExtras > [data-warm-tooltip-trigger] > button {
-    transition: background-color var(--t-state), color var(--t-state);
+    transition:
+      background-color var(--motion-press) var(--ease-snappy),
+      color var(--motion-press) var(--ease-snappy);
   }
 }
 .railExtras svg[data-bottom-toolbar-icon] { width: 22px; height: 22px; }

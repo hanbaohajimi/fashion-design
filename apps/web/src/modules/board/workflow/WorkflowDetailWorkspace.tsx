@@ -75,7 +75,7 @@ export function WorkflowDetailWorkspace({
       : "none";
     const duration = reduced
       ? 0
-      : motionTime(open ? "--motion-dialog-enter" : "--motion-dialog-exit", open ? 350 : 250);
+      : motionTime(open ? "--motion-dialog-enter" : "--motion-dialog-exit", open ? 220 : 150);
     const ease = motionEase(!open);
     const currentSurface = getComputedStyle(surface);
     const interrupted = animations.current.some(

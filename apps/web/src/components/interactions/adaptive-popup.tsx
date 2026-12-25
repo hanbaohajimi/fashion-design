@@ -46,6 +46,7 @@ export function AdaptivePopup({
   align = "start",
   className = "",
   motionVariant = "default",
+  instant = false,
 }: {
   readonly open: boolean;
   readonly session: PopupSession | null;
@@ -56,7 +57,8 @@ export function AdaptivePopup({
   readonly id: string;
   readonly align?: "start" | "end";
   readonly className?: string;
-  readonly motionVariant?: "default" | "glide" | "instant";
+  readonly motionVariant?: "default" | "glide";
+  readonly instant?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const sheet = session?.sheet ?? false;
@@ -85,7 +87,11 @@ export function AdaptivePopup({
       if (session.phone)
         popup.style.maxHeight = `${Math.max(0, Math.min(motionVariant === "default" ? 264 : 360, edgeTop + height - 16 - bounds.bottom - 8))}px`;
       popup.style.minWidth = `${Math.min(Math.max(bounds.width, 176), width - 16)}px`;
-      const size = popup.getBoundingClientRect();
+      // During entry getBoundingClientRect includes the popup's own scale.
+      // Repositioning against that changing size shifts the anchor as it settles.
+      const size = popup.offsetWidth && popup.offsetHeight
+        ? { width: popup.offsetWidth, height: popup.offsetHeight }
+        : popup.getBoundingClientRect();
       const below = edgeTop + height - 16 - bounds.bottom - 8;
       const above = bounds.top - 8 - edgeTop;
       const isAbove = !session.phone && below < size.height && above > below;
@@ -97,6 +103,7 @@ export function AdaptivePopup({
         Math.max(edgeTop, Math.min(top, edgeTop + height - 16 - size.height)),
       );
       popup.dataset.actualPlacement = isAbove ? "top" : "bottom";
+      popup.style.transformOrigin = `${isAbove ? "bottom" : "top"} ${align === "start" ? "left" : "right"}`;
     };
     position();
     const stop = afterSurfaceMotion(panel.current, position);
@@ -130,7 +137,7 @@ export function AdaptivePopup({
       window.visualViewport?.removeEventListener("scroll", position);
     };
   }, [open, session, anchor, align, onClose, sheet, motionVariant]);
-  useMenuMotion(open && !sheet, panel, "bottom", motionVariant);
+  useMenuMotion(open && !sheet, panel, "bottom", instant ? "instant" : motionVariant);
 
   if (!session) return null;
   const content = (
