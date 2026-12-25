@@ -1226,6 +1226,9 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                     key={id}
                     hidden={id !== inspectedId}
                     className={detailStyles.session}
+                    // tldraw listens on document.body even while the canvas is inert.
+                    // Keep editor drags local without blocking the tool's window listeners.
+                    onPointerMoveCapture={event => sourceEditor?.markEventAsHandled(event.nativeEvent)}
                   >
                     {dirty && !imageAssetId ? (
                       <div className={detailStyles.draftWarning}>

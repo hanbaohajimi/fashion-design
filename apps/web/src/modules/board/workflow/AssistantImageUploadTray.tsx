@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import {
   attachmentIsWorking,
   type AssistantImageUploadQueue,
@@ -20,7 +20,7 @@ const labels: Record<AssistantImageUploadItem["stage"], string> = {
   needs_file: "请选择原图片继续",
   waiting: "上次准备尚未确认",
 };
-export function AssistantImageUploadTray({
+export const AssistantImageUploadTray = memo(function AssistantImageUploadTray({
   items,
   error,
   queue,
@@ -163,4 +163,4 @@ export function AssistantImageUploadTray({
       ) : null}
     </div>
   );
-}
+});

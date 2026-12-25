@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
 import { imageAnnotationSvgElement } from "@fashion/shared";
 import WarmTooltip, { TooltipButton } from "../../../components/WarmTooltip";
 import { startImageGeometryDrag } from "./image-geometry-drag";
@@ -83,7 +83,7 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
     setMenu(null);
     activeMenu?.trigger.focus({ preventScroll: true });
   }, [activeMenu]);
-  const popupTrigger = (next: Menu) => ({
+  const popupTrigger = useCallback((next: Menu) => ({
     "aria-expanded": menu === next,
     "aria-controls": menu === next ? panelId : undefined,
     onClick(event: MouseEvent<HTMLButtonElement>) {
@@ -96,7 +96,7 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
       event.stopPropagation();
       setMenu({ name: next, trigger: event.currentTarget, initialFocus: event.key === "ArrowDown" ? "first" : "last" });
     },
-  });
+  }), [menu, panelId]);
   useEffect(() => () => drag.current?.(), []);
   useEffect(() => {
     if (!menu) return;
@@ -147,6 +147,28 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
     const item = activeMenu.initialFocus === "last" ? items.at(-1) : activeMenu.initialFocus === "first" ? items[0] : current ?? items[0];
     item?.focus();
   }, [activeMenu]);
+  // Dragging an image slider changes the preview, not the available tools.
+  const modeAction = useRef(onMode);
+  useLayoutEffect(() => { modeAction.current = onMode; }, [onMode]);
+  const primary = useMemo(() => (
+    <>
+      {primaryTools.map(tool => tool.mode === "resize"
+        ? <button key={tool.mode} type="button" className={styles.named} data-image-tool="ratio"
+            aria-haspopup="menu" {...popupTrigger("ratios")} disabled={disabled}>
+            <WorkspaceIcon name="resize" /><span>{tool.label}</span><WorkspaceIcon name="chevron" />
+          </button>
+        : <button key={tool.mode} type="button" className={styles.named} disabled={busy || (tool.mode === "remove_background" && !sourceReady)} aria-pressed={mode === tool.mode}
+            data-image-tool={tool.mode}
+            onClick={() => { setMenu(null); modeAction.current(mode === tool.mode ? "view" : tool.mode); }}>
+            <WorkspaceIcon name={tool.mode === "inpaint" ? "markup_pen" : tool.mode} /><span>{tool.label}</span>
+          </button>)}
+      <span className={styles.moreDivider} aria-hidden="true" />
+      <ToolButton label="更多" data-image-tool="more" aria-haspopup="menu" {...popupTrigger("more")}
+        aria-description="旋转、调色、精确尺寸与裁剪" aria-pressed={["orient", "adjust", "resize"].includes(mode)} disabled={busy}>
+        <WorkspaceIcon name="more" />
+      </ToolButton>
+    </>
+  ), [busy, disabled, mode, popupTrigger, sourceReady]);
   return <nav ref={bar} className={styles.bar} aria-label="图片工具" data-action-mode={mode === "erase" || mode === "pin_comment"}
     style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
     <ToolButton className={styles.grip} label="移动工具栏" help="拖动或按方向键移动，双击或按 Home 复位"
@@ -200,23 +222,7 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
         disabled={mode === "pin_comment" ? !canSendComments : busy || (!pending && (locked || !edit.hasSelection))}
         onClick={mode === "pin_comment" ? onSendComments : onErase}>{(mode === "pin_comment" ? retryComments : pending) ? "重试" : "发送"}</button>
       <ToolButton label={mode === "erase" ? "退出擦除" : "取消评论"} disabled={busy} onClick={onExitTool}><WorkspaceIcon name="close" /></ToolButton>
-    </> : <>
-      {primaryTools.map(tool => tool.mode === "resize"
-        ? <button key={tool.mode} type="button" className={styles.named} data-image-tool="ratio"
-            aria-haspopup="menu" {...popupTrigger("ratios")} disabled={locked || !edit.markupReady}>
-            <WorkspaceIcon name="resize" /><span>{tool.label}</span><WorkspaceIcon name="chevron" />
-          </button>
-        : <button key={tool.mode} type="button" className={styles.named} disabled={busy || (tool.mode === "remove_background" && !sourceReady)} aria-pressed={mode === tool.mode}
-            data-image-tool={tool.mode}
-            onClick={() => { setMenu(null); onMode(mode === tool.mode ? "view" : tool.mode); }}>
-            <WorkspaceIcon name={tool.mode === "inpaint" ? "markup_pen" : tool.mode} /><span>{tool.label}</span>
-          </button>)}
-      <span className={styles.moreDivider} aria-hidden="true" />
-      <ToolButton label="更多" data-image-tool="more" aria-haspopup="menu" {...popupTrigger("more")}
-        aria-description="旋转、调色、精确尺寸与裁剪" aria-pressed={["orient", "adjust", "resize"].includes(mode)} disabled={busy}>
-        <WorkspaceIcon name="more" />
-      </ToolButton>
-    </>}
+    </> : primary}
     {menu ? <div key={menu} id={panelId} ref={panel} role={menu === "ratios" || menu === "more" ? "menu" : "dialog"} aria-label={{ shapes: "选择形状", color: "选择墨色", ratios: "画幅比例", more: "更多图片工具" }[menu]}
       aria-describedby={menu === "ratios" ? panelId + "-hint" : undefined}
       className={styles.popover} data-below={placement.below}

@@ -15,6 +15,14 @@
   box-shadow: var(--shadow-panel-v3);
   overflow: hidden;
 }
+/* Keep the dialog and its dimming layer independent from the canvas. */
+.dialog[open] {
+  contain: layout paint;
+  will-change: transform, opacity;
+}
+.dialog[open]::backdrop {
+  will-change: opacity;
+}
 @media (max-width: 1000px), (max-height: 884px) {
   .dialog.dialog { box-shadow: var(--shadow-nav-v3); }
 }

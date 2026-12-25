@@ -18,7 +18,7 @@ import { CanvasObjectsPanel } from "./CanvasObjectsPanel";
 import { CanvasObjectHistory, type CanvasHistoryTarget } from "./CanvasObjectHistory";
 import type { ImageToolEntry } from "./image-tool-entry";
 import styles from "./infinite-workspace.module.css";
-import { CreationWorkspaceContext } from "./creation-context";
+import { CreationCatalogContext, CreationWorkspaceContext } from "./creation-context";
 import WarmTooltip, { TooltipButton } from "../../../components/WarmTooltip";
 import { AddNodeMenu } from "./AddNodeMenu";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -141,19 +141,23 @@ export function CanvasTools({
       <BoardProjectContext.Provider value={projectId}>
         <ToolRail {...actions} embedded ready={ready} {...(creation ? { addNodeControl: <AddNodeMenu disabled={!editable || creation.creating} creationReady={creation.creationReady} creationUnavailable={creation.creationUnavailable} onCreate={creation.createNode} onUpload={() => creation.openResources("upload")} onExisting={() => creation.openResources("existing")} /> } : {})}>
           <div className={styles.railExtras}>
-            <WarmTooltip content="全部功能模块"><button
-              ref={objectsButton}
-              className={styles.designToolsButton}
-              type="button"
-              aria-label="全部功能模块"
-              data-guide="workspace-functions"
-              aria-expanded={creation?.functionsOpen ?? actions.toolsOpen}
-              data-canvas-menu-trigger
-              disabled={!ready}
-              onClick={creation?.openFunctions ?? actions.onUseTools}
-            >
-              <BottomToolbarIcon name="modules" />
-            </button></WarmTooltip>
+            <CreationCatalogContext.Consumer>
+              {catalog => (
+                <WarmTooltip content="全部功能模块"><button
+                  ref={objectsButton}
+                  className={styles.designToolsButton}
+                  type="button"
+                  aria-label="全部功能模块"
+                  data-guide="workspace-functions"
+                  aria-expanded={catalog?.visible ?? actions.toolsOpen}
+                  data-canvas-menu-trigger
+                  disabled={!ready}
+                  onClick={catalog?.toggle ?? actions.onUseTools}
+                >
+                  <BottomToolbarIcon name="modules" />
+                </button></WarmTooltip>
+              )}
+            </CreationCatalogContext.Consumer>
           </div>
           {actions.assistantPanelId && actions.onToggleAssistant ? (
             <div className={styles.assistantEntry}>

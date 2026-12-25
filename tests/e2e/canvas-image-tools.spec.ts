@@ -23,6 +23,32 @@ const openTool = async (page: Page, label: string) => {
   await expect(workspace(page)).toBeVisible();
 };
 
+test("图片工作区接收指针移动时不会悬停到底层白板，关闭后恢复命中", async ({ page }) => {
+  const state = await prepareImageEditing(page, 1440, 900, 2);
+  const other = page.locator('[data-canvas-image="plain"][data-canvas-node-id="material-1"] [data-hovered]');
+  const moveOverOther = async () => {
+    const box = await other.boundingBox();
+    if (!box) throw new Error("参考图片未布局");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 });
+  };
+  await expect(other).toBeVisible();
+  await moveOverOther();
+  await expect(other).toHaveAttribute("data-hovered", "true");
+  await state.open();
+  await expect(other).toHaveAttribute("data-hovered", "false");
+  await moveOverOther();
+  // tldraw processes pointer events on the next animation frame.
+  await page.evaluate(() => new Promise<void>(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  ));
+  expect(await other.getAttribute("data-hovered")).toBe("false");
+  await workspace(page).getByRole("button", { name: "关闭图片工作区" }).click();
+  await expect(workspace(page)).toHaveCount(0);
+  await moveOverOther();
+  await expect(other).toHaveAttribute("data-hovered", "true");
+  expect(state.errors).toEqual([]);
+});
+
 for (const width of [1440, 960]) test(`${width}px 单击只选图，双击图片后可用七种编辑工具`, async ({ page }) => {
   const state = await prepareImageEditing(page, width, 900);
   await select(page);

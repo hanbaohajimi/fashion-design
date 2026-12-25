@@ -11,7 +11,7 @@ import type { WorkflowGraph } from "./workflow-api";
 import styles from "./workflow-canvas.module.css";
 import ui from "./assistant-context.module.css";
 
-export function DesignRequirementsDrawer({ context, error, graph, saving, hasDraftReferences = false, open = true, onLocate, onUpdate, onRetry, onClose }: {
+interface RequirementsProps {
   readonly open?: boolean;
   readonly context: WorkflowConversationContext | null;
   readonly error: string | null;
@@ -22,7 +22,15 @@ export function DesignRequirementsDrawer({ context, error, graph, saving, hasDra
   readonly onUpdate: (change: WorkflowContextCorrection) => Promise<boolean>;
   readonly onRetry: () => void;
   readonly onClose: () => void;
-}) {
+}
+
+export function DesignRequirementsDrawer(props: RequirementsProps) {
+  return <Dialog open={props.open ?? true} label="设计要求与偏好" onClose={props.onClose} returnFocusSelector="[data-assistant-requirements-trigger]" className={ui.drawer}>
+    <RequirementsContents {...props} />
+  </Dialog>;
+}
+
+function RequirementsContents({ context, error, graph, saving, hasDraftReferences = false, open = true, onLocate, onUpdate, onRetry, onClose }: RequirementsProps) {
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState("");
   const [editingItem, setEditingItem] = useState<string | null>(null);
@@ -50,7 +58,7 @@ export function DesignRequirementsDrawer({ context, error, graph, saving, hasDra
     {editingItem === item.id ? <form className={styles.proposalEditor} onSubmit={(event) => { event.preventDefault(); void onUpdate({ updatedItems: [{ id: item.id, text: itemText.trim(), scope: itemScope, confirm: true }] }).then((saved) => { if (saved) setEditingItem(null); }); }}><label>更正内容<textarea aria-label="更正内容" maxLength={600} rows={2} value={itemText} onChange={(event) => setItemText(event.target.value)} /></label><label>作用范围<Select aria-label="作用范围" value={itemScope} onChange={(event) => setItemScope(event.target.value as "project" | "branch")}><option value="project">整个项目</option><option disabled={!item.branchNodeIds?.length} value="branch">原分支</option></Select></label><button className={styles.actionPrimary} disabled={saving || !itemText.trim()} type="submit">保存更正</button><button className={styles.actionQuiet} onClick={() => setEditingItem(null)} type="button">取消更正</button></form> : null}
   </li>;
 
-  return <Dialog open={open} label="设计要求与偏好" onClose={onClose} returnFocusSelector="[data-assistant-requirements-trigger]" className={ui.drawer}>
+  return <>
     <header className={ui.drawerHeader}><h2>设计要求与偏好</h2><button className={styles.actionQuiet} onClick={onClose} type="button" aria-label="关闭设计要求与偏好">关闭</button></header>
     <div className={`${styles.contextContents} ${ui.drawerContents}`}>
       <p>让助手记住这个项目的设计要求。修改会影响后续讨论，已有设计结果保持不变。</p>
@@ -64,5 +72,5 @@ export function DesignRequirementsDrawer({ context, error, graph, saving, hasDra
         {inactive.length ? <GridDetails><summary>已停用记录（{inactive.length}）</summary><ul>{inactive.map(({ item, preference }) => renderItem(item, preference))}</ul></GridDetails> : null}
       </>}
     </div>
-  </Dialog>;
+  </>;
 }

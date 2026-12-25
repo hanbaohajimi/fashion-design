@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { createRef, StrictMode, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { CreationCatalogPanel } from "./CreationCatalogPanel";
+import { CatalogSelection, CreationCatalogHost, CreationCatalogPanel, type CreationCatalogHandle } from "./CreationCatalogPanel";
 import { canvasProjectFunctions } from "./canvas-project-functions";
 
 afterEach(() => {
@@ -13,7 +13,7 @@ afterEach(() => {
   }
 });
 
-function openCatalog(reduced = false, editable = true) {
+function setupDialog(reduced: boolean) {
   const animations: { onfinish: (() => void) | null; cancel: () => void }[] = [];
   vi.stubGlobal("matchMedia", () => ({
     matches: reduced,
@@ -28,6 +28,11 @@ function openCatalog(reduced = false, editable = true) {
     return animation as unknown as Animation;
   };
 
+  return animations;
+}
+
+function openCatalog(reduced = false, editable = true) {
+  const animations = setupDialog(reduced);
   const onClose = vi.fn();
   const onOpen = vi.fn();
   function Workspace() {
@@ -54,6 +59,50 @@ function openCatalog(reduced = false, editable = true) {
   render(<Workspace />);
   return { animations, onClose, onOpen };
 }
+
+it("连续开关只显示一次原生弹窗，保留搜索并在选择工具时立即释放焦点", () => {
+  const animations = setupDialog(false);
+  const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+  const close = vi.spyOn(HTMLDialogElement.prototype, "close");
+  const catalog = createRef<CreationCatalogHandle>();
+  const onOpen = vi.fn(() => catalog.current?.leave());
+  const renderCanvas = vi.fn();
+  function Canvas() {
+    renderCanvas();
+    return <button data-guide="workspace-functions" onClick={() => catalog.current?.open()}>全部功能模块</button>;
+  }
+  render(
+    <StrictMode>
+      <CreationCatalogHost ref={catalog} editable recent={[]} onOpen={onOpen} onOpenObjects={vi.fn()}>
+        <Canvas />
+        <CatalogSelection preserve><input aria-label="图片创作草稿" defaultValue="保留内容" /></CatalogSelection>
+      </CreationCatalogHost>
+    </StrictMode>,
+  );
+  const initialRenders = renderCanvas.mock.calls.length;
+  const trigger = screen.getByRole("button", { name: "全部功能模块" });
+  const draft = screen.getByRole("textbox", { name: "图片创作草稿" });
+  expect(showModal).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  const search = screen.getByRole<HTMLInputElement>("searchbox");
+  expect(document.activeElement).toBe(search);
+  expect(screen.queryByRole("textbox", { name: "图片创作草稿" })).toBeNull();
+  fireEvent.change(search, { target: { value: "图片创作" } });
+  fireEvent.keyDown(search, { key: "Escape" });
+  act(() => animations.at(-1)?.onfinish?.());
+  expect(showModal).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(trigger);
+  expect(screen.getByRole("textbox", { name: "图片创作草稿" })).toBe(draft);
+  fireEvent.click(trigger);
+  expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("图片创作");
+  expect(showModal).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "图片创作" }));
+  expect(onOpen).toHaveBeenCalledWith("image");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(renderCanvas).toHaveBeenCalledTimes(initialRenders);
+});
 
 it("撤销尚未结束的入场，退出期间保留遮罩，关闭后只恢复一次焦点", () => {
   const { animations, onClose } = openCatalog();

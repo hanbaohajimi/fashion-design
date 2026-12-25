@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useContext, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { CreationCatalogContext } from "./creation-context";
 import { SearchField } from "../../../components/SearchField";
 import { createImeGuard } from "../../../components/assistant-ime";
 import { creationCatalog } from "./creation-catalog";
@@ -96,26 +97,84 @@ interface CatalogProps {
   projectFunctions?: readonly CanvasProjectFunction[];
 }
 
-// Only a dismissal waits for the exit. Selecting a tool unmounts the catalog
-// immediately so the next panel owns focus and Escape from its first frame.
-export function CreationCatalogPanel({ onClose, ...props }: CatalogProps) {
-  const [open, setOpen] = useState(true);
-  const dismiss = () => setOpen(false);
+// Only the trigger, the selection controls and the dialog need to respond
+// when the catalog opens. Keep the canvas and the composer independent.
+export interface CreationCatalogHandle {
+  open: () => void;
+  leave: () => void;
+}
+
+export function CreationCatalogHost({
+  ref,
+  children,
+  ...props
+}: Omit<CatalogProps, "search" | "onSearch" | "onClose"> & {
+  ref: Ref<CreationCatalogHandle>;
+  children: ReactNode;
+}) {
+  const [phase, setPhase] = useState<"idle" | "open" | "closed">("idle");
+  const visible = phase === "open";
+  const [search, setSearch] = useState("");
+  const [session, setSession] = useState(0);
+  useImperativeHandle(ref, () => ({
+    open: () => setPhase("open"),
+    leave: () => {
+      // A tool handoff must release modal focus immediately, without waiting
+      // for the normal dismissal animation.
+      setPhase("idle");
+      setSession(value => value + 1);
+    },
+  }), []);
+  const catalog = useMemo(() => ({
+    visible,
+    toggle: () => setPhase(value => value === "open" ? "closed" : "open"),
+  }), [visible]);
+  return (
+    <CreationCatalogContext.Provider value={catalog}>
+      {children}
+      <CreationCatalogPanel
+        {...props} key={session} visible={visible} keepMounted={phase !== "idle"}
+        search={search} onSearch={setSearch} onClose={() => setPhase("closed")}
+      />
+    </CreationCatalogContext.Provider>
+  );
+}
+
+export function CatalogSelection({ children, preserve = false }: {
+  children: ReactNode;
+  preserve?: boolean;
+}) {
+  const catalog = useContext(CreationCatalogContext);
+  if (!preserve) return catalog?.visible ? null : children;
+  // Preserve the image draft and its measured height while the modal is open.
+  return <div style={{ display: "contents", visibility: catalog?.visible ? "hidden" : undefined }}>{children}</div>;
+}
+
+export function CreationCatalogPanel({ visible = true, keepMounted = false, onClose, ...props }: CatalogProps & {
+  visible?: boolean;
+  keepMounted?: boolean;
+}) {
+  const [closing, setClosing] = useState(false);
+  const dismiss = useCallback(() => setClosing(true), []);
   return (
     <WorkflowDialog
-      open={open}
+      open={visible && !closing}
+      keepMounted={keepMounted}
       label="全部功能模块"
       className={styles.dialog}
       returnFocusSelector='[data-guide="workspace-functions"]'
       onClose={dismiss}
-      onAfterClose={onClose}
+      onAfterClose={() => {
+        setClosing(false);
+        onClose();
+      }}
     >
       <CatalogContents {...props} onClose={dismiss} />
     </WorkflowDialog>
   );
 }
 
-function CatalogContents({
+const CatalogContents = memo(function CatalogContents({
   search,
   recent,
   editable,
@@ -128,6 +187,11 @@ function CatalogContents({
   const entries: CatalogEntry[] = [...creationCatalog, ...projectFunctions, objectEntry];
   const id = useId();
   const searchInput = useRef<HTMLInputElement>(null);
+  // Let showModal() focus search directly instead of focusing the close button first.
+  const attachSearch = useCallback((input: HTMLInputElement | null) => {
+    searchInput.current = input;
+    if (input) input.autofocus = true;
+  }, []);
   const results = useRef<HTMLDivElement>(null);
   const [ime] = useState(createImeGuard);
   const query = search.trim().normalize("NFKC").toLocaleLowerCase();
@@ -219,8 +283,7 @@ function CatalogContents({
       <div className={styles.searchRow}>
         <SearchField
           className={styles.search}
-          ref={searchInput}
-          autoFocus
+          ref={attachSearch}
           aria-label="搜索功能"
           aria-controls={`${id}-results`}
           placeholder="搜索功能或用途，如抠图、调色"
@@ -282,4 +345,4 @@ function CatalogContents({
       </footer>
     </div>
   );
-}
+});

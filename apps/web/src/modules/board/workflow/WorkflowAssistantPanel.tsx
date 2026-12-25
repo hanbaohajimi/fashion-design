@@ -837,21 +837,21 @@ export function WorkflowAssistantPanel({
     else if (changed) setNewMessages(true);
   }, [latestMessageKey, messages.length, pendingReply, proposalResults, localSubmission, scrollToLatest, conversationId, stopScroll, conversationView, followMessages, followedConversation, setNewMessages]);
 
-  const createConversation = async (keepDraft = false) => {
+  const createConversation = useCallback(async (draft?: ConversationDraft) => {
     const created = await createAgentConversation(projectId);
     setConversations((current) => [created, ...current]);
     activateConversation(created.id);
-    if (keepDraft) {
-      setPrompt(prompt);
-      setReferencedIds(referencedIds);
-      setReferenceInstances(draftInstances);
-      setCanvasReferenceIds(canvasReferenceIds);
+    if (draft) {
+      setPrompt(draft.prompt);
+      setReferencedIds(draft.referencedIds);
+      setReferenceInstances(draft.referenceInstances ?? emptyReferenceInstances);
+      setCanvasReferenceIds(draft.canvasReferenceIds ?? []);
       setAppliedCanvasSelection(canvasSelection);
-      setAdjustment(adjustment);
+      setAdjustment(draft.adjustment);
       draftStore.current.delete(`${projectId}:`);
     }
     return created.id;
-  };
+  }, [activateConversation, canvasSelection, projectId]);
 
   const reloadContextAfterTurn = (targetId: string) => {
     const epoch = ++contextEpoch.current;
@@ -962,7 +962,7 @@ export function WorkflowAssistantPanel({
         throw new Error("素材副本变更后超过 16 项，请重新核对引用再发送。");
       const submittedDraft = draftValue;
       const acknowledgeDraft = await localDraft.captureAcknowledgement(submittedDraft);
-      const targetId = conversationId || (await createConversation(true));
+      const targetId = conversationId || (await createConversation(submittedDraft));
       const focus = refs.length ? refs : (context?.focusNodeIds ?? []).filter(id => graph.nodes.some(node => node.id === id && node.type !== "media"));
       const key = JSON.stringify({
         targetId,
@@ -1246,7 +1246,7 @@ export function WorkflowAssistantPanel({
       ),
     );
   };
-  const newConversation = () => {
+  const newConversation = useCallback(() => {
     setSending(true);
     onError(null);
     void createConversation()
@@ -1254,7 +1254,7 @@ export function WorkflowAssistantPanel({
         onError(userFacingError(error, "新建对话失败，请重试。")),
       )
       .finally(() => setSending(false));
-  };
+  }, [createConversation]);
   const toggleAgent = () => {
     setSending(true);
     onError(null);
@@ -1456,29 +1456,67 @@ export function WorkflowAssistantPanel({
   const composerNotice = composerError ? (
     <Notice tone="error" onClose={() => onError(null)}>{composerError}</Notice>
   ) : null;
+  // Keep unrelated controls out of the per-keystroke render path. The draft
+  // itself stays synchronous for mentions, uploads, persistence and sending.
+  const header = useMemo(() => (
+    <AssistantHeader
+      busy={headerBusy}
+      onNew={newConversation}
+      settingsRef={settingsRef}
+      history={
+        <AssistantHistoryMenu
+          conversations={conversations}
+          currentId={conversationId}
+          busy={headerBusy}
+          hasMore={Boolean(conversationCursor)}
+          pageLoading={conversationPageLoading}
+          pageError={conversationPageError}
+          onLoad={loadConversations}
+          onSelect={activateConversation}
+        />
+      }
+    >
+      <button type="button" onClick={() => setRequirementsOpen(true)}><WorkspaceIcon name="requirements" />设计要求</button>
+      {resultIndex.length ? <button type="button" onClick={() => setResultIndexOpen(value => !value)}><WorkspaceIcon name="results" />本轮结果 ({resultIndex.length})</button> : null}
+      <button type="button" onClick={() => setHistoryTasksOpen(true)}><WorkspaceIcon name="history" />历史任务</button>
+    </AssistantHeader>
+  ), [activateConversation, conversationCursor, conversationId, conversationPageError,
+    conversationPageLoading, conversations, headerBusy, loadConversations, newConversation, resultIndex.length]);
+  const hasDraft = Boolean(prompt);
+  const hasReferences = draftReferences.ids.length > 0;
+  const showWelcome = !loading && !conversationError && messages.length === 0 &&
+    localSubmission?.conversationId !== conversationId;
+  const welcome = useMemo(() => showWelcome ? (
+    <div className={`${styles.assistantWelcome} ${redesign.welcome}`}>
+      <h3>
+        {graph.nodes.some((node) => node.type === "candidate")
+            ? "从已有方案继续设计"
+            : "先说说你想做的服装"}
+      </h3>
+      <AssistantStarters
+        disabled={collaborationReadOnly || !localDraft.ready || headerBusy}
+        hasDraft={hasDraft}
+        hasReferences={hasReferences}
+        onChoose={value => {
+          setPrompt(value);
+          composerInput.current?.focus({ preventScroll: true });
+        }}
+        onUpload={uploadEnabled ? () => imageInput.current?.click() : undefined}
+      />
+    </div>
+  ) : null, [collaborationReadOnly, graph.nodes, hasDraft, hasReferences, headerBusy, localDraft.ready, showWelcome, uploadEnabled]);
+  const addMaterial = useMemo(() => (
+    <div className={redesign.toolsLeft} inert={voiceBusy}>
+    <Menu label="添加素材" tooltip className={redesign.iconMenu} guideAnchor="workspace-reference" trigger={<WorkspaceIcon name="add" />}>
+      {canUploadReferences ? <button type="button" disabled={!uploadEnabled || !uploads.ready} onClick={() => imageInput.current?.click()}><WorkspaceIcon name="image" />上传图片</button> : null}
+      <button type="button" data-assistant-reference-trigger disabled={headerBusy || !localDraft.ready} onClick={() => setPickerOpen(true)}><WorkspaceIcon name="variation" />添加引用</button>
+    </Menu>
+    </div>
+  ), [canUploadReferences, headerBusy, localDraft.ready, uploadEnabled, uploads.ready, voiceBusy]);
+
   return (
     <WarmTooltipGroup><div className={`${styles.assistantBody} ${redesign.body}`}>
-      <AssistantHeader
-        busy={headerBusy}
-        onNew={newConversation}
-        settingsRef={settingsRef}
-        history={
-          <AssistantHistoryMenu
-            conversations={conversations}
-            currentId={conversationId}
-            busy={headerBusy}
-            hasMore={Boolean(conversationCursor)}
-            pageLoading={conversationPageLoading}
-            pageError={conversationPageError}
-            onLoad={loadConversations}
-            onSelect={activateConversation}
-          />
-        }
-      >
-        <button type="button" onClick={() => setRequirementsOpen(true)}><WorkspaceIcon name="requirements" />设计要求</button>
-        {resultIndex.length ? <button type="button" onClick={() => setResultIndexOpen(value => !value)}><WorkspaceIcon name="results" />本轮结果 ({resultIndex.length})</button> : null}
-        <button type="button" onClick={() => setHistoryTasksOpen(true)}><WorkspaceIcon name="history" />历史任务</button>
-      </AssistantHeader>
+      {header}
       {resultIndexOpen && resultIndex.length > 0 ? (
         <section
           className={ui.resultIndex}
@@ -1554,26 +1592,7 @@ export function WorkflowAssistantPanel({
             <Skeleton label="正在恢复设计对话…" />
             <Skeleton label="正在读取历史消息" />
           </div>
-        ) : !conversationError &&
-          messages.length === 0 && !(localSubmission && localSubmission.conversationId === conversationId) ? (
-          <div className={`${styles.assistantWelcome} ${redesign.welcome}`}>
-            <h3>
-              {graph.nodes.some((node) => node.type === "candidate")
-                  ? "从已有方案继续设计"
-                  : "先说说你想做的服装"}
-            </h3>
-            <AssistantStarters
-              disabled={collaborationReadOnly || !localDraft.ready || headerBusy}
-              hasDraft={Boolean(prompt)}
-              hasReferences={draftReferences.ids.length > 0}
-              onChoose={value => {
-                setPrompt(value);
-                composerInput.current?.focus({ preventScroll: true });
-              }}
-              onUpload={uploadEnabled ? () => imageInput.current?.click() : undefined}
-            />
-          </div>
-        ) : null}
+        ) : welcome}
         {olderError ? <p role="alert">{olderError}</p> : null}
         {cursor ? (
           <button
@@ -1819,12 +1838,7 @@ export function WorkflowAssistantPanel({
           {canUploadReferences ? <input ref={imageInput} hidden multiple type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" aria-label="选择助手参考图片" onChange={event => {
             const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void uploads.queue.add(files);
           }} /> : null}
-          <div className={redesign.toolsLeft} inert={voiceBusy}>
-          <Menu label="添加素材" tooltip className={redesign.iconMenu} guideAnchor="workspace-reference" trigger={<WorkspaceIcon name="add" />}>
-            {canUploadReferences ? <button type="button" disabled={!uploadEnabled || !uploads.ready} onClick={() => imageInput.current?.click()}><WorkspaceIcon name="image" />上传图片</button> : null}
-            <button type="button" data-assistant-reference-trigger disabled={loading || !localDraft.ready || sending || contextSaving} onClick={() => setPickerOpen(true)}><WorkspaceIcon name="variation" />添加引用</button>
-          </Menu>
-          </div>
+          {addMaterial}
           <span className={redesign.toolsSpacer}>
             <span
               className={redesign.inputHint}

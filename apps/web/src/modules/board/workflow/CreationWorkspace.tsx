@@ -19,7 +19,7 @@ import { creationConnectionLines, creationOverlayLayout, connectionCurve, emptyC
 import { CreationWorkspaceContext } from "./creation-context";
 import { artworkDisplayTitle, imageDisplayTitle } from "../image-display-title";
 import { creationCatalog } from "./creation-catalog";
-import { CreationCatalogPanel } from "./CreationCatalogPanel";
+import { CatalogSelection, CreationCatalogHost, type CreationCatalogHandle } from "./CreationCatalogPanel";
 import type { ImageToolEntry } from "./image-tool-entry";
 import type { CanvasToolActions } from "./CanvasTools";
 import { WorkflowDialog } from "./WorkflowDialog";
@@ -38,6 +38,21 @@ import { mergeAssistantConnectionDraft, syncAssistantCreationDraft, type Assista
 import { readCanvasImageDimensions } from "./canvas-image-sizing";
 
 export { CreationShapeUtil };
+
+// Panning only translates existing lines. Keep the camera subscription local
+// so it doesn't invalidate the tool rail, menus and creation drafts.
+function ConnectionPaths({ lines }: { lines: ReturnType<typeof creationConnectionLines> }) {
+  const editor = useEditor();
+  const origin = useValue("connection-origin", () => editor.pageToViewport({ x: 0, y: 0 }), [editor]);
+  const zoom = useValue("connection-zoom", () => editor.getZoomLevel(), [editor]);
+  const paths = useMemo(() => lines.map(({ id, from, to, draft }) => <path key={id} data-draft={draft}
+    d={connectionCurve(
+      { x: (from.x + from.w) * zoom, y: (from.y + from.h / 2) * zoom },
+      { x: to.x * zoom, y: (to.y + to.h / 2) * zoom },
+    )} />), [lines, zoom]);
+  return <g transform={`translate(${origin.x} ${origin.y})`}>{paths}</g>;
+}
+
 const creationShapeId = (id: string) => createShapeId(`creation-${id}`);
 const imageTopClearance = 76;
 // Leave room for the composer, its inline feedback, and the bottom canvas tools when framing an image.
@@ -96,7 +111,8 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     onFunctionsReady?.(ready && controller.loaded);
     return () => onFunctionsReady?.(false);
   }, [ready, controller.loaded, onFunctionsReady]);
-  const [functionsOpen, setFunctionsOpen] = useState(false);
+  const catalog = useRef<CreationCatalogHandle>(null);
+  const leaveCatalog = () => catalog.current?.leave();
   const [creating, setCreating] = useState(false);
   const creatingLock = useRef(false);
   const [resourceSession, setResourceSession] = useState<{ tab: "upload" | "existing"; kind: "all" | "video"; targetId?: string } | null>(null);
@@ -110,7 +126,6 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     objectsOpener.current = open;
     return () => { if (objectsOpener.current === open) objectsOpener.current = null; };
   }, []);
-  const [search, setSearch] = useState("");
   const [recent, setRecent] = useState<string[]>(initialPreferences.recent);
   const [moduleSession, setModuleSession] = useState<string | null>(null);
   const [history, setHistory] = useState<string | null>(null);
@@ -224,28 +239,28 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       return [{ id: shape.id, nodeId: String(shape.meta.canvasNodeId ?? ""), creationId: shape.type === CREATION_SHAPE_TYPE ? shape.props.creationId : "", image: shape.type === "fashion-image" || shape.type === CREATION_SHAPE_TYPE, rect, locked: editor.isShapeOrAncestorLocked(shape) }];
     });
   }, [editor]);
+  const connecting = Boolean(connection);
   const state = useValue("creation-screen-layout", () => {
     const viewport = editor.getViewportScreenBounds();
-    const hovered = editor.getHoveredShapeId();
+    const hovered = showConnections ? editor.getHoveredShapeId() : null;
     const selected = editor.getOnlySelectedShapeId();
-    const origin = editor.pageToViewport({ x: 0, y: 0 });
-    const zoom = editor.getZoomLevel();
-    const shapes = placements.map(shape => ({
-      ...shape,
-      active: shape.id === selected || shape.id === hovered,
-      rect: {
-        x: shape.rect.x * zoom + origin.x, y: shape.rect.y * zoom + origin.y,
-        w: shape.rect.w * zoom, h: shape.rect.h * zoom,
-      },
-    }));
+    // Only visible controls need screen coordinates. With no active overlay,
+    // useValue does not read the camera at all.
+    const shapes = placements
+      .filter(shape => shape.id === selected || shape.id === hovered || (connecting && shape.creationId))
+      .map(shape => {
+        const { x, y } = editor.pageToViewport(shape.rect);
+        const zoom = editor.getZoomLevel();
+        return { ...shape, rect: { x, y, w: shape.rect.w * zoom, h: shape.rect.h * zoom } };
+      });
     return {
-      shapes, selected, origin, zoom, readOnly: editor.getIsReadonly(),
+      shapes, selected, readOnly: editor.getIsReadonly(),
       viewport: { x: viewport.x, y: viewport.y, w: viewport.w, h: viewport.h },
       idle: editor.isIn("select.idle"),
       selectingOrPanning: editor.isInAny("select", "hand"),
       movingSelection: editor.isInAny("select.translating", "select.resizing", "select.rotating"),
     };
-  }, [editor, placements]);
+  }, [editor, placements, showConnections, connecting]);
   const selected = state.shapes.find((shape) => shape.id === state.selected);
   const selectedCreation = controller.items.find((item) => item.id === selected?.creationId);
   const isCollection = selectedCreation?.module === "collections";
@@ -525,15 +540,10 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
 
   const lines = useMemo(() => showConnections ? creationConnectionLines(placements, controller.items, drafts, graph.edges) : [],
     [controller.items, drafts, graph.edges, placements, showConnections]);
-  const connectionPaths = useMemo(() => lines.map(({ id, from, to, draft }) => <path key={id} data-draft={draft}
-    d={connectionCurve(
-      { x: (from.x + from.w) * state.zoom, y: (from.y + from.h / 2) * state.zoom },
-      { x: to.x * state.zoom, y: (to.y + to.h / 2) * state.zoom },
-    )} />), [lines, state.zoom]);
   async function openEntry(entryId: string, actionId?: string) {
     if (entryId === "project-planning") entryId = "collections";
     if (imageCreationHistory?.id === entryId && historyTarget) {
-      setFunctionsOpen(false);
+      leaveCatalog();
       setCompare(null);
       setHistory(historyTarget);
       return;
@@ -541,19 +551,19 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     const projectEntry = actions.projectFunctions?.find((item) => item.id === entryId);
     if (projectEntry) {
       if (projectEntry.disabled) return;
-      setFunctionsOpen(false);
+      leaveCatalog();
       preferences(showConnections, [entryId, ...recent.filter((id) => id !== entryId)].slice(0, 5));
       await actions.onProjectFunction?.(entryId);
       return;
     }
     if (entryId === "collections") {
-      setFunctionsOpen(false);
+      leaveCatalog();
       preferences(showConnections, [entryId, ...recent.filter((id) => id !== entryId)].slice(0, 5));
       actions.onOpenCollections();
       return;
     }
     const entry = creationCatalog.find((item) => item.id === entryId); if (!entry) return;
-    setFunctionsOpen(false); preferences(showConnections, [entryId, ...recent.filter((id) => id !== entryId)].slice(0, 5));
+    leaveCatalog(); preferences(showConnections, [entryId, ...recent.filter((id) => id !== entryId)].slice(0, 5));
     if (entry.imageAction) {
       if (source && nodeImageUrl(source)) await openImageTool(entry.imageAction);
       else setModuleSession(entryId);
@@ -619,7 +629,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     const targetId = resourceSession?.targetId;
     const position = editor.getViewportPageBounds().center;
     if ("node" in choice) {
-      const placed = state.shapes.find(shape => shape.nodeId === choice.node.id);
+      const placed = placements.find(shape => shape.nodeId === choice.node.id);
       if (placed && !targetId) { editor.select(placed.id); frameNewNode(editor, placed.id); return; }
       await imports.execute({ type: "place_canvas_material", mutationId: crypto.randomUUID(), nodeId: choice.node.id, expectedUpdatedAt: choice.node.updatedAt, placement: targetId ? "reference" : "canvas", position }, targetId);
     } else {
@@ -692,8 +702,8 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
     openAssistantPanel: async (panel, actionId) => {
       const projectPanel = actions.projectFunctions?.some(entry => entry.id === panel && entry.panel);
       if (!projectPanel && !isAvailableAssistantPanel(panel)) throw new Error("该功能已停用");
-      if (panel === "functions") { setFunctionsOpen(true); return; }
-      if (panel === "objects") { if (!objectsOpener.current) throw new Error("画布对象面板尚未就绪。"); setFunctionsOpen(false); objectsOpener.current(); return; }
+      if (panel === "functions") { catalog.current?.open(); return; }
+      if (panel === "objects") { if (!objectsOpener.current) throw new Error("画布对象面板尚未就绪。"); leaveCatalog(); objectsOpener.current(); return; }
       await openEntry(panel, actionId);
     },
     prepareAssistantContext: async () => {
@@ -717,25 +727,29 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
   } }));
   useEffect(() => {
     if (!locateResource.current) return;
-    const shape = state.shapes.find(shape => shape.nodeId === locateResource.current);
+    const shape = placements.find(shape => shape.nodeId === locateResource.current);
     if (shape) { editor.select(shape.id); frameNewNode(editor, shape.id); locateResource.current = null; }
-  }, [state.shapes, editor]);
+  }, [placements, editor]);
   const reportHistoryAction = (work: Promise<unknown>) => {
     setHistoryError(null);
     void work.catch((error: unknown) => setHistoryError(userFacingError(error, "暂时无法使用这一轮结果。")));
   };
-  return <WarmTooltipGroup><CreationWorkspaceContext.Provider value={{ openFunctions: () => setFunctionsOpen((value) => !value), functionsOpen, registerObjects, createNode: kind => report(createNode(kind)), openResources: tab => openResources(tab), creating, creationReady: controller.loaded && controller.canEdit, creationUnavailable: !controller.loaded && Boolean(controller.error) }}>
+  return <WarmTooltipGroup><CreationWorkspaceContext.Provider value={{ registerObjects, createNode: kind => report(createNode(kind)), openResources: tab => openResources(tab), creating, creationReady: controller.loaded && controller.canEdit, creationUnavailable: !controller.loaded && Boolean(controller.error) }}>
+    <CreationCatalogHost ref={catalog} recent={recent} editable={editable}
+      projectFunctions={imageCreationHistory ? [...actions.projectFunctions ?? [], imageCreationHistory] : actions.projectFunctions ?? []}
+      onOpen={entryId => report(openEntry(entryId))}
+      onOpenObjects={() => { leaveCatalog(); preferences(showConnections, ["canvas-objects", ...recent.filter(id => id !== "canvas-objects")].slice(0, 5)); objectsOpener.current?.(); }}>
     {children}
-    {selectedCreation?.module === "text" && textMode === "manual" && selected && !resourceSession && !functionsOpen ? <ManualTextEditor key={selectedCreation.id} style={{ left: selected.rect.x + 2, top: selected.rect.y + 2, width: Math.max(0, selected.rect.w - 4), height: Math.max(0, selected.rect.h - 4) }} readonly={!selectionEditable || publishing === selectedCreation.id || draftState.key !== selectedCreation.id || !draftState.ready} value={(drafts[selectedCreation.id] ?? selectedCreation.draft).textContent ?? selectedCreation.currentResult?.text ?? ""}
-      onChange={text => { const item = selectedCreation; if (!manualRevisions.current.has(item.id)) manualRevisions.current.set(item.id, item.revision); setDrafts(current => ({ ...current, [item.id]: { ...(current[item.id] ?? item.draft), textMode: "manual", textContent: text } })); }} onSave={() => report(publishText(selectedCreation.id))} /> : null}
+    {selectedCreation?.module === "text" && textMode === "manual" && selected && !resourceSession ? <CatalogSelection><ManualTextEditor key={selectedCreation.id} style={{ left: selected.rect.x + 2, top: selected.rect.y + 2, width: Math.max(0, selected.rect.w - 4), height: Math.max(0, selected.rect.h - 4) }} readonly={!selectionEditable || publishing === selectedCreation.id || draftState.key !== selectedCreation.id || !draftState.ready} value={(drafts[selectedCreation.id] ?? selectedCreation.draft).textContent ?? selectedCreation.currentResult?.text ?? ""}
+      onChange={text => { const item = selectedCreation; if (!manualRevisions.current.has(item.id)) manualRevisions.current.set(item.id, item.revision); setDrafts(current => ({ ...current, [item.id]: { ...(current[item.id] ?? item.draft), textMode: "manual", textContent: text } })); }} onSave={() => report(publishText(selectedCreation.id))} /></CatalogSelection> : null}
     {ready ? <div className={styles.connectionToggle} onPointerDown={(event) => event.stopPropagation()}>
       <CanvasAction label="显示连接关系" icon="connections" data-guide="workspace-connections" role="switch" aria-checked={showConnections} onClick={() => { preferences(!showConnections); setConnection(null); }} />
       {selected?.image && state.viewport.w < 700 ? <CanvasAction label="项目助手" icon="comment" onClick={() => actions.onStartConversation?.(false)} /> : null}
       {connection ? <CanvasAction label="取消连接" icon="close" onClick={() => setConnection(null)} /> : null}
     </div> : null}
     {showConnections ? <div className={styles.connectionLayer} aria-label="创作输入连接">
-      <svg aria-hidden="true" width="100%" height="100%"><g transform={`translate(${state.origin.x} ${state.origin.y})`}>{connectionPaths}</g>{connection ? <path d={connectionCurve(connection.from, connection.to)} data-draft="true" /> : null}</svg>
-      {editable ? state.shapes.filter((shape) => shape.active || connection && shape.creationId).map((shape) => <div key={shape.id}>
+      <svg aria-hidden="true" width="100%" height="100%">{lines.length ? <ConnectionPaths lines={lines} /> : null}{connection ? <path d={connectionCurve(connection.from, connection.to)} data-draft="true" /> : null}</svg>
+      {editable ? state.shapes.map((shape) => <div key={shape.id}>
         {shape.creationId || shape.image ? <button type="button" className={styles.port} disabled={shape.locked || Boolean(connection && !shape.creationId)} style={{ left: shape.rect.x - 32, top: shape.rect.y + shape.rect.h / 2 - 11 }} aria-label={connection ? `连接到${controller.items.find((item) => item.id === shape.creationId)?.title ?? "创作节点"}` : "选择图片参考"} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => {
           event.stopPropagation();
           if (connection && shape.creationId) report(connect(connection.binding, shape.creationId));
@@ -752,7 +766,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
         }} onClick={(event) => { if (event.detail !== 0) return; const binding = bindingFor(shape); if (binding) { const from = { x: shape.rect.x + shape.rect.w, y: shape.rect.y + shape.rect.h / 2 }; setConnection({ binding, from, to: from }); } }} /> : null}
       </div>) : null}
     </div> : null}
-    {selected?.image && selectedKey && bounds && (imageComposer ? state.selectingOrPanning : state.idle) && !functionsOpen && !moduleSession && promptModule && showCreationControls ? <>
+    {selected?.image && selectedKey && bounds && (imageComposer ? state.selectingOrPanning : state.idle) && !moduleSession && promptModule && showCreationControls ? <CatalogSelection preserve={imageComposer}>
       {selectedCreation?.module === "text" && (textMode === "manual" || selectedCreation.runs.length > 0) ? (
       <div className={styles.nodeToolbar} data-compact={bounds.compact} data-creation-node-tools style={{ left: bounds.toolbarX, top: bounds.toolbarY, width: bounds.toolbarWidth }} role="toolbar" aria-label="创作操作" onPointerDown={(event) => event.stopPropagation()}>
         <div className={nodeStyles.textToolbar}>
@@ -784,7 +798,7 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
         style={{ ...(imageComposer ? bounds.imageComposer : { left: bounds.x, top: bounds.composerY }), width: bounds.width, ...(textMode === "manual" ? { display: "none" } : {}) }} onChange={(draft) => setDrafts((current) => ({ ...current, [composerKey ?? selectedKey]: draft }))}
         onSave={async (draft, revision) => { await saveDraft(draft, revision); }} onGenerate={generate}
         uploadCache={uploadCache} onUpload={async attempt => ({ id: attempt.row.id, nodeId: await importFile(attempt, true) })} />
-    </> : null}
+    </CatalogSelection> : null}
     {selectedCreation?.module === "video" && bounds && !resourceSession ? <div className={`${styles.nodeToolbar} ${nodeStyles.videoPanel}`} data-compact={bounds.compact} style={{ left: bounds.x, top: bounds.composerY, width: bounds.width }} role="toolbar" aria-label="视频操作" onPointerDown={event => event.stopPropagation()}>
       <CanvasAction label={selectedCreation.currentResult ? "更换视频" : "上传视频"} text={selectedCreation.currentResult ? "更换视频" : "上传视频"} icon="add" disabled={!selectionEditable} onClick={() => openResources("upload", selectedCreation.id)} />
       <CanvasAction label="选择已有视频" text="已有视频" icon="video" disabled={!selectionEditable} onClick={() => openResources("existing", selectedCreation.id)} />
@@ -792,15 +806,11 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       <CanvasAction label="放大播放" icon="expand" disabled={!selectedCreation.currentResult?.media} onClick={() => { if (selectedCreation.currentResult) setPreview(selectedCreation.currentResult); }} />
       <CanvasAction label="取消选择" icon="close" onClick={() => editor.selectNone()} />
     </div> : null}
-    {selectedCreation?.module === "patterns" && bounds && !functionsOpen && !moduleSession ? <div className={styles.nodeToolbar} style={{ left: bounds.x, top: bounds.toolbarY, width: bounds.width }} onPointerDown={(event) => event.stopPropagation()}>
+    {selectedCreation?.module === "patterns" && bounds && !moduleSession ? <CatalogSelection><div className={styles.nodeToolbar} style={{ left: bounds.x, top: bounds.toolbarY, width: bounds.width }} onPointerDown={(event) => event.stopPropagation()}>
       <strong>{selectedCreation.title}</strong>
       <CanvasAction label="查看成果" icon="history" disabled={!selectedCreation.runs.length} onClick={() => setHistory(selectedCreation.id)} />
-    </div> : null}
+    </div></CatalogSelection> : null}
     {resourceSession ? <CanvasResourcePicker key={JSON.stringify([scope?.accountId, projectId, resourceSession.targetId, resourceSession.tab])} projectId={projectId} graph={graph} creations={controller.items} pending={Boolean(imports.pending)} importing={imports.importing} onRetry={() => imports.execute()} kind={resourceSession.kind} initialTab={resourceSession.tab} onClose={closeResources} onChoose={chooseResource} uploadTarget={resourceSession.targetId ?? "canvas"} uploadCache={uploadCache} onUpload={importFile} /> : null}
-    {functionsOpen ? <CreationCatalogPanel search={search} onSearch={setSearch} recent={recent} editable={editable}
-      projectFunctions={imageCreationHistory ? [...actions.projectFunctions ?? [], imageCreationHistory] : actions.projectFunctions ?? []}
-      onClose={() => setFunctionsOpen(false)} onOpen={entryId => report(openEntry(entryId))}
-      onOpenObjects={() => { setFunctionsOpen(false); preferences(showConnections, ["canvas-objects", ...recent.filter(id => id !== "canvas-objects")].slice(0, 5)); objectsOpener.current?.(); }} /> : null}
     {history ? <WorkflowDialog label="创作历史" onClose={closeHistory}><div className={styles.history}>
       <header><h2>{historyItem ? `${historyItem.title}的历史` : "创作历史"}</h2><button type="button" onClick={closeHistory}>关闭</button></header>
       {!historyItem ? <p role="status">{controller.error ? "暂时无法查看创作记录。" : controller.loaded ? "找不到这份创作记录。" : "正在读取创作记录…"}</p> : null}
@@ -827,5 +837,6 @@ export function CreationWorkspace({ ref, projectId, graph, ready, canEdit, actio
       }
       setModuleSession(null); actions.onOpenImageTool?.(nodeId, assetId, action);
     }} /> : null}
+    </CreationCatalogHost>
   </CreationWorkspaceContext.Provider></WarmTooltipGroup>;
 }

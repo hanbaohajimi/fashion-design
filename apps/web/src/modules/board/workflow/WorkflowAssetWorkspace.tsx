@@ -9,7 +9,10 @@ import {
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
+  useMemo,
+  type Ref,
   useRef,
   useState,
 } from "react";
@@ -142,6 +145,37 @@ const emptyResizeDraft: ImageResizeDraft = {
 };
 const resizeBaseline = JSON.stringify(emptyResizeDraft);
 
+// The fitted percentage changes with every preview angle. Only this control
+// needs the measurement, not the workspace that produced the preview.
+function ImageZoomControls({ ref, zoom, onZoom, showHint, showMenu }: {
+  ref: Ref<(percent: number) => void>;
+  zoom: number | null;
+  onZoom: (zoom: number | null) => void;
+  showHint: boolean;
+  showMenu: boolean;
+}) {
+  const [fitPercent, setFitPercent] = useState(100);
+  useImperativeHandle(ref, () => setFitPercent, []);
+  const fitted = zoom === null;
+  const options = useMemo(() => [25, 50, 100, 150, 200, null].map(percent =>
+    <button key={percent ?? "fit"} role="menuitemradio" aria-checked={zoom === percent}
+      aria-keyshortcuts={percent === null ? "F" : undefined} onClick={() => onZoom(percent)}>
+      <span>{percent === null ? "适合窗口" : `${percent}%`}</span>
+      {percent === null ? <kbd aria-hidden="true">F</kbd> : null}
+      {zoom === percent ? <WorkspaceIcon name="check" /> : null}
+    </button>), [onZoom, zoom]);
+  return <>
+    {showHint && zoom !== null && zoom > fitPercent + 1 ? (
+      <span className={styles.fitHint}><kbd>F</kbd>适合窗口</span>
+    ) : null}
+    {showMenu ? <Menu label="缩放比例" itemsRole="menu" className={styles.headerMenu}
+      popupClassName={styles.zoomChoices} tooltip={fitted ? "已适合窗口" : "缩放比例 · 按 F 适合窗口"}
+      trigger={<>{fitted ? <WorkspaceIcon name="expand" /> : null}<span>{Math.round(zoom ?? fitPercent)}%</span><WorkspaceIcon name="chevron" /></>}>
+      {options}
+    </Menu> : null}
+  </>;
+}
+
 function ImageDimensionInput({ label, value, min, max, disabled, onChange }: {
   label: string;
   value: number | undefined;
@@ -218,7 +252,8 @@ function ImageWorkspace({
   const mode = canEdit || ["view", "history"].includes(storedMode) ? storedMode : "view";
   const maskMode = mode === "inpaint" || mode === "erase" ? mode : null;
   const [zoom, setZoom] = useState<number | null>(100);
-  const [fitPercent, setFitPercent] = useState(100);
+  const fitControl = useRef<((percent: number) => void) | null>(null);
+  const reportFit = useCallback((percent: number) => fitControl.current?.(percent), []);
   const [viewportSession, setViewportSession] = useState(0);
   const [wasVisited, setWasVisited] = useState(visitedThisOpening);
   const [size, setSize] = useState<ImageSize | null>(null);
@@ -278,7 +313,7 @@ function ImageWorkspace({
   const nameButton = useRef<HTMLButtonElement>(null);
   const [outpaintDraft, setOutpaintDraft] = useState<OutpaintDraft>(() => ({ ...emptyOutpaintDraft, kind: initialTool?.resizeKind ?? emptyOutpaintDraft.kind }));
   const resizeKind = outpaintDraft.kind;
-  const setResizeKind = (kind: OutpaintDraft["kind"]) => setOutpaintDraft(value => ({ ...value, kind }));
+  const setResizeKind = useCallback((kind: OutpaintDraft["kind"]) => setOutpaintDraft(value => ({ ...value, kind })), []);
   const [orientation, setOrientation] = useState<ImageOrientation>(originalOrientation);
   const [comparingOriginal, setComparingOriginal] = useState(false);
   const [adjustments, setAdjustments] = useState<ImageAdjustments>({ ...originalImageAdjustments });
@@ -835,14 +870,60 @@ function ImageWorkspace({
       }
     });
   };
-  const resizeMethodControl = <label>调整方式
+  // The close action must checkpoint the most recent edit even when the
+  // surrounding controls haven't changed since the drag began.
+  const topbarActions = useRef({ startNameEdit, act, download, closeWorkspace });
+  useLayoutEffect(() => { topbarActions.current = { startNameEdit, act, download, closeWorkspace }; });
+  const topbar = useMemo(() => (
+    <header ref={header} className={styles.topbar}>
+      <div className={styles.nameBar} data-editing-name={renameOpen || undefined}>
+        <WorkspaceIcon name="image" />
+        {renameOpen ? (
+          <ArtworkNameInput projectId={projectId} image={namingImage} identity={{ assetId }}
+            onGraphRefresh={onGraphRefresh} onClose={() => setNamingImage(null)} returnFocusRef={nameButton} />
+        ) : canEdit ? (
+          <button ref={nameButton} type="button" className={styles.artworkName} data-image-artwork-name
+            aria-label={`作品名：${title}`} disabled={busy} onDoubleClick={() => topbarActions.current.startNameEdit()}
+            onClick={event => { if (event.detail === 0) topbarActions.current.startNameEdit(); }}>
+            {title}
+          </button>
+        ) : <span className={styles.artworkName} data-image-artwork-name>{title}</span>}
+        {size && !renameOpen ? <span className={styles.nameDimensions}>{size.width} × {size.height} px</span> : null}
+        <Menu label="图片信息" tooltip align="start" className={styles.imageInfoMenu}
+          trigger={<WorkspaceIcon name="chevron" />}>
+          <div className={styles.currentImage}>
+            <h2>{title}</h2>
+            <span>{size ? `${size.width} × ${size.height}` : "正在加载原图"}</span>
+            {!canEdit ? <span>仅查看</span> : null}
+          </div>
+          {canEdit ? <button type="button" disabled={busy} onClick={() => topbarActions.current.startNameEdit()}>重命名作品</button> : null}
+          {draftAction ? <button disabled={busy || draftAction.disabled} onClick={() => void topbarActions.current.act(draftAction.discard)}>{draftAction.label}</button> : null}
+        </Menu>
+      </div>
+      <div className={styles.topActions}>
+        <ImageZoomControls ref={fitControl} zoom={zoom} onZoom={setZoom}
+          showHint={mode === "view" && !aspectRun && Boolean(size)} showMenu={!aspectRun && !historyOpen} />
+        <IconButton className={styles.download} label="下载图片" disabled={busy || Boolean(aspectRun)} onClick={() => void topbarActions.current.act(topbarActions.current.download)}>
+          <WorkspaceIcon name="download_image" />
+        </IconButton>
+        <Button aria-haspopup="dialog" disabled={busy} onClick={() => setProcessOpen(true)}>
+          <WorkspaceIcon name="connections" />设计过程
+        </Button>
+        <IconButton className={styles.closeWorkspace} disabled={busy} label="关闭图片工作区" onClick={() => topbarActions.current.closeWorkspace()}>
+          <WorkspaceIcon name="close" />
+        </IconButton>
+      </div>
+    </header>
+  ), [aspectRun, assetId, busy, canEdit, draftAction, historyOpen, mode, namingImage,
+    onGraphRefresh, projectId, renameOpen, size, title, zoom]);
+  const resizeMethodControl = useMemo(() => mode === "resize" ? <label>调整方式
     <Select value={resizeKind} disabled={toolLocked || !outpaintPersistence.ready || !resizePersistence.ready}
       onChange={event => { setResizeKind(event.target.value as typeof resizeKind); setZoom(null); }}>
       <option value="resize">缩放尺寸</option>
       <option value="crop">裁剪</option>
       <option value="outpaint">AI 扩图</option>
     </Select>
-  </label>;
+  </label> : null, [mode, outpaintPersistence.ready, resizeKind, resizePersistence.ready, setResizeKind, toolLocked]);
   const inlineTool = mode === "orient" || mode === "adjust" || mode === "resize" || mode === "remove_background";
   const inlineControls = inlineTool ? (
     <div className={markupStyles.toolStrip} role="toolbar" aria-label="图片工具参数" data-tool={mode}>
@@ -1060,57 +1141,7 @@ function ImageWorkspace({
         }
       }}
     >
-      <header ref={header} className={styles.topbar}>
-        <div className={styles.nameBar} data-editing-name={renameOpen || undefined}>
-          <WorkspaceIcon name="image" />
-          {renameOpen ? (
-            <ArtworkNameInput projectId={projectId} image={namingImage} identity={{ assetId }}
-              onGraphRefresh={onGraphRefresh} onClose={() => setNamingImage(null)} returnFocusRef={nameButton} />
-          ) : canEdit ? (
-            <button ref={nameButton} type="button" className={styles.artworkName} data-image-artwork-name
-              aria-label={`作品名：${title}`} disabled={busy} onDoubleClick={startNameEdit}
-              onClick={event => { if (event.detail === 0) startNameEdit(); }}>
-              {title}
-            </button>
-          ) : <span className={styles.artworkName} data-image-artwork-name>{title}</span>}
-          {size && !renameOpen ? <span className={styles.nameDimensions}>{size.width} × {size.height} px</span> : null}
-          <Menu label="图片信息" tooltip align="start" className={styles.imageInfoMenu}
-            trigger={<WorkspaceIcon name="chevron" />}>
-            <div className={styles.currentImage}>
-              <h2>{title}</h2>
-              <span>{size ? `${size.width} × ${size.height}` : "正在加载原图"}</span>
-              {!canEdit ? <span>仅查看</span> : null}
-            </div>
-            {canEdit ? <button type="button" disabled={busy} onClick={startNameEdit}>重命名作品</button> : null}
-            {draftAction ? <button disabled={busy || draftAction.disabled} onClick={() => void act(draftAction.discard)}>{draftAction.label}</button> : null}
-          </Menu>
-        </div>
-        <div className={styles.topActions}>
-          {mode === "view" && !aspectRun && size && zoom !== null && zoom > fitPercent + 1 ? (
-            <span className={styles.fitHint}><kbd>F</kbd>适合窗口</span>
-          ) : null}
-          {!aspectRun && !historyOpen ? <Menu label="缩放比例" itemsRole="menu" className={styles.headerMenu}
-            popupClassName={styles.zoomChoices} tooltip={fitted ? "已适合窗口" : "缩放比例 · 按 F 适合窗口"}
-            trigger={<>{fitted ? <WorkspaceIcon name="expand" /> : null}<span>{Math.round(zoom ?? fitPercent)}%</span><WorkspaceIcon name="chevron" /></>}>
-            {[25, 50, 100, 150, 200, null].map(percent =>
-              <button key={percent ?? "fit"} role="menuitemradio" aria-checked={zoom === percent}
-                aria-keyshortcuts={percent === null ? "F" : undefined} onClick={() => setZoom(percent)}>
-                <span>{percent === null ? "适合窗口" : `${percent}%`}</span>
-                {percent === null ? <kbd aria-hidden="true">F</kbd> : null}
-                {zoom === percent ? <WorkspaceIcon name="check" /> : null}
-              </button>)}
-          </Menu> : null}
-          <IconButton className={styles.download} label="下载图片" disabled={busy || Boolean(aspectRun)} onClick={() => void act(download)}>
-            <WorkspaceIcon name="download_image" />
-          </IconButton>
-          <Button aria-haspopup="dialog" disabled={busy} onClick={() => setProcessOpen(true)}>
-            <WorkspaceIcon name="connections" />设计过程
-          </Button>
-          <IconButton className={styles.closeWorkspace} disabled={busy} label="关闭图片工作区" onClick={() => closeWorkspace()}>
-            <WorkspaceIcon name="close" />
-          </IconButton>
-        </div>
-      </header>
+      {topbar}
       <div className={styles.notices}>
         {switchFailed ? <div className={styles.notice} role="alert">草稿保存失败，当前图片仍然打开。
           <button onClick={() => { if (switchTarget.current) void selectSibling(switchTarget.current); }}>重试切图</button>
@@ -1219,7 +1250,7 @@ function ImageWorkspace({
           onZoom={setZoom}
           insets={insets}
           active={active && !processOpen && !renameOpen && !historyOpen && !aspectRun}
-          onFitChange={setFitPercent}
+          onFitChange={reportFit}
           previousUrl={canSwipe ? siblingUrl(siblingIndex - 1) : undefined}
           nextUrl={canSwipe ? siblingUrl(siblingIndex + 1) : undefined}
           onNavigate={canSwipe ? (direction) => { const id = siblings[siblingIndex + direction]?.payload.assetId; if (typeof id === "string") void selectSibling(id); } : undefined}
