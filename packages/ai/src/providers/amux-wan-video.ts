@@ -1,7 +1,7 @@
 import { FITTING_ROOM_SUBMIT_TIMEOUT_MS } from "@fashion/shared";
 import { z } from "zod";
 
-export const AMUX_WAN_ORBIT_MODEL = "alibaba/wan3.0-video";
+export const AMUX_WAN_ORBIT_MODEL = "alibaba/happywan";
 export const WAN_MEDIA_UNREACHABLE = "WAN_MEDIA_UNREACHABLE";
 
 const receipt = z.object({
@@ -59,10 +59,10 @@ export class AmuxWanVideo {
       prompt,
       media: [{ type: "first_frame", url: imageUrl }, { type: "last_frame", url: imageUrl }],
       resolution: "720P",
-      ratio: "adaptive",
+      // Amux /v1/tasks ignores the DashScope field "ratio".
+      aspect_ratio: "adaptive",
       duration: 10,
       audio: false,
-      prompt_extend: false,
     }, requestKey));
     const id = result.id ?? result.task_id;
     if (!id) throw new AmuxVideoError("Amux 未返回视频任务编号");

@@ -35,12 +35,16 @@ API 和 Worker 的运行包需要包含 `packages/ai/assets/modnet/` 与对应�
 | 配置 | 用途 |
 | --- | --- |
 | `ARK_API_KEY` | 用于正面试穿和首选的 Seedance 360° 视频生成。 |
-| `AMUX_API_KEY`、`AMUX_CLAUDE_MODEL` | 用于转台视觉分析。配置 HTTPS 素材入口后，方舟明确返回真人肖像审核拒绝时调用 `alibaba/wan3.0-video`。 |
+| `AMUX_API_KEY`、`AMUX_CLAUDE_MODEL` | 用于转台视觉分析。当前 Worker 配好 Amux 密钥和 HTTPS 签名素材入口后，方舟明确返回真人肖像审核拒绝时会自动调用 `alibaba/happywan` 标准版。未完成跨供应商素材授权及审核规则核验时，部署环境应留空 `FITTING_ROOM_PROVIDER_MEDIA_ORIGIN`。 |
 | `FITTING_ROOM_PROVIDER_MEDIA_ORIGIN` | Windows 本地开发可设为 `auto`。`pnpm dev` 与 `pnpm local:start` 会为本地 API 启动 Cloudflare 临时 HTTPS 入口。部署填写供应商可以访问的固定 HTTPS 源站，并将 `GET` 和 `HEAD` 的 `/api/fitting-room/provider-input/:id` 转发至对应 API 路由，保留查询参数。 |
 | `FITTING_ROOM_PROVIDER_MEDIA_SECRET` | API 和 Worker 使用同一随机密钥，长度至少 32 个字符。签名绑定任务和具体正面图，自提交时起至多有效一小时。 |
 | `FITTING_ROOM_PROVIDER_OUTPUT_ORIGINS` | 视频产物的额外 HTTPS 来源白名单。Amux 的同域 HTTPS CDN 按适配器默认规则读取。 |
 | `FITTING_ROOM_FFMPEG`、`FITTING_ROOM_FFPROBE` | Worker PATH 中的 `ffmpeg`、`ffprobe`，或配置实际二进制路径。 |
 
-Wan 复用同一张私有正面图的签名地址作为首尾帧，以 720P、自适应画幅、10 秒和关闭音频提交。Worker 记录 Wan 任务 ID，沿用视频查询和转台处理逻辑。反向代理只转发签名读取路径，保留 `no-store`，避免记录签名查询值。Windows 本地入口退出后会重连，后续任务读取更新后的域名。连接日志位于 `output/local-start/fitting-media-<API端口>.log`。Cloudflare 临时入口仅用于开发。参考 [Cloudflare 临时隧道](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)、[创建任务](https://amux.ai/api-reference/videos/wan3-0-video-task)和[查询任务](https://amux.ai/api-reference/videos/wan3-0-video-task-retrieve)。
+HappyWan 复用同一张私有正面图的签名地址作为首尾帧，向 Amux `POST /v1/tasks` 提交 720P、10 秒、静音视频。统一任务接口使用 `aspect_ratio: "adaptive"`。详见 [HappyWan 创建任务](https://amux.ai/zh/api-reference/videos/happywan-task)和[任务查询](https://amux.ai/zh/api-reference/videos/happywan-task-retrieve)。
+
+2026-12-20 起，本地代码将新提交的 Amux 转台任务从 Wan 3.0 切换到 HappyWan。重新构建 `@fashion/ai` 并更新 Worker 后生效。已提交的任务仍按原编号查询，已发布的图集沿用原版本，不触发重新生成。无需修改数据库。历史验收中的 Wan 3.0 成片仅代表当时的模型，HappyWan 接入目前只做了模拟接口和队列测试。
+
+反向代理只转发签名读取路径，保留 `no-store`，避免记录签名查询值。Windows 本地入口退出后会重连，后续任务读取更新后的域名。连接日志位于 `output/local-start/fitting-media-<API端口>.log`。[Cloudflare 临时隧道](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)仅用于开发。
 
 本轮验收结果见[验收记录](ACCEPTANCE.md)。

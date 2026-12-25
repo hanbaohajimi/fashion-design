@@ -16,6 +16,8 @@
 
 ## 现行入口
 
+2026-12-20 [Atelier 上线与会员方案（待审核）](plans/platform-launch/README.md)涵盖邮箱验证码、会员定价、支付、模型成本与分阶段上线条件。
+
 「发现」年度报告的导入、信源校验、版本发布与回退见[趋势报告管理](architecture/trend-reports.md)。
 
 2026-11-15普通图片名称统一、同次执行消息归并、适中结果预览与“查看画布”、保存记录退出聊天主线及旧记录保留，见[助手任务归并与显示层级](design/assistant-task-transcript-validation.md)。

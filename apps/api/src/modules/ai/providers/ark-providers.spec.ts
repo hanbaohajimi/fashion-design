@@ -74,7 +74,7 @@ describe("方舟 Seedream", () => {
 });
 
 describe("方舟 Seedance 转台", () => {
-  it("保留方舟的肖像审核原因，并使用同一签名图片提交 Wan 首尾帧", async () => {
+  it("保留方舟的肖像审核原因，按 HappyWan 标准版协议提交同一张签名首尾帧", async () => {
     const arkTransport = vi.fn<typeof fetch>().mockResolvedValue(response({
       status: "failed", error: { code: ARK_VIDEO_PORTRAIT_REJECTED },
     }));
@@ -91,13 +91,51 @@ describe("方舟 Seedance 转台", () => {
 
     const url = "https://provider-media.example.com/api/fitting-room/provider-input/orbit?key=fixture";
     expect(await provider.submitWan(url, "固定模特，镜头环绕一周", "wan-retry-key")).toBe("task_wan-fixture");
-    const options = wanTransport.mock.calls[0]?.[1];
+    const [endpoint, options] = wanTransport.mock.calls[0] ?? [];
+    expect(endpoint).toBe("https://gateway.amux.ai/v1/tasks");
+    expect(options?.method).toBe("POST");
     expect(options?.headers).toMatchObject({ "Idempotency-Key": "wan-retry-key" });
-    expect(JSON.parse(String(options?.body))).toMatchObject({
+    expect(AMUX_WAN_ORBIT_MODEL).toBe("alibaba/happywan");
+    expect(JSON.parse(String(options?.body))).toEqual({
       model: AMUX_WAN_ORBIT_MODEL,
+      prompt: "固定模特，镜头环绕一周",
       media: [{ type: "first_frame", url }, { type: "last_frame", url }],
+      resolution: "720P",
+      aspect_ratio: "adaptive",
+      duration: 10,
+      audio: false,
     });
     expect(await provider.retrieve("task_wan-fixture")).toEqual({ status: "failed", errorCode: WAN_MEDIA_UNREACHABLE });
+  });
+
+  it("HappyWan 按原任务编号从排队查到完成，只读取视频结果", async () => {
+    const id = "task_happywan-fixture";
+    const videoUrl = "https://cdn.amux.ai/orbit.mp4";
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ id, status: "queued" }))
+      .mockResolvedValueOnce(response({ id, status: "queued", output: null }))
+      .mockResolvedValueOnce(response({
+        id, status: "succeeded", output: { images: [], videos: [{ index: 0, url: videoUrl }] },
+        usage: { output_video_seconds: 10 }, cost: "0.70",
+      }));
+    const provider = new AmuxWanVideo("fixture-key", "https://gateway.amux.ai/v1", transport);
+    const taskId = await provider.submit("https://assets.example.com/front.png", "原地转身", "orbit-key");
+    expect(taskId).toBe(id);
+    expect(await provider.retrieve(taskId)).toEqual({ status: "pending" });
+    expect(await provider.retrieve(taskId)).toEqual({ status: "succeeded", videoUrl });
+    expect(transport.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([
+      ["https://gateway.amux.ai/v1/tasks", "POST"],
+      [`https://gateway.amux.ai/v1/tasks/${id}`, "GET"],
+      [`https://gateway.amux.ai/v1/tasks/${id}`, "GET"],
+    ]);
+  });
+
+  it.each(["canceled", "expired", "failed"])("HappyWan 终态 %s 不再等待或重新提交", async (status) => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(response({ status }));
+    const provider = new AmuxWanVideo("fixture-key", "https://gateway.amux.ai/v1", transport);
+    expect(await provider.retrieve("task_happywan-fixture")).toEqual({ status: "failed" });
+    expect(transport).toHaveBeenCalledOnce();
+    expect(transport.mock.calls[0]?.[1]?.method).toBe("GET");
   });
 
   it("私有试穿图按首尾帧提交，并区分已保存的旧 Amux 任务", async () => {

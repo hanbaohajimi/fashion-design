@@ -25,14 +25,14 @@ const isPortraitRejection = (error: unknown) =>
 const portraitFailure = {
   status: "failed",
   errorCode: "INPUT_PORTRAIT_REVIEW",
-  error: "试穿图触发了真人肖像审核，当前未配置 Wan 后备生成",
+  error: "试穿图触发了真人肖像审核，当前未配置 HappyWan 后备生成",
 };
 const portraitFailureUpdate = () => process.env.AMUX_API_KEY?.trim() &&
   (process.env.FITTING_ROOM_PROVIDER_MEDIA_SECRET?.trim().length ?? 0) >= 32 &&
   process.env.FITTING_ROOM_PROVIDER_MEDIA_ORIGIN?.trim() === "auto" ? {
     status: "failed",
     errorCode: WAN_MEDIA_UNREACHABLE,
-    error: "Wan 的 HTTPS 素材入口正在连接，请稍后重新生成",
+    error: "HappyWan 的 HTTPS 素材入口正在连接，请稍后重新生成",
   } : portraitFailure;
 
 export function createFittingRoomProcessor(
@@ -117,7 +117,7 @@ export function createFittingRoomProcessor(
 
   async function handleProviderFailure(orbit: FittingOrbit, errorCode: string | undefined) {
     if (errorCode === WAN_MEDIA_UNREACHABLE) {
-      await save(orbit, { status: "failed", errorCode, error: "Wan 无法读取签名试穿图，请检查 HTTPS 素材入口" });
+      await save(orbit, { status: "failed", errorCode, error: "视频服务无法读取签名试穿图，请检查 HTTPS 素材入口" });
       return;
     }
     if (errorCode !== ARK_VIDEO_PORTRAIT_REJECTED) {
