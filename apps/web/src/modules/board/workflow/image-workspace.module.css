@@ -149,6 +149,7 @@
 .headerMenu summary span { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
 .topbar .topActions > :is(.download, .closeWorkspace) {
   width: 38px;
+  min-width: var(--control-height-compact);
   height: 38px;
   padding: 0;
   border: 3px solid transparent;

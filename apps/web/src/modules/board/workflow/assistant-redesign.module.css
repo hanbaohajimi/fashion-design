@@ -570,7 +570,7 @@
     margin-bottom: 10px;
   }
   .body .composer.composer {
-    --assistant-field-min: 48px;
+    --assistant-field-min: clamp(48px, 16dvh, 64px);
     --assistant-field-max: 24dvh;
     max-height: 65%;
   }
