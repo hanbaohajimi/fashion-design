@@ -25,7 +25,10 @@ overrides:
   # These upstream packages still pin vulnerable transitive dependencies.
   "@prisma/config>deepmerge-ts": 8.0.2
   "@prisma/config>effect": 3.22.1
-  "prisma>mysql2": 3.24.4
+  "prisma>mysql2": 3.27.0
+  "jsdom>parse5": 8.1.1
+  # BullMQ 5 pins cron-parser 4. Keep its repeatable jobs on the patched v5 API.
+  "bullmq>cron-parser": 5.10.7
   "@nestjs/platform-express>multer": 2.5.0
   # Patch request parsing and jsdom's HTTP client without changing major lines.
   body-parser@2.3.0: 2.4.0
@@ -71,6 +74,7 @@ overrides:
   "@tiptap/starter-kit": 3.30.5
 
 patchedDependencies:
+  bullmq@5.81.2: patches/bullmq@5.81.2.patch
   braces@3.0.3: patches/braces@3.0.3.patch
   picomatch@4.0.7: patches/picomatch@4.0.7.patch
   # These pinned installers still use tar 7's Node stream interface.
