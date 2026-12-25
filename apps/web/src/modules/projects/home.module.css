@@ -104,7 +104,7 @@
   transform: rotate(-7deg);
   border-radius: var(--radius-lg);
   background: var(--color-paper);
-  box-shadow: var(--shadow-panel-v3);
+  box-shadow: var(--shadow-panel);
 }
 .studyCard::before {
   content: "";
@@ -142,7 +142,7 @@
   transform: rotate(7deg);
   border-radius: 5px;
   background: var(--color-paper);
-  box-shadow: var(--shadow-card-hover);
+  box-shadow: var(--shadow-card-rest);
 }
 .swatches span { flex: 1; aspect-ratio: 1; border-radius: 2px; }
 .swatches span:nth-child(1) { background: var(--swatch-indigo); }

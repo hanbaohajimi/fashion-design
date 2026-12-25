@@ -20,6 +20,7 @@
   background: transparent;
   text-align: left;
   font: inherit;
+  font-size: var(--text-base);
   cursor: pointer;
 }
 .options button + button::before {
@@ -87,7 +88,6 @@
   min-width: 0;
 }
 .cardTitle {
-  font-size: var(--text-base);
   font-weight: var(--font-semibold);
   line-height: 20px;
 }

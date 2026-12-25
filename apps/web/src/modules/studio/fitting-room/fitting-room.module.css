@@ -255,7 +255,7 @@
   justify-content: center;
   gap: 6px;
   white-space: nowrap;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   transition: background-color var(--t-state), border-color var(--t-state);
@@ -1081,10 +1081,6 @@
   .viewControls button {
     gap: 4px;
   }
-  .tabs [role="tab"],
-  .viewControls button {
-    font-size: var(--text-sm);
-  }
   .catalogPanel,
   .actions {
     padding-inline: 9px;
@@ -1144,7 +1140,7 @@
     position: relative;
     inset: auto;
     width: 100%;
-    padding: 9px;
+    padding: 9px 9px var(--loft-margin);
     background: #5c5854;
     gap: 8px;
   }
