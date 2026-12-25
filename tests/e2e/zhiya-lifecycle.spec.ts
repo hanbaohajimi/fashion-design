@@ -33,7 +33,10 @@ test("桌面聊天展开偏好按账号、项目隔离", async ({ page }) => {
   await page.goto(`/${PROJECT}`);
   await expect(assistantTool(page)).toHaveAttribute("aria-expanded", "false");
   await openZhiya(page);
-  expect((await elementBox(page.getByRole("complementary", { name: "设计助手", exact: true }))).width).toBeCloseTo(400, 0);
+  const assistant = page.getByRole("complementary", { name: "设计助手", exact: true });
+  // The input becomes visible before the opening scale transition finishes.
+  await expect(assistant).toHaveCSS("transform", "none");
+  expect((await elementBox(assistant)).width).toBeCloseTo(400, 0);
   await expect(input).toBeVisible();
   await page.getByRole("button", { name: "收起设计助手", exact: true }).click();
   await expect(assistantTool(page)).toHaveAttribute("aria-expanded", "false");
