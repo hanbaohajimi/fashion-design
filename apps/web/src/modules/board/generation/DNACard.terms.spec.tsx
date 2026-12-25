@@ -15,6 +15,35 @@ function Editor({ report }: { report: (value: CollectionDna) => void }) {
   return <DNACard dna={draft} onChange={next => { setDraft(next); report(next); }} />;
 }
 
+it("键盘增删颜色后可继续命名，移除最后一色时焦点回到添加按钮", () => {
+  const report = vi.fn<(value: CollectionDna) => void>();
+  render(<Editor report={report} />);
+  const add = screen.getByRole("button", { name: "添加颜色" });
+  fireEvent.click(add, { detail: 0 });
+  const field = screen.getByRole("textbox", { name: "颜色 1 名称" });
+  expect(document.activeElement).toBe(field);
+  expect(field).toHaveProperty("selectionStart", 0);
+  expect(field).toHaveProperty("selectionEnd", "新系列色".length);
+  fireEvent.change(field, { target: { value: "砂岩" } });
+  fireEvent.click(add, { detail: 0 });
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "颜色 2 名称" }));
+  expect(screen.getByText("2 / 12")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /移除颜色 砂岩/ }), { detail: 0 });
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "颜色 1 名称" }));
+  expect(document.activeElement).toHaveProperty("value", "新系列色");
+  fireEvent.click(screen.getByRole("button", { name: /移除颜色 新系列色/ }), { detail: 0 });
+  expect(document.activeElement).toBe(add);
+  expect(report.mock.lastCall?.[0].palette).toEqual([]);
+  expect(screen.getByText("0 / 12")).toBeTruthy();
+});
+
+it("相同文案的锁定控件分别说明所控制的设计要点", () => {
+  render(<DNACard dna={initial} onChange={vi.fn()} />);
+  const controls = screen.getAllByRole("button", { name: "锁定" });
+  const fields = controls.map(control => document.getElementById(control.getAttribute("aria-describedby") ?? "")?.textContent);
+  expect(fields).toEqual(["色板", "廓形", "面料", "情绪词"]);
+});
+
 it("第十三项与输入时的分隔符保留到修正为止，错误关联到对应文本框", () => {
   const report = vi.fn<(value: CollectionDna) => void>();
   render(<Editor report={report} />);

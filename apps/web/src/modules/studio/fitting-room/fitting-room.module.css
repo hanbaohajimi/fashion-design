@@ -7,7 +7,7 @@
   isolation: isolate;
   width: 100%;
   height: 100dvh;
-  min-height: 505px;
+  min-height: 360px;
   overflow: clip;
   background: #a7a8a6 url("/fitting-room/vell-loft.webp") center / cover;
   color: #fff;
@@ -162,7 +162,7 @@
 .stageImage {
   position: absolute;
   z-index: 1;
-  inset: 6.9% 29% var(--figure-bottom);
+  inset: max(54px, 6.9%) 29% var(--figure-bottom);
   overflow: clip;
 }
 .photo {
@@ -462,18 +462,28 @@
   left: 50%;
   top: 16%;
   transform: translateX(-50%);
-  padding: 8px 12px;
-  border-radius: 8px;
-  color: #342e29;
-  background: #fff;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: max-content;
+  max-width: min(95%, 360px);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  color: var(--color-ink);
+  background: var(--color-paper);
+  overflow-wrap: anywhere;
 }
 .imageError button {
   font: inherit;
   cursor: pointer;
-  color: #514c45;
+  color: var(--color-action);
   background: none;
   border: 0;
+  min-height: var(--control-height-compact);
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .rail {
   position: absolute;
@@ -580,7 +590,7 @@
 }
 .railBody {
   min-height: 0;
-  overflow: auto;
+  overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: #fff6 transparent;
@@ -594,6 +604,34 @@
   flex: none;
   padding: 10px;
 }
+.actionDetails {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  max-height: min(230px, 22dvh);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #fff6 transparent;
+  overflow-wrap: anywhere;
+}
+.actionDetails:empty { display: none; }
+.selectionSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-1) 0;
+  gap: var(--space-2);
+  color: var(--room-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.selectionSummary > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.selectionSummary > :last-child { flex: none; }
 .room .actions .primary[data-variant="primary"] {
   display: flex;
   justify-content: center;
@@ -653,6 +691,86 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   border-bottom: 1px solid var(--room-border);
+}
+.outfitModel,
+.quickHeading button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color var(--t-state);
+}
+.outfitModel {
+  width: 100%;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  text-align: start;
+  border-bottom: var(--border-hairline) solid var(--room-border);
+}
+.modelPortrait {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  flex: none;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--image-stage-background);
+}
+.modelPortrait img {
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 0;
+  transform: scale(2.4);
+}
+.tileImage > div, .modelPortrait > div, .lineButton > div:first-child {
+  min-height: 0;
+  padding: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+}
+.outfitModel > :nth-child(2) {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.outfitModel strong { font-weight: var(--font-semibold); }
+.outfitModel small { font-size: var(--text-xs); color: var(--room-muted); }
+.outfitModel > :last-child,
+.quickHeading button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-1);
+  min-height: var(--control-height-compact);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-sm);
+  color: var(--color-selection-bg);
+}
+.outfitModel svg,
+.quickHeading svg { transform: rotate(-90deg); }
+.outfitModel:hover,
+.quickHeading button:hover { background: #ffffff16; }
+.quickHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  padding-block: var(--space-2);
+}
+.quickHeading h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
 }
 .lineButton {
   display: grid;
@@ -724,6 +842,16 @@
 .outfitActions {
   padding: var(--space-3) 0 1px;
 }
+.outfitActions button,
+.secondaryActions button {
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+}
+.secondaryActions button {
+  flex: 1 1 auto;
+  font-weight: var(--font-medium);
+}
+.modelPanel > button { margin-block-start: var(--space-2); }
 .empty {
   padding: clamp(18px, 3.4dvh, 36px) 0 clamp(10px, 2dvh, 24px);
   text-align: center;
@@ -782,7 +910,7 @@
 .modelGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-3) var(--space-2);
   padding-bottom: 5px;
 }
 .closetGrid > p {
@@ -817,14 +945,14 @@
 .tile:disabled {
   cursor: default;
 }
-.tile > span {
+.tile > span:last-child {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
 .tileImage {
   position: relative;
-  height: clamp(84px, 11dvh, 112px);
+  height: clamp(92px, 14.5dvh, 154px);
   background: var(--image-stage-background);
   border: 2px solid transparent;
   border-radius: var(--radius-control);
@@ -838,7 +966,7 @@
   height: 100%;
 }
 .modelGrid .tileImage {
-  height: clamp(110px, 15dvh, 150px);
+  height: clamp(116px, 17dvh, 170px);
 }
 .tile[aria-pressed="true"] .tileImage {
   border-color: var(--color-primary-fill);
@@ -849,7 +977,9 @@
 .tile[aria-pressed="true"] .tileImage::after { top: 9px; right: 8px; width: 9px; height: 5px; border: solid white; border-width: 0 0 1.5px 1.5px; transform: rotate(-45deg); }
 .archiveModel {
   border: 0;
-  padding: 4px 0;
+  padding: 4px 8px;
+  min-height: var(--control-height-compact);
+  border-radius: var(--radius-md);
   background: none;
   color: var(--room-muted);
   cursor: pointer;
@@ -891,6 +1021,12 @@
   outline-offset: -2px;
   box-shadow: inset 0 0 0 4px var(--color-action);
 }
+.actionDetails :is(button, input, select):focus-visible,
+.railBody [role="tabpanel"]:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 4px var(--color-action);
+}
 .compactDialog { width: min(440px, calc(100vw - 32px)); }
 .dialogText { margin: 0; font-size: var(--text-base); line-height: 1.7; color: var(--color-ink-secondary); }
 
@@ -900,22 +1036,37 @@
     background: #ffffff12;
   }
   .lineButton:hover,
-  .set:hover {
+  .set:hover,
+  .archiveModel:hover:enabled {
     background: #ffffff16;
   }
-  .tile:hover:not([aria-pressed="true"]) .tileImage {
-    border-color: #fff;
+  .tile:hover:enabled:not([aria-pressed="true"]) .tileImage {
+    border-color: var(--color-primary-fill);
+  }
+}
+@media (forced-colors: active) {
+  .tabs [aria-selected="true"],
+  .swatch:has(:checked),
+  .categories [aria-pressed="true"] > span,
+  .tile[aria-pressed="true"] .tileImage,
+  .setsToggle[aria-pressed="true"],
+  .set[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .room :is(button, input, select):focus-visible,
+  .header button:focus-visible {
+    outline: 2px dashed Highlight;
+    outline-offset: -4px;
   }
 }
 @media (max-width: 1000px) and (min-width: 701px) {
   .room {
     --rail-width: clamp(236px, 28vw, 280px);
   }
-  .viewControls,
-  .filterControls,
-  .orbitControls {
-    /* Keep all six lighting choices clear of the actions in the right rail. */
-    left: min(50%, 100% - var(--loft-margin) - var(--rail-width) - 12px - var(--tools-width) / 2);
+  .stage {
+    /* Move the portrait, its shadow, pins and tools as one unit when the rail is close. */
+    right: max(0px, 2 * (var(--loft-margin) + var(--rail-width) + 12px) + var(--tools-width) - 100%);
   }
   .categories {
     gap: 2px;
@@ -939,8 +1090,19 @@
     padding-inline: 9px;
   }
   .stageImage {
-    inset-inline: 26%;
+    inset-inline: max(0px, 50% - 24vw);
   }
+  .secondaryActions button { gap: var(--space-1); padding-inline: var(--space-1); }
+  .quickHeading button { font-size: var(--text-xs); }
+}
+@media (max-height: 630px) and (min-width: 701px) {
+  .rail { gap: var(--space-2); }
+  .outfitModel { padding-block: var(--space-2); }
+  .modelPortrait { width: 42px; height: 42px; }
+  .quickHeading, .categoryBar, .closetTools { padding-block: var(--space-1); }
+  .categoryHeading { margin-bottom: var(--space-1); }
+  .empty { padding-block: var(--space-3); }
+  .tileImage { height: 84px; }
 }
 @media (max-width: 700px) {
   .page {
@@ -1004,7 +1166,9 @@
   }
   .backdrop,
   .photo,
-  .tint span {
+  .tint span,
+  .room :is(button, .swatch, .tileImage, .categories button > span),
+  .header button {
     transition: none;
   }
 }

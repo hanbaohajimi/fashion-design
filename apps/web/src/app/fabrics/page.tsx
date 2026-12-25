@@ -99,6 +99,7 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
     }
   };
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const uploadPanel = useRef<HTMLDetailsElement>(null);
   const deferredSearch = searchState.query;
   const fabrics = useFabrics({
     ...filters,
@@ -118,34 +119,15 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
     return () => observer.disconnect();
   }, [canAutoLoad, fabrics.items.length]);
 
-  useEffect(() => {
-    const handleSearchShortcut = (event: KeyboardEvent): void => {
-      const searchInput = searchInputRef.current;
-
-      if (!searchInput || event.defaultPrevented || event.isComposing || event.keyCode === 229) {
-        return;
-      }
-
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        if (document.querySelector("dialog:modal")) return;
-        event.preventDefault();
-        searchInput.focus();
-        searchInput.select();
-        return;
-      }
-
-      if (event.key === "Escape" && document.activeElement === searchInput) {
-        if (search) {
-          setSearch("");
-        } else {
-          searchInput.blur();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleSearchShortcut);
-    return () => window.removeEventListener("keydown", handleSearchShortcut);
-  }, [search, setSearch]);
+  const filtered = Boolean(deferredSearch || hasFilters || scope !== "all");
+  const searching = searchState.pending || fabrics.isSearching;
+  const revealUpload = () => {
+    const panel = uploadPanel.current;
+    if (!panel) return;
+    panel.open = true;
+    const action = panel.querySelector<HTMLElement>("button:enabled, input:enabled:not([hidden])");
+    (action ?? panel.querySelector("summary"))?.focus();
+  };
 
   return (
     <>
@@ -159,13 +141,20 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
           title="面料库"
           showDirectoryToggle
           context={
-            <span className={styles.resultMeta} aria-live="polite" role="status">
-              {searchState.pending || fabrics.isSearching ? "正在搜索，暂显示上次结果…" : fabrics.isPreviousData
-                ? `仍显示上次结果，共 ${fabrics.total} 项`
-                : fabrics.isLoading || fabrics.error ? null : deferredSearch
-                  ? `“${deferredSearch}”找到 ${fabrics.total} 项`
-                  : `${fabrics.total} 项面料`}
-            </span>
+            <>
+              <span className={styles.resultMeta} role="status">
+                {searching
+                  ? fabrics.items.length ? "正在搜索，暂显示上次结果…" : "正在搜索…"
+                  : fabrics.isPreviousData ? `仍显示上次结果，共 ${fabrics.total} 项`
+                  : fabrics.isLoading || fabrics.error ? null
+                  : filtered ? `找到 ${fabrics.total} 项` : `${fabrics.total} 项面料`}
+              </span>
+              {!compared && !searching && !fabrics.error && fabrics.items.length > 0 ? (
+                <span className={styles.flipHint}>
+                  <FabricToolIcon name="flip" />点选样布查看规格
+                </span>
+              ) : null}
+            </>
           }
           actions={
             <>
@@ -176,7 +165,7 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
                 </Link>
               ) : null}
               <SearchField
-                aria-keyshortcuts="Control+K Meta+K"
+                libraryShortcut
                 aria-label="搜索面料"
                 className={styles.librarySearch}
                 clearLabel="清空面料搜索"
@@ -185,7 +174,7 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
                 onChange={(event) => setSearch(event.currentTarget.value)}
                 onCompositionStart={searchState.onCompositionStart}
                 onCompositionEnd={searchState.onCompositionEnd}
-                placeholder="搜索标签、面料名称、编号或供应商…"
+                placeholder="搜索面料、标签、编号或供应商"
                 ref={searchInputRef}
                 value={search}
                 onClear={() => {
@@ -211,7 +200,7 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
               </button>
             ))}
           </nav>
-          <details className={styles.uploadDisclosure}>
+          <details ref={uploadPanel} className={styles.uploadDisclosure}>
             <summary className={toolbar.action}><FabricToolIcon name="upload" />上传面料</summary>
             <FabricUploadPanel onUploaded={() => fabrics.refresh()} />
           </details>
@@ -227,23 +216,21 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
         </div>
         {compared && <FabricComparison fabrics={compared} onRemove={id => setCompared(current => current?.filter(item => item.id !== id) ?? null)}
           onAdd={projectId ? add : undefined} addingId={adding} addFeedback={addFeedback} />}
-        {addFeedback?.error ? <Notice tone="error">{addFeedback.error}</Notice> : null}
+        {addFeedback?.error ? <Notice tone="error" onClose={() => setAddFeedback(null)}>{addFeedback.error}</Notice> : null}
         {fabrics.error && fabrics.items.length > 0 && !fabrics.moreFailed ? (
-          <Notice tone="error">
+          <Notice tone="error" action={<Button onClick={fabrics.refresh}>重新加载</Button>}>
             面料刷新失败，已保留上次读取的资料。
-            <button type="button" onClick={fabrics.refresh}>
-              重新加载
-            </button>
           </Notice>
         ) : null}
         {addFeedback && !addFeedback.error && projectId ? (
-          <Notice tone="success">
+          <Notice tone="success" onClose={() => setAddFeedback(null)}>
             面料已在当前项目中。
           </Notice>
         ) : null}
         <div className={styles.libraryBody}>
-          <section ref={fabricList} className={styles.archivePanel} aria-label="面料列表">
-            {fabrics.isLoading && !fabrics.items.length ? (
+          <section ref={fabricList} className={styles.archivePanel} aria-label="面料列表"
+            aria-busy={fabrics.isLoading || searching || fabrics.isLoadingMore}>
+            {(fabrics.isLoading || searching) && !fabrics.items.length ? (
               <div
                 aria-label="正在读取面料档案"
                 role="status"
@@ -266,13 +253,15 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
               </div>
             ) : fabrics.items.length === 0 ? (
               <div className={pageStyles.surfaceState}>
-                <EmptyState title={deferredSearch || hasFilters || scope !== "all" ? "没有匹配的面料" : "还没有面料"} action={deferredSearch || hasFilters || scope !== "all" ? (
+                <EmptyState title={filtered ? "没有匹配的面料" : "还没有面料"} action={filtered ? (
                   <Button onClick={() => {
                     setSearch("");
                     updateFilters({ search: "", specs: {}, scope: "all" });
                     searchInputRef.current?.focus();
                   }}>查看全部面料</Button>
-                ) : null}>
+                ) : <Button variant="primary" onClick={revealUpload}>
+                  <FabricToolIcon name="upload" />添加第一款面料
+                </Button>}>
                   {deferredSearch
                     ? `可以更换“${deferredSearch}”或调整筛选条件。`
                     : hasFilters

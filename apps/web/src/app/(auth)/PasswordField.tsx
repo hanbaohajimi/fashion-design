@@ -19,10 +19,13 @@ export function PasswordField({ id, label, disabled, ...props }: PasswordFieldPr
     if (!visible) return;
     const form = input.current?.form;
     const hide = () => setVisible(false);
+    const hideInBackground = () => { if (document.hidden) hide(); };
     window.addEventListener("blur", hide);
+    document.addEventListener("visibilitychange", hideInBackground);
     form?.addEventListener("submit", hide);
     return () => {
       window.removeEventListener("blur", hide);
+      document.removeEventListener("visibilitychange", hideInBackground);
       form?.removeEventListener("submit", hide);
     };
   }, [visible]);

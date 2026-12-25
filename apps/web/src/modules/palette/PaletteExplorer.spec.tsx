@@ -8,10 +8,11 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { PaletteExplorer } from "./PaletteExplorer";
 import { DNACard } from "../board/generation/DNACard";
 import { WorkflowMaterialEntry } from "../board/workflow/WorkflowMaterialDialogs";
-import type { CollectionDna } from "../board/generation/collection-types";
+import type { CollectionDna, PaletteColor } from "../board/generation/collection-types";
 import { chooseValue } from "../../test/choose-value";
 
 HTMLDialogElement.prototype.showModal = function () {
@@ -27,6 +28,42 @@ const colors = [
 ] as const;
 const open = () =>
   fireEvent.click(screen.getByRole("button", { name: "探索配色" }));
+
+it("Esc 只取消当前配色预览，输入法组字和外部控件保留原有按键行为", () => {
+  const apply = vi.fn();
+  const outside = vi.fn();
+  render(
+    <div onKeyDown={outside}>
+      <PaletteExplorer colors={colors} onApply={apply}>
+        <button type="button">添加颜色</button>
+      </PaletteExplorer>
+    </div>,
+  );
+  open();
+  const trigger = screen.getByRole("button", { name: "探索配色" });
+  const name = screen.getByLabelText("建议色 1 名称");
+  fireEvent.keyDown(name, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(screen.getByRole("button", { name: "添加颜色" }), { key: "Escape" });
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(outside).toHaveBeenCalledTimes(2);
+  expect(fireEvent.keyDown(name, { key: "Escape" })).toBe(false);
+  expect(outside).toHaveBeenCalledTimes(2);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(trigger);
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it("应用至 12 色上限后焦点落在上限说明，避免停留在已经禁用的探索按钮上", () => {
+  function Editor() {
+    const [palette, setPalette] = useState<PaletteColor[]>(Array.from({ length: 11 }, () => colors[0]));
+    return <PaletteExplorer colors={palette} onApply={setPalette} />;
+  }
+  render(<Editor />);
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "应用配色" }));
+  expect(screen.getByRole("button", { name: "探索配色" })).toHaveProperty("disabled", true);
+  expect(document.activeElement).toBe(screen.getByText(/已达 12 色上限/));
+});
 
 it("预览与取消不更新宿主，应用只追加并保留原色名称与顺序", () => {
   const onApply = vi.fn();
@@ -90,6 +127,7 @@ it("同 HEX 基准只列一次，原色不合并；全部取消或宿主有无�
   for (const input of screen.getAllByRole("checkbox", { name: /^追加建议色/ })) fireEvent.click(input);
   expect(within(screen.getByRole("list", { name: "应用后色板" })).getAllByRole("listitem")).toHaveLength(3);
   expect(screen.getByRole("button", { name: "应用配色" })).toHaveProperty("disabled", true);
+  expect(screen.getByText("至少勾选一个候选色才能应用配色。")).toBeTruthy();
   view.rerender(<PaletteExplorer colors={[colors[0], { name: "历史色样", hex: "red" }]} onApply={apply} />);
   expect(screen.getByText(/第 2 项包含无效色号/)).toBeTruthy();
   expect(screen.queryByRole("list", { name: "建议颜色" })).toBeNull();
@@ -161,6 +199,9 @@ it("切换策略和数量更新候选，空白名称禁止应用，近似原色�
   fireEvent.change(screen.getByLabelText("建议色 1 名称"), {
     target: { value: "   " },
   });
+  const invalid = screen.getByLabelText("建议色 1 名称");
+  expect(invalid.getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(invalid.getAttribute("aria-describedby") ?? "")?.textContent).toContain("填写名称");
   expect(
     (screen.getByRole("button", { name: "应用配色" }) as HTMLButtonElement)
       .disabled,

@@ -85,6 +85,7 @@ export function FittingViewControls({
     >
       <button
         type="button"
+        aria-keyshortcuts="Control+Z Meta+Z"
         onClick={undo}
         disabled={!canUndo}
       >
@@ -93,6 +94,7 @@ export function FittingViewControls({
       </button>
       <button
         type="button"
+        aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
         onClick={redo}
         disabled={!canRedo}
       >
@@ -155,7 +157,7 @@ export function FittingCategoryBar({
     <div className={styles.categoryBar}>
       <div className={styles.categoryHeading}>
         <span>服饰分类</span>
-        <span>{total} 件单品</span>
+        <span role="status">{total} {value === "sets" ? "套搭配" : "件单品"}</span>
       </div>
       <div
         className={styles.categories}

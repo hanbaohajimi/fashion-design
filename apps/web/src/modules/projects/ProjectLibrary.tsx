@@ -165,33 +165,10 @@ export function ProjectLibrary() {
     };
   };
 
-  useEffect(() => {
-    const handleSearchShortcut = (event: KeyboardEvent): void => {
-      const searchInput = searchInputRef.current;
-
-      if (!searchInput || event.isComposing || event.defaultPrevented || document.querySelector("dialog:modal")) {
-        return;
-      }
-
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        searchInput.focus();
-        searchInput.select();
-        return;
-      }
-
-      if (event.key === "Escape" && document.activeElement === searchInput) {
-        if (search) {
-          setSearch("");
-        } else {
-          searchInput.blur();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleSearchShortcut);
-    return () => window.removeEventListener("keydown", handleSearchShortcut);
-  }, [search, setSearch]);
+  const removalFailed = (project: Project, error: unknown) => {
+    if (removalFocus.current?.id === project.id) removalFocus.current = null;
+    return errorMessage(error);
+  };
 
   const runCreate = async (
     name: string,
@@ -224,6 +201,9 @@ export function ProjectLibrary() {
 
   const runRename = async (project: Project, name: string): Promise<void> => {
     setNotice(null);
+    if (deferredSearch && !name.toLocaleLowerCase().includes(deferredSearch.toLocaleLowerCase())) {
+      prepareRemovalFocus(project);
+    }
 
     try {
       await updateMutation.mutateAsync({
@@ -232,7 +212,7 @@ export function ProjectLibrary() {
         source: project,
       });
     } catch (error) {
-      throw new Error(errorMessage(error));
+      throw new Error(removalFailed(project, error));
     }
   };
 
@@ -248,7 +228,7 @@ export function ProjectLibrary() {
       });
       recordArchive(archived);
     } catch (error) {
-      setNotice(errorMessage(error));
+      setNotice(removalFailed(project, error));
     }
   };
 
@@ -264,7 +244,7 @@ export function ProjectLibrary() {
       });
       notifyOperation({ id: `restore:${project.id}`, title: "项目已恢复" });
     } catch (error) {
-      setNotice(errorMessage(error));
+      setNotice(removalFailed(project, error));
     }
   };
 
@@ -275,7 +255,7 @@ export function ProjectLibrary() {
     try {
       await deleteMutation.mutateAsync(project.id);
     } catch (error) {
-      throw new Error(errorMessage(error));
+      throw new Error(removalFailed(project, error));
     }
   };
 
@@ -321,7 +301,7 @@ export function ProjectLibrary() {
             <div className={styles.projectSearch} data-guide={projects.length ? "projects-search" : undefined}>
               <SearchField
                 aria-label="搜索项目"
-                aria-keyshortcuts="Control+K Meta+K"
+                libraryShortcut
                 maxLength={80}
                 onChange={(event) => setSearch(event.target.value)}
                 onCompositionStart={searchState.onCompositionStart}
@@ -368,7 +348,7 @@ export function ProjectLibrary() {
           </button>
         </div>
         <div className={styles.viewOptions}>
-          <span aria-live="polite" className={styles.projectCount} role="status">
+          <span aria-live="polite" className={styles.projectCount} data-cached={Boolean(previousList || searching) || undefined} role="status">
             {countLabel}
           </span>
           <div className={styles.viewSwitch} role="group" aria-label="项目显示方式">
@@ -400,21 +380,15 @@ export function ProjectLibrary() {
       </section>
 
 
-      {notice ? (
-        <Notice tone="error">
-          {notice}
-          <button onClick={() => setNotice(null)} type="button">
-            关闭
-          </button>
-        </Notice>
-      ) : null}
+      {notice ? <Notice tone="error" onClose={() => setNotice(null)}>{notice}</Notice> : null}
 
       {projectsQuery.isError && displayedData && !nextPageFailed ? (
-        <Notice tone="error">
-          项目列表刷新失败，仍显示上次载入的资料。
+        <Notice tone="error" action={
           <Button size="small" loading={projectsQuery.isFetching} onClick={() => void projectsQuery.refetch()}>
             重新加载
           </Button>
+        }>
+          项目列表刷新失败，仍显示上次载入的资料。
         </Notice>
       ) : null}
       {listView && (projects.length > 0 || projectsQuery.isPending) ? (
@@ -455,6 +429,7 @@ export function ProjectLibrary() {
         <>
           <ProjectGrid
             resultKey={projectsQuery.isPlaceholderData ? null : resultKey}
+            highlight={projectsQuery.isPlaceholderData ? "" : previousList?.search ?? deferredSearch}
             duplicatingProjectIds={duplicatingProjectIds}
             onArchive={runArchive}
             onDelete={runDelete}
@@ -468,6 +443,10 @@ export function ProjectLibrary() {
             archived={projectStatus === "archived"}
             onClearSearch={() => { setSearch(""); searchInputRef.current?.focus(); }}
             onCreate={() => setCreateOpen(true)}
+            onSwitchStatus={() => {
+              replaceLibraryParam("status", projectStatus === "archived" ? "" : "archived");
+              searchInputRef.current?.focus();
+            }}
             searching={Boolean(deferredSearch)}
           /> : null}
           {nextPageFailed ? (

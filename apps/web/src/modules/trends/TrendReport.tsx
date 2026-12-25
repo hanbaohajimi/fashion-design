@@ -1,8 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useCallback, useRef } from "react";
 import { AppHeader } from "../../components/AppHeader";
 import { PageStatus } from "../../components/PageStatus";
+import { StatusMark } from "../../components/StatusMark";
 import { WorkspaceDirectoryToggle } from "../../components/WorkspaceDirectory";
 import { Button, Skeleton } from "../../components/ui";
 import { useAuth } from "../auth/AuthProvider";
@@ -12,6 +14,13 @@ import styles from "./trend-report.module.css";
 
 export function TrendReport() {
   const { session, loading, error, refresh } = useAuth();
+  const keyboardRetry = useRef(false);
+  const restoreReadingFocus = useCallback((target: HTMLElement | null) => {
+    if (!target || !keyboardRetry.current) return;
+    keyboardRetry.current = false;
+    // While waiting, the reader may have moved back into the directory.
+    if (document.activeElement === document.body) target.focus({ preventScroll: true });
+  }, []);
   const report = useQuery({
     queryKey: ["trend-report", session?.user.id],
     queryFn: ({ signal }) => loadReport(signal),
@@ -49,15 +58,29 @@ export function TrendReport() {
       <div className={styles.toggle}>
         <WorkspaceDirectoryToggle />
       </div>
-      {report.isError ? (
-        <div className={styles.state} role="alert">
-          <p>{report.error.message}</p>
-          <Button onClick={() => void report.refetch()}>重新加载</Button>
+      {report.isError || report.isPending ? (
+        <div className={styles.state}>
+          <div className={styles.message} role={report.isError ? "alert" : "status"}>
+            <StatusMark size={28} status={report.isError ? "failed" : "running"} decorative />
+            <h1>{report.isError ? "年度趋势报告加载失败" : "正在加载年度趋势报告"}</h1>
+            {report.isError && <p>{report.error.message}</p>}
+          </div>
+          {report.isError && (
+            <Button
+              ref={restoreReadingFocus}
+              variant="primary"
+              onClick={(event) => {
+                keyboardRetry.current = event.detail === 0;
+                void report.refetch();
+              }}
+            >
+              重新加载
+            </Button>
+          )}
         </div>
-      ) : report.isPending ? (
-        <Skeleton label="正在加载年度趋势报告" />
       ) : (
         <iframe
+          onLoad={(event) => restoreReadingFocus(event.currentTarget)}
           title={report.data.title}
           className={styles.frame}
           sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"

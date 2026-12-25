@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { BrandLockup } from "../../../components/BrandLockup";
+import { createImeGuard } from "../../../components/assistant-ime";
 import {
   Button,
   Dialog,
@@ -22,7 +23,7 @@ import {
   useUpdateProject,
 } from "../../projects/use-projects";
 import { useProjectEntry } from "../../projects/ProjectEntryProvider";
-import { validateProjectName } from "../../projects/project-name";
+import { useProjectNameValidation } from "../../projects/project-name";
 import { navigateAfterSave } from "../../navigation";
 import { fetchProject } from "../../projects/projects-api";
 import { WorkspaceToolIcon } from "../../projects/WorkspaceToolIcon";
@@ -56,7 +57,7 @@ export function CanvasProjectMenu({
           <>
             <BrandLockup size={26} showText={false} alt="" className={styles.projectMark} />
             <MotionReceipt receiptKey={`project:${projectId}`}>
-              <span>{projectName}</span>
+              <span title={projectName}>{projectName}</span>
             </MotionReceipt>
             <WorkspaceIcon name="chevron" />
           </>
@@ -81,14 +82,17 @@ export function CanvasProjectMenu({
         </button>
         <button
           type="button"
+          aria-haspopup="dialog"
           disabled={!canEdit || entry.creating}
           onClick={() => setRenaming(true)}
         >
           <WorkspaceIcon name="annotate" />
           重命名项目
         </button>
+        <hr />
         <button
           type="button"
+          aria-haspopup="dialog"
           className={styles.deleteCommand}
           disabled={!canEdit || entry.creating}
           onClick={() => setDeleting(true)}
@@ -226,6 +230,10 @@ function RenameProjectDialog({
   const [name, setName] = useState(projectName);
   const [error, setError] = useState<string | null>(null);
   const lock = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  const selectOnOpen = useRef(true);
+  const validation = useProjectNameValidation(name, true);
+  const [ime] = useState(createImeGuard);
   return (
     <Dialog
       label="重命名项目"
@@ -237,18 +245,19 @@ function RenameProjectDialog({
       returnFocusSelector='summary[aria-label="项目菜单"]'
     >
       <form
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (lock.current) return;
-          const problem = validateProjectName(name);
-          if (problem) {
-            setError(problem);
+          if (lock.current || !validation.validate(input.current)) return;
+          const trimmed = name.trim();
+          if (trimmed === projectName) {
+            onClose();
             return;
           }
           lock.current = true;
           setError(null);
           void mutation
-            .mutateAsync({ id: projectId, input: { name: name.trim() } })
+            .mutateAsync({ id: projectId, input: { name: trimmed } })
             .then((project) => {
               onRename(project.name);
               onClose();
@@ -265,18 +274,38 @@ function RenameProjectDialog({
       >
         <DialogHeading
           title="重命名项目"
+          icon={<WorkspaceIcon name="annotate" />}
           onClose={onClose}
           busy={mutation.isPending}
         />
         <DialogBody>
-          <Field label="项目名称">
+          <Field
+            label="项目名称"
+            {...(validation.error ? { error: validation.error } : { hint: "3–80 个字符" })}
+          >
             <Input
               id="canvas-project-name"
+              ref={input}
               value={name}
+              minLength={3}
               maxLength={80}
-              onChange={(event) => setName(event.target.value)}
+              onFocus={(event) => {
+                if (!selectOnOpen.current) return;
+                selectOnOpen.current = false;
+                event.currentTarget.select();
+              }}
+              onCompositionStart={() => { ime.start(); validation.onCompositionStart(); }}
+              onCompositionEnd={() => { ime.end(); validation.onCompositionEnd(); }}
+              onKeyDown={(event) => {
+                if (ime.blocks(event.nativeEvent) && event.key === "Enter") event.preventDefault();
+              }}
+              onBlur={validation.onBlur}
+              onChange={(event) => {
+                setName(event.target.value);
+                setError(null);
+              }}
               autoFocus
-              disabled={mutation.isPending}
+              readOnly={mutation.isPending}
             />
           </Field>
           {error ? <Notice tone="error">{error}</Notice> : null}

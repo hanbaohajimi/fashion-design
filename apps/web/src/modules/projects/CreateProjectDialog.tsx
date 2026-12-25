@@ -8,8 +8,10 @@ import {
   DialogHeading,
   Field,
   Input,
+  Notice,
   Textarea,
 } from "../../components/ui";
+import { userFacingError } from "../../components/user-facing-error";
 import { MAX_AGENT_MESSAGE_LENGTH } from "../board/agent/agent-api";
 import { WorkspaceToolIcon } from "./WorkspaceToolIcon";
 import styles from "./projects.module.css";
@@ -56,9 +58,7 @@ export function CreateProjectDialog({
       close();
     } catch (cause) {
       if (isProjectCreationRejected(cause)) creation.current = null;
-      setError(
-        cause instanceof Error ? cause.message : "创建项目失败，请稍后重试。",
-      );
+      setError(userFacingError(cause, "创建项目失败，请稍后重试。"));
     } finally {
       pending.current = false;
       setSubmitting(false);
@@ -94,13 +94,20 @@ export function CreateProjectDialog({
         />
         <DialogBody>
           <div className={styles.createFields}>
-            <label htmlFor="project-name">项目名称</label>
+            <div className={styles.nameHeading}>
+              <label htmlFor="project-name">项目名称</label>
+              <span id="project-name-length">
+                {name.length >= 60 ? `${name.length} / 80` : "3–80 个字符"}
+              </span>
+            </div>
             <Input
               autoFocus
               ref={input}
               id="project-name"
               aria-invalid={Boolean(validation.error)}
-              aria-describedby={error || validation.error ? "create-project-error" : undefined}
+              aria-describedby={validation.error ? "create-project-error" : "project-name-length"}
+              required
+              minLength={3}
               maxLength={80}
               onBlur={validation.onBlur}
               onCompositionStart={validation.onCompositionStart}
@@ -113,25 +120,28 @@ export function CreateProjectDialog({
               readOnly={submitting}
               value={name}
             />
-            {error || validation.error ? (
+            {validation.error ? (
               <p className={motion.fieldFeedback} id="create-project-error" role="alert">
-                <span>{error ?? validation.error}</span>
+                <span>{validation.error}</span>
               </p>
             ) : null}
             <Field
-              hint="进入画布后可编辑并发送。"
+              hint={prompt.length >= MAX_AGENT_MESSAGE_LENGTH - 400
+                ? `还可输入 ${MAX_AGENT_MESSAGE_LENGTH - prompt.length} 个字符。`
+                : "消息会带到设计助手，进入画布后可编辑并发送。"}
               label="第一条消息（可选）"
             >
               <Textarea
                 maxLength={MAX_AGENT_MESSAGE_LENGTH}
                 readOnly={submitting}
-                onChange={(event) => setPrompt(event.target.value)}
+                onChange={(event) => { setPrompt(event.target.value); setError(null); }}
                 placeholder="帮我想几个适合春季通勤的轻量外套方向。"
                 rows={4}
                 value={prompt}
               />
             </Field>
           </div>
+          {error ? <Notice tone="error">{error}</Notice> : null}
         </DialogBody>
         <DialogFooter>
           <Button disabled={submitting} onClick={close}>

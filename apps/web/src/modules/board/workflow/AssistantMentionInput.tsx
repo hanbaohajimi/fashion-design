@@ -53,33 +53,6 @@ export function AssistantMentionInput({
   ...props
 }: Props) {
   const input = useRef<HTMLTextAreaElement | null>(null);
-  const materials = useMemo(
-    () =>
-      nodes
-        .filter(
-          (node) =>
-            node.kind === "asset" &&
-            node.type !== "legacy" &&
-            node.type !== "media" &&
-            node.status !== "proposed" &&
-            node.title.trim(),
-        )
-        .map((node) => ({
-          ...node,
-          kind: "asset" as const,
-          type: node.type ?? ("reference_text" as const),
-          payload: node.payload ?? {},
-        })),
-    [nodes],
-  );
-  const materialChoices = useMemo(
-    () =>
-      materials.map((node) => ({
-        node,
-        label: referenceLabel(node, materials),
-      })),
-    [materials],
-  );
   const popup = useRef<HTMLDivElement | null>(null);
   const list = useRef<HTMLDivElement | null>(null);
   const pendingCaret = useRef<{ value: string; caret: number } | null>(null);
@@ -89,58 +62,85 @@ export function AssistantMentionInput({
   const [composing, setComposing] = useState(false);
   const [dismissed, setDismissed] = useState("");
   const [chosen, setChosen] = useState({ key: "", id: "" });
-  const [lengthError, setLengthError] = useState("");
+  const [lengthError, setLengthError] = useState<{ key: string; id: string } | null>(null);
   const selectionKey = (text: string, start: number, end = start) =>
     JSON.stringify([contextKey, text, start, end]);
   const key = selectionKey(value, selection.start, selection.end);
-  const mention =
+  const canSuggest =
     focused &&
     !composing &&
     !props.disabled &&
     selection.value === value &&
-    dismissed !== key
-      ? findDraftMention(value, selection.start, selection.end, nodes)
-      : null;
+    dismissed !== key &&
+    value.includes("@");
+  const mention = useMemo(
+    () => canSuggest ? findDraftMention(value, selection.start, selection.end, nodes) : null,
+    [canSuggest, nodes, selection.end, selection.start, value],
+  );
   const open = mention !== null;
 
-  const choices = mention
-    ? materialChoices
-        .filter(
-          ({ node, label }) =>
-            !referencedIds.includes(node.id) &&
-            `${label} ${node.title}`
-              .toLocaleLowerCase()
-              .includes(mention.query.toLocaleLowerCase()),
-        )
-        .slice(0, 6)
-        .map((choice) => choice.node)
-    : [];
+  const materialChoices = useMemo(() => {
+    if (!open) return [];
+    const materials = nodes
+      .filter(
+        (node) =>
+          node.kind === "asset" &&
+          node.type !== "legacy" &&
+          node.type !== "media" &&
+          node.status !== "proposed" &&
+          node.title.trim(),
+      )
+      .map((node) => ({
+        ...node,
+        kind: "asset" as const,
+        type: node.type ?? ("reference_text" as const),
+        payload: node.payload ?? {},
+      }));
+    return materials.map((node) => {
+      const label = referenceLabel(node, materials);
+      return { node, label, search: `${label} ${node.title}`.toLocaleLowerCase() };
+    });
+  }, [nodes, open]);
+  const choices = useMemo(() => {
+    if (!mention) return [];
+    const query = mention.query.toLocaleLowerCase();
+    const matches: typeof materialChoices = [];
+    for (const item of materialChoices) {
+      if (referencedIds.includes(item.node.id) || !item.search.includes(query)) continue;
+      matches.push(item);
+      if (matches.length === 6) break;
+    }
+    return matches;
+  }, [materialChoices, mention, referencedIds]);
   const activeIndex =
     chosen.key === key
       ? Math.max(
           0,
-          choices.findIndex((node) => node.id === chosen.id),
+          choices.findIndex(({ node }) => node.id === chosen.id),
         )
       : 0;
-  const active = choices[activeIndex];
+  const active = choices[activeIndex]?.node;
   const listId = `${props.id}-references`;
   const hintId = `${listId}-hint`;
   const optionId = (index: number) => `${listId}-${index}`;
 
   function rememberSelection(element: HTMLTextAreaElement) {
     setContainer(element.closest("dialog[open]") ?? document.body);
-    setSelection({
-      value: element.value,
-      start: element.selectionStart,
-      end: element.selectionEnd,
-    });
+    const { value, selectionStart: start, selectionEnd: end } = element;
+    setSelection((current) =>
+      current.value === value && current.start === start && current.end === end
+        ? current
+        : { value, start, end },
+    );
   }
 
   function choose(node: ReferenceChoice) {
     if (!mention) return;
     const next = insertDraftMention(value, mention, node.title);
     if (props.maxLength && next.value.length > props.maxLength) {
-      setLengthError("这项引用会超出输入长度，请先缩短正文。");
+      const invalid = { key, id: node.id };
+      setChosen(invalid);
+      setLengthError(invalid);
       return;
     }
     if (!onAddReference(node.id)) return;
@@ -271,9 +271,9 @@ export function AssistantMentionInput({
                   ? "↑ ↓ 选择，Enter 或 Tab 引用，Esc 关闭"
                   : "没有匹配的未引用对象，换个名称或使用“添加引用”。"}
               </p>
-              {lengthError ? (
+              {lengthError?.key === key && lengthError.id === active?.id ? (
                 <p role="alert" className={styles.error}>
-                  {lengthError}
+                  这项引用会超出输入长度，请先缩短正文。
                 </p>
               ) : null}
               <div
@@ -283,7 +283,7 @@ export function AssistantMentionInput({
                 aria-label="引用画布节点"
                 className={`${styles.choices} ${styles.referenceChoices}`}
               >
-                {choices.map((node, index) => (
+                {choices.map(({ node, label }, index) => (
                   <button
                     id={optionId(index)}
                     key={node.id}
@@ -295,13 +295,13 @@ export function AssistantMentionInput({
                       if (event.pointerType !== "touch") event.preventDefault();
                     }}
                     onPointerMove={(event) => {
-                      if (event.pointerType === "mouse")
+                      if (event.pointerType === "mouse" && index !== activeIndex)
                         setChosen({ key, id: node.id });
                     }}
                     onClick={() => choose(node)}
                   >
                     <AssistantReferencePreview node={node} compact />
-                    <span>{referenceLabel(node, materials)}</span>
+                    <span>{label}</span>
                   </button>
                 ))}
               </div>
@@ -329,7 +329,7 @@ export function AssistantMentionInput({
             .join(" ") || undefined
         }
         onChange={(event) => {
-          setLengthError("");
+          setLengthError(null);
           setDismissed("");
           rememberSelection(event.currentTarget);
           onValueChange(event.currentTarget.value);
@@ -353,14 +353,16 @@ export function AssistantMentionInput({
           props.onCompositionEnd?.(event);
         }}
         onKeyDown={(event) => {
-          if (mention && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            if (event.key === "Escape") {
+          if (mention) {
+            const modified = event.ctrlKey || event.metaKey || event.altKey;
+            if (!modified && event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
               setDismissed(key);
               return;
             }
             if (
+              !modified && !event.shiftKey &&
               (event.key === "ArrowDown" || event.key === "ArrowUp") &&
               choices.length
             ) {
@@ -371,15 +373,15 @@ export function AssistantMentionInput({
                   choices.length) %
                 choices.length;
               const choice = choices[index];
-              if (choice) setChosen({ key, id: choice.id });
+              if (choice) setChosen({ key, id: choice.node.id });
               return;
             }
             if (
               !event.shiftKey &&
-              (event.key === "Enter" || (event.key === "Tab" && active))
+              (event.key === "Enter" || (!modified && event.key === "Tab" && active))
             ) {
               event.preventDefault();
-              if (active && !event.repeat) choose(active);
+              if (!modified && active && !event.repeat) choose(active);
               return;
             }
           }

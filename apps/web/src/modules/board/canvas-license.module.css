@@ -1,47 +1,64 @@
 .surface {
   display: grid;
   min-height: min(620px, calc(100dvh - 140px));
-  align-content: center;
-  justify-items: start;
-  gap: var(--space-3);
-  padding: clamp(28px, 6vw, 84px);
-  background: var(--color-canvas);
+  grid-template-columns: minmax(0, 1fr);
+  place-items: safe center;
+  padding: var(--space-6);
+  background-color: var(--color-studio-canvas);
+  background-image: radial-gradient(circle, var(--color-canvas-dot) 0 1px, transparent 1.1px);
+  background-size: 24px 24px;
   color: var(--color-ink);
 }
 .compact {
-  min-height: 100%;
-  padding: var(--space-6);
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: 72px clamp(14px, 4vw, 48px) 48px;
 }
-.mark {
+.card {
   display: grid;
-  width: 44px;
-  height: 44px;
-  place-items: center;
-  border: var(--border-hairline) solid var(--color-action);
-  border-radius: 50%;
-  color: var(--color-action);
-  font-family: var(--font-serif);
-  font-size: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  width: min(100%, 472px);
+  padding: clamp(20px, 3vw, 32px);
+  background: var(--color-paper);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-panel-v3);
 }
 .surface h1 {
-  max-width: 18ch;
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: clamp(28px, 4vw, 48px);
-  font-weight: 400;
-  letter-spacing: -0.03em;
-  line-height: 1.05;
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-module-title);
+  font-weight: var(--font-semibold);
+  line-height: 1.35;
 }
-.surface p,
-.surface small {
-  max-width: 62ch;
+.surface p {
   margin: 0;
   color: var(--color-ink-secondary);
   font-size: var(--text-base);
   line-height: 1.7;
 }
-.surface small {
-  color: var(--color-ink-tertiary);
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.card details {
+  padding-top: var(--space-3);
+  border-top: var(--border-hairline) solid var(--color-divider);
+}
+.card summary {
+  width: fit-content;
+  padding-block: var(--space-1);
+  cursor: pointer;
+  color: var(--color-ink-secondary);
+  font-size: var(--text-sm);
+}
+.card summary:is(:hover, :focus-visible) {
+  color: var(--color-action);
+}
+.card details p {
+  margin-top: var(--space-2);
   font-size: var(--text-sm);
 }
 .surface code {

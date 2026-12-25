@@ -7,6 +7,7 @@ import { FabricDetailsEditor, createFabricDetailsDraft, parseFabricDetailsDraft 
 import { FabricStructuredFilters } from "./FabricStructuredFilters";
 import { FabricComparison } from "./FabricComparison";
 import { fetchFabric, updateFabric } from "./fabric-api";
+import type { FabricSpecs } from "./fabric-filters";
 import type { Fabric } from "./fabric-types";
 
 vi.mock("./fabric-api", async (importOriginal) => ({
@@ -63,6 +64,13 @@ describe("面料档案编辑", () => {
     expect(updateFabric).toHaveBeenLastCalledWith("fabric-17", { tags: ["棉麻", "春夏"], details: { ...fabric.details, name: "棉麻 A18" } });
     expect(screen.getByRole("button", { name: "返回面料图片：棉麻 A18" }).textContent).toContain("棉麻 A18");
     expect(screen.queryByRole("button", { name: "保存档案" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "编辑档案" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
+    fireEvent.change(screen.getByLabelText("面料名称"), { target: { value: "临时草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "编辑档案" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
+    expect(screen.getByLabelText<HTMLInputElement>("面料名称").value).toBe("棉麻 A18");
   });
 
   it("只读面料可查看来源但没有修改或删除入口", () => {
@@ -84,14 +92,45 @@ describe("面料规格筛选", () => {
     fireEvent.change(screen.getByLabelText("最高克重（g/m²）"), { target: { value: "150" } });
     expect(apply).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
-    expect(screen.getByRole("alert").textContent).toContain("最低克重不能大于最高克重");
+    const warning = screen.getByRole("alert");
+    const maximum = screen.getByLabelText("最高克重（g/m²）");
+    expect(warning.textContent).toContain("最低克重不能大于最高克重");
+    expect(document.activeElement).toBe(maximum);
+    expect(maximum.getAttribute("aria-invalid")).toBe("true");
+    expect(maximum.getAttribute("aria-describedby")).toBe(warning.id);
     expect(apply).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("最高克重（g/m²）"), { target: { value: "250" } });
+    fireEvent.change(maximum, { target: { value: "250" } });
+    expect(maximum.hasAttribute("aria-invalid")).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
     expect(apply).toHaveBeenLastCalledWith({ fiber: "棉", minWeightGsm: 200, maxWeightGsm: 250 });
     fireEvent.click(screen.getByRole("button", { name: "重置" }));
     expect(apply).toHaveBeenLastCalledWith({});
     expect((screen.getByLabelText("成分") as HTMLInputElement).value).toBe("");
+  });
+
+  it("中文输入中不拦截 Escape，取消筛选后恢复原值，删除条件后保留焦点", () => {
+    function Filters() {
+      const [query, setQuery] = useState<FabricSpecs>({ fiber: "棉", supplier: "工坊" });
+      return <FabricStructuredFilters activeQuery={query} onApply={setQuery} />;
+    }
+    render(<Filters />);
+    const trigger = screen.getByText(/规格筛选 2 项已启用/);
+    fireEvent.click(trigger);
+    const fiber = screen.getByLabelText<HTMLInputElement>("成分");
+    fireEvent.change(fiber, { target: { value: "麻" } });
+    fireEvent.keyDown(fiber, { key: "Escape", isComposing: true });
+    expect(trigger.closest("details")?.open).toBe(true);
+    expect(fiber.value).toBe("麻");
+    fireEvent.keyDown(fiber, { key: "Escape" });
+    expect(trigger.closest("details")?.open).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    expect(fiber.value).toBe("棉");
+    fireEvent.click(screen.getByRole("button", { name: "移除成分筛选" }));
+    const next = screen.getByRole("button", { name: "移除供应商筛选" });
+    expect(document.activeElement).toBe(next);
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(trigger);
   });
 });
 
@@ -135,4 +174,43 @@ it("关闭对比取消未完成的读取，迟到的旧报价不能覆盖下次�
   await act(async () => { finish(saved); });
   expect(screen.getByText("25 CNY / 米")).toBeTruthy();
   expect(screen.queryByText("10 CNY / 米")).toBeNull();
+});
+
+it("核实全部档案后可只看差异，保留数值相同但来源不同及有缺项的规格", async () => {
+  const first = { ...fabric, details: { ...fabric.details, category: "梭织", widthCm: 148 } };
+  const second: Fabric = {
+    ...fabric, id: "second", details: { name: "雾蓝亚麻", category: "梭织", weightGsm: 125,
+      provenance: { weightGsm: { source: "supplier" } } },
+  };
+  vi.mocked(fetchFabric)
+    .mockResolvedValueOnce(first)
+    .mockRejectedValueOnce(new Error("读取失败"))
+    .mockImplementation(async id => id === first.id ? first : second);
+  render(<FabricComparison fabrics={[first, second]} onRemove={vi.fn()} />);
+  const open = screen.getByRole("button", { name: "查看对比" });
+  fireEvent.click(open);
+  const retry = await screen.findByRole("button", { name: "重新读取：雾蓝亚麻" });
+  expect(screen.queryByRole("switch", { name: "仅看差异" })).toBeNull();
+  fireEvent.click(retry);
+  const toggle = await screen.findByRole("switch", { name: "仅看差异" });
+  expect(screen.getByRole("rowheader", { name: "面料分类" })).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("rowheader", { name: "面料分类" })).toBeNull();
+  expect(screen.getByRole("row", { name: /克重.*125.*实测.*125.*供应商资料/ })).toBeTruthy();
+  expect(screen.getByRole("row", { name: /门幅.*148.*未填写/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(open);
+  expect((await screen.findByRole("switch", { name: "仅看差异" })).getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByRole("rowheader", { name: "面料分类" })).toBeTruthy();
+});
+
+it("所有已填规格及来源一致时提示无差异，并保留样布图片", async () => {
+  const copy = { ...fabric, id: "second", details: { ...fabric.details, name: "棉麻 A18" } };
+  vi.mocked(fetchFabric).mockImplementation(async id => id === fabric.id ? fabric : copy);
+  render(<FabricComparison fabrics={[fabric, copy]} onRemove={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "查看对比" }));
+  fireEvent.click(await screen.findByRole("switch", { name: "仅看差异" }));
+  expect(screen.getByText("已填写的规格和来源相同。")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /^放大查看：/ })).toHaveLength(2);
 });

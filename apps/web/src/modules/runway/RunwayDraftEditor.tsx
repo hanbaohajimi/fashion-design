@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useId, useRef } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import {
   type RunwayDraft,
   type RunwayShowView,
@@ -30,14 +30,20 @@ import {
 } from "./runway-ui";
 import styles from "./runway.module.css";
 
+const promptLimit = 8000;
+
 function ReferenceIcon({ kind }: { kind: RunwayReferenceKind }) {
-  if (kind === "cloth") return <WorkspaceToolIcon name="fitting-room" />;
-  if (kind === "background") return <WorkspaceToolIcon name="image" />;
+  if (kind === "background") return <WorkspaceToolIcon name="runway" size={26} />;
   return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="8" r="3.5" />
-      <path d="M5.5 20a6.5 6.5 0 0 1 13 0M3 7V4a1 1 0 0 1 1-1h3m10 0h3a1 1 0 0 1 1 1v3" />
+      {kind === "cloth" ? <>
+        <path d="m8.5 3-4 2-2.5 14 3.5.5L7 11l-.5 10h11L17 11l1.5 8.5L22 19 19.5 5l-4-2Z" />
+        <path d="m8.5 3 3.5 9 3.5-9M8 4l-.5 4L12 12v9m4-17 .5 4-4.5 4M9 16h1m4 0h1" />
+      </> : <>
+        <circle cx="12" cy="8" r="3.5" />
+        <path d="M5.5 20a6.5 6.5 0 0 1 13 0M3 7V4a1 1 0 0 1 1-1h3m10 0h3a1 1 0 0 1 1 1v3" />
+      </>}
     </svg>
   );
 }
@@ -95,7 +101,17 @@ export function RunwayDraftEditor({
   const { setDraft } = form;
   const saving = useRunwayDraftSave(projectId, existing, form, onSavedShow);
   const draft = saving.value;
+  const [attemptedSave, setAttemptedSave] = useState(false);
+  const modelCount = draft.draft.modelCount;
+  const countValid = Number.isSafeInteger(modelCount) && modelCount > 0;
+  const missingTitle = !draft.title.trim();
+  const missingPrompt = !draft.draft.prompt.trim();
+  const showErrors = attemptedSave && !saving.pending;
+  const changeCount = (value: number) => setDraft(current => ({
+    ...current, draft: { ...current.draft, modelCount: value },
+  }));
   const assetName = useStudioAssetName();
+  const assets = useMemo(() => new Map(data.assets.map(asset => [asset.id, asset])), [data.assets]);
   const disabled = !canEdit || busy || form.busy;
   const ready = form.recovery.ready && saving.ready;
   const saved = Boolean(existing && !form.dirty && !saving.pending && !saving.retainedHere && !saving.stale);
@@ -108,6 +124,9 @@ export function RunwayDraftEditor({
   else if (production?.pending) nextAction = "制作回执待确认";
   else if (production?.blockedByRun) nextAction = "本轮制作进行中，可返回查看进度";
   else if (canStart) nextAction = "需求已保存，可开始准备素材";
+  else if (missingTitle) nextAction = "请填写服装秀名称";
+  else if (!countValid) nextAction = "出场人数须为正整数";
+  else if (missingPrompt) nextAction = "填写秀场需求后即可保存";
   const pickReference = async (kind: RunwayReferenceKind) => {
     form.setError(null);
     try {
@@ -147,7 +166,7 @@ export function RunwayDraftEditor({
 
   const fieldText = (value: string | number | RunwayDraft["inputs"]) => {
     if (Array.isArray(value)) return value.map(input => input.sourceType === "asset"
-      ? data.assets.some(asset => asset.id === input.sourceId) ? assetName(input.sourceId) : `画布素材 ${input.sourceId}`
+      ? assets.has(input.sourceId) ? assetName(input.sourceId) : `画布素材 ${input.sourceId}`
       : `${input.sourceType === "file" ? "上传文件" : "历史参考"} ${input.sourceId}`).join("、") || "无";
     return String(value) || "空";
   };
@@ -155,9 +174,18 @@ export function RunwayDraftEditor({
     <form
       className={styles.draft}
       aria-label="服装秀需求与素材"
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled) void saving.save();
+        if (disabled || !ready) return;
+        // An outstanding receipt always confirms its original payload, even if the new draft is incomplete.
+        if (!saving.pending && (missingTitle || !countValid || missingPrompt)) {
+          setAttemptedSave(true);
+          const field = missingTitle ? "title" : !countValid ? "count" : "prompt";
+          event.currentTarget.querySelector<HTMLElement>(`[name="${field}"]`)?.focus();
+          return;
+        }
+        void saving.save();
       }}
     >
       <div className={styles.draftHeading}>
@@ -169,8 +197,9 @@ export function RunwayDraftEditor({
           {canEdit && <p>写下这场秀要呈现的服装、场景和走秀方式。</p>}
         </div>
         <div className={styles.formGrid}>
-          <Field label="服装秀名称">
+          <Field label="服装秀名称" error={showErrors && missingTitle ? "请填写名称。" : ""}>
             <Input
+              name="title"
               aria-label="服装秀名称"
               required
               maxLength={200}
@@ -184,44 +213,57 @@ export function RunwayDraftEditor({
               }
             />
           </Field>
-          <Field label="出场人数">
-            <Input
-              aria-label="出场人数"
-              type="number"
+          <div className={styles.countField}>
+            <Field label="出场人数" error={showErrors && !countValid ? "请输入大于 0 的整数。" : ""}>
+              <Input
+                name="count"
+                type="number"
+                required
+                min={1}
+                step={1}
+                value={modelCount || ""}
+                disabled={disabled}
+                onChange={event => changeCount(Number(event.target.value))}
+              />
+              {canEdit && <>
+                <button type="button" aria-label="减少一人" disabled={disabled || !countValid || modelCount === 1}
+                  onClick={() => changeCount(modelCount - 1)}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 12h16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="增加一人" disabled={disabled || modelCount >= Number.MAX_SAFE_INTEGER}
+                  onClick={() => changeCount(countValid ? modelCount + 1 : 1)}>
+                  <WorkspaceToolIcon name="plus" size={16} />
+                </button>
+              </>}
+            </Field>
+          </div>
+        </div>
+        <div className={styles.promptField}>
+          <Field label="秀场需求" error={showErrors && missingPrompt ? "请描述这场秀的服装、场景或走秀方式。" : ""}>
+            <Textarea
+              name="prompt"
+              aria-label="秀场需求"
+              aria-describedby={canEdit ? `${id}-prompt-count` : undefined}
+              placeholder="在有自然光的庭院里展示亚麻外套和褶裙。模特慢步前进，在秀道尽头转身。"
               required
-              min={1}
-              step={1}
-              value={draft.draft.modelCount}
+              maxLength={promptLimit}
+              rows={5}
+              value={draft.draft.prompt}
               disabled={disabled}
               onChange={(event) =>
                 setDraft((current) => ({
                   ...current,
-                  draft: {
-                    ...current.draft,
-                    modelCount: Number(event.target.value),
-                  },
+                  draft: { ...current.draft, prompt: event.target.value },
                 }))
               }
             />
           </Field>
+          {canEdit && <span id={`${id}-prompt-count`} className={styles.promptCount}>
+            {draft.draft.prompt.length} / {promptLimit}
+          </span>}
         </div>
-        <Field label="秀场需求">
-          <Textarea
-            aria-label="秀场需求"
-            placeholder="在有自然光的庭院里展示亚麻外套和褶裙。模特慢步前进，在秀道尽头转身。"
-            required
-            maxLength={8000}
-            rows={5}
-            value={draft.draft.prompt}
-            disabled={disabled}
-            onChange={(event) =>
-              setDraft((current) => ({
-                ...current,
-                draft: { ...current.draft, prompt: event.target.value },
-              }))
-            }
-          />
-        </Field>
       </div>
       <fieldset
         className={styles.references}
@@ -237,7 +279,7 @@ export function RunwayDraftEditor({
           const details = inputs.length ? `已选 ${inputs.length} 张` : kind === "background" ? "全场共用一张" : "可选多张";
           const action = inputs.length ? kind === "background" ? "替换图片" : "添加图片" : "选图";
           return (
-            <div key={kind} className={styles.referenceRow}>
+            <div key={kind} className={styles.referenceRow} data-selected={Boolean(inputs.length) || undefined}>
               {canEdit ? (
                 <Button
                   className={styles.referenceChoice}
@@ -262,7 +304,7 @@ export function RunwayDraftEditor({
               {inputs.length > 0 && (
                 <ul className={`${styles.sourceList} ${styles.referenceList}`}>
                   {inputs.map(({ input, index }) => {
-                    const asset = input.sourceType === "asset" ? data.assets.find(item => item.id === input.sourceId) : undefined;
+                    const asset = input.sourceType === "asset" ? assets.get(input.sourceId) : undefined;
                     const name = input.sourceType === "style_revision"
                       ? "历史参考图，请从画布重新选择" : asset ? assetName(asset.id) : label;
                     const url = input.sourceType === "asset"
@@ -278,10 +320,17 @@ export function RunwayDraftEditor({
                             variant="ghost"
                             aria-label={`移除素材 ${index + 1}`}
                             aria-describedby={`${id}-reference-${index}`}
-                            onClick={() => setDraft(current => ({
-                              ...current,
-                              draft: { ...current.draft, inputs: current.draft.inputs.filter((_, at) => at !== index) },
-                            }))}
+                            onClick={event => {
+                              const row = event.currentTarget.closest("li");
+                              const next = row?.nextElementSibling ?? row?.previousElementSibling;
+                              const target = next?.querySelector<HTMLButtonElement>("button[aria-describedby]") ??
+                                row?.closest("fieldset")?.querySelector<HTMLButtonElement>(`[data-runway-reference="${kind}"]`);
+                              target?.focus({ preventScroll: true });
+                              setDraft(current => ({
+                                ...current,
+                                draft: { ...current.draft, inputs: current.draft.inputs.filter((_, at) => at !== index) },
+                              }));
+                            }}
                           >
                             移除
                           </Button>
@@ -323,14 +372,15 @@ export function RunwayDraftEditor({
             ? `服务端更新了${saving.merge.updated.map(key => draftLabels[key]).join("、")}。` : "服务端与本页没有冲突。"}
             合并后可继续编辑。</p>
           {saving.merge.updated.filter(key => !saving.merge?.conflicts.includes(key)).map(key => (
-            <p className={styles.muted} key={key}>{draftLabels[key]} · {fieldText(saving.merge?.theirs[key] ?? "")}</p>
+            <p className={styles.muted} key={key}><strong>{draftLabels[key]}</strong> {fieldText(saving.merge?.theirs[key] ?? "")}</p>
           ))}
           {saving.merge.conflicts.map(key => <fieldset key={key} className={styles.sourcePicker}>
             <legend>{draftLabels[key]}</legend>
             {(["local", "server"] as const).map(side => <label className={styles.checkbox} key={side}>
               <input type="radio" name={`runway-merge-${key}`} checked={saving.choices[key] === side}
                 onChange={() => saving.setChoices(current => ({ ...current, [key]: side }))} />
-              {side === "local" ? "保留本页" : "采用已保存版本"} · {fieldText((side === "local" ? saving.merge?.ours : saving.merge?.theirs)?.[key] ?? "")}
+              <strong>{side === "local" ? "保留本页" : "采用已保存版本"}</strong>
+              <span>{fieldText((side === "local" ? saving.merge?.ours : saving.merge?.theirs)?.[key] ?? "")}</span>
             </label>)}
           </fieldset>)}
           <Button type="button" disabled={saving.merge.conflicts.some(key => !saving.choices[key])}

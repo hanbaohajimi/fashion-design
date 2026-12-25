@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { fittingRoomHrefFromQuery, type FittingRoomSearchParams } from "../../modules/studio/fitting-room/fitting-room-state";
 import { BoardPageClient } from "./BoardPageClient";
 
+export const metadata = { title: "设计画布" };
+
 interface BoardPageProps {
   readonly params: Promise<{
     readonly projectId: string;

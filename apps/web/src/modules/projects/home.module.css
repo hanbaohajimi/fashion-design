@@ -1,11 +1,12 @@
 .page {
   --document-width: 1400px;
-  --home-gap: clamp(14px, 1.4vw, var(--space-6));
+  --home-gap: clamp(14px, 1.25vw, var(--space-5));
   --cover-height: clamp(132px, min(11.5vw, 50dvh - 306px), 192px);
 }
 
 .createCanvas {
   --home-banner-height: clamp(186px, 16vw, 240px);
+  container: creation / inline-size;
   position: relative;
   isolation: isolate;
   overflow: clip;
@@ -17,8 +18,8 @@
   border: 0;
   border-radius: var(--radius-2xl);
   background:
-    radial-gradient(ellipse 52% 145% at 80% 30%, var(--color-welcome-mist), transparent),
-    radial-gradient(ellipse 48% 110% at 47% 105%, var(--assistant-reference-surface), transparent),
+    radial-gradient(ellipse 42% 165% at 82% 20%, var(--color-welcome-mist) 15%, transparent),
+    radial-gradient(ellipse 48% 115% at 41% 100%, var(--assistant-reference-surface), transparent),
     var(--color-welcome-lavender);
   color: var(--color-ink);
   text-align: start;
@@ -33,8 +34,8 @@
   pointer-events: none;
   background-image: radial-gradient(circle, var(--color-study-outline) 0.8px, transparent 1px);
   background-size: 16px 16px;
-  mask-image: linear-gradient(90deg, transparent 18%, var(--color-ink) 58%);
-  opacity: .44;
+  mask-image: linear-gradient(90deg, transparent 19%, var(--color-ink) 65%);
+  opacity: .3;
 }
 .createCopy {
   position: relative;
@@ -75,8 +76,20 @@
   width: 100%;
   height: 100%;
   color: var(--color-study-outline);
-  opacity: .45;
-  mask-image: linear-gradient(90deg, transparent, var(--color-ink) 20% 86%, transparent);
+  opacity: .42;
+  mask-image: linear-gradient(90deg, transparent 16%, var(--color-ink) 45% 90%, transparent);
+}
+.flat {
+  position: absolute;
+  top: 10%;
+  left: -11%;
+  height: 82%;
+  transform: rotate(6deg);
+  color: var(--color-action);
+  opacity: .46;
+}
+@container creation (width < 840px) {
+  .flat { display: none; }
 }
 .studyCard,
 .studyModel,
@@ -84,8 +97,8 @@
   position: absolute;
 }
 .studyCard {
-  top: 12%;
-  left: 17%;
+  top: 11%;
+  left: 15%;
   width: min(31%, calc(var(--home-banner-height) * .65));
   padding: 7px;
   transform: rotate(-7deg);
@@ -123,7 +136,7 @@
   display: flex;
   gap: 3px;
   bottom: 11%;
-  left: 36%;
+  left: 34%;
   width: min(24%, calc(var(--home-banner-height) * .57));
   padding: 5px;
   transform: rotate(7deg);
@@ -133,20 +146,22 @@
 }
 .swatches span { flex: 1; aspect-ratio: 1; border-radius: 2px; }
 .swatches span:nth-child(1) { background: var(--swatch-indigo); }
-.swatches span:nth-child(2) { background: var(--color-study-outline); }
+.swatches span:nth-child(2) {
+  background: repeating-linear-gradient(90deg, var(--color-study-outline) 0 2px, var(--color-paper) 2px 4px);
+}
 .swatches span:nth-child(3) { background: var(--color-welcome-mist); }
 .swatches span:nth-child(4) { background: var(--swatch-linen-wash); }
 .thread {
   position: absolute;
   top: 30%;
-  left: 43%;
-  width: 20%;
+  left: 42%;
+  width: 21%;
   color: var(--color-action);
 }
 .studyModel {
   left: 66%;
-  top: 7%;
-  height: 86%;
+  top: 6%;
+  height: 88%;
   aspect-ratio: .62;
   transform: rotate(4deg);
   border: 1px solid var(--color-study-outline);
@@ -173,12 +188,12 @@
 .shortcuts {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: var(--space-4);
-  container-type: inline-size;
+  container: shortcuts / inline-size;
 }
 .shortcut {
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
@@ -225,6 +240,37 @@
   border-radius: var(--radius-workspace-card);
 }
 .shortcut > svg { color: var(--color-ink-tertiary); }
+.pieces,
+.lineup {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 132px;
+  height: 64px;
+  margin-block: -9px;
+  margin-inline-end: 6px;
+  pointer-events: none;
+}
+.pieces span {
+  width: 47px;
+  aspect-ratio: 1;
+  border-radius: var(--radius-lg);
+  border: 2px solid var(--color-paper);
+  background-color: var(--image-stage-background);
+  background-repeat: no-repeat;
+  box-shadow: var(--shadow-card-rest);
+}
+.pieces span + span { margin-inline-start: -7px; }
+.pieces span:first-child { transform: rotate(-9deg); }
+.pieces span:nth-child(2) { position: relative; z-index: 1; transform: translateY(-3px); }
+.pieces span:last-child { transform: rotate(9deg); }
+.lineup { gap: 8px; }
+.lineup img { object-fit: contain; }
+@container shortcuts (width < 948px) {
+  .pieces,
+  .lineup { display: none; }
+  .shortcut { grid-template-columns: auto minmax(0, 1fr) auto; }
+}
 .shortcut:has(button:disabled),
 .createCanvas:disabled { cursor: progress; }
 .shortcut:has(button:disabled:not([aria-busy="true"])),
@@ -250,6 +296,7 @@
   font-size: var(--text-xl);
   font-weight: var(--font-semibold);
 }
+.recent > [role="alert"] { margin-bottom: var(--space-4); }
 .projectGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @container (width < 670px) {
   .projectGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -260,18 +307,22 @@
 .project {
   display: grid;
   min-width: 0;
-  gap: 10px;
+  gap: var(--space-2);
+  padding: 6px 6px var(--space-2);
+  border: var(--border-hairline) solid var(--color-border);
   border-radius: var(--radius-workspace-card);
+  background: var(--color-paper);
   color: inherit;
   text-decoration: none;
+  transition: border-color var(--t-state);
 }
 .projectCover {
   position: relative;
-  height: var(--cover-height);
+  height: calc(var(--cover-height) - 8px);
   display: grid;
   place-items: center;
   overflow: hidden;
-  border-radius: var(--radius-workspace-card);
+  border-radius: var(--radius-lg);
   background: var(--image-stage-background);
 }
 .projectCover img {
@@ -281,15 +332,8 @@
   height: 100%;
   object-fit: contain;
 }
-.projectCover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border: 1px solid color-mix(in srgb, var(--color-ink) 5%, transparent);
-  border-radius: inherit;
-  transition: border-color var(--t-state);
-}
-.projectCover[data-empty]::before { mask-image: none; opacity: .32; }
+.projectCover[data-empty] { background: var(--color-action-subtle); }
+.projectCover[data-empty]::before { mask-image: none; opacity: .22; }
 .projectCover svg { position: relative; }
 .projectInfo {
   min-width: 0;
@@ -297,7 +341,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
-  padding-inline: 2px;
+  padding-inline: 6px;
 }
 .projectInfo strong {
   font-size: var(--text-base);
@@ -307,7 +351,7 @@
   text-overflow: ellipsis;
   transition: color var(--t-state);
 }
-.projectInfo time {
+.projectInfo > :last-child {
   flex: none;
   font-size: var(--text-xs);
   color: var(--color-ink-tertiary);
@@ -360,12 +404,12 @@
   color: var(--color-action);
 }
 .project:focus-visible strong { color: var(--color-action); }
-.project:focus-visible .projectCover::after { border-color: var(--color-study-outline); }
+.project:focus-visible { border-color: var(--color-study-outline); }
 @media (hover: hover) and (pointer: fine) {
   .createCanvas:hover:enabled .createMark { background: var(--color-primary-fill-hover); }
   .createCanvas:active:enabled .createMark { background: var(--color-primary-fill-active); }
   a.project:hover strong { color: var(--color-action); }
-  a.project:hover .projectCover::after,
+  a.project:hover,
   .shortcut:has(button:hover:enabled) { border-color: var(--color-study-outline); }
   .shortcut:has(button:active:enabled) { background: var(--color-action-subtle); }
   .shortcut:has(button:hover:enabled) .shortcutIcon {
@@ -408,11 +452,16 @@
   }
   .shortcutIcon > svg,
   .shortcut > svg,
+  .pieces span,
+  .lineup img,
   .sectionHeading a svg,
   .projectCover { transition: transform var(--motion-lift) var(--ease-enter); }
   .shortcut:has(button[data-tool="fitting-room"]) .shortcutIcon > svg { transform-origin: 50% 25%; }
   .shortcut:has(button[data-tool="fitting-room"]:hover:enabled:not(:focus-visible)) .shortcutIcon > svg { transform: rotate(-10deg); }
   .shortcut:has(button[data-tool="runway"]:hover:enabled:not(:focus-visible)) .shortcutIcon > svg { transform: translateY(-2px); }
+  .shortcut:has(button:hover:enabled:not(:focus-visible)) .pieces span:first-child { transform: translateX(-5px) rotate(-12deg); }
+  .shortcut:has(button:hover:enabled:not(:focus-visible)) .pieces span:last-child { transform: translateX(5px) rotate(12deg); }
+  .shortcut:has(button:hover:enabled:not(:focus-visible)) .lineup img:nth-child(2) { transform: translateY(-2px); }
   .shortcut:has(button:hover:enabled:not(:focus-visible)) > svg,
   .sectionHeading a:hover:not(:focus-visible) svg { transform: translateX(3px); }
   .shortcut:has(button:hover:active:enabled:not(:focus-visible)) .shortcutIcon {
@@ -455,6 +504,13 @@
   .swatches { bottom: 7%; left: 18%; width: 26%; padding: 4px; }
   .thread { display: none; }
   .shortcuts { margin-top: var(--space-3); }
+  .projectCover {
+    width: 100%;
+    height: auto;
+    min-height: var(--cover-height);
+    max-height: 192px;
+    aspect-ratio: 4 / 3;
+  }
 }
 @media (max-width: 510px) {
   .createCanvas { padding-inline: 12px; }

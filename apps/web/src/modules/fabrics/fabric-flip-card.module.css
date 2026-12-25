@@ -93,6 +93,18 @@
   padding-bottom: var(--space-3);
   border-bottom: var(--border-hairline) solid var(--color-divider);
 }
+.identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: var(--space-3);
+}
+.title {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
 
 .name {
   display: -webkit-box;
@@ -147,7 +159,7 @@
   overflow: auto;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
-  gap: var(--space-3) var(--space-4);
+  gap: var(--space-3);
   padding-right: var(--space-1);
   scrollbar-color: var(--color-border-strong) transparent;
   scrollbar-width: thin;
@@ -157,15 +169,26 @@
 .spec {
   display: grid;
   min-width: 0;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: var(--space-2);
+  gap: 2px;
   font-size: var(--text-base);
   line-height: 1.5;
 }
 
 .spec[data-wide="true"] {
   grid-column: 1 / -1;
+}
+.appearance {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+  line-height: var(--leading-relaxed);
+}
+.appearance small {
+  font-size: var(--text-xs);
+  color: var(--color-ink-tertiary);
 }
 
 .specLabel {
@@ -176,7 +199,7 @@
 
 .specValue {
   overflow-wrap: anywhere;
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
 }
 

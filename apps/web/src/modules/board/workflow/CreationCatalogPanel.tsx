@@ -22,7 +22,16 @@ const categories = ["图片", "工作台", "项目资料", "画布管理"];
 type CatalogEntry = CanvasProjectFunction & { module?: CanvasCreationModule };
 const aliases: Record<string, string> = {
   "canvas-objects": "图层 查找素材 定位 隐藏 锁定",
-  collections: "系列规划",
+  collections: "系列规划 系列扩款",
+  "image-remove_background": "抠图 去背景 去底",
+  "image-inpaint": "重绘 局部重绘",
+  "image-erase": "消除 消除笔",
+  "image-outpaint": "扩图 扩边",
+  "image-adjust": "调色 色温",
+  "project-runway": "走秀 秀场",
+  "project-fitting-room": "独立试衣间 虚拟试衣 360° 展示",
+  "canvas-freehand": "白板 画笔",
+  "canvas-help": "帮助 指引",
 };
 const icons: Record<string, AssistantIconName> = {
   image: "image",
@@ -49,13 +58,31 @@ function CatalogIcon({ entry }: { entry: CatalogEntry }) {
     : <WorkspaceIcon name={icons[entry.id] ?? "functions"} />;
 }
 
-function searchRank(entry: CatalogEntry, query: string) {
+function searchRank(entry: CatalogEntry, query: string, terms: readonly string[]) {
   const title = entry.title.toLocaleLowerCase();
   if (title === query) return 0;
   if (title.startsWith(query)) return 1;
   if (title.includes(query)) return 2;
-  const keywords = `${title} ${entry.description} ${aliases[entry.id] ?? ""}`.toLocaleLowerCase();
-  return query.split(/\s+/u).every(term => keywords.includes(term)) ? 3 : -1;
+  const keywords = `${title} ${entry.category} ${entry.description} ${aliases[entry.id] ?? ""}`.toLocaleLowerCase();
+  return terms.every(term => keywords.includes(term)) ? 3 : -1;
+}
+
+// Only measure on a vertical key press. The grid can change column count
+// while the dialog is open, and entire rows can be disabled in read-only mode.
+function adjacentRow(buttons: HTMLButtonElement[], current: HTMLButtonElement, down: boolean) {
+  const { offsetTop: top, offsetLeft: left } = current;
+  const index = buttons.indexOf(current);
+  const step = down ? 1 : -1;
+  let next: HTMLButtonElement | undefined;
+  for (let i = index + step; i >= 0 && i < buttons.length; i += step) {
+    const candidate = buttons[i];
+    if (!candidate || candidate.offsetTop === top) continue;
+    if (next && candidate.offsetTop !== next.offsetTop) break;
+    if (!next || Math.abs(candidate.offsetLeft - left) < Math.abs(next.offsetLeft - left)) {
+      next = candidate;
+    }
+  }
+  return next;
 }
 
 interface CatalogProps {
@@ -103,9 +130,10 @@ function CatalogContents({
   const searchInput = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const [ime] = useState(createImeGuard);
-  const query = search.trim().toLocaleLowerCase();
+  const query = search.trim().normalize("NFKC").toLocaleLowerCase();
+  const terms = query.split(/\s+/u);
   const disabled = (entry: CatalogEntry) => Boolean(entry.disabled || (entry.module && !editable && entry.module !== "collections"));
-  const matches = query ? entries.map(entry => ({ entry, rank: searchRank(entry, query) }))
+  const matches = query ? entries.map(entry => ({ entry, rank: searchRank(entry, query, terms) }))
     .filter(match => match.rank >= 0)
     .sort((a, b) => a.rank - b.rank)
     .map(match => match.entry) : [];
@@ -130,8 +158,13 @@ function CatalogContents({
     if (results.current) results.current.scrollTop = 0;
   }
 
+  function clearSearch() {
+    updateSearch("");
+    searchInput.current?.focus();
+  }
+
   function handleKeys(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (ime.blocks(event.nativeEvent)) {
       if (event.key === "Enter") event.preventDefault();
       return;
@@ -142,16 +175,25 @@ function CatalogContents({
       if (!event.repeat) openEntry(suggested.id);
       return;
     }
-    const down = event.key === "ArrowDown";
-    if (!down && event.key !== "ArrowUp") return;
+    const vertical = event.key === "ArrowDown" || event.key === "ArrowUp";
+    if (!vertical && (fromSearch || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))) return;
     const buttons = Array.from(results.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
-    const index = event.target instanceof HTMLButtonElement ? buttons.indexOf(event.target) : -1;
-    if (!fromSearch && index < 0) return;
-    const next = fromSearch ? (down ? buttons[0] : buttons.at(-1))
-      : down ? buttons[index + 1] : buttons[index - 1] ?? searchInput.current;
-    if (!next) return;
+    const down = event.key === "ArrowDown";
+    let next: HTMLElement | null | undefined;
+    if (fromSearch) {
+      next = down ? buttons[0] : buttons.at(-1);
+    } else {
+      if (!(event.target instanceof HTMLButtonElement) || !results.current?.contains(event.target)) return;
+      const index = buttons.indexOf(event.target);
+      if (index < 0) return;
+      if (event.key === "Home") next = buttons[0];
+      else if (event.key === "End") next = buttons.at(-1);
+      else if (vertical && !query) next = adjacentRow(buttons, event.target, down);
+      else next = buttons[index + (down || event.key === "ArrowRight" ? 1 : -1)];
+      if (!next && event.key === "ArrowUp") next = searchInput.current;
+    }
     event.preventDefault();
-    next.focus();
+    next?.focus();
   }
 
   return (
@@ -169,26 +211,28 @@ function CatalogContents({
         onClose();
       }}
     >
-      <CanvasPanelHeader title="全部功能" onClose={onClose} closeLabel="关闭全部功能" className={styles.header} />
+      <CanvasPanelHeader title="全部功能" onClose={onClose} closeLabel="关闭全部功能" className={styles.header}>
+        <span className={styles.matchSummary} aria-live="polite" aria-atomic="true">
+          {matches.length > 0 ? suggested ? `找到 ${matches.length} 项` : `${matches.length} 项暂不可用` : null}
+        </span>
+      </CanvasPanelHeader>
       <div className={styles.searchRow}>
         <SearchField
           className={styles.search}
           ref={searchInput}
           autoFocus
           aria-label="搜索功能"
-          placeholder="搜索功能"
+          aria-controls={`${id}-results`}
+          placeholder="搜索功能或用途，如抠图、调色"
           value={search}
           clearLabel="清除搜索"
-          onClear={() => {
-            updateSearch("");
-            searchInput.current?.focus();
-          }}
+          onClear={clearSearch}
           onChange={(event) => updateSearch(event.target.value)}
           onCompositionStart={ime.start}
           onCompositionEnd={ime.end}
         />
       </div>
-      <div className={styles.body} ref={results}>
+      <div className={styles.body} ref={results} id={`${id}-results`}>
         {groups.map((group, index) => (
           <section
             className={styles.section}
@@ -205,6 +249,7 @@ function CatalogContents({
                   aria-label={entry.title}
                   aria-describedby={`${id}-${index}-${entry.id}`}
                   disabled={disabled(entry)}
+                  data-category={entry.category}
                   data-suggested={entry.id === suggested?.id || undefined}
                   onClick={() => openEntry(entry.id)}
                 >
@@ -217,20 +262,22 @@ function CatalogContents({
                       {entry.description}
                     </span>
                   </span>
+                  {query ? <span className={styles.category}>{entry.category}</span> : null}
                 </button>
               ))}
             </div>
           </section>
         ))}
         {groups.length === 0 ? (
-          <p className={styles.empty} role="status">
-            没有找到相关功能
-          </p>
+          <div className={styles.empty}>
+            <p role="status">没有找到相关功能</p>
+            <button type="button" onClick={clearSearch}>查看全部功能</button>
+          </div>
         ) : null}
       </div>
       <footer className={styles.keys} aria-label="功能搜索快捷键">
-        <span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span>
-        <span><kbd>Enter</kbd> 打开</span>
+        <span><kbd className={styles.horizontalKey}>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd className={styles.horizontalKey}>→</kbd> 选择</span>
+        {!query || suggested ? <span><kbd>Enter</kbd> 打开</span> : null}
         <span><kbd>Esc</kbd> 关闭</span>
       </footer>
     </div>

@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 10px 0;
+  margin: 0 0 var(--space-5);
   padding: 8px 12px;
   border: var(--border-hairline) solid var(--color-border);
   border-radius: var(--radius-workspace-card);
@@ -19,24 +19,35 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.picks { display: flex; min-width: 0; gap: 6px; flex: 1; }
+.picks {
+  --swatch-size: 30px;
+  display: flex;
+  min-width: 0;
+  gap: var(--space-2);
+  flex: 1;
+}
 .picks button {
   display: inline-flex;
   gap: 8px;
   align-items: center;
   min-width: 0;
-  max-width: min(170px, 100%);
-  min-height: 30px;
-  padding: 3px 9px;
+  max-width: min(204px, 100%);
+  min-height: var(--control-height-primary);
+  padding: 4px 9px 4px 4px;
   font: inherit;
   font-size: 13px;
-  background: var(--color-selection-bg);
-  color: var(--color-selection-ink);
-  border: 0;
-  border-radius: var(--radius-md);
+  background: var(--color-action-subtle);
+  color: var(--color-ink);
+  border: var(--border-hairline) solid var(--color-selection-bg);
+  border-radius: var(--radius-xl);
   cursor: pointer;
 }
-.picks button span:first-child, .pickLabel {
+.picks button > svg {
+  flex: none;
+  color: var(--color-action);
+}
+.pickLabel {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -48,12 +59,12 @@
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  margin-top: 6px;
-  padding: 4px 6px;
+  margin-top: var(--space-2);
+  padding: 4px 8px;
   border: 0;
   border-radius: var(--radius-md);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-base);
   text-align: left;
   color: var(--color-ink);
   background: transparent;
@@ -69,11 +80,15 @@
   border-radius: 5px;
 }
 .check svg { opacity: 0; }
-.pick[aria-pressed="true"] { background: var(--color-selection-bg); color: var(--color-selection-ink); }
+.pick[aria-pressed="true"] {
+  background: var(--color-selection-bg);
+  color: var(--color-selection-ink);
+  font-weight: var(--font-semibold);
+}
 .pick[aria-pressed="true"] .check {
-  border-color: var(--color-primary-fill);
-  background: var(--color-primary-fill);
-  color: var(--color-on-primary-fill);
+  border-color: var(--color-action);
+  background: var(--color-action);
+  color: var(--color-action-on);
 }
 .pick[aria-pressed="true"] .check svg { opacity: 1; }
 .pick:disabled { color: var(--color-ink-secondary); cursor: default; }
@@ -81,7 +96,7 @@
 @media (hover: hover) and (pointer: fine) {
   .pick[aria-pressed="false"]:enabled:hover { background: var(--color-action-subtle); }
   .pick:enabled:hover .check { border-color: var(--color-selection-border); }
-  .picks button:hover { background: var(--color-primary-fill); }
+  .picks button:hover { background: var(--color-selection-bg); }
 }
 @media (prefers-reduced-motion: no-preference) {
   /* Let the first row clear the tray before its surface becomes visible. */
@@ -183,7 +198,23 @@
   vertical-align: middle;
   font-size: 16px;
 }
-.table thead th:first-child { z-index: 3; }
+.table thead th:first-child {
+  z-index: 3;
+  padding-block: var(--space-1);
+}
+.table thead [role="switch"] {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-ink-secondary);
+  white-space: nowrap;
+}
+.table thead [role="switch"]:is(:hover, [aria-checked="true"]) {
+  color: var(--color-action);
+}
+.table thead [role="switch"] > span[aria-hidden] {
+  flex: none;
+}
 .table tbody tr:first-child th { vertical-align: middle; }
 @media (hover: hover) {
   .table tbody tr:not(:first-child):hover > * {
@@ -245,8 +276,12 @@
 @media (max-width: 720px) {
   .tray { gap: 6px; flex-wrap: wrap; }
   .picks { flex-basis: 50%; flex-wrap: wrap; }
-  .picks button { max-width: 95px; }
+  .picks button { max-width: 125px; }
   .table :is(th, td) { padding: 9px 10px; }
+}
+@media (min-width: 721px) and (max-width: 900px) {
+  .tray, .picks, .picks button { gap: var(--space-1); }
+  .picks { --swatch-size: 22px; }
 }
 @media (max-height: 720px) {
   .dialog > header { padding-block: var(--space-2); }

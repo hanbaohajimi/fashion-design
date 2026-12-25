@@ -73,6 +73,7 @@
   margin: -5px;
 }
 .navigation a {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -83,6 +84,11 @@
   font-size: var(--text-base);
   font-weight: var(--font-medium);
 }
+.navigation .progress {
+  position: absolute;
+  inset-inline-end: var(--space-3);
+  color: var(--color-action);
+}
 .navigation svg {
   flex: none;
   color: var(--color-ink-tertiary);
@@ -92,9 +98,10 @@
   background: var(--color-navigation-selected);
   font-weight: var(--font-semibold);
 }
-.navigation a[aria-current="page"] svg {
+.navigation a[aria-current="page"] > svg {
   color: var(--color-action);
   stroke-width: 1.8;
+  fill: color-mix(in srgb, var(--color-action) 10%, transparent);
 }
 .account {
   min-width: 0;
@@ -129,6 +136,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: var(--font-medium);
 }
 .account summary svg {
   flex: none;
@@ -136,6 +144,51 @@
 }
 .rail .account summary[aria-expanded="true"] {
   background: var(--color-navigation-selected);
+}
+.accountMenu[data-popup-kind="anchored"] {
+  width: 244px;
+  border-radius: var(--radius-xl);
+}
+.accountInfo {
+  display: grid;
+  gap: 3px;
+  margin: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-3);
+  border-bottom: var(--border-hairline) solid var(--color-divider);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+.accountInfo strong {
+  font-weight: var(--font-semibold);
+}
+.accountInfo span {
+  color: var(--color-ink-tertiary);
+  font-size: var(--text-sm);
+}
+.accountMenu [role="group"] button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-height-touch);
+  border-radius: var(--radius-md);
+  font: inherit;
+}
+.accountMenu [role="group"] button > svg {
+  translate: none;
+  color: var(--color-ink-secondary);
+}
+.accountMenu button[aria-busy] {
+  cursor: progress;
+  color: var(--color-ink-secondary);
+}
+.accountMenu [role="alert"] {
+  display: block;
+  margin: var(--space-1) var(--space-3) var(--space-2);
+  color: var(--color-error);
+}
+.accountMenu button:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
 @media (hover: hover) and (pointer: fine) {
   .toggle:hover,
@@ -149,8 +202,15 @@
 @media (prefers-reduced-motion: no-preference) {
   .toggle,
   .navigation a {
-    transition: background-color var(--duration-fast) var(--ease-standard),
-      color var(--duration-fast) var(--ease-standard);
+    transition: background-color var(--t-state), color var(--t-state);
+  }
+  .navigation a > svg,
+  .toggle > svg {
+    transition: transform var(--t-instant), color var(--t-state);
+  }
+  .navigation a:active > svg,
+  .toggle:active > svg {
+    transform: scale(.9);
   }
 }
 @media (forced-colors: active) {
@@ -184,6 +244,11 @@
     font-size: var(--text-sm);
   }
   .rail .account summary { justify-content: center; padding: var(--space-1); }
+  .navigation .progress {
+    inset: 3px 0 auto auto;
+    background: var(--color-paper);
+    border-radius: var(--radius-full);
+  }
 }
 
 @media (max-height: 440px) {

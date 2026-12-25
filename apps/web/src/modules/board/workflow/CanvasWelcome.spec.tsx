@@ -75,6 +75,12 @@ describe("CanvasWelcome", () => {
     await waitFor(() => expect(content.style.transform).toBe("translateX(210px)"));
     expect(frame.style.paddingInline).toBe("210px");
 
+    dialog.open = false;
+    await waitFor(() => expect(content.style.transform).toBe(""));
+    expect(frame.style.paddingInline).toBe("");
+    dialog.open = true;
+    await waitFor(() => expect(content.style.transform).toBe("translateX(210px)"));
+
     rerender(welcome(controls));
     expect(frame.style.paddingInline).toBe("");
     expect(content.style.transform).toBe("");

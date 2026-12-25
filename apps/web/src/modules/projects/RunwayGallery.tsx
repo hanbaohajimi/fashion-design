@@ -4,8 +4,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { BRAND_NAME } from "../../brand";
 import {
-  useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore,
-  type CSSProperties, type KeyboardEvent, type PointerEvent,
+  useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore,
+  type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref,
 } from "react";
 import { lookImage, lookNumber, looks, packshot, wrapLook } from "./lookbook-data";
 import { createLookbookScene, type RunwayView } from "./lookbook-scene";
@@ -24,6 +24,45 @@ const serverMotion = () => true;
 
 function PieceThumb({ index, item }: { index: number; item: number }) {
   return <span className={s.thumb} aria-hidden="true" style={packshot(index, item)} />;
+}
+
+function ModelPhoto({ index, name, view, active, children }: {
+  index: number;
+  name: string;
+  view: RunwayView;
+  active: boolean;
+  children: ReactNode;
+}) {
+  const [fallback, setFallback] = useState<"small" | "large" | "missing" | null>(null);
+  const small = lookImage(index, true);
+  const large = lookImage(index);
+  if (fallback === "missing") {
+    return (
+      <span className={s.missingPhoto} role="img" aria-label={`${name} 全身造型暂不可用`}>
+        <PieceThumb index={index} item={0} />
+        {active && view !== "grid" && <span>造型图暂不可用</span>}
+      </span>
+    );
+  }
+  // The small source is sufficient for the contact sheet and the blurred rear row.
+  const sizes = view === "grid" ? "min(17vh, 28vw)"
+    : active && view === "focus" ? "914px"
+    : active ? "max(160px, calc(59vh - clamp(100px, 11vw, 195px)))"
+    : "max(100px, calc(40vh - clamp(72px, 7.5vw, 140px)))";
+  return (
+    <>
+      {/* The reference supplies two finished transparent WebPs with matching framing. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className={s.model} alt={`${name} 全身造型`} src={fallback === "large" ? large : small}
+        srcSet={fallback ? undefined : `${small} 571w, ${large} 914w`} sizes={fallback ? undefined : sizes}
+        width="914" height="1616" draggable={false} decoding="async" fetchPriority={active ? "high" : "auto"}
+        onError={(event) => {
+          const failed = event.currentTarget.currentSrc || event.currentTarget.src;
+          setFallback(fallback ? "missing" : failed.endsWith(large) ? "small" : "large");
+        }} />
+      {children}
+    </>
+  );
 }
 
 function ViewIcon({ mode }: { mode: "ring" | "grid" | "index" }) {
@@ -68,13 +107,13 @@ function Receipt({ index, selected, onSelect, onStep }: {
           <Arrow />
         </TooltipButton>
       </div>
-      <h3 aria-live="polite" aria-atomic="true">{look.name}</h3>
+      <h3 lang="en" aria-live="polite" aria-atomic="true">{look.name}</h3>
       <ol>{look.pieces.map((piece, item) => (
         <li key={piece.english}>
           <button type="button" aria-pressed={selected === item} onClick={() => onSelect(item)}
             onFocus={() => onSelect(item)} onPointerEnter={(event) => { if (event.pointerType === "mouse") onSelect(item); }}>
             <span className={s.lineNumber}>{lookNumber(item)}</span>
-            <span><strong>{piece.name}</strong><em>{piece.english}</em></span>
+            <span><strong>{piece.name}</strong><em lang="en">{piece.english}</em></span>
             <PieceThumb index={index} item={item} />
           </button>
         </li>
@@ -91,7 +130,11 @@ interface Drag {
   samples: { x: number; t: number }[];
 }
 
-export function RunwayGallery() {
+export interface RunwayGalleryHandle {
+  showPiece: (index: number, item: number) => void;
+}
+
+export function RunwayGallery({ ref }: { ref?: Ref<RunwayGalleryHandle> }) {
   const [view, setView] = useState<RunwayView>("ring");
   const [active, setActive] = useState(0);
   const [selected, setSelected] = useState(0);
@@ -136,13 +179,21 @@ export function RunwayGallery() {
     if (cursor.current) cursor.current.dataset.state = "off";
   }
 
-  function openLook(index: number, item: number, trigger: HTMLElement, instant: boolean) {
+  function openLook(index: number, item: number, returnFocus: string, instant: boolean) {
     setPlaying(false);
-    previousView.current = view;
-    origin.current = trigger.dataset.returnFocus ?? "";
+    if (view !== "focus") previousView.current = view;
+    origin.current = returnFocus;
     setSelected(item);
     display("focus", index, instant);
   }
+
+  useImperativeHandle(ref, () => ({
+    showPiece(index, item) {
+      stage.current?.scrollIntoView({ block: "start" });
+      openLook(index, item, `model-${index}`, true);
+      closeButton.current?.focus({ preventScroll: true });
+    },
+  }));
 
   function closeLook(instant = false) {
     display(previousView.current, active, instant);
@@ -193,7 +244,7 @@ export function RunwayGallery() {
   function pointerMove(event: PointerEvent<HTMLDivElement>) {
     const node = event.currentTarget;
     const session = drag.current;
-    if (view !== "focus" && event.pointerType === "mouse" && cursor.current) {
+    if (!reduced && view === "ring" && event.pointerType === "mouse" && cursor.current) {
       const bounds = node.getBoundingClientRect();
       const x = event.clientX - bounds.left;
       const y = event.clientY - bounds.top;
@@ -204,7 +255,7 @@ export function RunwayGallery() {
         const actor = (event.target as HTMLElement).closest<HTMLElement>("[data-figure]");
         cursor.current.style.transform = `translate3d(${x}px,${y}px,0)`;
         cursor.current.dataset.state = session?.moving ? "dragging" : actor
-          ? (view === "grid" || Number(actor.dataset.figure) === active ? "view" : "dot") : (view === "grid" ? "off" : "drag");
+          ? (Number(actor.dataset.figure) === active ? "view" : "dot") : "drag";
       }
     }
     if (!session || event.pointerId !== session.id || view !== "ring") return;
@@ -245,15 +296,20 @@ export function RunwayGallery() {
     display("ring", Math.max(base - 2, Math.min(base + 2, to)));
   }
 
+  function focusModel(index: number) {
+    stage.current?.querySelector<HTMLButtonElement>(`[data-figure="${index}"] [data-hit]`)?.focus({ preventScroll: true });
+  }
+
   function keys(event: KeyboardEvent<HTMLDivElement>) {
     if (event.ctrlKey || event.altKey || event.metaKey || view === "focus") return;
     const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }[event.key];
-    if (!offset || (Math.abs(offset) === 3 && view !== "grid")) return;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? looks.length - 1
+      : offset && (Math.abs(offset) === 1 || view === "grid") ? wrapLook(active + offset) : null;
+    if (next === null) return;
     event.preventDefault();
     setPlaying(false);
-    const next = wrapLook(active + offset);
     display(view, next, true);
-    stage.current?.querySelector<HTMLButtonElement>(`[data-figure="${next}"] [data-hit]`)?.focus({ preventScroll: true });
+    focusModel(next);
   }
 
   function openCatalog(event: React.MouseEvent<HTMLButtonElement>) {
@@ -261,6 +317,20 @@ export function RunwayGallery() {
     if (catalog.current) catalog.current.dataset.instant = String(event.detail === 0);
     catalog.current?.showModal();
     catalog.current?.querySelector<HTMLElement>('[aria-current="true"]')?.focus();
+  }
+
+  function catalogKeys(event: KeyboardEvent<HTMLOListElement>) {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    const entries = Array.from(event.currentTarget.querySelectorAll("button"));
+    const current = entries.findIndex((button) => button === event.target);
+    if (current === -1) return;
+    const next = {
+      ArrowUp: wrapLook(current - 1), ArrowDown: wrapLook(current + 1),
+      Home: 0, End: entries.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    entries[next]?.focus();
   }
 
   function stepLook(offset: number, instant: boolean) {
@@ -305,8 +375,10 @@ export function RunwayGallery() {
           <Link className={s.pill} href="/login">开始创作<Arrow /></Link>
         </nav>
       </header>
-      <div className={s.stage} ref={stage} role="group" aria-roledescription={view === "grid" ? "造型总览" : "造型轮播"}
-        aria-label="系列造型，左右方向键换款，回车查看" onKeyDown={keys}
+      <div className={s.stage} ref={stage} role="group"
+        aria-roledescription={view === "grid" ? "造型总览" : view === "focus" ? "单品标注" : "造型轮播"}
+        aria-label={view === "grid" ? "系列造型，使用方向键选择，回车查看"
+          : view === "focus" ? "系列造型，选择编号查看单品" : "系列造型，左右方向键换款，回车查看"} onKeyDown={keys}
         onFocusCapture={(event) => { if (event.target.matches(":focus-visible")) setPlaying(false); }}
         onPointerDown={(event) => {
           if (view !== "ring" || !event.isPrimary || event.button !== 0) return;
@@ -328,29 +400,26 @@ export function RunwayGallery() {
               style={{ "--foot": `${outfit.foot * 100}%` } as CSSProperties}>
               <span className={s.shadow} aria-hidden="true" />
               <div className={s.lift}>
-                {/* The reference supplies two finished transparent WebPs with matching framing. */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img className={s.model} alt={`${outfit.name} 全身造型`} src={lookImage(index, true)}
-                  srcSet={`${lookImage(index, true)} 571w, ${lookImage(index)} 914w`}
-                  sizes={focused ? "914px" : "(min-width: 1700px) 500px, (min-width: 800px) 360px, 200px"}
-                  width="914" height="1616" draggable={false} fetchPriority={index === 0 ? "high" : "auto"} />
-                {focused && outfit.pieces.map((piece, item) => (
-                  <button key={piece.english} type="button" className={s.pin}
-                    style={{ left: `${piece.x}%`, top: `${piece.y}%`, "--order": item } as CSSProperties}
-                    data-side={piece.x > 63 ? "left" : "right"} aria-label={`${lookNumber(item)} ${piece.name}`}
-                    aria-pressed={selected === item} onFocus={() => setSelected(item)}
-                    onPointerEnter={(event) => { if (event.pointerType === "mouse") setSelected(item); }}
-                    onClick={() => setSelected(item)}><span>{lookNumber(item)}</span><em>{piece.name}</em></button>
-                ))}
+                <ModelPhoto index={index} name={outfit.name} active={active === index} view={view}>
+                  {focused && outfit.pieces.map((piece, item) => (
+                    <button key={piece.english} type="button" className={s.pin}
+                      style={{ left: `${piece.x}%`, top: `${piece.y}%`, "--order": item } as CSSProperties}
+                      data-side={piece.x > 63 ? "left" : "right"} aria-label={`${lookNumber(item)} ${piece.name}`}
+                      aria-pressed={selected === item} onFocus={() => setSelected(item)}
+                      onPointerEnter={(event) => { if (event.pointerType === "mouse") setSelected(item); }}
+                      onClick={() => setSelected(item)}><span>{lookNumber(item)}</span><em>{piece.name}</em></button>
+                  ))}
+                </ModelPhoto>
               </div>
               {view !== "focus" && <button type="button" data-hit data-return-focus={`model-${index}`} className={s.hit} tabIndex={index === active ? 0 : -1}
-                aria-label={`造型 ${lookNumber(index)} ${outfit.name}`} onClick={(event) => {
+                aria-current={index === active || undefined} aria-label={`造型 ${lookNumber(index)} ${outfit.name}`} onClick={(event) => {
                   if (performance.now() < ignoreClick.current) return;
                   setPlaying(false);
-                  if (view === "grid" || index === active) openLook(index, 0, event.currentTarget, event.detail === 0);
+                  if (view === "grid" || index === active) openLook(index, 0, `model-${index}`, event.detail === 0);
                   else display("ring", index, event.detail === 0);
-                }} />}
-              {view === "grid" && <span className={s.gridName}><span>{lookNumber(index)}</span>{outfit.name}</span>}
+                }}>
+                {view === "grid" && <span className={s.gridName} lang="en"><span>{lookNumber(index)}</span>{outfit.name}</span>}
+              </button>}
             </div>
           );
         })}
@@ -360,14 +429,22 @@ export function RunwayGallery() {
         <div className={s.detailHead}><h2>{lookNumber(active)}. <em>{look.name}</em></h2>
           <TooltipButton ref={closeButton} className={s.close} type="button" data-tooltip-escape-owner aria-label="关闭款式单" onClick={(event) => closeLook(event.detail === 0)}>×</TooltipButton></div>
         <Receipt index={active} selected={selected} onSelect={setSelected} onStep={stepDetail} />
-        <p className={s.detailHint}>点选编号查看单品　·　左右方向键换款</p>
+        <p className={s.detailHint}>
+          <span>点选编号查看单品</span>
+          <span><kbd>←</kbd><kbd>→</kbd> 换款</span>
+          <span><kbd>Esc</kbd> 关闭</span>
+        </p>
       </> : <>
         <TooltipButton type="button" className={s.catalogTab} aria-haspopup="dialog" title="造型目录" aria-label="LOOKS" onClick={openCatalog}>
           <ViewIcon mode="index" /><span>LOOKS</span>
         </TooltipButton>
         <div className={s.viewSwitch} role="group" aria-label="切换造型视图">
           {(["ring", "grid"] as const).map((mode) => <TooltipButton key={mode} type="button" aria-label={mode === "ring" ? "环形" : "九宫格"}
-            aria-pressed={view === mode} onClick={(event) => { setPlaying(false); display(mode, active, event.detail === 0); }}>
+            aria-pressed={view === mode} onClick={(event) => {
+              setPlaying(false);
+              display(mode, active, event.detail === 0);
+              if (event.detail === 0) focusModel(active);
+            }}>
             <ViewIcon mode={mode} /><span>{mode.toUpperCase()}</span>
           </TooltipButton>)}
         </div>
@@ -389,13 +466,13 @@ export function RunwayGallery() {
             </div>
             <h2 lang="en">{look.name}</h2>
           </div>
-          <div className={s.pieces} aria-label="当前造型的单品">
+          <div className={s.pieces} role="group" aria-label="当前造型的单品">
             {look.pieces.map((piece, item) => <button className={s.piece} key={item} type="button" data-return-focus={`piece-${item}`} aria-label={`查看${piece.name}`}
-              style={{ "--order": item } as CSSProperties} onClick={(event) => openLook(active, item, event.currentTarget, event.detail === 0)}>
+              style={{ "--order": item } as CSSProperties} onClick={(event) => openLook(active, item, `piece-${item}`, event.detail === 0)}>
               <PieceThumb index={active} item={item} /><span><strong>{piece.name}</strong><small lang="en">{piece.english}</small></span>
             </button>)}
           </div>
-          <button type="button" aria-label="查看造型" data-return-focus="open" className={s.openLook} onClick={(event) => openLook(active, 0, event.currentTarget, event.detail === 0)}>
+          <button type="button" aria-label="查看造型" data-return-focus="open" className={s.openLook} onClick={(event) => openLook(active, 0, "open", event.detail === 0)}>
             <span>查看造型</span><i aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.5"><path d="M12 3v18M3 12h18" /></svg></i></button>
         </div>}
       </>}
@@ -407,10 +484,15 @@ export function RunwayGallery() {
           if (event.clientX > rect.right || event.clientX < rect.left || event.clientY > rect.bottom || event.clientY < rect.top) catalog.current?.close();
         }}>
         <header><span>LOOKS　/　VOL. 01</span><button type="button" className={s.pill} onClick={() => catalog.current?.close()}>关闭 ×</button></header>
-        <ol>{looks.map((outfit, index) => <li key={outfit.name}><button type="button" aria-current={index === active}
-          onClick={(event) => { catalog.current?.close(); display("ring", index, event.detail === 0); }}>
+        <ol onKeyDown={catalogKeys}>{looks.map((outfit, index) => <li key={outfit.name}><button type="button" aria-current={index === active}
+          onClick={(event) => {
+            catalog.current?.close();
+            display("ring", index, event.detail === 0);
+            if (event.detail === 0) focusModel(index);
+          }}>
           <small>{lookNumber(index)}</small>
-          <Image src={lookImage(index, true)} width={32} height={56} alt="" unoptimized />
+          <Image src={lookImage(index, true)} width={32} height={56} alt="" unoptimized
+            onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />
           <strong lang="en">{outfit.name}</strong><span>{outfit.pieces.length} 件单品</span>
         </button></li>)}</ol>
         <a className={s.storyLink} href="#process" onClick={() => catalog.current?.close()}>本期设计手记<Arrow /></a>

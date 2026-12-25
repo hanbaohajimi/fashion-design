@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CreationCatalogPanel } from "./CreationCatalogPanel";
+import { canvasProjectFunctions } from "./canvas-project-functions";
 
 afterEach(() => {
   cleanup();
@@ -12,7 +13,7 @@ afterEach(() => {
   }
 });
 
-function openCatalog(reduced = false) {
+function openCatalog(reduced = false, editable = true) {
   const animations: { onfinish: (() => void) | null; cancel: () => void }[] = [];
   vi.stubGlobal("matchMedia", () => ({
     matches: reduced,
@@ -31,15 +32,17 @@ function openCatalog(reduced = false) {
   const onOpen = vi.fn();
   function Workspace() {
     const [visible, setVisible] = useState(true);
+    const [search, setSearch] = useState("");
     return (
       <>
         <button data-guide="workspace-functions">全部功能模块</button>
         {visible ? (
           <CreationCatalogPanel
-            editable
+            editable={editable}
             recent={[]}
-            search=""
-            onSearch={vi.fn()}
+            projectFunctions={canvasProjectFunctions}
+            search={search}
+            onSearch={setSearch}
             onClose={() => { onClose(); setVisible(false); }}
             onOpen={id => { onOpen(id); setVisible(false); }}
             onOpenObjects={vi.fn()}
@@ -86,4 +89,88 @@ it("减弱动态时，关闭按钮直接返回底栏", () => {
   expect(onClose).toHaveBeenCalledOnce();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "全部功能模块" }));
+});
+
+it("按实际行列移动，跨分组时落在相邻行最近的可用列", () => {
+  openCatalog(true);
+  const search = screen.getByRole("searchbox");
+  const rows = [
+    ["图片创作", "局部修改", "擦除"],
+    ["移除背景", "裁剪图片", "扩展画面"],
+    ["旋转与翻转", "色彩与明暗"],
+    ["系列工作台", "服装秀"],
+  ];
+  const button = (name: string) => screen.getByRole("button", { name });
+  rows.forEach((row, i) => row.forEach((name, j) => {
+    Object.defineProperties(button(name), {
+      offsetTop: { value: (i + 1) * 60 },
+      offsetLeft: { value: j * 300 },
+    });
+  }));
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(button("图片创作"));
+  const press = (key: string) => {
+    if (!document.activeElement) throw new Error("功能目录丢失焦点");
+    fireEvent.keyDown(document.activeElement, { key });
+  };
+  press("ArrowRight");
+  press("ArrowRight");
+  expect(document.activeElement).toBe(button("擦除"));
+  press("ArrowDown");
+  expect(document.activeElement).toBe(button("扩展画面"));
+  press("ArrowDown");
+  expect(document.activeElement).toBe(button("色彩与明暗"));
+  press("ArrowDown");
+  expect(document.activeElement).toBe(button("服装秀"));
+  press("ArrowLeft");
+  press("ArrowUp");
+  expect(document.activeElement).toBe(button("旋转与翻转"));
+  press("End");
+  expect(document.activeElement).toBe(button("画布对象"));
+  press("Home");
+  press("ArrowUp");
+  expect(document.activeElement).toBe(search);
+});
+
+it("常用词、分组和全角英文都能命中，确认中文输入和重复按键不触发操作", () => {
+  const { onOpen } = openCatalog(true);
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "ＰＮＧ" } });
+  expect(screen.getByRole("button", { name: "导出画布 PNG" })).toBeTruthy();
+  fireEvent.change(search, { target: { value: "360° 展示" } });
+  expect(screen.getByRole("button", { name: "试衣间" })).toBeTruthy();
+  fireEvent.change(search, { target: { value: "画笔" } });
+  expect(screen.getByRole("button", { name: "自由手绘" })).toBeTruthy();
+  fireEvent.compositionStart(search);
+  fireEvent.change(search, { target: { value: "图片 抠图" } });
+  expect(screen.getByText("找到 1 项")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "移除背景" })).toBeTruthy();
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.compositionEnd(search);
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.keyDown(search, { key: "Enter", repeat: true });
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith("image-remove_background");
+});
+
+it("无匹配时可回到完整目录，只读模式的回车和方向键不启用写入工具", () => {
+  const { onOpen } = openCatalog(true, false);
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "未知工具" } });
+  expect(screen.getByRole("status").textContent).toBe("没有找到相关功能");
+  fireEvent.click(screen.getByRole("button", { name: "查看全部功能" }));
+  expect(document.activeElement).toBe(search);
+  expect((search as HTMLInputElement).value).toBe("");
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "系列工作台" }));
+  search.focus();
+  fireEvent.change(search, { target: { value: "调色" } });
+  const adjust = screen.getByRole("button", { name: "色彩与明暗" });
+  expect(screen.getByText("1 项暂不可用")).toBeTruthy();
+  expect(adjust.hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(document.activeElement).toBe(search);
+  expect(onOpen).not.toHaveBeenCalled();
 });

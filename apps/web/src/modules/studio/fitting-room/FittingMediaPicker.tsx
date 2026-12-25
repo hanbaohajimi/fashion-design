@@ -11,7 +11,8 @@ import type {
   FittingProjectImage,
   WardrobeCategory,
 } from "@fashion/shared";
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { SearchField } from "../../../components/SearchField";
 import {
   Button,
   ChoiceSelect,
@@ -93,6 +94,11 @@ export function FittingMediaPicker({
   const [ignored, setIgnored] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const browser = useRef<HTMLDivElement>(null);
+  const previousImage = useRef<{ id: string; scrollTop: number } | null>(null);
+  const moreFocus = useRef<{ count: number; trigger: HTMLButtonElement } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const upload = useRef<AbortController | null>(null);
   const sourceBar = useRef<HTMLDivElement>(null);
@@ -110,6 +116,17 @@ export function FittingMediaPicker({
   useLayoutEffect(() => {
     if (!selected && returningToSources.current) {
       returningToSources.current = false;
+      const origin = previousImage.current;
+      previousImage.current = null;
+      if (origin && browser.current) {
+        const button = Array.from(browser.current.querySelectorAll<HTMLButtonElement>("[data-fitting-image]"))
+          .find(node => node.dataset.fittingImage === origin.id);
+        if (button) {
+          browser.current.scrollTop = origin.scrollTop;
+          button.focus({ preventScroll: true });
+          return;
+        }
+      }
       sourceBar.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
     }
   }, [selected]);
@@ -125,15 +142,37 @@ export function FittingMediaPicker({
         signal,
         pageParam || undefined,
       ),
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    getNextPageParam: (last, _pages, _lastParam, cursors) =>
+      last.nextCursor && !cursors.includes(last.nextCursor) ? last.nextCursor : undefined,
   });
-  const entries = images.data?.pages.flatMap((entry) => entry.items) ?? [];
+  const entries = useMemo(() => [...new Map(images.data?.pages.flatMap(page =>
+    page.items.map(item => [item.id, item] as const))).values()], [images.data]);
+  const query = search.trim().toLowerCase();
+  const matches = query ? entries.filter(item => item.name.toLowerCase().includes(query)) : entries;
+  useLayoutEffect(() => {
+    if (browser.current) browser.current.scrollTop = 0;
+    moreFocus.current = null;
+  }, [kind, query]);
+  useLayoutEffect(() => {
+    const origin = moreFocus.current;
+    if (!origin || images.isFetching || selected || !browser.current) return;
+    moreFocus.current = null;
+    if (document.activeElement !== origin.trigger && document.activeElement !== document.body) return;
+    const next = browser.current.querySelectorAll<HTMLButtonElement>("[data-fitting-image]")[origin.count];
+    (next ?? browser.current.querySelector<HTMLButtonElement>("[data-load-more]") ?? searchInput.current)?.focus();
+  }, [images.isFetching, matches.length, selected]);
+  function loadMore(button: HTMLButtonElement, keyboard: boolean) {
+    if (images.isFetching || uploading || busy) return;
+    moreFocus.current = keyboard ? { count: matches.length, trigger: button } : null;
+    void images.fetchNextPage({ cancelRefetch: false });
+  }
   const heading = usage === "model" ? "从项目选模特图" : "加入试衣间";
   async function pickFile(file: File) {
     if (upload.current || busy) return;
     const controller = new AbortController();
     upload.current = controller;
     setUploading(true);
+    setIgnored(true);
     setUploadError(null);
     try {
       const source = await uploadFittingReference(
@@ -151,6 +190,7 @@ export function FittingMediaPicker({
         controller.signal,
       );
       if (!controller.signal.aborted) {
+        setSearch("");
         setKind("file");
         setPicked(image);
       }
@@ -211,7 +251,7 @@ export function FittingMediaPicker({
             }
             onClose={onClose}
           />
-          <div className={picker.browser}>
+          <div className={picker.controls}>
             <div ref={sourceBar} className={picker.sources}>
               <SegmentedControl
                 value={kind}
@@ -220,11 +260,34 @@ export function FittingMediaPicker({
                 onChange={(next) => {
                   setKind(next);
                   setIgnored(true);
+                  setSearch("");
                   setUploadError(null);
                 }}
                 label="项目图片来源"
               />
             </div>
+            {(entries.length > 0 || images.isError) && (
+              <div className={picker.libraryTools}>
+                {entries.length > 0 && <>
+                  <SearchField
+                    ref={searchInput}
+                    value={search}
+                    placeholder="搜索已加载的图片"
+                    aria-label="搜索已加载的图片"
+                    disabled={uploading}
+                    onChange={event => setSearch(event.target.value)}
+                    onClear={() => { setSearch(""); searchInput.current?.focus(); }}
+                    onKeyDown={event => {
+                      if (event.key !== "ArrowDown" || event.nativeEvent.isComposing || !matches.length) return;
+                      event.preventDefault();
+                      browser.current?.querySelector<HTMLButtonElement>("[data-fitting-image]")?.focus();
+                    }}
+                  />
+                  <span role="status">{query ? `匹配 ${matches.length} 张` : `已加载 ${entries.length} 张`}</span>
+                </>}
+                {uploadButton}
+              </div>
+            )}
             <input
               ref={input}
               hidden
@@ -237,6 +300,8 @@ export function FittingMediaPicker({
                 if (file) void pickFile(file);
               }}
             />
+          </div>
+          <div ref={browser} className={picker.browser}>
             {initial && !ignored && preselected.isPending && (
               <Skeleton label="正在读取所选图片" />
             )}
@@ -251,16 +316,6 @@ export function FittingMediaPicker({
                 ))}
               </div>
             )}
-            {images.isError && (
-              <Notice
-                tone="error"
-                action={
-                  <Button onClick={() => void images.refetch()}>重试</Button>
-                }
-              >
-                {userFacingError(images.error, "项目图片读取失败")}
-              </Notice>
-            )}
             {empty && (
               <div className={picker.empty}>
                 <span className={picker.emptyIcon}>
@@ -274,37 +329,58 @@ export function FittingMediaPicker({
                 {uploadButton}
               </div>
             )}
-            {entries.length > 0 && (
-              <>
-                <div className={picker.libraryTools}>
-                  {uploadButton}
-                </div>
-                <div className={picker.gallery}>
-                  {entries.map((image) => (
-                    <button
-                      type="button"
-                      key={image.kind + image.id}
-                      className={picker.card}
-                      disabled={uploading}
-                      onClick={() => setPicked(image)}
-                    >
-                      <span className={picker.thumb}>
-                        <ImagePreview
-                          src={image.thumbnailUrl}
-                          alt=""
-                          revealOnLoad={false}
-                        />
-                      </span>
-                      <span>{image.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
+            {entries.length > 0 && !matches.length && (
+              <div className={picker.empty}>
+                <h3>已加载的图片中没有匹配项</h3>
+                <p>{images.hasNextPage ? "可继续加载更多图片，或调整搜索词。" : "请检查图片名称或更换来源。"}</p>
+                <Button onClick={() => { setSearch(""); searchInput.current?.focus(); }}>查看全部已加载图片</Button>
+              </div>
             )}
-            {images.hasNextPage && (
+            {matches.length > 0 && (
+              <div className={picker.gallery}>
+                {matches.map((image) => (
+                  <button
+                    type="button"
+                    key={image.kind + image.id}
+                    className={picker.card}
+                    data-fitting-image={image.id}
+                    aria-label={image.name}
+                    disabled={uploading}
+                    onClick={() => {
+                      previousImage.current = { id: image.id, scrollTop: browser.current?.scrollTop ?? 0 };
+                      setPicked(image);
+                    }}
+                  >
+                    <span className={picker.thumb}>
+                      <ImagePreview
+                        src={image.thumbnailUrl}
+                        alt=""
+                        retryable={false}
+                        revealOnLoad={false}
+                      />
+                    </span>
+                    <span>{image.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {images.isError && (
+              <Notice tone="error" action={
+                <Button data-load-more disabled={images.isFetching || uploading}
+                  onClick={event => {
+                    if (images.isFetchNextPageError) loadMore(event.currentTarget, event.detail === 0);
+                    else void images.refetch();
+                  }}>{images.isFetchNextPageError ? "重试加载更多" : "重试"}</Button>
+              }>
+                {userFacingError(images.error, "项目图片读取失败")}
+              </Notice>
+            )}
+            {images.hasNextPage && !images.isFetchNextPageError && (
               <Button
+                data-load-more
                 loading={images.isFetchingNextPage}
-                onClick={() => void images.fetchNextPage()}
+                disabled={uploading || images.isFetching}
+                onClick={event => loadMore(event.currentTarget, event.detail === 0)}
               >
                 加载更多图片
               </Button>
@@ -434,6 +510,7 @@ function ImageSelection({
                   {cropping ? "使用整张图片" : "框选图中单品"}
                 </Button>
                 {cropping && <p>拖动或输入百分比调整选区。</p>}
+                {cropping && !validRegion && <p role="alert">选区的宽度和高度都要大于 0。</p>}
               </div>
             </>
           ) : (
@@ -561,6 +638,7 @@ function CropImage({
               type="number"
               min={0}
               max={100}
+              aria-invalid={(key === "width" || key === "height") && displayed[key] <= 0 || undefined}
               disabled={busy}
               value={Math.round(displayed[key] * 100)}
               onChange={(event) => {

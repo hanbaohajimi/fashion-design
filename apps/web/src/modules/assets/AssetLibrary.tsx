@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import { FileDownloadError, fileExpiryLabel } from "../file-download";
 import dynamic from "next/dynamic";
@@ -9,11 +9,7 @@ import {
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
-import type {
-  GeneratedFileKind,
-  LibraryAsset,
-  LibraryAssetPage,
-} from "@fashion/shared";
+import type { LibraryAsset, LibraryAssetPage } from "@fashion/shared";
 import { AppHeader } from "../../components/AppHeader";
 import { PageStatus } from "../../components/PageStatus";
 import { SearchField } from "../../components/SearchField";
@@ -28,6 +24,7 @@ import {
   IconButton,
   Notice,
   Skeleton,
+  SkeletonGroup,
 } from "../../components/ui";
 import { useAuth } from "../auth/AuthProvider";
 import { loginPathWithReturnTo } from "../auth/auth-return";
@@ -46,6 +43,7 @@ import {
 } from "./asset-library-api";
 import styles from "./assets.module.css";
 import { TooltipButton } from "../../components/WarmTooltip";
+import { AssetPreviewStrip, AssetThumbnail, FileIcon, formatAssetSize } from "./AssetThumbnails";
 
 const AssetExport = dynamic(() => import("../board/generation/ExportModal").then(module => module.ExportModal));
 
@@ -108,61 +106,6 @@ const detailRatingOptions = ratingOptions.map((option, rating) => ({
 }));
 type AssetFeedback = { id: string; message: string; error?: boolean };
 
-function FileIcon({ kind, size = 30 }: { kind: GeneratedFileKind; size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={size < 24 ? 1.6 : 1.3}
-      strokeLinejoin="round"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      {kind === "video" ? (
-        <>
-          <rect x="3" y="4" width="18" height="16" rx="3" />
-          <path d="m10 8 6 4-6 4Z" />
-        </>
-      ) : kind === "audio" ? (
-        <>
-          <path d="M9 17V5l11-2v12M9 8l11-2" />
-          <ellipse cx="6" cy="18" rx="3" ry="2" />
-          <ellipse cx="17" cy="16" rx="3" ry="2" />
-        </>
-      ) : kind === "document" ? (
-        <>
-          <path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6M9 16h6" />
-        </>
-      ) : (
-        <>
-          <rect x="3" y="3" width="18" height="18" rx="3" />
-          <circle cx="8" cy="8" r="1.5" />
-          <path d="m3 18 6-6 4 4 3-3 5 5" />
-        </>
-      )}
-    </svg>
-  );
-}
-function AssetThumbnail({ asset }: { asset: LibraryAsset }) {
-  const [failed, setFailed] = useState(false);
-  return asset.previewUrl && !failed ? (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={asset.previewUrl}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-    />
-  ) : (
-    <span className={styles.filePlaceholder}>
-      <FileIcon kind={asset.kind} />
-      {failed && asset.status === "ready" ? <span>预览暂不可用</span> : null}
-    </span>
-  );
-}
 function AssetRating({
   asset,
   busy,
@@ -190,6 +133,69 @@ function AssetRating({
     </span>
   );
 }
+const dateFormatter = new Intl.DateTimeFormat("zh-CN");
+
+// Keep the grid stable while typing or switching the full-size preview.
+const AssetCard = memo(function AssetCard({ asset, index, busy, expired, onOpen, onRate }: {
+  asset: LibraryAsset;
+  index: number;
+  busy: boolean;
+  expired: string | null;
+  onOpen: (item: LibraryAsset, index: number) => void;
+  onRate: (item: LibraryAsset, rating: number | null, index: number) => void;
+}) {
+  const created = Date.parse(asset.createdAt);
+  return (
+    <article
+      className={styles.card}
+      data-asset-id={asset.id}
+    >
+      <button
+        className={styles.openAsset}
+        type="button"
+        data-asset-preview={asset.id}
+        aria-label={`预览 ${asset.title}`}
+        aria-describedby={`asset-meta-${index}`}
+        onClick={() => onOpen(asset, index)}
+      >
+        <span className={styles.preview}>
+          <AssetThumbnail asset={asset} />
+          {asset.kind !== "image" && <span className={styles.typeBadge}>
+            {kinds.find((kind) => kind.value === asset.kind)?.label}
+          </span>}
+          {expired || asset.status === "unavailable" ? (
+            <span className={styles.expiredBadge}>{expired ?? "暂不可用"}</span>
+          ) : null}
+          <span className={styles.expandIcon} aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6" />
+            </svg>
+          </span>
+        </span>
+        <span className={styles.cardHeading}>
+          <span className={styles.cardTitle}>{asset.title}</span>
+          {Number.isFinite(created) && <time dateTime={asset.createdAt}>{dateFormatter.format(created)}</time>}
+        </span>
+      </button>
+      <div className={styles.cardInfo}>
+        <p id={`asset-meta-${index}`} title={asset.projects.map((project) => project.name).join("、")}>
+          {asset.projects.length > 0 ? <WorkspaceToolIcon name="projects" size={15} /> : null}
+          <span>
+            {asset.projects[0]?.name}
+            {asset.projects.length > 1 ? ` 等 ${asset.projects.length} 个项目` : ""}
+            {asset.archived ? "（已归档）" : ""}
+          </span>
+        </p>
+        <AssetRating
+          asset={asset}
+          busy={busy}
+          onRate={(item, rating) => onRate(item, rating, index)}
+        />
+      </div>
+    </article>
+  );
+});
+
 export function AssetLibrary() {
   const { session, loading, error, refresh } = useAuth();
   if (loading)
@@ -213,6 +219,11 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
   const filters = readAssetFilters(params);
   const search = useLibrarySearchInput("q", filters.q, 120);
   const requestFilters = { ...filters, q: search.query };
+  const searchInput = useRef<HTMLInputElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const keyboardPage = useRef<{ scope: string; trigger: HTMLElement; seen: Set<string> } | null>(null);
+  const resultScope = JSON.stringify(requestFilters);
   const client = useQueryClient();
   const router = useGuardedRouter();
   const [previewAsset, setSelected] = useState<LibraryAsset | null>(null);
@@ -221,13 +232,25 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
   const [detailView, setDetailView] = useState<{ source: HTMLElement; keyboard: boolean } | null>(null);
   const [previewIndex, setPreviewIndex] = useState(0);
   const pageTurn = useRef<symbol | null>(null);
+  // Media, retry and unavailable controls replace one another in the same slot.
+  // Only follow the replacement if that slot held focus before unmount.
+  const restoreStageFocus = useRef(false);
+  const stageControl = useCallback((control: HTMLElement | null) => {
+    if (!control) return;
+    if (restoreStageFocus.current &&
+        (document.activeElement === document.body || document.activeElement === control.closest("dialog"))) {
+      control.focus({ preventScroll: true });
+    }
+    restoreStageFocus.current = false;
+    return () => { restoreStageFocus.current = document.activeElement === control; };
+  }, []);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [goneExports, setGoneExports] = useState<ReadonlySet<string>>(new Set());
   const [feedback, setFeedback] = useState<AssetFeedback[]>([]);
-  const reportFeedback = (message: AssetFeedback) => {
+  const reportFeedback = useCallback((message: AssetFeedback) => {
     setFeedback((current) => [message, ...current.filter((item) => item.id !== message.id)]);
-  };
+  }, []);
   const [now, setNow] = useState(() => Date.now());
   const flights = useRef(new Map<string, AbortController>());
   const alive = useRef(true);
@@ -272,6 +295,26 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
     ).values(),
   ], [query.data]);
   const counts = query.data?.pages[0]?.counts;
+  const total = counts?.[filters.kind];
+  const loadPage = (trigger: HTMLButtonElement, keyboard: boolean) => {
+    if (query.isFetching || searching) return;
+    keyboardPage.current = keyboard
+      ? { scope: resultScope, trigger, seen: new Set(files.map(file => file.id)) }
+      : null;
+    void query.fetchNextPage();
+  };
+  useEffect(() => {
+    const pending = keyboardPage.current;
+    if (!pending || query.isFetching) return;
+    keyboardPage.current = null;
+    if (pending.scope !== resultScope || searching ||
+        (document.activeElement !== document.body && document.activeElement !== pending.trigger)) return;
+    const added = files.find(file => !pending.seen.has(file.id));
+    const next = added && grid.current?.querySelector<HTMLButtonElement>(
+      `[data-asset-preview="${CSS.escape(added.id)}"]`,
+    );
+    (next ?? moreButton.current ?? searchInput.current)?.focus();
+  }, [files, query.isFetching, query.errorUpdatedAt, query.dataUpdatedAt, resultScope, searching]);
   const selectedIndex = files.findIndex((asset) => asset.id === previewAsset?.id);
   const selected = files[selectedIndex] ?? previewAsset;
   const exportProject = selected?.domain === "asset" && selected.kind === "image" && !selected.archived &&
@@ -282,13 +325,15 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
   // If rating removes a piece from this filter, its old neighbour takes its slot.
   const nextIndex = selectedIndex < 0 ? Math.min(previewIndex, files.length) : selectedIndex + 1;
   const previousIndex = selectedIndex < 0 ? nextIndex - 1 : selectedIndex - 1;
-  const showAsset = (asset: LibraryAsset, index: number) => {
+  const showAsset = useCallback((asset: LibraryAsset, index: number) => {
+    pageTurn.current = null;
+    flights.current.get("download")?.abort();
     setDetailView(null);
     setPreviewIndex(index);
     setFeedback([]);
     setSelected(asset);
     setPreviewOpen(true);
-  };
+  }, []);
   const closePreview = () => {
     pageTurn.current = null;
     flights.current.get("download")?.abort();
@@ -302,8 +347,6 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
     const index = direction === 1 ? nextIndex : previousIndex;
     const asset = files[index];
     if (asset) {
-      pageTurn.current = null;
-      flights.current.get("download")?.abort();
       showAsset(asset, index);
       return;
     }
@@ -320,10 +363,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
     }
     const seen = new Set(files.map((file) => file.id));
     const next = result.data?.pages.at(-1)?.items.find((file) => !seen.has(file.id));
-    if (next) {
-      flights.current.get("download")?.abort();
-      showAsset(next, files.length);
-    }
+    if (next) showAsset(next, files.length);
   };
   const handlePreviewKey = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -343,15 +383,9 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
       if (pending.trigger.isConnected && !pending.trigger.disabled)
         pending.trigger.focus({ preventScroll: true });
       else {
-        const previews = document.querySelectorAll<HTMLButtonElement>(
-          "[data-asset-preview]",
-        );
-        const next =
-          previews[Math.min(Math.max(0, pending.index), previews.length - 1)];
-        (
-          next ??
-          document.querySelector<HTMLInputElement>('[aria-label="搜索资产"]')
-        )?.focus({ preventScroll: true });
+        const previews = grid.current?.querySelectorAll<HTMLButtonElement>("[data-asset-preview]");
+        const next = previews?.[Math.min(Math.max(0, pending.index), previews.length - 1)];
+        (next ?? searchInput.current)?.focus({ preventScroll: true });
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -379,7 +413,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
     // Let Next update useSearchParams; passing its internal history flags skips that update.
     window.history.replaceState(null, "", `/assets${next ? `?${next}` : ""}`);
   };
-  const patchRating = (id: string, rating: number | null) => {
+  const patchRating = useCallback((id: string, rating: number | null) => {
     client.setQueriesData<InfiniteData<LibraryAssetPage>>(
       { queryKey: ["asset-library", accountId] },
       (data) =>
@@ -398,10 +432,9 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
     setSelected((current) =>
       current?.id === id ? { ...current, rating } : current,
     );
-  };
-  const rate = async (asset: LibraryAsset, rating: number | null) => {
+  }, [accountId, client]);
+  const rate = useCallback(async (asset: LibraryAsset, rating: number | null, index: number) => {
     if (flights.current.has(asset.id)) return;
-    if (selected?.id === asset.id && selectedIndex >= 0) setPreviewIndex(selectedIndex);
     for (const root of document.querySelectorAll<HTMLElement>(
       `[data-asset-rating="${CSS.escape(asset.id)}"]`,
     )) {
@@ -416,7 +449,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
         ratingFocus.current = {
           trigger,
           id: asset.id,
-          index: files.findIndex((file) => file.id === asset.id),
+          index,
         };
       }
     }
@@ -443,7 +476,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
       }
       if (alive.current) setBusy(new Set(flights.current.keys()));
     }
-  };
+  }, [accountId, client, patchRating, reportFeedback]);
   const download = async (asset: LibraryAsset) => {
     if (flights.current.has("download")) return;
     const controller = new AbortController();
@@ -471,6 +504,10 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
     filters.source !== "all" ||
     filters.rating !== "all" ||
     Boolean(filters.q);
+  const clearFilters = () => {
+    changeFilter({ kind: "all", source: "all", rating: "all", q: "" });
+    searchInput.current?.focus();
+  };
   return (
     <main
       className={`${pageStyles.page} ${styles.page}`}
@@ -480,14 +517,29 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
       <AppHeader current="assets" guideReady={query.isSuccess} />
       <div>
         <WorkspacePageHeader title="资产库" showDirectoryToggle
-          context={<span role="status">{searching && query.data ? "正在搜索，暂显示上次结果…" : ""}</span>}
+          context={<>
+            <span role="status" className={styles.resultMeta}>
+              {searching && query.data ? "正在搜索，暂显示上次结果…" : total !== undefined
+                ? filtered ? `找到 ${total} 项` : `${total} 项资产`
+                : null}
+            </span>
+            {filtered && files.length > 0 ? (
+              <Button className={styles.reset} size="small" variant="ghost" onClick={clearFilters}>
+                清除筛选
+              </Button>
+            ) : null}
+          </>}
           actions={
             <SearchField
+              ref={searchInput}
               className={styles.search}
               aria-label="搜索资产"
+              libraryShortcut
               placeholder="搜索资产或项目名称"
               value={search.value}
               maxLength={120}
+              clearLabel="清除资产搜索词"
+              onClear={() => { search.setValue(""); searchInput.current?.focus(); }}
               onChange={(event) => search.setValue(event.target.value)}
               onCompositionStart={search.onCompositionStart}
               onCompositionEnd={search.onCompositionEnd}
@@ -503,7 +555,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                 onClick={() => changeFilter({ kind: kind.value })}
               >
                 {kind.value === "all" ? (
-                  <WorkspaceToolIcon name="projects" size={17} />
+                  <WorkspaceToolIcon name="assets" size={17} />
                 ) : (
                   <FileIcon kind={kind.value} size={17} />
                 )}
@@ -551,94 +603,40 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
           </div>
         </div>
         {error && !selected ? (
-          <Notice tone="error">
-            {error}
-            <Button onClick={() => setFeedback([])}>关闭</Button>
-          </Notice>
+          <div className={styles.notice}>
+            <Notice tone="error" onClose={() => setFeedback([])}>{error}</Notice>
+          </div>
         ) : null}
-        {query.isError ? (
-          <Notice tone="error">
-            {query.isFetchNextPageError
-              ? "下一页读取失败，已加载的资产仍保留。"
-              : "资产读取失败，请重试。"}
-            <Button
-              onClick={() =>
-                void (query.isFetchNextPageError
-                  ? query.fetchNextPage()
-                  : query.refetch())
-              }
-            >
-              重新加载
-            </Button>
-          </Notice>
+        {query.isError && !query.isFetchNextPageError ? (
+          <div className={styles.notice}>
+            <Notice tone="error" action={<Button onClick={() => void query.refetch()}>重新加载</Button>}>
+              {files.length ? "资产刷新失败，已保留上次读取的资产。" : "资产读取失败，请重试。"}
+            </Notice>
+          </div>
         ) : null}
         <div
-          className={styles.grid}
+          ref={grid}
+          role="region"
           aria-label="资产列表"
           aria-busy={query.isFetching || searching}
         >
-          {query.isPending
-            ? Array.from({ length: 8 }, (_, index) => (
-                <Skeleton
-                  key={index}
-                  className={styles.skeleton}
-                  label="正在加载资产"
-                />
-              ))
-            : files.map((asset, index) => (
-                <article
-                  key={asset.id}
-                  className={styles.card}
-                  data-asset-id={asset.id}
-                >
-                  <button
-                    className={styles.openAsset}
-                    type="button"
-                    data-asset-preview={asset.id}
-                    aria-label={`预览 ${asset.title}`}
-                    onClick={() => showAsset(asset, index)}
-                  >
-                    <span className={styles.preview}>
-                      <AssetThumbnail key={`${asset.id}:${asset.previewUrl}`} asset={asset} />
-                      {asset.kind !== "image" && <span className={styles.typeBadge}>
-                        {kinds.find((kind) => kind.value === asset.kind)?.label}
-                      </span>}
-                      {expiry(asset) || asset.status === "unavailable" ? (
-                        <span className={styles.expiredBadge}>{expiry(asset) ?? "暂不可用"}</span>
-                      ) : null}
-                      <span className={styles.expandIcon} aria-hidden="true">
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6" />
-                        </svg>
-                      </span>
-                    </span>
-                    <span className={styles.cardHeading}>
-                      <span className={styles.cardTitle}>{asset.title}</span>
-                      <time dateTime={asset.createdAt}>
-                        {new Date(asset.createdAt).toLocaleDateString("zh-CN")}
-                      </time>
-                    </span>
-                  </button>
-                  <div className={styles.cardInfo}>
-                    <p
-                      title={asset.projects
-                        .map((project) => project.name)
-                        .join("、")}
-                    >
-                      {asset.projects[0]?.name}
-                      {asset.projects.length > 1
-                        ? ` 等 ${asset.projects.length} 个项目`
-                        : ""}
-                      {asset.archived ? "（已归档）" : ""}
-                    </p>
-                    <AssetRating
-                      asset={asset}
-                      busy={busy.has(asset.id)}
-                      onRate={(item, rating) => void rate(item, rating)}
-                    />
-                  </div>
-                </article>
+          {query.isPending ? (
+            <SkeletonGroup className={styles.grid}>
+              {Array.from({ length: 8 }, (_, index) => (
+                <div key={index}>
+                  <Skeleton className={styles.skeleton} label="正在加载资产" />
+                  <span className={styles.skeletonText} aria-hidden="true" />
+                </div>
               ))}
+            </SkeletonGroup>
+          ) : (
+            <div className={styles.grid}>
+              {files.map((asset, index) => (
+                <AssetCard key={asset.id} asset={asset} index={index} busy={busy.has(asset.id)}
+                  expired={expiry(asset)} onOpen={showAsset} onRate={rate} />
+              ))}
+            </div>
+          )}
         </div>
         {!query.isPending && !query.isError && !searching && !files.length ? (
           <section className={styles.empty}>
@@ -646,19 +644,9 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
               {filters.kind === "all" ? <WorkspaceToolIcon name="assets" size={30} /> : <FileIcon kind={filters.kind} />}
             </span>
             <h2>{filtered ? "没有符合条件的资产" : "还没有设计资产"}</h2>
+            <p>{filtered ? "试试其他关键词，或清除筛选后查看全部资产。" : "项目中的上传参考、生成结果和交付文件会汇集在这里。"}</p>
             {filtered ? (
-              <Button
-                onClick={() =>
-                  changeFilter({
-                    kind: "all",
-                    source: "all",
-                    rating: "all",
-                    q: "",
-                  })
-                }
-              >
-                清除筛选
-              </Button>
+              <Button onClick={clearFilters}>清除筛选</Button>
             ) : (
               <Button onClick={() => void router.push("/")}>
                 回到首页开始创作
@@ -666,11 +654,24 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
             )}
           </section>
         ) : null}
-        {query.hasNextPage && !searching ? (
+        {query.isFetchNextPageError && !searching ? (
+          <div className={styles.moreError}>
+            <Notice tone="error" action={
+              <Button ref={moreButton} onClick={event => loadPage(event.currentTarget, event.detail === 0)}>
+                重试加载更多
+              </Button>
+            }>
+              下一页读取失败，已加载的资产仍保留。
+            </Notice>
+          </div>
+        ) : query.hasNextPage && !searching ? (
           <div className={styles.more}>
+            {total !== undefined ? <span>已加载 {files.length} / {total} 项</span> : null}
             <Button
+              ref={moreButton}
               loading={query.isFetchingNextPage}
-              onClick={() => void query.fetchNextPage()}
+              disabled={query.isFetching}
+              onClick={event => loadPage(event.currentTarget, event.detail === 0)}
             >
               加载更多资产
             </Button>
@@ -690,7 +691,10 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
           onAfterClose={() => setSelected(null)}
         >
           <header className={styles.previewHeader} onKeyDown={handlePreviewKey}>
-            <h2 aria-live="polite">{selected.title}</h2>
+            <div className={styles.previewTitle}>
+              <FileIcon kind={selected.kind} size={21} />
+              <h2 aria-live="polite">{selected.title}</h2>
+            </div>
             <div className={styles.previewControls}>
               <div role="group" aria-label="浏览筛选结果" className={styles.previewPager}>
                 <IconButton label="上一件资产" variant="ghost" aria-keyshortcuts="ArrowLeft"
@@ -711,14 +715,14 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
           <div className={styles.previewLayout} onKeyDown={handlePreviewKey}>
             <div className={styles.previewStage}>
               {expiry(selected) || selected.status !== "ready" ? (
-                <div className={styles.empty}>
+                <div className={styles.empty} tabIndex={-1} ref={stageControl}>
                   <FileIcon kind={selected.kind} />
                   <p>
                     {expiry(selected) ? `文件${expiry(selected)}。` : "文件暂不可用。"}
                   </p>
                 </div>
               ) : (
-                <AssetContent key={selected.id} asset={selected} onInspect={(source, keyboard) => {
+                <AssetContent key={`${selected.id}:${selected.contentUrl}`} asset={selected} controlRef={stageControl} onInspect={(source, keyboard) => {
                   pageTurn.current = null;
                   setDetailView({ source, keyboard });
                 }} />
@@ -731,7 +735,10 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                   asset={selected}
                   showScale
                   busy={busy.has(selected.id)}
-                  onRate={(item, rating) => void rate(item, rating)}
+                  onRate={(item, rating) => {
+                    if (selectedIndex >= 0) setPreviewIndex(selectedIndex);
+                    void rate(item, rating, selectedIndex);
+                  }}
                 />
               </div>
               <dl>
@@ -758,13 +765,13 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                     </dd>
                   </div>
                 ) : null}
-                {selected.sizeBytes !== null ? (
+                {selected.sizeBytes != null ? (
                   <div>
                     <dt>文件大小</dt>
-                    <dd>{(selected.sizeBytes / 1024 / 1024).toFixed(2)} MB</dd>
+                    <dd>{formatAssetSize(selected.sizeBytes)}</dd>
                   </div>
                 ) : null}
-                {selected.durationMs !== null ? (
+                {selected.durationMs != null ? (
                   <div>
                     <dt>时长</dt>
                     <dd>{Math.round(selected.durationMs / 1000)} 秒</dd>
@@ -784,6 +791,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                   </button>
                 ))}
               </div>}
+              <AssetPreviewStrip files={files} selectedIndex={selectedIndex} onSelect={showAsset} />
               <div className={styles.detailActions}>
                 {error ? <Notice tone="error">{error}</Notice> : null}
                 <p role="status" className={styles.status}>{notice}</p>
@@ -851,42 +859,44 @@ function PreviewArrow({ direction }: { direction: "previous" | "next" }) {
     <path d={direction === "previous" ? "m10 3-5 5 5 5" : "m6 3 5 5-5 5"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>;
 }
-function AssetContent({ asset, onInspect }: {
+function AssetContent({ asset, onInspect, controlRef }: {
   asset: LibraryAsset;
   onInspect: (source: HTMLElement, keyboard: boolean) => void;
+  controlRef: RefCallback<HTMLElement>;
 }) {
   const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   if (failed)
     return (
       <div className={styles.empty} role="alert">
         <p>预览暂时无法读取。</p>
-        <Button
-          onClick={() => {
-            setAttempt((value) => value + 1);
-            setFailed(false);
-          }}
-        >
+        <Button ref={controlRef} onClick={() => setFailed(false)}>
           重试预览
         </Button>
       </div>
     );
-  const src = asset.contentUrl
-    ? `${asset.contentUrl}${attempt ? `?retry=${attempt}` : ""}`
-    : undefined;
+  // Remount on a retry without mutating private or signed query strings.
+  const src = asset.contentUrl ?? undefined;
+  if (!src && asset.kind !== "document") {
+    return (
+      <div className={styles.empty} tabIndex={-1} ref={controlRef}>
+        <FileIcon kind={asset.kind} />
+        <p>暂无在线预览，可下载原文件查看。</p>
+      </div>
+    );
+  }
   if (asset.kind === "image") {
     return (
-      <TooltipButton type="button" className={styles.inspectImage} aria-label={`放大查看 ${asset.title}`}
+      <TooltipButton ref={controlRef} type="button" className={styles.inspectImage} aria-label={`放大查看 ${asset.title}`}
         title="放大查看" onClick={(event) => onInspect(event.currentTarget, event.detail === 0)}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img key={attempt} src={src} alt={asset.title} onError={() => setFailed(true)} />
+        <img src={src} alt={asset.title} decoding="async" onError={() => setFailed(true)} />
       </TooltipButton>
     );
   }
   if (asset.kind === "video")
     return (
       <video
-        key={attempt}
+        ref={controlRef}
         controls
         preload="metadata"
         src={src}
@@ -899,7 +909,7 @@ function AssetContent({ asset, onInspect }: {
       <div className={styles.audioPreview}>
         <FileIcon kind="audio" />
         <audio
-          key={attempt}
+          ref={controlRef}
           controls
           preload="metadata"
           src={src}
@@ -909,7 +919,7 @@ function AssetContent({ asset, onInspect }: {
       </div>
     );
   return (
-    <div className={styles.empty}>
+    <div className={styles.empty} tabIndex={-1} ref={controlRef}>
       <FileIcon kind="document" />
       <p>下载文档后查看完整内容。</p>
     </div>

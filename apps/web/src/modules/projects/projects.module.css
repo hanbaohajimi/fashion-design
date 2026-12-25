@@ -80,11 +80,12 @@
   background: var(--color-selection-bg);
 }
 
+.projectGrid { position: relative; }
 .projectGrid,
 .skeletonGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-min-width)), 1fr));
-  gap: var(--space-6) var(--card-gap);
+  gap: var(--card-gap);
 }
 .projectCard,
 .projectSkeleton {
@@ -92,7 +93,14 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  padding: 6px 6px var(--space-3);
+  border: var(--border-hairline) solid var(--color-border);
   border-radius: var(--radius-workspace-card);
+  background: var(--color-paper);
+  transition: border-color var(--t-state);
+}
+.projectCard:has(.projectOpen:is(:hover, :focus-visible), .renameForm) {
+  border-color: var(--color-study-outline);
 }
 .projectCover {
   position: relative;
@@ -101,7 +109,7 @@
   overflow: hidden;
   width: 100%;
   aspect-ratio: 4 / 3;
-  border-radius: var(--radius-workspace-card);
+  border-radius: var(--radius-lg);
   background: var(--image-stage-background);
 }
 .projectCover > img {
@@ -111,21 +119,10 @@
   height: 100%;
   object-fit: contain;
 }
-.projectCover:not([data-has-cover]) {
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--color-study-outline) 32%, transparent) .8px, transparent 1px);
+.projectCover[data-empty] {
+  background-color: var(--color-action-subtle);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--color-study-outline) 22%, transparent) .8px, transparent 1px);
   background-size: 16px 16px;
-}
-.projectCover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border: 1px solid color-mix(in srgb, var(--color-ink) 5%, transparent);
-  border-radius: inherit;
-  pointer-events: none;
-  transition: border-color var(--t-state);
-}
-.projectCard:has(.projectOpen:is(:hover, :focus-visible)) .projectCover::after {
-  border-color: var(--color-study-outline);
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   /* Position changes belong to the outer card. Keep the link hit area and menu still. */
@@ -145,8 +142,8 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: var(--space-1);
-  padding: 6px 2px 0;
+  gap: 2px;
+  padding: 6px 6px 0;
 }
 .cardHeading {
   display: flex;
@@ -171,6 +168,11 @@
   transition: color var(--t-state);
 }
 .projectOpen:is(:hover, :focus-visible) { color: var(--color-action); }
+.projectOpen mark {
+  border-radius: 3px;
+  color: var(--color-selection-ink);
+  background: var(--color-selection-bg);
+}
 .projectOpen::after {
   content: "";
   position: absolute;
@@ -188,7 +190,7 @@
   position: relative;
   z-index: 1;
   flex-shrink: 0;
-  margin-inline-end: -2px;
+  margin-inline-end: -6px;
 }
 .library .cardMenu summary {
   display: grid;
@@ -212,10 +214,11 @@
 }
 button.deleteAction { color: var(--color-error); }
 .cardTags {
+  order: 1;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0 0 var(--space-1);
+  margin: 6px 0 0;
 }
 .tag {
   max-width: 100%;
@@ -238,15 +241,18 @@ button.deleteAction { color: var(--color-error); }
   white-space: nowrap;
 }
 .cardMeta time { flex: none; }
-.cardSummary {
+.cardSummary,
+.cardProgress {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.cardProgress { color: var(--color-action); }
 
 /* A single set of cards keeps open menus, rename drafts and focus on view changes. */
 .listColumns { display: none; }
 .library[data-project-view="list"] {
+  --row-gutter: clamp(10px, 1vw, 16px);
   --thumb-width: 72px;
   --row-columns: minmax(0, 1fr) clamp(102px, 16%, 200px) clamp(186px, 25%, 284px) var(--control-height);
 }
@@ -254,18 +260,35 @@ button.deleteAction { color: var(--color-error); }
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
 }
+.library[data-project-view="list"] :is(.projectGrid:not(:empty), .skeletonGrid) {
+  background: var(--color-paper);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-workspace-card);
+}
 .library[data-project-view="list"] :is(.projectCard, .projectSkeleton) {
   display: grid;
   grid-template-columns: var(--thumb-width) minmax(0, 1fr);
   align-items: center;
   gap: var(--space-4);
-  padding: 10px var(--space-2);
-  border-bottom: var(--border-hairline) solid var(--color-divider);
+  padding: 10px var(--row-gutter);
+  border: 0;
   border-radius: 0;
+  background: transparent;
   transition: background-color var(--t-state);
 }
-.library[data-project-view="list"] .projectCard:has(.projectOpen:is(:hover, :focus-visible)) {
-  background: var(--color-paper);
+.library[data-project-view="list"] :is(.projectCard, .projectSkeleton):not(:first-child) {
+  border-top: var(--border-hairline) solid var(--color-divider);
+}
+.library[data-project-view="list"] .projectCard:first-child {
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+}
+.library[data-project-view="list"] .projectCard:last-child {
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+}
+.library[data-project-view="list"] .projectCard:has(.projectOpen:is(:hover, :focus-visible), .renameForm) {
+  background: var(--color-action-subtle);
 }
 .library[data-project-view="list"] .projectCover {
   min-height: 0;
@@ -288,6 +311,10 @@ button.deleteAction { color: var(--color-error); }
 }
 
 @media (min-width: 1000px) {
+  .library[data-project-view="list"] :is(.projectGrid:not(:empty), .skeletonGrid) {
+    border-top: 0;
+    border-radius: 0 0 var(--radius-workspace-card) var(--radius-workspace-card);
+  }
   .library[data-project-view="list"] :is(.listColumns, .cardBody) {
     display: grid;
     grid-template-columns: var(--row-columns);
@@ -295,10 +322,12 @@ button.deleteAction { color: var(--color-error); }
     column-gap: var(--space-4);
   }
   .listColumns {
-    padding: 0 var(--space-2) 10px calc(var(--space-2) + var(--thumb-width) + var(--space-4));
-    border-bottom: var(--border-hairline) solid var(--color-divider);
+    padding: 10px var(--row-gutter) 10px calc(var(--row-gutter) + var(--thumb-width) + var(--space-4));
+    border: var(--border-hairline) solid var(--color-border);
+    border-radius: var(--radius-workspace-card) var(--radius-workspace-card) 0 0;
+    background: var(--color-surface);
     font-size: var(--text-xs);
-    color: var(--color-ink-tertiary);
+    color: var(--color-ink-secondary);
     font-weight: var(--font-medium);
   }
   .listColumns > :last-child { text-align: center; }
@@ -308,8 +337,12 @@ button.deleteAction { color: var(--color-error); }
     display: contents;
     font-size: var(--text-sm);
   }
-  .library[data-project-view="list"] .cardMeta time { grid-area: 1 / 2; }
-  .library[data-project-view="list"] .cardSummary { grid-area: 1 / 3; }
+  .library[data-project-view="list"] .cardMeta > :first-child { grid-area: 1 / 2; }
+  .library[data-project-view="list"] .cardMeta > :nth-child(2) { grid-area: 1 / 3; }
+  .library[data-project-view="list"] .cardMeta:has(> :only-child)::after {
+    content: "—" / "";
+    grid-area: 1 / 3;
+  }
   .library[data-project-view="list"] .cardTags { grid-area: 2 / 1; margin: 0; }
   .library[data-project-view="list"] .confirmPanel { grid-column: 1 / -1; }
   .library[data-project-view="list"] .projectSkeleton .cardBody::after {
@@ -326,9 +359,9 @@ button.deleteAction { color: var(--color-error); }
   grid-template-columns: minmax(0, 1fr) auto auto;
   flex: 1;
   min-width: 0;
-  gap: var(--space-2);
-  margin-block: var(--space-1);
+  gap: 6px;
 }
+.renameForm button[data-size="small"] { padding-inline: var(--space-2); }
 .renameForm input {
   min-width: 0;
   padding: 6px var(--space-2);
@@ -347,13 +380,15 @@ button.deleteAction { color: var(--color-error); }
 }
 .renameForm small { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .renameForm small:empty { display: none; }
-.library[data-project-view="grid"] .cardHeading { container: project-title / inline-size; }
-@container project-title (width < 280px) {
+/* The open link's absolute hit area must stay anchored to the whole card. */
+.library[data-project-view="grid"] .cardHeading:has(.renameForm) { container: project-title / inline-size; }
+@container project-title (width < 220px) {
   .renameForm { grid-template-columns: 1fr 1fr; }
   .renameForm input { grid-column: 1 / -1; min-height: var(--control-height); }
   .renameForm small { grid-row: 2; }
 }
 .confirmPanel {
+  order: 2;
   position: relative;
   z-index: 1;
   display: grid;
@@ -421,6 +456,14 @@ button.deleteAction { color: var(--color-error); }
 }
 .emptyState h2 { margin: 0; font-size: var(--text-xl); }
 .emptyState p { margin: 0; color: var(--color-ink-tertiary); }
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: center;
+  margin-top: var(--space-1);
+}
+.library > [role="alert"] { margin-block: var(--space-4); }
 .errorState p { margin: 0; color: var(--color-error); }
 .loadMore { display: flex; justify-content: center; margin-top: var(--space-8); }
 
@@ -430,12 +473,23 @@ dialog.createDialog { width: min(520px, calc(100vw - 32px)); }
   gap: var(--space-2);
   min-width: 0;
 }
-.createFields > label {
+.nameHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.nameHeading label {
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
 }
+.nameHeading span {
+  font-size: var(--text-xs);
+  color: var(--color-ink-tertiary);
+  font-variant-numeric: tabular-nums;
+}
 .createFields > :last-child { margin-top: var(--space-3); }
-.createFields input { min-height: var(--control-height-touch); }
+.createFields input[required] { min-height: var(--control-height-touch); }
 .createFields textarea { min-height: 112px; }
 .createDialog footer button { min-width: 84px; }
 .srOnly {
@@ -464,7 +518,7 @@ dialog.createDialog { width: min(520px, calc(100vw - 32px)); }
   .library[data-project-view="list"] :is(.projectCard, .projectSkeleton) {
     grid-template-columns: 64px minmax(0, 1fr);
     gap: var(--space-2);
-    padding-inline: 0;
+    padding-inline: var(--space-2);
   }
   .library[data-project-view="list"] .projectCard:has(.renameForm, .confirmPanel) {
     grid-template-columns: minmax(0, 1fr);
@@ -476,7 +530,7 @@ dialog.createDialog { width: min(520px, calc(100vw - 32px)); }
   .viewSwitch::before { display: none; }
 }
 @media (max-width: 660px) {
-  .projectCount { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .projectCount:not([data-cached]) { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .viewSwitch button { width: 36px; }
 }
 @media (forced-colors: active) {

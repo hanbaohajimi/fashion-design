@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkspaceChrome } from "./WorkspaceChrome";
+import { SkipLink } from "./SkipLink";
 import { ArchiveNavigation, WorkspaceDirectoryToggle } from "./WorkspaceDirectory";
 import { readNavigationPreference, saveNavigationPreference } from "./workspace-navigation-preferences";
 
@@ -51,4 +52,34 @@ it("首页的「发现」是直达时尚趋势报告的一级链接", () => {
 it("趋势报告页仅高亮「发现」", () => {
   render(<ArchiveNavigation current="trends" />);
   expect(screen.getByRole("link", { current: "page" }).textContent).toBe("发现");
+});
+
+it("目录内方向键与首尾键只移动焦点，保留当前页面和系统组合键", () => {
+  render(<ArchiveNavigation current="projects" />);
+  const navigation = within(screen.getByRole("navigation"));
+  const first = navigation.getByRole("link", { name: "首页" });
+  const last = navigation.getByRole("link", { name: "发现" });
+  first.focus();
+  fireEvent.keyDown(first, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "End" });
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last, { key: "Home", ctrlKey: true });
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last, { key: "Home" });
+  expect(document.activeElement).toBe(first);
+  expect(screen.getByRole("link", { current: "page" }).textContent).toBe("项目");
+});
+
+it("跳到主要内容会越过目录并聚焦页面标题，不覆盖地址里的片段", () => {
+  const { rerender } = render(<><SkipLink /><div id="main-content" tabIndex={-1}>加载中</div></>);
+  const start = location.hash;
+  expect(fireEvent.click(screen.getByRole("link", { name: "跳到主要内容" }))).toBe(false);
+  expect(document.activeElement).toBe(document.getElementById("main-content"));
+  rerender(<><SkipLink /><main><ArchiveNavigation current="assets" /><h1>资产库</h1></main></>);
+  fireEvent.click(screen.getByRole("link", { name: "跳到主要内容" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "资产库" }));
+  expect(location.hash).toBe(start);
 });

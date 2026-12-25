@@ -32,6 +32,52 @@ function mount(accountId: string, existing?: RunwayShowView) {
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name, { exact: true }), { target: { value } });
 
+it("人数可按键增减或直接输入，需求字数随草稿更新，选图后移除焦点回到入口", async () => {
+  const view = mount("runway-stepper");
+  await waitFor(() => expect(button("保存需求").disabled).toBe(false));
+  const count = screen.getByRole("spinbutton", { name: "出场人数" }) as HTMLInputElement;
+  fireEvent.click(button("增加一人"));
+  expect(count.value).toBe("7");
+  fireEvent.click(button("减少一人"));
+  expect(count.value).toBe("6");
+  change("出场人数", "1");
+  expect(button("减少一人").disabled).toBe(true);
+  change("秀场需求", "亚麻长裙");
+  expect(screen.getByText("4 / 8000")).toBeTruthy();
+  fireEvent.click(button("服装"));
+  fireEvent.click(button("移除素材 1"));
+  expect(document.activeElement).toBe(button("服装"));
+  expect(screen.queryByText("已选 1 张")).toBeNull();
+  expect(saveRunwayShow).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it("空白名称、非整数人数和空白需求逐项指明，修复后按原入口保存", async () => {
+  vi.mocked(saveRunwayShow).mockImplementation(async (_project, input) => runwayShowFixture({ ...input, runs: [] }));
+  const view = mount("runway-input-errors");
+  await waitFor(() => expect(button("保存需求").disabled).toBe(false));
+  change("服装秀名称", "  ");
+  change("出场人数", "2.5");
+  change("秀场需求", "   ");
+  fireEvent.click(button("保存需求"));
+  expect(document.activeElement).toBe(screen.getByLabelText("服装秀名称"));
+  expect(screen.getByLabelText("秀场需求").getAttribute("aria-invalid")).toBe("true");
+  change("服装秀名称", "春夏系列");
+  fireEvent.click(button("保存需求"));
+  expect(document.activeElement).toBe(screen.getByLabelText("出场人数"));
+  change("出场人数", "");
+  expect(screen.getByLabelText("出场人数")).toHaveProperty("value", "");
+  fireEvent.click(button("增加一人"));
+  expect(screen.getByLabelText("出场人数")).toHaveProperty("value", "1");
+  fireEvent.click(button("保存需求"));
+  expect(document.activeElement).toBe(screen.getByLabelText("秀场需求"));
+  expect(saveRunwayShow).not.toHaveBeenCalled();
+  change("秀场需求", "白色衬衫");
+  fireEvent.click(button("保存需求"));
+  await waitFor(() => expect(view.saved).toHaveBeenCalledOnce());
+  expect(vi.mocked(saveRunwayShow).mock.calls[0]?.[1].draft.modelCount).toBe(1);
+});
+
 it("恢复旧的未提交新秀草稿，首次保存时使用默认配乐", async () => {
   const owner = scope("previous-runway-draft");
   const key = JSON.stringify([owner.accountId, owner.projectId, owner.editor, "new"]);

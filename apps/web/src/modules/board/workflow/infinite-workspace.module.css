@@ -35,8 +35,8 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  margin-inline-start: 6px;
-  padding-inline-start: 6px;
+  margin-inline-start: var(--space-2);
+  padding-inline-start: var(--space-2);
   position: relative;
 }
 .railExtras::before {
@@ -121,8 +121,9 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 16px;
-  padding: 10px 12px;
+  gap: var(--space-4);
+  padding: var(--space-3);
+  box-shadow: var(--shadow-nav-v3);
 }
 .drawingSettings fieldset {
   border: 0;
@@ -133,7 +134,8 @@
 .drawingSettings legend {
   padding: 0;
   margin-bottom: 4px;
-  font-size: 12px;
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
   color: var(--color-ink-secondary);
 }
 .colorOptions,
@@ -169,6 +171,11 @@
   left: 50%;
   transform: translate(-50%, -50%);
   width: min(360px, calc(100% - 48px));
+  padding: var(--space-6);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-2xl);
+  background: var(--surface-3);
+  box-shadow: var(--shadow-card-rest);
   text-align: center;
   pointer-events: auto;
 }
@@ -179,48 +186,61 @@
   color: var(--color-ink);
 }
 .loadState p {
-  margin: 12px 0 20px;
-  font-size: 14px;
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-base);
   line-height: 1.7;
   color: var(--color-ink-secondary);
   overflow-wrap: anywhere;
 }
 .loadState button {
-  min-height: 44px;
+  margin-top: var(--space-4);
+  min-height: var(--control-height-touch);
   padding: 10px 16px;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-base);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   color: var(--color-on-primary-fill);
   background: var(--color-primary-fill);
   cursor: pointer;
 }
+.loadState button:hover { background: var(--color-primary-fill-hover); }
+.loadState button:active { background: var(--color-primary-fill-active); }
 .status {
   position: absolute;
   z-index: 300;
-  bottom: 16px;
-  left: 16px;
+  /* Read-only and recovery notices share the space above the connection switch. */
+  bottom: 84px;
+  left: 20px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - 40px);
   padding: 6px 10px;
-  border-radius: 8px;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-control);
   background: var(--color-paper);
+  box-shadow: var(--shadow-card-rest);
   color: var(--color-ink-secondary);
   font-size: 12px;
-  pointer-events: auto;
+  pointer-events: none;
 }
 .status[data-actionable="true"] {
-  bottom: 84px;
   gap: 4px 8px;
   padding-inline: 12px;
-  border: var(--border-hairline) solid var(--color-border);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.5;
+  pointer-events: auto;
 }
+.status[data-actionable="true"] button {
+  background: var(--color-action-subtle);
+  color: var(--color-action);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+}
+.status[data-actionable="true"] button:hover:enabled { background: var(--color-selection-bg); }
+.status[data-actionable="true"] button:disabled { color: var(--color-ink-disabled); }
 @media (max-width: 640px) {
   .drawingSettings {
     left: 8px;

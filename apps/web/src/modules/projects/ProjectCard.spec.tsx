@@ -131,3 +131,43 @@ it("输入法组字期间按 Escape 不退出重命名", () => {
   fireEvent.keyDown(input, { key: "Escape" });
   expect(input.isConnected).toBe(false);
 });
+
+it("标题突出所有字面匹配，保留原始大小写、名称和单一打开入口", () => {
+  const name = "衣身 A+[1] 和袖口 a+[1]";
+  render(<ProjectCard project={{ ...project, name }} index={0} duplicating={false} highlight="a+[1]"
+    onRename={vi.fn()} onDelete={vi.fn()} onArchive={vi.fn()} onDuplicate={vi.fn()} onRestore={vi.fn()} />);
+  const link = screen.getByRole("link", { name: `打开项目 ${name}` });
+  expect(link.textContent).toBe(name);
+  expect([...link.querySelectorAll("mark")].map(mark => mark.textContent)).toEqual(["A+[1]", "a+[1]"]);
+});
+
+it("复制中关闭菜单仍有状态提示，结束后恢复真实设计图数量", () => {
+  const props = {
+    project: { ...project, assetCount: 3 }, index: 0, onRename: vi.fn(), onDelete: vi.fn(),
+    onArchive: vi.fn(), onDuplicate: vi.fn(), onRestore: vi.fn(),
+  };
+  const view = render(<ProjectCard {...props} duplicating />);
+  expect(screen.getByRole("status").textContent).toBe("正在创建副本…");
+  view.rerender(<ProjectCard {...props} duplicating={false} />);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByText("3 张设计图")).toBeTruthy();
+});
+
+it("重命名完成时不抢走已离开卡片的焦点", async () => {
+  const save = Promise.withResolvers<undefined>();
+  const input = setup(vi.fn(async () => { await save.promise; }));
+  fireEvent.change(input, { target: { value: "新季设计项目" } });
+  fireEvent.submit(input.closest("form") as HTMLFormElement);
+  render(<input aria-label="搜索项目" />);
+  const search = screen.getByRole("textbox", { name: "搜索项目" });
+  search.focus();
+  await act(async () => save.resolve(undefined));
+  expect(document.activeElement).toBe(search);
+});
+
+it("编辑时间不可解析时保留项目与原始内容，不让一条异常记录阻断整个项目库", () => {
+  render(<ProjectCard project={{ ...project, updatedAt: "date-unavailable" }} index={0} duplicating={false}
+    onRename={vi.fn()} onDelete={vi.fn()} onArchive={vi.fn()} onDuplicate={vi.fn()} onRestore={vi.fn()} />);
+  expect(screen.getByText("日期未知")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "打开项目 原有设计项目" }).getAttribute("href")).toBe("/rename-test");
+});

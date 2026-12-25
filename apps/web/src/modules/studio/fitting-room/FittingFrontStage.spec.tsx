@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FittingFrontStage } from "./FittingFrontStage";
+import { FittingFrontStage, FittingPins } from "./FittingFrontStage";
 
 const model = { id: "studio", name: "工作室模特", url: "/model.webp", thumbnailUrl: "/thumb.webp" };
 const asset = { assetId: "look", url: "/look.webp" };
@@ -20,6 +20,22 @@ beforeEach(() => {
   });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("只有显示单品标记时才监听画面尺寸，切换参考图后释放监听", () => {
+  const observe = vi.fn(), disconnect = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    observe = observe;
+    disconnect = disconnect;
+  });
+  const props = { width: 400, height: 600, pins, onPick: vi.fn() };
+  const view = render(<FittingPins {...props} pins={[]} show />);
+  expect(observe).not.toHaveBeenCalled();
+  view.rerender(<FittingPins {...props} show />);
+  expect(observe).toHaveBeenCalledOnce();
+  view.rerender(<FittingPins {...props} show={false} />);
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("group", { name: "查看穿着单品" })).toBeNull();
+});
 
 it("读取既有结果直接显示成图，切换参考图不显示成衣编号", async () => {
   const view = render(<FittingFrontStage {...base} run={done} front={asset} />);

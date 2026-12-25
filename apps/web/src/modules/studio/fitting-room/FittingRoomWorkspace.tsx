@@ -33,6 +33,23 @@ const baseline = JSON.stringify(storedFittingDraft(emptyFittingDraft));
 const isOrbitPending = (status?: string) => FITTING_ROOM_ORBIT_ACTIVE.some(active => active === status);
 const isFitting = (front?: FittingFrontView | null) => front?.status === "queued" || front?.status === "running";
 
+function GarmentTile({ revision, selected, disabled, onPick }: {
+  revision: WardrobeRevisionView;
+  selected?: boolean;
+  disabled: boolean;
+  onPick: (revision: WardrobeRevisionView) => void;
+}) {
+  return (
+    <button type="button" className={styles.tile} disabled={disabled} aria-pressed={selected}
+      aria-label={revision.name} onClick={() => onPick(revision)}>
+      <span className={styles.tileImage}>
+        <ImagePreview src={revision.url} alt="" retryable={false} revealOnLoad={false} />
+      </span>
+      <span>{revision.name}</span>
+    </button>
+  );
+}
+
 interface FittingRoomWorkspaceProps {
   accountId: string;
   projectId: string;
@@ -89,6 +106,7 @@ function FittingRoomEditor({
   // Each button commits a discrete choice. Persist it even if the very next action is refresh.
   useEffect(() => { if (ready) void checkpoint(stored, baseline); }, [ready, checkpoint, stored]);
   const [tab, setTab] = useState<Tab>("outfit");
+  const railBody = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [picker, setPicker] = useState<Picker | null>(initialSource ? { usage: initialUsage, initial: initialSource } : null);
   const [layering, setLayering] = useState<{ item: WardrobeRevisionView; replace: string[] } | null>(null);
@@ -104,8 +122,16 @@ function FittingRoomEditor({
   useEffect(() => () => upload.current?.abort(), []);
 
   const canEdit = Boolean(room?.canEdit && parentCanEdit && recovery.ready);
-  const catalog = room?.items ?? [];
-  const revisions = new Map(catalog.flatMap(item => item.revisions).map(item => [item.id, item]));
+  const catalog = useMemo(() => room?.items ?? [], [room?.items]);
+  const visibleItems = useMemo(() => {
+    if (tab !== "closet" || filter === "sets") return [];
+    return filter === "all" ? catalog : catalog.filter(item => categoryGroup(item.currentRevision.category) === filter);
+  }, [catalog, filter, tab]);
+  const revisions = useMemo(() => {
+    const index = new Map<string, WardrobeRevisionView>();
+    for (const item of catalog) for (const revision of item.revisions) index.set(revision.id, revision);
+    return index;
+  }, [catalog]);
   const selected = draft.items.flatMap((entry, index) => {
     const revision = revisions.get(entry.revisionId);
     return revision ? [{ entry, revision, index }] : [];
@@ -194,12 +220,17 @@ function FittingRoomEditor({
     setPicker(null);
     if (initialSource) onCloseSource();
   }
+  function openTab(next: Tab) {
+    if (railBody.current) railBody.current.scrollTop = 0;
+    document.getElementById(`${tabsId}-tab-${next}`)?.focus({ preventScroll: true });
+    setTab(next);
+  }
   function openCategory(id: string) {
     const revision = revisions.get(id);
     if (!revision) return;
     setView(null);
     setFilter(categoryGroup(revision.category));
-    setTab("closet");
+    openTab("closet");
   }
   function updateItems(items: FittingDraft["items"], keepLayering = draft.layeringConfirmed) {
     setView(null);
@@ -238,7 +269,7 @@ function FittingRoomEditor({
     setDraft(current => ({ ...current, name: outfit.name, outfit: { id: outfit.id, version: outfit.version },
       layeringConfirmed: outfit.currentSnapshot.layeringConfirmed,
       items, tryOnId: fittingSelection(items) === fittingSelection(current.items) ? current.tryOnId : undefined }));
-    setTab("outfit");
+    openTab("outfit");
   }
   function addSource(source: FittingProjectImage, name: string, category: WardrobeCategory, region?: CropRegion) {
     return exclusive("add", async () => {
@@ -425,24 +456,46 @@ function FittingRoomEditor({
               reset={() => setDraft(current => ({ ...current, grade: "daylight", framing: "full" }))} />}
         <FittingFilterControls grade={draft.grade} image={asset?.url ?? model?.url}
           onGrade={grade => setDraft(current => ({ ...current, grade }))} />
-        {boundModel.isError && !model ? <div className={styles.imageError} role="alert">此模特已不可用。
-          <button type="button" onClick={() => report(chooseModel({ kind: "default" }))}>使用默认模特</button></div> : null}
+        {boundModel.isError && !model ? <div className={styles.imageError} role="alert">
+          暂时无法读取这位模特。
+          <button type="button" disabled={boundModel.isFetching || Boolean(busy)}
+            onClick={() => void boundModel.refetch()}>重新读取</button>
+          {canEdit && <button type="button" disabled={Boolean(busy)}
+            onClick={() => report(chooseModel({ kind: "default" }))}>使用默认模特</button>}
+        </div> : null}
       </section>
-      <aside className={styles.rail}>
+      <aside className={styles.rail} aria-label="搭配与试穿">
         <div className={styles.catalogPanel}>
-        <Tabs id={tabsId} label="试衣间选项" value={tab} options={tabs} onChange={setTab} className={styles.tabs} />
-        <div className={styles.railBody}>
+        <Tabs id={tabsId} label="试衣间选项" value={tab} options={tabs} onChange={openTab} className={styles.tabs} />
+        <div ref={railBody} className={styles.railBody}>
           <TabPanel tabsId={tabsId} value="outfit" activeValue={tab}>
-            {!draft.items.length ? <div className={styles.empty}>
+            {model && <button type="button" className={styles.outfitModel} onClick={() => openTab("models")}>
+              <span className={styles.modelPortrait}>
+                <ImagePreview src={model.thumbnailUrl} alt="" retryable={false} revealOnLoad={false} />
+              </span>
+              <span><small>试衣模特</small><strong>{model.name}</strong></span>
+              <span>{canEdit ? "更换" : "查看"}<FittingIcon name="down" size={15} /></span>
+            </button>}
+            {!draft.items.length && (catalog.length ? <>
+              <div className={styles.quickHeading}>
+                <h3>还没有选中单品</h3>
+                <button type="button" onClick={() => { setFilter("all"); openTab("closet"); }}>
+                  打开项目衣橱<FittingIcon name="down" size={15} />
+                </button>
+              </div>
+              <div className={styles.closetGrid} role="group" aria-label="从项目衣橱快速搭配">
+                {catalog.slice(0, 3).map(item => <GarmentTile key={item.id} revision={item.currentRevision}
+                  disabled={!canEdit} onPick={revision => { openTab("outfit"); pickItem(revision); }} />)}
+              </div>
+            </> : <div className={styles.empty}>
               <span className={styles.emptyMark}><FittingIcon name="hanger" size={34} /></span>
               <h3>还没有选中单品</h3>
-              {!catalog.length && canEdit ? <p className={styles.muted}>从项目中选图，或上传单品照片。</p> : null}
-              {catalog.length > 0 ? <Button variant="ghost" onClick={() => setTab("closet")}>打开项目衣橱</Button> : null}
-            </div> : null}
+              {canEdit && <p className={styles.muted}>从项目中选图，或上传单品照片。</p>}
+            </div>)}
             {selected.map(({ entry, revision, index }) => <article className={styles.line} key={entry.revisionId}>
               <button type="button" className={styles.lineButton} onClick={() => openCategory(revision.id)}
                 aria-label={"更换 " + revision.name}>
-                <ImagePreview src={revision.url} alt="" revealOnLoad={false} />
+                <ImagePreview src={revision.url} alt="" retryable={false} revealOnLoad={false} />
                 <div><span>{String(index + 1).padStart(2, "0")} / {fittingCategories[revision.category]}</span><strong>{revision.name}</strong></div>
               </button>
               {canEdit ? <Menu label={"调整 " + revision.name} tooltip trigger={<span aria-hidden="true">···</span>}>
@@ -451,10 +504,13 @@ function FittingRoomEditor({
                 <Button onClick={() => updateItems(draft.items.filter(item => item.revisionId !== revision.id))}>移除单品</Button>
               </Menu> : null}
             </article>)}
-            {draft.items.length !== selected.length ? <Notice action={<Button onClick={() => updateItems(selected.map(item => item.entry))}>移除已失效单品</Button>}>
+            {draft.items.length !== selected.length ? <Notice action={canEdit && <Button onClick={() => updateItems(selected.map(item => item.entry))}>移除已失效单品</Button>}>
               有单品已不可用，请核对搭配。
             </Notice> : null}
             {selected.length ? <div className={styles.outfitActions}>
+              <Button variant="ghost" onClick={() => { setFilter("all"); openTab("closet"); }}>
+                <FittingIcon name="add" size={15} />打开项目衣橱
+              </Button>
               <Button variant="ghost" disabled={!canEdit || Boolean(busy) || !fullSelection}
                 onClick={() => { setNotice(null); setSaveAsNew(false); setSetName(draft.name); }}>保存套装</Button>
               {asset && front ? <Button variant="ghost" disabled={!canEdit || Boolean(busy) || !room.capabilities.front}
@@ -462,11 +518,13 @@ function FittingRoomEditor({
             </div> : null}
           </TabPanel>
           <TabPanel tabsId={tabsId} value="closet" activeValue={tab}>
-            <FittingCategoryBar value={filter} total={catalog.length} onChange={setFilter} />
+            <FittingCategoryBar value={filter} total={filter === "sets" ? room.outfits.length : visibleItems.length} onChange={setFilter} />
             <div className={styles.closetTools}>
               <button className={styles.setsToggle} type="button" aria-pressed={filter === "sets"}
                 onClick={() => setFilter(filter === "sets" ? "all" : "sets")}>已存套装 <span>{room.outfits.length}</span></button>
-              <Button variant="ghost" onClick={openAdd} disabled={!canEdit || Boolean(busy)}>添加单品</Button>
+              <Button variant="ghost" onClick={openAdd} disabled={!canEdit || Boolean(busy)}>
+                <FittingIcon name="add" size={15} />添加单品
+              </Button>
             </div>
             {filter === "sets" ? <div className={styles.sets}>
               {room.outfits.length ? room.outfits.map(outfit => <button type="button" key={outfit.id} className={styles.set}
@@ -474,16 +532,9 @@ function FittingRoomEditor({
                 <strong>{outfit.name}</strong><span>{outfit.currentSnapshot.items.length} 件</span>
               </button>) : <p className={styles.muted}>还没有保存的套装。</p>}
             </div> : <div className={styles.closetGrid}>
-              {catalog.filter(item => filter === "all" || categoryGroup(item.currentRevision.category) === filter).map(item => {
-                const revision = item.currentRevision;
-                return <button type="button" className={styles.tile} key={item.id} disabled={!canEdit}
-                  onClick={() => pickItem(revision)} aria-pressed={draft.items.some(entry => entry.revisionId === revision.id)}>
-                  <div className={styles.tileImage}><ImagePreview src={revision.url} alt="" revealOnLoad={false} /></div>
-                  <span>{revision.name}</span>
-                </button>;
-              })}
-              {catalog.every(item => filter !== "all" && categoryGroup(item.currentRevision.category) !== filter)
-                ? <p className={styles.muted}>{filter === "all" ? "衣橱还没有单品" : "该品类暂无单品"}</p> : null}
+              {visibleItems.map(item => <GarmentTile key={item.id} revision={item.currentRevision} disabled={!canEdit}
+                selected={draft.items.some(entry => entry.revisionId === item.currentRevision.id)} onPick={pickItem} />)}
+              {!visibleItems.length && <p className={styles.muted}>{filter === "all" ? "衣橱还没有单品" : "该品类暂无单品"}</p>}
             </div>}
           </TabPanel>
           <TabPanel tabsId={tabsId} value="models" activeValue={tab}>
@@ -498,26 +549,34 @@ function FittingRoomEditor({
         </div>
         </div>
         <div className={styles.actions}>
-          {notice && setName === null ? <Notice tone={notice.error ? "error" : "success"}>{notice.text}</Notice> : null}
-          {frontLookup.isError && fullSelection ? <Notice tone="error" action={<Button onClick={() => void frontLookup.refetch()}>重试读取</Button>}>
-            {userFacingError(frontLookup.error, "试穿状态暂未读取。")}
-          </Notice> : null}
-          {failedFront ? <p className={styles.taskIssue} role="alert">{front.error ?? "正面试穿尚未完成，请重试。"}</p> : null}
-          {orbit?.error && !inOrbit ? <p className={styles.taskIssue} role="alert">{orbit.error}</p> : null}
-          {unavailable && fullSelection ? <p className={styles.muted}>
-            {asset ? "360° 展示暂不可用。" : "正面试穿暂不可用。"}
-          </p> : null}
-          {status && <div className={styles.resultRow}>
-            <span className={styles.status} role="status">{status}</span>
-            {asset && !inOrbit && <button type="button" className={styles.compare} aria-pressed={showReference}
-              onClick={() => setView(showReference ? null : { kind: "reference", id: asset.assetId })}>
-              对比模特参考图
-            </button>}
-          </div>}
-          {savedTryOn && !readyOrbitId && draft.tryOnId !== savedTryOn.tryOnId ? <button type="button"
-            className={styles.compare} disabled={Boolean(busy)} onClick={openSavedTryOn}>
-            查看已有 360° 展示
-          </button> : null}
+          <div className={styles.actionDetails}>
+            {notice && setName === null ? <Notice tone={notice.error ? "error" : "success"} onClose={() => setNotice(null)}>{notice.text}</Notice> : null}
+            {fullSelection && !status && !failedFront && !frontLookup.isError && model && !unavailable && (
+              <div className={styles.selectionSummary} role="status">
+                <span>{model.name}</span>
+                <span>已选 {selected.length} 件单品</span>
+              </div>
+            )}
+            {frontLookup.isError && fullSelection ? <Notice tone="error" action={<Button onClick={() => void frontLookup.refetch()}>重试读取</Button>}>
+              {userFacingError(frontLookup.error, "试穿状态暂未读取。")}
+            </Notice> : null}
+            {failedFront ? <p className={styles.taskIssue} role="alert">{front.error ?? "正面试穿尚未完成，请重试。"}</p> : null}
+            {orbit?.error && !inOrbit ? <p className={styles.taskIssue} role="alert">{orbit.error}</p> : null}
+            {unavailable && fullSelection ? <p className={styles.muted}>
+              {asset ? "360° 展示暂不可用。" : "正面试穿暂不可用。"}
+            </p> : null}
+            {status && <div className={styles.resultRow}>
+              <span className={styles.status} role="status">{status}</span>
+              {asset && !inOrbit && <button type="button" className={styles.compare} aria-pressed={showReference}
+                onClick={() => setView(showReference ? null : { kind: "reference", id: asset.assetId })}>
+                对比模特参考图
+              </button>}
+            </div>}
+            {savedTryOn && !readyOrbitId && draft.tryOnId !== savedTryOn.tryOnId ? <button type="button"
+              className={styles.compare} disabled={Boolean(busy)} onClick={openSavedTryOn}>
+              查看已有 360° 展示
+            </button> : null}
+          </div>
           <Button variant="primary" className={styles.primary} onClick={mainAction}
             disabled={inOrbit || orbit?.status === "ready" && !isFitting(front) ? false
               : !canEdit || Boolean(busy) || Boolean(draft.items.length && (

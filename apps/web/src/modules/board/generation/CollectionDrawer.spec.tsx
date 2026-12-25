@@ -154,6 +154,45 @@ const lookSummary = (...looks: CollectionLook[]) => ({ looks, referenceLabel: "�
 const lookProps = { collectionId: "series", embedded: true, initialTab: "looks" as const, onClose: vi.fn() };
 const retryAnalysis = vi.mocked(retryCollectionLookAnalysis);
 
+it("设计方向与系列扩展共用一份核心款和当前色板，切换不重复请求或提交资料", async () => {
+  const initialDetail = {
+    ...detailWith({ palette: [{ hex: "#31536c", name: "雾蓝" }, { hex: "#ece0d0", name: "米色" }] }),
+    hero: { assetId: "hero", url: "/coat.png", thumbnailUrl: "/coat-thumb.png" },
+  };
+  render(<CollectionDrawer collectionId="series" embedded initialDetail={initialDetail} onClose={vi.fn()} />);
+  const reference = await screen.findByRole("region", { name: "系列参考" });
+  const hero = within(reference).getByRole("img", { name: "系列核心款" });
+  expect(hero.getAttribute("src")).toBe("/coat-thumb.png");
+  const colors = within(reference).getByRole("list", { name: "系列用色" });
+  expect(within(colors).getAllByRole("listitem").map(item => item.getAttribute("aria-label"))).toEqual([
+    "雾蓝 #31536C", "米色 #ECE0D0",
+  ]);
+  fireEvent.click(screen.getByRole("tab", { name: "系列扩展" }));
+  await screen.findByRole("heading", { name: "还没有扩展款" });
+  expect(within(reference).getByRole("img", { name: "系列核心款" })).toBe(hero);
+  expect(within(reference).queryByRole("heading", { name: "核心款类型" })).toBeNull();
+  expect(screen.getByRole("list", { name: "系列用色" })).toBe(colors);
+  fireEvent.click(screen.getByRole("tab", { name: "设计方向" }));
+  expect(within(reference).getByRole("heading", { name: "核心款类型" })).toBeTruthy();
+  expect(fetchCollection).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("核心款加载失败可就地重试，只读系列的空态不引导用户发起生成", async () => {
+  const initialDetail = {
+    ...detailWith({}),
+    hero: { assetId: "hero", url: "/coat.png", thumbnailUrl: null },
+  };
+  render(<CollectionDrawer {...lookProps} canEdit={false} initialDetail={initialDetail} />);
+  const hero = await screen.findByRole("img", { name: "系列核心款" });
+  fireEvent.error(hero);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "重试预览" })));
+  expect(screen.getByRole("img", { name: "系列核心款" }).getAttribute("src")).toBe("/coat.png");
+  expect(await screen.findByText(/当前系列为只读/)).toBeTruthy();
+  expect(screen.queryByText(/选择服装类型后点击/)).toBeNull();
+  expect(createCollectionLook).not.toHaveBeenCalled();
+});
+
 it("原款重新分析只提交一次，旧摘要不能撤销已受理的状态，最终更新分数", async () => {
   vi.useFakeTimers();
   const pending = { ...failedLook, analysisStatus: "pending" as const, analysisUpdatedAt: version2 };

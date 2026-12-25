@@ -103,6 +103,41 @@ it("Tab accepts a choice, Escape only dismisses suggestions, and empty matches c
   expect(send).toHaveBeenCalledOnce();
 });
 
+it("保留 Shift 选择和换行，候选为空时带修饰键的 Enter 不误发", () => {
+  const { input, fill, send, add } = setup();
+  fill("@候");
+  expect(fireEvent.keyDown(input, { key: "ArrowDown", shiftKey: true })).toBe(true);
+  expect(screen.getByRole("option", { selected: true }).textContent).toBe("候选 A");
+  expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(true);
+  fill("@没有匹配");
+  for (const modifier of ["ctrlKey", "metaKey", "altKey"]) {
+    expect(fireEvent.keyDown(input, { key: "Enter", [modifier]: true })).toBe(false);
+  }
+  expect(send).not.toHaveBeenCalled();
+  expect(add).not.toHaveBeenCalled();
+});
+
+it("普通输入不整理候选，打开后只显示前六项且仍能搜索后续素材", () => {
+  const title = vi.fn((index: number) => `风衣 ${index}`);
+  const candidates = Array.from({ length: 10 }, (_, index) => ({
+    id: String(index),
+    kind: "asset",
+    get title() { return title(index); },
+  }));
+  const { input, fill, add } = setup({ candidates });
+  fill("选择一件外套");
+  expect(title).not.toHaveBeenCalled();
+  fill("@");
+  expect(screen.getAllByRole("option")).toHaveLength(6);
+  title.mockClear();
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  expect(screen.getByRole("option", { selected: true }).textContent).toBe("风衣 5");
+  expect(title).not.toHaveBeenCalled();
+  fill("@风衣 9");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(add).toHaveBeenCalledWith("9");
+});
+
 it("lets IME candidate confirmation finish before reference selection or sending", () => {
   const { input, fill, send, add } = setup();
   fill("@");
@@ -133,6 +168,25 @@ it("keeps the draft when the reference limit rejects a choice or insertion excee
   expect(limited.input.value).toBe("@候");
   expect(screen.getByRole("alert").textContent).toContain("超出输入长度");
   expect(limited.add).not.toHaveBeenCalled();
+});
+
+it("超长提示跟随失败的候选，不影响改选较短的名称", () => {
+  const { input, fill, add, send } = setup({
+    maxLength: 4,
+    candidates: [
+      { id: "long", title: "通勤风衣", kind: "asset" },
+      { id: "short", title: "裙", kind: "asset" },
+    ],
+  });
+  fill("@");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.getByRole("alert")).toBeTruthy();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input.value).toBe("@裙 ");
+  expect(add).toHaveBeenCalledWith("short");
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("preserves explicit identity when titles are duplicated and pointer focus moves into the list", () => {

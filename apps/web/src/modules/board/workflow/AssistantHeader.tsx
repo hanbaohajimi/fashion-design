@@ -1,23 +1,86 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { memo, type ReactNode, type Ref } from "react";
 import { Menu } from "../../../components/ui";
 import { useAssistantWindow } from "../../../components/AssistantWindow";
+import type { WorkflowConversationSummary } from "../agent/agent-api";
 import { AssistantIconButton } from "./AssistantIconButton";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import styles from "./assistant-redesign.module.css";
 
+// Keep the paged menu and its search index out of the draft/stream render path.
+export const AssistantHistoryMenu = memo(function AssistantHistoryMenu({
+  conversations,
+  currentId,
+  busy,
+  hasMore,
+  pageLoading,
+  pageError,
+  onLoad,
+  onSelect,
+}: {
+  conversations: readonly WorkflowConversationSummary[];
+  currentId: string;
+  busy: boolean;
+  hasMore: boolean;
+  pageLoading: boolean;
+  pageError: string | null;
+  onLoad: () => void;
+  onSelect: (id: string) => void;
+}) {
+  const title = conversations.find((item) => item.id === currentId)?.title || "新对话";
+  return (
+    <Menu
+      label="历史对话"
+      searchPlaceholder="搜索历史对话"
+      disabled={busy}
+      className={styles.historyMenu}
+      align="start"
+      trigger={
+        <>
+          <span title={title}>{title}</span>
+          <WorkspaceIcon name="chevron" />
+        </>
+      }
+    >
+      {conversations.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          data-conversation-id={item.id}
+          className={styles.historyItem}
+          aria-current={item.id === currentId ? "true" : undefined}
+          onClick={() => onSelect(item.id)}
+        >
+          <WorkspaceIcon name="comment" />
+          <span title={item.title}>{item.title || "未命名对话"}</span>
+          {item.id === currentId ? <WorkspaceIcon name="check" /> : null}
+        </button>
+      ))}
+      <p className={styles.menuHint}>
+        {conversations.length ? `已载入 ${conversations.length} 条对话` : "发送第一条需求，开始新的对话。"}
+      </p>
+      {hasMore || pageError ? (
+        <button data-menu-keep-open type="button" disabled={pageLoading} onClick={onLoad}>
+          {pageLoading ? "正在读取…" : pageError ? "重试读取对话" : "读取更早对话"}
+        </button>
+      ) : null}
+      {pageError ? <p role="alert" className={styles.menuHint}>{pageError}</p> : null}
+    </Menu>
+  );
+});
+
 export function AssistantHeader({
-  title,
   busy,
   onNew,
   history,
+  settingsRef,
   children,
 }: {
-  title: string;
   busy: boolean;
   onNew: () => void;
   history: ReactNode;
+  settingsRef: Ref<HTMLElement>;
   children: ReactNode;
 }) {
   const window = useAssistantWindow();
@@ -33,20 +96,7 @@ export function AssistantHeader({
           : undefined
       }
     >
-      <Menu
-        label="历史对话"
-        disabled={busy}
-        className={styles.historyMenu}
-        align="start"
-        trigger={
-          <>
-            <span>{title}</span>
-            <WorkspaceIcon name="chevron" />
-          </>
-        }
-      >
-        {history}
-      </Menu>
+      {history}
       <div className={styles.headerActions}>
         <AssistantIconButton
           label="新建对话"
@@ -72,6 +122,7 @@ export function AssistantHeader({
         ) : null}
         <Menu
           label="助手设置"
+          triggerRef={settingsRef}
           tooltip="更多助手操作"
           className={styles.iconMenu}
           trigger={<WorkspaceIcon name="more" />}

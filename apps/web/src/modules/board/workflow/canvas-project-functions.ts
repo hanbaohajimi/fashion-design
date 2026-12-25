@@ -14,7 +14,7 @@ export const canvasProjectFunctions: readonly CanvasProjectFunction[] = [
   {
     id: "project-fitting-room",
     title: "试衣间",
-    description: "打开独立试衣间，搭配单品并查看 360° 展示",
+    description: "搭配单品，查看试穿效果",
     category: "项目资料",
     icon: "fitting-room",
   },
@@ -47,7 +47,7 @@ export const canvasProjectFunctions: readonly CanvasProjectFunction[] = [
   {
     id: "canvas-freehand",
     title: "自由手绘",
-    description: "在白板上直接画线，调整画笔颜色和粗细",
+    description: "在画布上画线，调整颜色和粗细",
     category: "画布管理",
   },
   {

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -16,6 +17,7 @@ import { BoardProjectContext } from "../board-context";
 import {
   Button,
   Dialog,
+  ImagePreview,
   Input,
   Notice,
   Select,
@@ -37,13 +39,14 @@ import type {
   CollectionLook,
   CollectionLookSummary,
   GarmentType,
+  PaletteColor,
 } from "./collection-types";
 import { GARMENT_TYPE_OPTIONS } from "./collection-types";
 import { DNACard } from "./DNACard";
 import { useCollectionDnaEditor, type DnaSaveState } from "./use-collection-dna-editor";
 import { DnaConflictReview } from "./DnaConflictReview";
 import { ImageColorSampler } from "../../palette/ImageColorSampler";
-import { PALETTE_LIMIT } from "../../palette/color-exploration";
+import { colorForeground, PALETTE_LIMIT } from "../../palette/color-exploration";
 import { ExportModal } from "./ExportModal";
 import styles from "./collection-workbench.module.css";
 import { LookGrid } from "./LookGrid";
@@ -108,7 +111,6 @@ function CollectionDrawerContent({
   const [exportOpen, setExportOpen] = useState(false);
   const [sampling, setSampling] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  const [failedHeroUrl, setFailedHeroUrl] = useState("");
   const tabsId = useId();
   const exportTriggerRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
@@ -263,6 +265,7 @@ function CollectionDrawerContent({
   const heroImageUrl = collection
     ? (collection.hero.thumbnailUrl ?? collection.hero.url)
     : "";
+  const directionSaveState = sourceError ? "error" : sourceSaving && saveState === "saved" ? "saving" : saveState;
 
   const saveSourceGarmentType = async (
     sourceGarmentType: GarmentType | null,
@@ -319,36 +322,16 @@ function CollectionDrawerContent({
       onClose={() => void closeAfterSave()}
     >
       <div className={styles.collectionContents} hidden={exportOpen}>
-        <div className={styles.collectionNavigation}>
-          <header className={styles.collectionHeader}>
-            <div className={styles.collectionIdentity}>
-              {collection ? <CollectionTitle key={String(canEdit)} id={collectionId} projectId={collection.projectId}
-                name={collection.name} canEdit={canEdit} onName={receiveName}>
-                {canEdit && tab === "dna" && <SaveIndicator state={saveState} />}
-              </CollectionTitle> : <h3>系列资料</h3>}
-            </div>
-            <div className={styles.collectionActions}>
-              <Button
-                disabled={!collection}
-                variant="ghost"
-                onClick={() => setExportOpen(true)}
-                ref={exportTriggerRef}
-                type="button"
-              >
-                <WorkspaceIcon name="download" />导出 PDF
-              </Button>
-              <Button
-                aria-label={embedded ? "切换系列" : "关闭系列工作台"}
-                onClick={() => void closeAfterSave()}
-                type="button"
-              >
-                {embedded ? "切换系列" : "关闭"}
-              </Button>
-            </div>
-          </header>
-
+        <header className={styles.collectionNavigation}>
+          <div className={styles.collectionIdentity}>
+            {collection ? <CollectionTitle key={String(canEdit)} id={collectionId} projectId={collection.projectId}
+              name={collection.name} canEdit={canEdit} onName={receiveName}>
+              {canEdit && tab === "dna" && <SaveIndicator state={directionSaveState} />}
+            </CollectionTitle> : <h3>系列资料</h3>}
+          </div>
           {collection ? (
             <Tabs<CollectionTab>
+              animated
               id={tabsId}
               label="系列工作区"
               className={styles.collectionTabs}
@@ -360,7 +343,25 @@ function CollectionDrawerContent({
               ]}
             />
           ) : null}
-        </div>
+          <div className={styles.collectionActions}>
+            <Button
+              disabled={!collection}
+              variant="ghost"
+              onClick={() => setExportOpen(true)}
+              ref={exportTriggerRef}
+              type="button"
+            >
+              <WorkspaceIcon name="download" />导出 PDF
+            </Button>
+            <Button
+              aria-label={embedded ? "切换系列" : "关闭系列工作台"}
+              onClick={() => void closeAfterSave()}
+              type="button"
+            >
+              {embedded ? "切换系列" : "关闭"}
+            </Button>
+          </div>
+        </header>
 
         {!collection && !collectionError ? (
           <Skeleton
@@ -416,22 +417,11 @@ function CollectionDrawerContent({
                     : "自动提取未完成，当前已保存资料可继续使用。"}
               </Notice>
             )}
-            <TabPanel
-              tabsId={tabsId}
-              value="dna"
-              activeValue={tab}
-              keepMounted
-              className={styles.collectionDirection}
-            >
-              <section className={styles.collectionHero}>
+            <div className={styles.collectionDirection}>
+              <section className={styles.collectionHero} aria-label="系列参考">
                 <figure>
-                  {heroImageUrl && failedHeroUrl !== heroImageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      alt="系列核心款"
-                      onError={() => setFailedHeroUrl(heroImageUrl)}
-                      src={heroImageUrl}
-                    />
+                  {heroImageUrl ? (
+                    <ImagePreview alt="系列核心款" src={heroImageUrl} />
                   ) : (
                     <div
                       aria-label="系列核心款预览暂不可用"
@@ -442,59 +432,67 @@ function CollectionDrawerContent({
                     </div>
                   )}
                 </figure>
-                <SourceGarmentTypeEditor
-                  disabled={sourceSaving || !canEdit}
-                  error={sourceError}
-                  key={`${collection.sourceGarmentType?.code ?? "unspecified"}:${collection.sourceGarmentType?.label ?? ""}`}
-                  onSave={saveSourceGarmentType}
-                  value={collection.sourceGarmentType}
-                />
+                <div className={styles.referenceDetails}>
+                  <ReferencePalette colors={draft.palette} />
+                  <div hidden={tab !== "dna"}>
+                    <SourceGarmentTypeEditor
+                      disabled={sourceSaving || !canEdit}
+                      error={sourceError}
+                      key={`${collection.sourceGarmentType?.code ?? "unspecified"}:${collection.sourceGarmentType?.label ?? ""}`}
+                      onSave={saveSourceGarmentType}
+                      value={collection.sourceGarmentType}
+                    />
+                  </div>
+                  {tab === "looks" && (
+                    <div className={styles.referenceType}>
+                      <strong>核心款</strong>
+                      <span>{collection.sourceGarmentType?.label ?? "未指定类型"}</span>
+                    </div>
+                  )}
+                </div>
               </section>
-              <div className={styles.directionEditor}>
-                {checkingExtraction ? <Notice tone="info">正在重新读取设计方向…</Notice> : extractionError && <Notice tone="error" action={<Button size="small" onClick={readExtractionAgain}>重试读取</Button>}>
-                  {extractionError}
-                </Notice>}
-                <fieldset disabled={!canEdit} className={styles.dnaFields}>
-                  <legend>设计要点</legend>
-                  {extractionStatus === "running" && <Notice tone="info">正在整理核心款的设计方向。当前已保存资料可以继续编辑。</Notice>}
-                  {extractionStatus === "manual" && <Notice tone="info">自动提取已停止，当前资料按手工编辑保存。</Notice>}
-                  {extractionStatus === "unconfirmed" && <Notice tone="warning" action={extractionRetryButton}>上次提取结果尚未确认。当前手工修改已保留。</Notice>}
-                  {extractionStatus === "failed" && <Notice tone="warning" action={extractionRetryButton}>自动提取未完成，请填写系列要点。</Notice>}
-                  <p>多个关键词可用逗号或换行分隔。</p>
-                  <DNACard
-                    dna={draft}
-                    onSampleImage={canEdit ? () => setSampling(true) : undefined}
-                    onChange={changeDna}
+              <TabPanel tabsId={tabsId} value="dna" activeValue={tab} keepMounted>
+                <div className={styles.directionEditor}>
+                  {checkingExtraction ? <Notice tone="info">正在重新读取设计方向…</Notice> : extractionError && <Notice tone="error" action={<Button size="small" onClick={readExtractionAgain}>重试读取</Button>}>
+                    {extractionError}
+                  </Notice>}
+                  <fieldset disabled={!canEdit} className={styles.dnaFields}>
+                    <legend>设计要点</legend>
+                    {extractionStatus === "running" && <Notice tone="info">正在整理核心款的设计方向。当前已保存资料可以继续编辑。</Notice>}
+                    {extractionStatus === "manual" && <Notice tone="info">自动提取已停止，当前资料按手工编辑保存。</Notice>}
+                    {extractionStatus === "unconfirmed" && <Notice tone="warning" action={extractionRetryButton}>上次提取结果尚未确认。当前手工修改已保留。</Notice>}
+                    {extractionStatus === "failed" && <Notice tone="warning" action={extractionRetryButton}>自动提取未完成，请填写系列要点。</Notice>}
+                    <p>多个关键词可用逗号或换行分隔。</p>
+                    <DNACard
+                      dna={draft}
+                      onSampleImage={canEdit ? () => setSampling(true) : undefined}
+                      onChange={changeDna}
+                    />
+                  </fieldset>
+                </div>
+              </TabPanel>
+              <TabPanel tabsId={tabsId} value="looks" activeValue={tab} keepMounted>
+                {consistency ? (
+                  <LookGrid
+                    active={active && !exportOpen && tab === "looks"}
+                    beforeGenerate={flushDna}
+                    collectionId={collectionId}
+                    projectId={collection.projectId}
+                    consistency={consistency}
+                    onRefresh={refreshConsistency}
+                    onAnalysisReceived={active && !exportOpen && tab === "looks" && looksConfirmed ? receiveLookAnalysis : undefined}
+                    sourceGarmentType={collection.sourceGarmentType}
+                    canEdit={canEdit}
+                    onSubmitted={onRecord}
                   />
-                </fieldset>
-              </div>
-            </TabPanel>
-            <TabPanel
-              tabsId={tabsId}
-              value="looks"
-              activeValue={tab}
-              keepMounted
-            >
-              {consistency ? (
-                <LookGrid
-                  active={active && !exportOpen && tab === "looks"}
-                  beforeGenerate={flushDna}
-                  collectionId={collectionId}
-                  projectId={collection.projectId}
-                  consistency={consistency}
-                  onRefresh={refreshConsistency}
-                  onAnalysisReceived={active && !exportOpen && tab === "looks" && looksConfirmed ? receiveLookAnalysis : undefined}
-                  sourceGarmentType={collection.sourceGarmentType}
-                  canEdit={canEdit}
-                  onSubmitted={onRecord}
-                />
-              ) : !consistencyError ? (
-                <Skeleton
-                  label="正在加载系列扩展款"
-                  className={styles.collectionSkeleton}
-                />
-              ) : null}
-            </TabPanel>
+                ) : !consistencyError ? (
+                  <Skeleton
+                    label="正在加载系列扩展款"
+                    className={styles.collectionSkeleton}
+                  />
+                ) : null}
+              </TabPanel>
+            </div>
           </>
         ) : null}
       </div>
@@ -530,6 +528,24 @@ function CollectionDrawerContent({
     </CollectionSurface>
   );
 }
+
+const ReferencePalette = memo(function ReferencePalette({ colors }: { readonly colors: readonly PaletteColor[] }) {
+  if (!colors.length) return null;
+  return (
+    <ol className={styles.referencePalette} aria-label="系列用色">
+      {colors.map(({ hex, name }, index) => {
+        const label = `${name || "未命名颜色"} ${hex.toUpperCase()}`;
+        return (
+          <li key={index} title={label} aria-label={label}
+            style={{ backgroundColor: hex, color: colorForeground(hex) }}>
+            <span aria-hidden="true">{name || "未命名颜色"}</span>
+            <code aria-hidden="true">{hex.toUpperCase()}</code>
+          </li>
+        );
+      })}
+    </ol>
+  );
+});
 
 function LookAnalysisReader({ collectionId, read, awaiting, error, loading, onConfirmed }: {
   readonly collectionId: string;
@@ -610,6 +626,20 @@ function SourceGarmentTypeEditor({
   const [customLabel, setCustomLabel] = useState(
     value?.code === "custom" ? value.label : "",
   );
+  const errorId = useId();
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const saveType = (nextCode: string, custom?: string) => {
+    if (disabled) return;
+    const label = custom?.trim();
+    if (nextCode === "custom") {
+      if (label && (error || value?.code !== "custom" || value.label !== label)) {
+        void onSave({ code: "custom", label }).catch(() => undefined);
+      }
+      return;
+    }
+    const option = GARMENT_TYPE_OPTIONS.find(item => item.code === nextCode);
+    if (option || !nextCode) void onSave(option ?? null).catch(() => undefined);
+  };
 
   return (
     <section className={styles.sourceGarmentEditor}>
@@ -620,20 +650,12 @@ function SourceGarmentTypeEditor({
         <label>
           <Select
             aria-label="服装类型"
+            aria-describedby={error ? errorId : undefined}
             disabled={disabled}
             onChange={(event) => {
               const nextCode = event.target.value;
               setCode(nextCode);
-              if (!nextCode) {
-                void onSave(null).catch(() => undefined);
-                return;
-              }
-              const option = GARMENT_TYPE_OPTIONS.find(
-                (item) => item.code === nextCode,
-              );
-              if (option && option.code !== "custom") {
-                void onSave(option).catch(() => undefined);
-              }
+              saveType(nextCode);
             }}
             value={code}
           >
@@ -649,13 +671,11 @@ function SourceGarmentTypeEditor({
           <label>
             <Input
               aria-label="自定义类型"
+              aria-describedby={error ? errorId : undefined}
               disabled={disabled}
               maxLength={64}
-              onBlur={() => {
-                const label = customLabel.trim();
-                if (label) {
-                  void onSave({ code: "custom", label }).catch(() => undefined);
-                }
+              onBlur={event => {
+                if (!retryButton.current || event.relatedTarget !== retryButton.current) saveType(code, customLabel);
               }}
               onChange={(event) => setCustomLabel(event.target.value)}
               placeholder="输入团队使用的服装类型"
@@ -664,7 +684,16 @@ function SourceGarmentTypeEditor({
           </label>
         ) : null}
       </div>
-      {error ? <p role="alert">{error}</p> : null}
+      {error && (
+        <>
+          <p id={errorId} role="alert">{error}</p>
+          <Button ref={retryButton} type="button" size="small"
+            disabled={disabled || (code === "custom" && !customLabel.trim())}
+            onClick={() => saveType(code, customLabel)}>
+            重试保存类型
+          </Button>
+        </>
+      )}
     </section>
   );
 }

@@ -365,6 +365,7 @@ function ImageWorkspace({
     if (!active || previous === mode) return;
     let selector: string | undefined;
     if (mode === "pin_comment" || mode === "erase") selector = '[aria-label="图片查看区域"]';
+    else if (mode === "inpaint" && choseTool.current) selector = '[aria-label="图片工具"] button[aria-pressed="true"]:enabled';
     else if (mode === "view" && tools.some(tool => tool.mode === previous)) selector = `button[data-image-tool="${["adjust", "orient", "resize"].includes(previous) ? "more" : previous}"]`;
     if (selector) root.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   }, [mode, active]);
@@ -1072,6 +1073,7 @@ function ImageWorkspace({
               {title}
             </button>
           ) : <span className={styles.artworkName} data-image-artwork-name>{title}</span>}
+          {size && !renameOpen ? <span className={styles.nameDimensions}>{size.width} × {size.height} px</span> : null}
           <Menu label="图片信息" tooltip align="start" className={styles.imageInfoMenu}
             trigger={<WorkspaceIcon name="chevron" />}>
             <div className={styles.currentImage}>
@@ -1084,6 +1086,9 @@ function ImageWorkspace({
           </Menu>
         </div>
         <div className={styles.topActions}>
+          {mode === "view" && !aspectRun && size && zoom !== null && zoom > fitPercent + 1 ? (
+            <span className={styles.fitHint}><kbd>F</kbd>适合窗口</span>
+          ) : null}
           {!aspectRun && !historyOpen ? <Menu label="缩放比例" itemsRole="menu" className={styles.headerMenu}
             popupClassName={styles.zoomChoices} tooltip={fitted ? "已适合窗口" : "缩放比例 · 按 F 适合窗口"}
             trigger={<>{fitted ? <WorkspaceIcon name="expand" /> : null}<span>{Math.round(zoom ?? fitPercent)}%</span><WorkspaceIcon name="chevron" /></>}>

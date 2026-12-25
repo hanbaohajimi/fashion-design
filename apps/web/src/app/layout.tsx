@@ -10,6 +10,7 @@ import { QueryProvider } from "../modules/projects/QueryProvider";
 import { CreativeContinuity } from "../modules/projects/CreativeContinuity";
 import { MotionEnvironment } from "../components/interactions/MotionEnvironment";
 import { WorkspaceShell } from "../components/WorkspaceShell";
+import { SkipLink } from "../components/SkipLink";
 import { ProjectEntryProvider } from "../modules/projects/ProjectEntryProvider";
 import { FeatureGuideProvider } from "../components/feature-guide/FeatureGuideProvider";
 import { Suspense } from "react";
@@ -58,9 +59,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
     <html lang="zh-CN" className={inter.variable}>
       <body>
         <MotionEnvironment />
-        <a className="skip-link" href="#main-content">
-          跳到主要内容
-        </a>
+        <SkipLink />
         <div className="app-root" id="main-content" tabIndex={-1}>
           <AuthProvider>
             <FeatureGuideProvider><Suspense fallback={null}><WorkspaceShell>

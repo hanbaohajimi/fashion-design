@@ -606,6 +606,11 @@
   }
 }
 
+@media (min-width: 768px) and (max-width: 1120px) {
+  :root {
+    --page-gutter: clamp(18px, 2.2vw, 24px);
+  }
+}
 @media (min-width: 1600px) {
   :root {
     --page-gutter: 48px;

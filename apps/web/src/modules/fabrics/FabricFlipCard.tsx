@@ -15,6 +15,8 @@ import {
 import { observeMotionCancellation, reducedMotion } from "../../components/interactions/motion-policy";
 import { ImagePreview } from "../../components/ui";
 import type { Fabric } from "./fabric-types";
+import { FabricSwatch } from "./FabricSwatch";
+import { readFabricDetail } from "./FabricDetailsEditor";
 import styles from "./fabric-flip-card.module.css";
 
 interface FabricFlipCardProps {
@@ -45,11 +47,13 @@ export function FabricFlipCard({
   const turn = useMotionValue(shown ? 180 : 0);
   const frontTrigger = useRef<HTMLButtonElement>(null);
   const backTrigger = useRef<HTMLButtonElement>(null);
+  const specScroller = useRef<HTMLSpanElement>(null);
   const restoreFocus = useRef(false);
   const press = useRef<{ id: number; x: number; y: number } | null>(null);
   const moved = useRef(false);
   const detailsId = useId();
   const details = fabric.details;
+  const appearance = readFabricDetail(details, "appearanceNotes");
   const specs = [
     {
       label: "成分",
@@ -135,6 +139,19 @@ export function FabricFlipCard({
     onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
       if (event.repeat && (event.key === "Enter" || event.key === " "))
         event.preventDefault();
+      if (!shown || event.defaultPrevented || event.nativeEvent.isComposing ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const panel = specScroller.current;
+      if (!panel || panel.scrollHeight <= panel.clientHeight) return;
+      const offsets: Record<string, number> = {
+        ArrowDown: 36, ArrowUp: -36, PageDown: panel.clientHeight, PageUp: -panel.clientHeight,
+      };
+      const distance = offsets[event.key];
+      if (distance === undefined) return;
+      const next = Math.min(panel.scrollHeight - panel.clientHeight, Math.max(0, panel.scrollTop + distance));
+      if (next === panel.scrollTop) return;
+      event.preventDefault();
+      panel.scrollTop = next;
     },
   };
 
@@ -197,10 +214,13 @@ export function FabricFlipCard({
             type="button"
           >
             <span className={styles.heading}>
-              <span className={styles.name}>{details?.name || "未命名面料"}</span>
-              {details?.code ? (
-                <span className={styles.code}>{details.code}</span>
-              ) : null}
+              <span className={styles.identity}>
+                <span className={styles.title}>
+                  <span className={styles.name}>{details?.name || "未命名面料"}</span>
+                  {details?.code ? <span className={styles.code}>{details.code}</span> : null}
+                </span>
+                {shown ? <FabricSwatch fabric={fabric} /> : null}
+              </span>
               <span className={styles.meta}>
                 <span className={styles.scope}>
                   {fabric.scope === "preset" ? "系统内置" : "用户上传"}
@@ -210,7 +230,7 @@ export function FabricFlipCard({
                 ) : null}
               </span>
             </span>
-            <span className={styles.specs} id={detailsId}>
+            <span className={styles.specs} id={detailsId} ref={specScroller}>
               {specs.map((spec) => (
                 <span
                   className={styles.spec}
@@ -223,7 +243,14 @@ export function FabricFlipCard({
                   </span>
                 </span>
               ))}
-              {specs.length === 0 ? <span className={styles.specEmpty}>暂无规格</span> : null}
+              {appearance ? (
+                <span className={styles.appearance}>
+                  <span className={styles.specLabel}>外观说明</span>
+                  <span>{appearance.text}</span>
+                  {appearance.source ? <small>{appearance.source}</small> : null}
+                </span>
+              ) : null}
+              {!appearance && specs.length === 0 ? <span className={styles.specEmpty}>暂无规格</span> : null}
             </span>
           </button>
           <div className={styles.actions}>

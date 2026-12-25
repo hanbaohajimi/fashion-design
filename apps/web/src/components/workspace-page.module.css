@@ -73,6 +73,16 @@
   outline-offset: 2px;
 }
 
+@media (min-width: 768px) and (max-height: 760px) {
+  .page {
+    padding-block-start: var(--space-4);
+  }
+
+  .header {
+    margin-block-end: var(--space-4);
+  }
+}
+
 @media (max-width: 767px) {
   .page {
     padding-block: var(--space-3) var(--space-8);

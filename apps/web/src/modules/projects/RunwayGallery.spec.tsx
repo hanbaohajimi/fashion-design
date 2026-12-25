@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { PublicLanding } from "./PublicLanding";
 import { RunwayGallery } from "./RunwayGallery";
 
 vi.mock("next/image", () => ({ default: () => null }));
@@ -14,7 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function gallery() {
+function gallery(withStory = false) {
   vi.useFakeTimers();
   const media = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal("matchMedia", () => media);
@@ -26,7 +27,7 @@ function gallery() {
   vi.stubGlobal("IntersectionObserver", Observer);
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1440);
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(810);
-  const { container } = render(<RunwayGallery />);
+  const { container } = render(withStory ? <PublicLanding /> : <RunwayGallery />);
   const stage = screen.getByRole("group", { name: /系列造型/ });
   Object.assign(stage, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
   const figures = Array.from(stage.querySelectorAll<HTMLElement>("[data-figure]"));
@@ -95,4 +96,75 @@ it("键盘切换和详情连换立即展示单品，退出聚焦当前造型", (
   fireEvent.keyDown(button("关闭款式单"), { key: "Escape" });
   expect(document.activeElement).toBe(button("造型 02 Dial-Up"));
   for (const animate of animations) expect(animate).not.toHaveBeenCalled();
+});
+
+it("从九宫格切换按钮可直接按方向键、Home 和 End，点击名称打开同一款", () => {
+  const { button } = gallery();
+  fireEvent.click(button("九宫格"), { detail: 0 });
+  const first = button("造型 01 Somewhere Else");
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  const fourth = button("造型 04 Low Battery");
+  expect(document.activeElement).toBe(fourth);
+  fireEvent.keyDown(fourth, { key: "End" });
+  const last = button("造型 09 Paper Maps");
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last, { key: "Home" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.click(within(fourth).getByText("Low Battery"));
+  expect(button("01 黄色冲锋衣").getAttribute("aria-pressed")).toBe("true");
+});
+
+it("造型目录支持上下循环和首尾定位，确认时才切换当前造型", () => {
+  const { click, button } = gallery();
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog", { hidden: true });
+  Object.assign(dialog, {
+    showModal() { dialog.open = true; },
+    close() { dialog.open = false; },
+  });
+  click("LOOKS");
+  const rows = within(dialog);
+  const first = rows.getByRole("button", { name: /Somewhere Else/ });
+  const last = rows.getByRole("button", { name: /Paper Maps/ });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "End" });
+  expect(document.activeElement).toBe(last);
+  expect(first.getAttribute("aria-current")).toBe("true");
+  fireEvent.click(last, { detail: 0 });
+  expect(dialog.open).toBe(false);
+  expect(document.activeElement).toBe(button("造型 09 Paper Maps"));
+});
+
+it("从手记打开第一套的衬衫，换款后返回原视图和当前造型", () => {
+  const { button, stage, click } = gallery(true);
+  const scrollIntoView = vi.fn();
+  Object.assign(stage, { scrollIntoView });
+  click("九宫格");
+  fireEvent.keyDown(button("造型 01 Somewhere Else"), { key: "End" });
+  click("查看蓝白条纹衬衫款式单");
+  expect(scrollIntoView).toHaveBeenCalledOnce();
+  expect(button("02 蓝白条纹衬衫").getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(button("关闭款式单"));
+  fireEvent.keyDown(button("关闭款式单"), { key: "ArrowRight" });
+  fireEvent.keyDown(button("关闭款式单"), { key: "Escape" });
+  expect(stage.closest("[data-lookbook]")?.getAttribute("data-view")).toBe("grid");
+  expect(document.activeElement).toBe(button("造型 02 Dial-Up"));
+});
+
+it("造型图异常时只切换一次来源，双档不可用后单品资料仍可查", () => {
+  const { click } = gallery();
+  const image = screen.getByRole("img", { name: "Somewhere Else 全身造型" });
+  expect(image.getAttribute("src")).toContain("look-01-sm.webp");
+  fireEvent.error(image);
+  expect(image.getAttribute("src")).toContain("look-01.webp");
+  expect(image.hasAttribute("srcset")).toBe(false);
+  fireEvent.error(image);
+  expect(screen.getByRole("img", { name: "Somewhere Else 全身造型暂不可用" })).toBeTruthy();
+  click("查看蓝白条纹衬衫");
+  expect(screen.getByRole("button", { name: /蓝白条纹衬衫/ }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText(/翻领和卷起的袖口/)).toBeTruthy();
 });

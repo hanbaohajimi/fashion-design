@@ -290,17 +290,20 @@ export function LookGrid({
             title={pending?.taskId ? "扩展款任务已提交" : "还没有扩展款"}
           >
             {pending?.taskId ? "完成后，款式会显示在这里。"
-              : "选择服装类型后点击“生成”，沿当前系列继续设计。"}
+              : canEdit ? "选择服装类型后点击“生成”，沿当前系列继续设计。"
+                : "当前系列为只读。生成的扩展款会显示在这里。"}
           </EmptyState>
         ) : null}
         {extensionLooks.map((look) => (
             <article key={look.assetId}>
               <figure>
-                <ImagePreview
-                  alt={look.garmentType?.label ?? "生成的服装"}
-                  src={look.thumbnailUrl ?? look.url}
-                  onRetry={onRefresh}
-                />
+                <div className={styles.lookImage}>
+                  <ImagePreview
+                    alt={look.garmentType?.label ?? "生成的服装"}
+                    src={look.thumbnailUrl ?? look.url}
+                    onRetry={onRefresh}
+                  />
+                </div>
                 <figcaption>
                   {look.garmentType?.label ?? "服装"}
                   <span className={styles.lookAnalysis} role="status">{lookAnalysisLabel(look)}</span>

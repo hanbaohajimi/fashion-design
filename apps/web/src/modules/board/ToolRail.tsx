@@ -40,6 +40,7 @@ import {
   type SketchPencilSize,
 } from "./tools/MountTool";
 import styles from "./tool-rail.module.css";
+import { navigateToolRail } from "./tool-rail-navigation";
 import { BottomToolbarIcon } from "./BottomToolbarIcon";
 import WarmTooltip, { TooltipButton } from "../../components/WarmTooltip";
 
@@ -886,6 +887,7 @@ export function ToolRail({
         className={`${styles.toolRail} ${activeSketchId ? styles.sketchToolRail : ""}`}
         data-embedded={embedded || undefined}
         data-sketch-mode={activeSketchId ? "true" : "false"}
+        onKeyDown={embedded && !activeSketchId ? navigateToolRail : undefined}
       >
         {activeSketchId ? (
           <fieldset

@@ -124,6 +124,43 @@ it("核心款类型的整份旧回执不会撤销已经确认的名称", async (
   expect(notify).toHaveBeenCalledExactlyOnceWith("a", "新系列名称");
 });
 
+it.each([
+  { code: "coat", label: "大衣" },
+  { code: "custom", label: "宽肩斗篷" },
+] as const)("核心款 $code 保存失败保留选择，重试同一类型成功后更新状态", async type => {
+  const update = vi.mocked(updateCollection)
+    .mockRejectedValueOnce(new Error("类型保存中断"))
+    .mockResolvedValueOnce({ ...first, sourceGarmentType: type });
+  render(<CollectionDrawer embedded collectionId="a" onClose={vi.fn()} />);
+  await screen.findByRole("heading", { name: "春夏原名" });
+  chooseValue("服装类型", type.code);
+  if (type.code === "custom") {
+    expect(update).not.toHaveBeenCalled();
+    const input = screen.getByRole("textbox", { name: "自定义类型" });
+    fireEvent.change(input, { target: { value: type.label } });
+    fireEvent.blur(input);
+  }
+  const retry = await screen.findByRole("button", { name: "重试保存类型" });
+  expect(screen.getByText("保存失败")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("类型保存中断");
+  expect(update).toHaveBeenCalledExactlyOnceWith("a", type);
+  if (type.code === "custom") {
+    const input = screen.getByRole("textbox", { name: "自定义类型" });
+    expect(input).toHaveProperty("value", type.label);
+    fireEvent.blur(input, { relatedTarget: retry });
+    expect(update).toHaveBeenCalledOnce();
+  }
+  fireEvent.click(retry);
+  await screen.findByText("已保存");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(update).toHaveBeenLastCalledWith("a", type);
+  if (type.code === "custom") {
+    fireEvent.blur(screen.getByRole("textbox", { name: "自定义类型" }));
+    expect(update).toHaveBeenCalledTimes(2);
+  }
+});
+
 it.each(["foreign", "missing"])("只读嵌入入口的首个系列 %s 时，可直接切回目录且不会泄露另一项目的详情", async failure => {
   const close = vi.fn();
   if (failure === "missing") vi.mocked(fetchCollection).mockRejectedValue(new CollectionApiError("系列不存在", "NOT_FOUND", 404));

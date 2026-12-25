@@ -107,3 +107,14 @@ it.each([200, 503])("快捷创建未完成时已切换到发现页，迟到的 %
   expect(screen.queryByRole("alert")).toBeNull();
   expect(result.current.creating).toBe(false);
 });
+
+it("快捷创建出现底层错误时只显示可重试的说明", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")));
+  const { result } = entry();
+  await act(() => result.current.start("fitting-room"));
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("项目创建失败，请重试。");
+  expect(alert.textContent).not.toContain("Failed to fetch");
+  expect(screen.getByRole("button", { name: "重试创建" })).toBeTruthy();
+  expect(push).not.toHaveBeenCalled();
+});

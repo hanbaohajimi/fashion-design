@@ -51,6 +51,7 @@
   border-radius: var(--radius-xl);
   background: var(--color-paper);
   box-shadow: var(--shadow-card-rest);
+  font-size: var(--text-base);
   font-weight: var(--font-semibold);
 }
 .canvasProjectMenu > summary > span:not(.projectMark) {
@@ -76,12 +77,33 @@
 .canvasProjectMenu[open] > summary > svg {
   transform: rotate(180deg);
 }
+.canvasProjectMenu > summary:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+.projectCommands[data-popup-kind="anchored"] {
+  border-radius: var(--radius-workspace-card);
+  box-shadow: var(--shadow-panel-v3);
+}
 .projectCommands [role="group"] button {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   min-height: var(--control-height-primary);
   border-radius: var(--radius-lg);
+}
+.projectCommands [role="group"] button > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.projectCommands [role="group"] button:enabled:is(:hover, :focus-visible) {
+  background: var(--color-action-subtle);
+  color: var(--color-action);
+}
+.projectCommands [role="group"] button:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
 .projectCommands [role="group"] hr {
   margin: var(--space-1) var(--space-2);
@@ -91,10 +113,12 @@
 .projectCommands .deleteCommand:enabled {
   color: var(--color-status-error);
 }
-.projectCommands .deleteCommand:enabled:hover {
+.projectCommands [role="group"] .deleteCommand:enabled:is(:hover, :focus-visible) {
+  color: var(--color-status-error);
   background: var(--color-status-error-bg);
 }
 @media (prefers-reduced-motion: no-preference) {
+  .canvasProjectMenu > summary { transition: border-color var(--t-state), box-shadow var(--t-state); }
   .canvasProjectMenu > summary > svg { transition: transform var(--t-state); }
 }
 .canvasChrome > :last-child { flex: none; }
@@ -112,8 +136,9 @@
   max-width: calc(100% - 32px);
   padding: var(--space-2) var(--space-3);
   border: var(--border-hairline) solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-workspace-card);
   background: var(--color-paper);
+  box-shadow: var(--shadow-nav-v3);
   color: var(--color-ink);
 }
 .runwayPicker > div {
@@ -121,7 +146,16 @@
   gap: var(--space-1);
   margin-inline-end: var(--space-2);
 }
-.runwayPicker > div span { font-size: var(--text-sm); }
+.runwayPicker > div span {
+  font-size: var(--text-sm);
+  color: var(--color-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.runwayPicker > div span[data-invalid] { color: var(--color-status-error); }
+.canvasSection[data-runway-picking] { container: canvas-pick / inline-size; }
+@container canvas-pick (max-width: 1150px) {
+  .runwayPicker { top: calc(68px + env(safe-area-inset-top, 0px)); }
+}
 .canvasSection[data-runway-picking] :is(
   [data-creation-node-tools],
   [data-connection-source],
@@ -698,19 +732,14 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .workspace:not([data-assistant-window="floating"]) .sidebar {
-    animation: slideInFromRight var(--motion-page-enter) var(--ease-enter) backwards;
+    /* 停靠时保留输入框、光标与分隔线的位置，避免拖动热区短暂错位。 */
+    animation: assistantDockEnter var(--duration-fast) var(--ease-enter) backwards;
   }
 }
 
-@keyframes slideInFromRight {
-  from {
-    opacity: 0;
-    transform: translateX(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+@keyframes assistantDockEnter {
+  from { opacity: .5; }
+  to { opacity: 1; }
 }
 
 /* 侧栏头部：玻璃感（仅此一处用 backdrop-filter） */

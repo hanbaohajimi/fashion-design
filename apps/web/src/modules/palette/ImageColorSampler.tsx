@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button, Dialog, DialogFooter, DialogHeading, Input, Notice, Select } from "../../components/ui";
 import { imageMimeType } from "../board/file-upload-api";
 import type { PaletteColor } from "../board/generation/collection-types";
-import { PALETTE_LIMIT } from "./color-exploration";
+import { colorForeground, PALETTE_LIMIT } from "./color-exploration";
 import styles from "./image-color-sampler.module.css";
 
 type Source = { id: string; label: string; url: string; preview?: string };
@@ -103,8 +103,9 @@ function SamplingImage({ source, samples, onPick, onPreview }: {
     <div className={styles.readout}>
       <span className={styles.loupe} data-ready={Boolean(pixel && !failed)} aria-hidden="true"><canvas ref={loupe} width={loupeSize} height={loupeSize} /></span>
       <div><span id={`${help}-pixel`} aria-live={keyboard ? "polite" : "off"} aria-atomic="true">{pixel && !failed && <><strong>{pixel.alpha ? pixel.hex : "透明像素"}</strong>
-        <small>像素 ({pixel.x + 1}, {pixel.y + 1}){pixel.alpha > 0 && pixel.alpha < 255 ? ` · 不透明度 ${Math.round(pixel.alpha / 255 * 100)}%` : ""}</small></>}</span>
-        <p id={help}>点击取色。方向键移动 1 像素，Shift 加速，Enter 取色。</p>
+        <small>像素 ({pixel.x + 1}, {pixel.y + 1})</small>
+        {pixel.alpha > 0 && pixel.alpha < 255 && <small>不透明度 {Math.round(pixel.alpha / 255 * 100)}%</small>}</>}</span>
+        <p id={help}>点击或按 Enter 取色。方向键移动 1 像素，按住 Shift 移动 10 像素。</p>
       </div>
     </div>
   </div>;
@@ -116,6 +117,7 @@ export function ImageColorSampler({ heroId, referenceFileIds, palette, locked, o
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const nameHelpId = useId();
   const [local, setLocal] = useState<Source | null>(null);
   const [sourceId, setSourceId] = useState("hero");
   const [preview, setPreview] = useState(false);
@@ -176,16 +178,23 @@ export function ImageColorSampler({ heroId, referenceFileIds, palette, locked, o
           <h3>待加入色样 <span aria-live="polite">{samples.length} / {Math.max(0, capacity)}</span></h3>
           {samples.length === 0 ? <p>点选衣身、袖口或辅料，取得第一个色样。</p> :
             <ol>{samples.map((item, index) => <li key={item.hex}>
-              <span className={styles.swatch} style={{ backgroundColor: item.hex }} aria-hidden="true" />
+              <span className={styles.swatch} style={{ backgroundColor: item.hex, color: colorForeground(item.hex) }}
+                aria-hidden="true">{index + 1}</span>
               <div><Input data-sample-name={item.hex} aria-label={`色样 ${index + 1} 名称`} maxLength={40} value={item.name}
+                aria-invalid={!item.name.trim() || undefined}
+                aria-describedby={!item.name.trim() ? `${nameHelpId}-${index}` : undefined}
                 onChange={event => setSamples(samples.map(sample => sample.hex === item.hex ? { ...sample, name: event.target.value } : sample))} />
-                <code>{item.hex}</code><small title={item.label}>{item.label}{existing.has(item.hex) ? " · 色板已有" : ""}</small></div>
+                {!item.name.trim() && <small className={styles.invalid} id={`${nameHelpId}-${index}`}>请填写色样名称</small>}
+                <code>{item.hex}</code>
+                <small title={item.label}>{item.label}</small>
+                {existing.has(item.hex) && <small className={styles.invalid}>色板已有此色</small>}
+              </div>
               <Button aria-label={`移除色样 ${index + 1}`} variant="ghost" size="small" onClick={event => {
                 if (event.detail === 0) {
                   const next = samples[index + 1] ?? samples[index - 1];
                   const target = next ? body.current?.querySelector<HTMLElement>(`[data-sample-name="${next.hex}"]`)
                     : body.current?.querySelector<HTMLElement>("button[data-sampler-image]:enabled");
-                  (target ?? body.current?.querySelector<HTMLElement>("[data-sampler-file]"))?.focus({ preventScroll: true });
+                  (target ?? body.current?.querySelector<HTMLElement>("[data-sampler-file]"))?.focus();
                 }
                 setSamples(samples.filter(sample => sample.hex !== item.hex)); setNotice("");
               }}>移除</Button>

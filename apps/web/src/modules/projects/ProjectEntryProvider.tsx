@@ -12,6 +12,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { useGuardedRouter } from "../use-guarded-router";
 import { navigateAfterSave } from "../navigation";
 import { Button } from "../../components/ui";
+import { userFacingError } from "../../components/user-facing-error";
 import { useCreateProject } from "./use-projects";
 import { isProjectCreationRejected } from "./projects-api";
 import {
@@ -127,9 +128,7 @@ function ProjectEntrySession({
     } catch (cause) {
       if (isProjectCreationRejected(cause)) clearKey();
       if (isCurrent())
-        setError(
-          cause instanceof Error ? cause.message : "项目创建失败，请重试。",
-        );
+        setError(userFacingError(cause, "项目创建失败，请重试。"));
     } finally {
       lock.current = false;
       if (alive.current) setPending(null);

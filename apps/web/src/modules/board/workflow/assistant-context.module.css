@@ -291,31 +291,23 @@
 }
 .resultIndex {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   flex: none;
-  gap: 0;
+  max-height: min(28%, 264px);
   overflow: hidden;
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--assistant-reference-surface);
+  border-bottom: var(--border-hairline) solid var(--color-divider);
+  background: var(--color-paper);
 }
 .resultIndexHeader {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3);
-  border-bottom: var(--border-hairline) solid var(--color-border);
-  background: var(--color-paper);
-}
-.resultIndexHeader > div {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
+  padding: var(--space-1) var(--space-2) 0 var(--space-4);
 }
 .resultIndexHeader strong {
   font-size: var(--text-base);
 }
-.resultIndexHeader span,
 .resultIndexItem small {
   color: var(--color-ink-secondary);
   font-size: var(--text-sm);
@@ -323,22 +315,24 @@
 }
 .resultIndexList {
   display: grid;
-  max-height: min(280px, 40dvh);
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .resultIndexItem {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
   min-height: var(--control-height-touch);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
   border: 0;
   border-bottom: var(--border-hairline) solid var(--color-divider);
   background: transparent;
   color: var(--color-ink);
   font: inherit;
+  font-variant-numeric: tabular-nums;
   text-align: left;
   cursor: pointer;
 }
@@ -349,14 +343,19 @@
 .resultIndexItem:focus-visible {
   background: var(--color-selection-bg);
 }
-.resultIndexItem > span {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
+.resultIndexItem:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
-.resultIndexItem strong,
-.resultIndexItem small {
-  overflow-wrap: anywhere;
+.resultIndexItem strong {
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
+}
+.resultIndexItem svg {
+  width: 14px;
+  height: 14px;
+  color: var(--color-ink-tertiary);
+  rotate: -90deg;
 }
 .panelClose {
   display: inline-grid;

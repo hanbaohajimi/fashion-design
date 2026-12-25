@@ -214,6 +214,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
     });
     return [...new Set(assetIds)];
   }, [sourceEditor, runwayPick, graph]);
+  const tooManyBackgrounds = runwayPick?.kind === "background" && selectedRunwayImages.length > 1;
   const finishRunwayPick = (confirmed: boolean) => {
     if (!runwayPick) return;
     if (confirmed) runwayPick.onPick(selectedRunwayImages);
@@ -945,8 +946,8 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
               <section className={styles.runwayPicker} aria-label="服装秀选图" data-runway-picker tabIndex={-1}>
                 <div>
                   <strong>选择{RUNWAY_REFERENCE_LABELS[runwayPick.kind]}图片</strong>
-                  <span role="status">
-                    {runwayPick.kind === "background" && selectedRunwayImages.length > 1
+                  <span role="status" data-invalid={tooManyBackgrounds || undefined}>
+                    {tooManyBackgrounds
                       ? "一场秀使用一张背景，请只保留一张"
                       : selectedRunwayImages.length
                         ? `已选 ${selectedRunwayImages.length} 张图片`
@@ -956,7 +957,7 @@ function WorkflowCanvasSession({ projectId }: WorkflowCanvasProps) {
                 <Button onClick={() => finishRunwayPick(false)}>取消</Button>
                 <Button
                   variant="primary"
-                  disabled={!selectedRunwayImages.length || (runwayPick.kind === "background" && selectedRunwayImages.length !== 1)}
+                  disabled={!selectedRunwayImages.length || tooManyBackgrounds}
                   onClick={() => finishRunwayPick(true)}
                 >
                   使用所选图片

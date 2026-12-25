@@ -3,6 +3,8 @@ import { StudioWorkspace } from "../../../modules/studio/StudioWorkspace";
 import { isStudioTab } from "../../../modules/studio/studio-navigation";
 import { fittingRoomHrefFromQuery, type FittingRoomSearchParams } from "../../../modules/studio/fitting-room/fitting-room-state";
 
+export const metadata = { title: "项目工作台" };
+
 export default async function StudioPage({
   params,
   searchParams,

@@ -3,10 +3,6 @@
   font-size: 14px;
 }
 .list {
-  max-height: min(168px, 26dvh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
   padding: 0;
   margin: 0;
   list-style: none;
@@ -121,8 +117,5 @@
   }
   .actions {
     max-width: 88px;
-  }
-  .list {
-    max-height: min(150px, 24dvh);
   }
 }

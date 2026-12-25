@@ -1,13 +1,14 @@
 "use client";
 import type { DragEvent as ReactDragEvent } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { Button, Dialog, IconButton, ImagePreview } from "../../components/ui";
+import { Button, Dialog, DialogHeading, ImagePreview } from "../../components/ui";
+import { PicturePreview } from "../../components/interactions/picture-preview";
+import { TooltipButton } from "../../components/WarmTooltip";
 import { FABRIC_DRAG_MIME, fabricToDragPayload } from "../board/fabric-drag";
 import {
   createFabric,
   deleteFabric,
-  normalizeFabricTags,
   parseFabricTags,
   type FabricUploadInput,
   updateFabric,
@@ -16,12 +17,14 @@ import {
 import type { Fabric } from "./fabric-types";
 import { canManageFabric } from "./fabric-filters";
 import { FabricFlipCard } from "./FabricFlipCard";
+import { FabricToolIcon } from "./FabricToolIcon";
 import compareStyles from "./fabric-comparison.module.css";
 import styles from "./fabrics.module.css";
 import { useCoutureMotion } from "../../components/motion/use-couture-motion";
 import {
   createFabricDetailsDraft,
   parseFabricDetailsDraft,
+  type FabricDetailsDraft,
   FabricDetailsEditor,
   FabricDetailsSummary,
 } from "./FabricDetailsEditor";
@@ -40,6 +43,7 @@ export function FabricUploadPanel({
 }: FabricUploadPanelProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
+  const restoreUploadFocus = useRef(false);
   const play = useCoutureMotion();
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,17 +52,17 @@ export function FabricUploadPanel({
   const [success, setSuccess] = useState<string | null>(null);
   const [tagText, setTagText] = useState("");
   const [detailsDraft, setDetailsDraft] = useState(createFabricDetailsDraft);
-  const previewUrl = useMemo(
-    () => (file ? URL.createObjectURL(file) : null),
-    [file],
-  );
-
-  useEffect(
-    () => () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    },
-    [previewUrl],
-  );
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const tagHelp = useId();
+  const tags = parseFabricTags(tagText);
+  const tagTooLong = tags.some(tag => tag.length > 30);
+  // Allocate the blob only for a mounted preview, including Strict Mode remounts.
+  const attachPreview = useCallback((image: HTMLImageElement | null) => {
+    if (!image || !file) return;
+    const url = URL.createObjectURL(file);
+    image.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
 
   const reset = (): void => {
     setError(null);
@@ -71,6 +75,7 @@ export function FabricUploadPanel({
   const chooseFile = useCallback(
     (nextFile: File | undefined): void => {
       if (!nextFile || submitting) return;
+      setSuccess(null);
       const nextError = validateFabricUpload({
         file: nextFile,
         tags: ["待填写"],
@@ -80,7 +85,7 @@ export function FabricUploadPanel({
         return;
       }
       setError(null);
-      setSuccess(null);
+      setPreviewFailed(false);
       setFile(nextFile);
     },
     [submitting],
@@ -122,7 +127,7 @@ export function FabricUploadPanel({
     const input: FabricUploadInput = {
       file,
       details: parsed.details,
-      tags: parseFabricTags(tagText),
+      tags,
     };
     const validationError = validateFabricUpload(input);
     if (validationError) {
@@ -195,6 +200,12 @@ export function FabricUploadPanel({
       {!file ? (
         <button
           className={styles.fabricUploadTrigger}
+          ref={button => {
+            if (button && restoreUploadFocus.current) {
+              restoreUploadFocus.current = false;
+              button.focus();
+            }
+          }}
           onClick={() => fileInput.current?.click()}
           type="button"
         >
@@ -202,7 +213,8 @@ export function FabricUploadPanel({
             <span aria-hidden="true">＋</span>
             添加面料
           </strong>
-          <span>{dragging ? "松开以上传" : "选择图片或拖放到这里"}</span>
+          <span>{dragging ? "松开以选择图片" : "选择图片或拖放到这里"}</span>
+          {!compact && <span>JPG、PNG、WebP、HEIC 或 HEIF，最大 50 MB</span>}
         </button>
       ) : (
         <form
@@ -213,10 +225,15 @@ export function FabricUploadPanel({
           }}
         >
           <div className={styles.fabricUploadPreview}>
-            {previewUrl ? (
+            {previewFailed ? (
+              <span className={styles.uploadFallback} role="status">
+                <strong>{file.name}</strong>
+                当前浏览器无法预览，可更换图片或继续上传。
+              </span>
+            ) : (
               // eslint-disable-next-line @next/next/no-img-element
-              <img alt="待上传面料预览" src={previewUrl} />
-            ) : null}
+              <img alt="待上传面料预览" ref={attachPreview} decoding="async" onError={() => setPreviewFailed(true)} />
+            )}
             <button
               disabled={submitting}
               onClick={() => fileInput.current?.click()}
@@ -230,6 +247,8 @@ export function FabricUploadPanel({
               <span>标签</span>
               <input
                 autoFocus
+                aria-describedby={tagHelp}
+                aria-invalid={tagTooLong || tags.length > 12 || undefined}
                 disabled={submitting}
                 onChange={(event) => setTagText(event.currentTarget.value)}
                 placeholder="例如：轻薄、垂坠、夏季（逗号分隔）"
@@ -237,8 +256,9 @@ export function FabricUploadPanel({
                 value={tagText}
               />
             </label>
-            <p className={styles.tagHelp}>
-              最多 12 个标签，每个不超过 30 个字。
+            <p className={styles.tagHelp} id={tagHelp}>
+              <span data-limit-exceeded={tagTooLong}>最多 12 个标签，每个不超过 30 个字。</span>
+              <span data-limit-exceeded={tags.length > 12}>{tags.length} / 12</span>
             </p>
             <FabricDetailsEditor
               value={detailsDraft}
@@ -247,7 +267,10 @@ export function FabricUploadPanel({
             />
           </div>
           <div className={styles.fabricUploadActions}>
-            <Button disabled={submitting} onClick={reset} type="button">
+            <Button disabled={submitting} onClick={() => {
+              restoreUploadFocus.current = true;
+              reset();
+            }} type="button">
               取消
             </Button>
             <Button variant="primary" disabled={submitting} type="submit">
@@ -268,6 +291,35 @@ export function FabricUploadPanel({
         </p>
       ) : null}
     </section>
+  );
+}
+
+function FabricArchiveImage({ fabric, label }: { fabric: Fabric; label: string }) {
+  const [ready, setReady] = useState(false);
+  const [preview, setPreview] = useState<{ origin: HTMLElement; keyboard: boolean } | null>(null);
+  return (
+    <>
+      <div className={styles.fabricDialogImage}>
+        <ImagePreview alt={label} src={fabric.mainImageUrl} onReady={() => setReady(true)} />
+        {ready && (
+          <TooltipButton type="button" className={styles.archiveZoom}
+            aria-label={`放大查看：${label}`} title="放大查看面料纹理"
+            onClick={event => setPreview({
+              origin: event.currentTarget.parentElement ?? event.currentTarget,
+              keyboard: event.detail === 0,
+            })}>
+            <span>
+              <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none"
+                stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                <circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4M6 8.5h5M8.5 6v5" />
+              </svg>
+            </span>
+          </TooltipButton>
+        )}
+      </div>
+      {preview && <PicturePreview pictures={[{ id: fabric.id, name: label, src: fabric.mainImageUrl }]}
+        sourceElement={preview.origin} keyboardOpened={preview.keyboard} onClose={() => setPreview(null)} />}
+    </>
   );
 }
 
@@ -306,14 +358,19 @@ export function FabricCard({
       ? updatedFabric
       : sourceFabric;
   const [dialogPhase, setDialogPhase] = useState<"closed" | "open" | "closing">("closed");
-  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [editTagText, setEditTagText] = useState(fabric.tags.join("、"));
-  const [editDetails, setEditDetails] = useState(() =>
-    createFabricDetailsDraft(fabric.details),
-  );
+  const [editTagText, setEditTagText] = useState("");
+  const [editDetails, setEditDetails] = useState<FabricDetailsDraft | null>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const restoreEditFocus = useRef(false);
+  useEffect(() => {
+    if (!editDetails && restoreEditFocus.current && !saving) {
+      restoreEditFocus.current = false;
+      editTrigger.current?.focus({ preventScroll: true });
+    }
+  }, [editDetails, saving]);
   const label = fabric.details?.name || fabric.tags.join("、") || "面料";
   const manageable = canManageFabric(fabric);
   const scopeLabel = fabric.scope === "preset" ? "系统内置" : "用户上传";
@@ -321,9 +378,6 @@ export function FabricCard({
   const openManager = (): void => {
     setActionError(null);
     setDeleteConfirm(false);
-    setEditing(false);
-    setEditTagText(fabric.tags.join("、"));
-    setEditDetails(createFabricDetailsDraft(fabric.details));
     setDialogPhase("open");
   };
 
@@ -341,8 +395,8 @@ export function FabricCard({
   };
 
   const saveTags = async (): Promise<void> => {
-    if (saving) return;
-    const tags = normalizeFabricTags(parseFabricTags(editTagText));
+    if (saving || !editDetails) return;
+    const tags = parseFabricTags(editTagText);
     if (tags.length === 0) {
       setActionError("请至少添加一个标签");
       return;
@@ -365,7 +419,8 @@ export function FabricCard({
         details: parsed.details,
       });
       setUpdatedFabric(updated);
-      setEditing(false);
+      restoreEditFocus.current = true;
+      setEditDetails(null);
       onChanged?.(fabric.id, updated);
     } catch (cause) {
       setActionError(
@@ -395,6 +450,7 @@ export function FabricCard({
       aria-label={compact ? `${label}，拖拽到白板` : `${label}，面料卡片`}
       className={compact ? styles.fabricCard : styles.libraryFabricCard}
       data-compact={compact}
+      data-compared={onCompare ? compared : undefined}
       draggable={compact}
       onDragStart={compact ? beginDrag : undefined}
     >
@@ -485,26 +541,16 @@ export function FabricCard({
           label={manageable ? "管理或删除面料" : "面料档案"}
           className={styles.fabricDialog}
           onClose={closeManager}
-          onAfterClose={() => setDialogPhase("closed")}
+          onAfterClose={() => {
+            setEditDetails(null);
+            setDialogPhase("closed");
+          }}
         >
-          <header>
-            <h2>{manageable ? "管理面料" : "面料档案"}</h2>
-            <IconButton
-              label="关闭"
-              variant="ghost"
-              disabled={saving}
-              onClick={closeManager}
-              type="button"
-            >
-              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                <path d="m4 4 10 10M14 4 4 14" />
-              </svg>
-            </IconButton>
-          </header>
-          <div className={styles.fabricDialogImage}>
-            <ImagePreview alt={label} src={fabric.mainImageUrl} />
-          </div>
-          {editing ? (
+          <DialogHeading title={manageable ? "管理面料" : "面料档案"} onClose={closeManager}
+            icon={<FabricToolIcon name="all" />} busy={saving}
+            description={manageable ? scopeLabel : `${scopeLabel}，只读`} />
+          <FabricArchiveImage key={fabric.mainImageUrl} fabric={fabric} label={label} />
+          {editDetails ? (
             <form
               className={styles.fabricEditForm}
               onSubmit={(event) => {
@@ -533,9 +579,8 @@ export function FabricCard({
                 <Button
                   disabled={saving}
                   onClick={() => {
-                    setEditing(false);
-                    setEditTagText(fabric.tags.join("、"));
-                    setEditDetails(createFabricDetailsDraft(fabric.details));
+                    restoreEditFocus.current = true;
+                    setEditDetails(null);
                     setActionError(null);
                   }}
                   type="button"
@@ -562,8 +607,8 @@ export function FabricCard({
                 </div>
                 <FabricDetailsSummary details={fabric.details} />
               </div>
-              <footer className={styles.fabricDialogActions}>
-                {manageable && deleteConfirm ? (
+              {manageable && <footer className={styles.fabricDialogActions}>
+                {deleteConfirm ? (
                   <>
                     <span>确认删除这张面料？删除后将不再显示在面料库中。</span>
                     <Button
@@ -582,9 +627,12 @@ export function FabricCard({
                       {saving ? "删除中…" : "确认删除"}
                     </Button>
                   </>
-                ) : manageable ? (
+                ) : (
                   <>
-                    <Button variant="primary" onClick={() => setEditing(true)} type="button">
+                    <Button ref={editTrigger} variant="primary" onClick={() => {
+                      setEditTagText(fabric.tags.join("、"));
+                      setEditDetails(createFabricDetailsDraft(fabric.details));
+                    }} type="button">
                       编辑档案
                     </Button>
                     <Button
@@ -595,10 +643,8 @@ export function FabricCard({
                       删除
                     </Button>
                   </>
-                ) : (
-                  <span>此面料为只读资料</span>
                 )}
-              </footer>
+              </footer>}
             </>
           )}
           {actionError ? (

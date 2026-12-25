@@ -32,7 +32,7 @@ export function parseFabricTags(value: string): string[] {
 export function validateFabricUpload(input: FabricUploadInput): string | null {
   if (!input.file) return "请选择一张面料图片";
   if (!FABRIC_IMAGE_TYPES.has(input.file.type.toLowerCase())) {
-    return "仅支持 JPG、PNG、WebP 或 HEIC 图片";
+    return "仅支持 JPG、PNG、WebP、HEIC 或 HEIF 图片";
   }
   if (input.file.size <= 0 || input.file.size > MAX_FABRIC_IMAGE_BYTES) {
     return "图片不能为空或超过 50MB";

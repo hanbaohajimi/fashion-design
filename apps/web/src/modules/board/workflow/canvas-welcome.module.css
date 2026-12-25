@@ -10,16 +10,20 @@
 }
 .content {
   max-height: 100%;
-  width: min(466px, 100%);
+  width: min(536px, 100%);
   overflow: auto;
   overscroll-behavior: contain;
   text-align: center;
   pointer-events: auto;
-  padding: var(--space-4) var(--space-2);
+  padding: var(--space-5);
+  /* Locally quiet the dot grid underneath the labels, without a card edge. */
+  background: radial-gradient(ellipse closest-side, var(--color-studio-canvas) 32%, transparent);
 }
 .mark {
   display: block;
-  margin: 0 auto var(--space-4);
+  width: clamp(172px, 25dvh, 224px);
+  height: auto;
+  margin: 0 auto var(--space-5);
   max-width: 100%;
   color: var(--color-action);
 }
@@ -49,7 +53,7 @@
   min-height: var(--control-height-touch);
   border: var(--border-hairline) solid var(--color-border);
   border-radius: var(--radius-xl);
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-5);
   font: inherit;
   font-weight: var(--font-medium);
   font-size: var(--text-base);
@@ -66,6 +70,7 @@
   box-shadow: var(--shadow-card-hover);
 }
 .content button:active:enabled {
+  background: var(--color-selection-bg);
   box-shadow: none;
 }
 .content button:focus-visible {
@@ -96,31 +101,57 @@
   display: block;
   margin-top: var(--space-4);
   color: var(--color-ink-tertiary);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   line-height: 1.6;
+  text-wrap: balance;
+}
+@container welcome (max-width: 490px) {
+  .content { padding-inline: var(--space-3); }
+  .actions:has([data-action-label]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: min(296px, 100%);
+    margin-inline: auto;
+    gap: var(--space-2);
+  }
+  .actions:has(.primary) > :first-child { grid-column: 1 / -1; }
+  .content button {
+    width: 100%;
+    padding-inline: var(--space-2);
+  }
 }
 @container welcome (max-width: 315px) {
   .mark { display: none; }
   .content h2 { font-size: var(--text-xl); }
   .actions { gap: var(--space-2); }
+  .content small { font-size: var(--text-sm); }
+}
+@container welcome (max-width: 270px) {
+  .actions:has([data-action-label]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 @container welcome (max-width: 152px) {
   .content { padding-inline: var(--space-1); }
-  .content button { padding: 0; }
+  .content button { width: var(--control-height-touch); padding: 0; }
   .content button:hover:enabled { box-shadow: none; }
   .content h2,
   .content small,
   .actions [data-action-label] { display: none; }
-  .actions { margin-top: 0; }
+  .actions { margin-top: 0; justify-items: center; }
 }
 @media (max-width: 767px) {
   .content button { padding: 0; }
   .content h2 { font-size: var(--text-xl); }
 }
 @media (max-height: 600px) {
-  .mark {
-    display: none;
-  }
+  .mark { display: none; }
+  .content { padding-block: var(--space-3); }
+  .actions { margin-top: var(--space-4); }
+}
+@media (max-height: 460px) {
+  .welcome { inset-block: 74px 86px; }
+  .content small { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .content button { transition: none; }

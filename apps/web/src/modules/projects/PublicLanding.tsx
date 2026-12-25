@@ -2,12 +2,13 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRef } from "react";
 import { BRAND_NAME } from "../../brand";
-import { RunwayGallery } from "./RunwayGallery";
+import { RunwayGallery, type RunwayGalleryHandle } from "./RunwayGallery";
 import { lookImage, packshot } from "./lookbook-data";
 import styles from "./public-landing.module.css";
 
-function DesignStory() {
+function DesignStory({ onViewShirt }: { onViewShirt: () => void }) {
   const shirt = packshot(0, 1, true);
   return (
     <section id="process" className={styles.story} aria-labelledby="lookbook-story-title">
@@ -22,9 +23,9 @@ function DesignStory() {
             <div className={styles.textile} style={shirt} />
           </div>
           <figcaption>
-            <span>01 / 面料</span>
+            <span><i>01</i>面料</span>
             <h3>先定条纹的方向</h3>
-            <p>窄蓝条沿衣身向下排列。到了袖口，<br />横向条纹把衣料转折的位置标了出来。</p>
+            <p>窄蓝条沿衣身向下排列，到了领座转为横向。翻领折下来，条纹又换了方向。</p>
           </figcaption>
         </figure>
         <figure>
@@ -35,19 +36,27 @@ function DesignStory() {
             </div>
           </div>
           <figcaption>
-            <span>02 / 版型</span>
+            <span><i>02</i>版型</span>
             <h3>给敞穿留出余量</h3>
-            <p>肩部留出松量，两侧衣片可以自然分开。<br />弧形下摆让衬衫自然垂在裤腰外。</p>
+            <p>肩部留出松量，门襟两侧的衣片可以自然分开。弧形下摆垂在裤腰外。</p>
           </figcaption>
         </figure>
         <figure>
           <div className={`${styles.frame} ${styles.finished}`}>
-            <Image src={lookImage(0)} width={914} height={1616} alt="Somewhere Else 成衣造型，敞穿的条纹衬衫搭配白背心、牛仔裤和棕色编织腰带" unoptimized />
+            <Image src={lookImage(0, true)} width={571} height={1010} alt="Somewhere Else 成衣造型，敞穿的条纹衬衫搭配白背心、牛仔裤和棕色编织腰带" unoptimized />
+            <button className={styles.viewShirt} type="button" onClick={onViewShirt} aria-label="查看蓝白条纹衬衫款式单">
+              <span>
+                <span>查看款式单</span>
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                  <path d="M10 3v14M3 10h14" />
+                </svg>
+              </span>
+            </button>
           </div>
           <figcaption>
-            <span>03 / 搭配</span>
+            <span><i>03</i>搭配</span>
             <h3>把白色留在中间</h3>
-            <p>白背心接住两侧条纹，编织腰带划出腰线。<br />俯拍时，领口和袖口仍然清楚。</p>
+            <p>白背心在条纹之间留出一条亮色，棕色编织腰带在两片浅蓝之间划出腰线。</p>
           </figcaption>
         </figure>
       </div>
@@ -64,11 +73,12 @@ function DesignStory() {
 }
 
 export function PublicLanding() {
+  const gallery = useRef<RunwayGalleryHandle>(null);
   return (
     <div id="top" className={styles.page} data-public-landing>
       <main>
-        <RunwayGallery />
-        <DesignStory />
+        <RunwayGallery ref={gallery} />
+        <DesignStory onViewShirt={() => gallery.current?.showPiece(0, 1)} />
       </main>
       <footer className={styles.footer}>
         <div className={styles.footerRow}>

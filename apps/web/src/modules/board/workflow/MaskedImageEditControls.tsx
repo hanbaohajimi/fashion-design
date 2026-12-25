@@ -1,6 +1,7 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useId, useState, type CSSProperties } from "react";
+import { createImeGuard } from "../../../components/assistant-ime";
 import type { useMaskedImageEdit } from "./use-masked-image-edit";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import styles from "./image-markup.module.css";
@@ -27,14 +28,24 @@ export function ImageBrushSize({ edit, erasing, locked }: { edit: Edit; erasing:
 export function ImageEditComposer({ edit, busy, locked, pending, placeholder, onSubmit }: {
   edit: Edit; busy: boolean; locked: boolean; pending: boolean; placeholder?: string | undefined; onSubmit: () => void;
 }) {
+  const [ime] = useState(createImeGuard);
+  const hint = useId();
   const send = !busy && (pending || (!locked && edit.markupReady && Boolean(edit.prompt.trim())));
   return <form className={styles.composer} aria-label="局部修改工具" onSubmit={e => { e.preventDefault(); if (send) onSubmit(); }}>
+    <span className={styles.composerIcon} aria-hidden="true"><WorkspaceIcon name="annotate" /></span>
     <textarea rows={1} aria-label="局部修改说明" placeholder={placeholder} maxLength={4000} value={edit.prompt} disabled={locked}
+      aria-describedby={hint} aria-keyshortcuts="Enter"
+      onCompositionStart={ime.start} onCompositionEnd={ime.end}
       onChange={e => edit.setPrompt(e.currentTarget.value)} onKeyDown={e => {
-        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+        if (ime.blocks(e.nativeEvent)) {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) e.preventDefault();
+          return;
+        }
+        if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault(); if (send) onSubmit();
         }
       }} />
+    <span className={styles.composerHint} id={hint}>Shift + Enter 换行</span>
     <TooltipButton type="submit" aria-label={pending ? "重试局部修改" : "发送修改"} title={pending ? "重试局部修改" : "发送修改"}
       disabled={!send} aria-busy={busy}><WorkspaceIcon name={busy ? "spinner" : "send"} /></TooltipButton>
   </form>;

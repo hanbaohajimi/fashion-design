@@ -17,22 +17,30 @@ import { lookImage, packshot } from "./lookbook-data";
 import { useProjects } from "./use-projects";
 import { useProjectEntry } from "./ProjectEntryProvider";
 import { ProjectPlaceholder } from "./ProjectPlaceholder";
-import { HOME_SHORTCUTS } from "./workspace-tools";
+import { HOME_SHORTCUTS, type HomeShortcut } from "./workspace-tools";
 import { WorkspaceToolIcon } from "./WorkspaceToolIcon";
+import { ProjectEditedTime } from "./ProjectEditedTime";
+import type { Project } from "./project-types";
 import styles from "./home.module.css";
-
-const editedDate = new Intl.DateTimeFormat("zh-CN", {
-  year: "numeric", month: "2-digit", day: "2-digit",
-});
 
 function ShirtStudy() {
   return (
     <span className={styles.study} aria-hidden="true">
       <svg className={styles.pattern} viewBox="0 0 600 240" fill="none" preserveAspectRatio="xMidYMid slice">
-        <g stroke="currentColor">
-          <path d="M6 248C129 191 66 23 217-12M19 249C134 197 80 25 230-9M237 276Q299 92 499-12M396-8l50 267M274 91l325-57M294 196l330-56" />
-          <path d="M86 108Q219 90 271-18M402 254l-18-98q80-19 64-95l174-28M199 261l-30-165" strokeDasharray="4 5" />
-          <path d="m96 55 8 8m-8 0 8-8m297 134 8 8m-8 0 8-8m127-53 8 8m-8 0 8-8" strokeWidth="1.4" />
+        <g stroke="currentColor" strokeLinejoin="round">
+          <path d="M306-8Q274 42 290 75C309 114 351 97 398 29L588 61Q562 145 600 176M283 257l61-208M241 145l384 62M530 14l-42 255" />
+          <path d="M295-7Q265 42 280 79C303 128 358 99 402 40L575 69Q552 153 600 189M319 11l-30 104M263 223l342 54" strokeDasharray="5 5" />
+          <path d="m574 99 8 4-10 5m-7 43 10-5m-9 9 10-5M333 224l15-92m-6 6 6-6 3 9m-13 77-5 6-3-8" />
+        </g>
+      </svg>
+      <svg className={styles.flat} viewBox="0 0 230 240" fill="none">
+        <g stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m85 24-46 16Q22 53 21 102l-11 97 24 4 25-107 1 62-4 46q60 22 118 0l-4-46 1-62 25 107 24-4-11-97q-1-49-18-62l-46-16" />
+          <path d="M39 40q1 42 20 56M191 40q-1 42-20 56M115 49v165M84 25l8-12c13-4 33-4 46 0l8 12-4 33-27-9-27 9-4-33Z" />
+          <path d="M92 13q3 21 23 36 20-15 23-36M95 25q19-6 40 0M130 77h28v28l-14 5-14-5Z" />
+          <path d="m10 199-2 17 22 4 4-17m162 0 4 17 22-4-2-17M5 223l219 0M48 12h134M75 6v222M162 6v222" />
+          <path d="M109 49v164M121 49v164M57 198q58 22 116 0M130 83h28M43 38q1 39 16 52M187 38q-1 39-16 52" strokeDasharray="3 3" />
+          <path d="M115 68v130" strokeDasharray=".1 21.5" strokeWidth="3" />
         </g>
       </svg>
       <span className={styles.studyCard}>
@@ -56,6 +64,42 @@ function ShirtStudy() {
   );
 }
 
+function ShortcutPreview({ tool }: { tool: HomeShortcut }) {
+  return tool === "fitting-room" ? (
+    <span className={styles.pieces} aria-hidden="true">
+      {[0, 1, 2].map((item) => <span key={item} style={packshot(1, item)} />)}
+    </span>
+  ) : (
+    <span className={styles.lineup} aria-hidden="true">
+      {[1, 0, 2].map((look) => (
+        <Image
+          key={look}
+          src={lookImage(look, true)}
+          alt=""
+          width={look === 0 ? 36 : 30}
+          height={look === 0 ? 64 : 53}
+          unoptimized={look === 0}
+          fetchPriority="low"
+          draggable={false}
+        />
+      ))}
+    </span>
+  );
+}
+
+// The first page can overlap a previously loaded page after a project moves.
+function recentProjects(pages: readonly { items: readonly Project[] }[] = []) {
+  const recent = new Map<string, Project>();
+  for (const page of pages) {
+    for (const project of page.items) {
+      if (project.optimistic || recent.has(project.id)) continue;
+      recent.set(project.id, project);
+      if (recent.size === 6) return [...recent.values()];
+    }
+  }
+  return [...recent.values()];
+}
+
 export function WorkspaceHome() {
   const { session, loading } = useAuth();
   const query = useProjects("", "active", Boolean(session));
@@ -77,11 +121,7 @@ export function WorkspaceHome() {
   const { pending } = entry;
   const creatingCanvas = pending && "destination" in pending && pending.destination === "canvas";
   const creatingShortcut = pending && "shortcut" in pending ? pending.shortcut : null;
-  const projects =
-    query.data?.pages
-      .flatMap((page) => page.items)
-      .filter((project) => !project.optimistic)
-      .slice(0, 6) ?? [];
+  const projects = recentProjects(query.data?.pages);
   return (
     <main
       className={`${pageStyles.page} ${styles.page}`}
@@ -141,6 +181,7 @@ export function WorkspaceHome() {
                       : "选择造型，编排走秀分镜"}
                 </span>
               </span>
+              <ShortcutPreview tool={tool.value} />
               <WorkspaceToolIcon name="arrow" size={20} />
             </div>
           ))}
@@ -158,9 +199,10 @@ export function WorkspaceHome() {
             </Link>
           </header>
           {query.isError ? (
-            <Notice tone="error">
-              {projects.length ? "最近项目刷新失败，仍显示上次载入的项目。" : "最近项目读取失败。"}
+            <Notice tone="error" action={
               <Button loading={query.isFetching} onClick={() => void query.refetch()}>重新加载</Button>
+            }>
+              {projects.length ? "最近项目刷新失败，仍显示上次载入的项目。" : "最近项目读取失败。"}
             </Notice>
           ) : null}
           {query.isPending ? (
@@ -177,7 +219,7 @@ export function WorkspaceHome() {
               {projects.map((project) => (
                 <Link
                   key={project.id}
-                  href={`/${project.id}`}
+                  href={`/${encodeURIComponent(project.id)}`}
                   title={project.name}
                   className={styles.project}
                 >
@@ -190,9 +232,7 @@ export function WorkspaceHome() {
                   </div>
                   <span className={styles.projectInfo}>
                     <strong>{project.name}</strong>
-                    <time dateTime={project.lastEditedAt ?? project.updatedAt}>
-                      {editedDate.format(new Date(project.lastEditedAt ?? project.updatedAt))}
-                    </time>
+                    <ProjectEditedTime project={project} />
                   </span>
                 </Link>
               ))}

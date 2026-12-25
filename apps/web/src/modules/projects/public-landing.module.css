@@ -59,11 +59,46 @@
 .hemTag::after { transform: rotate(180deg); }
 .finished { background: radial-gradient(ellipse 22% 4% at 50% 95%, #0004, transparent), #ececec; }
 .finished img { width: 100%; height: 100%; object-fit: contain; }
-.spread figcaption { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 16px; row-gap: 9px; padding-top: 18px; }
+.viewShirt {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: end;
+  padding: 14px;
+  border: 0;
+  background: transparent;
+  color: #171717;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.viewShirt > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 40px;
+  min-height: 40px;
+  padding-inline: 14px;
+  border: 1px solid #0002;
+  border-radius: 6px;
+  background: #fff;
+}
+.finished .viewShirt:focus-visible { outline-offset: -4px; }
+.viewShirt:is(:hover, :focus-visible) > span { background: #171717; color: #fff; }
+.spread figcaption {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: clamp(12px, 1.25vw, 22px);
+  row-gap: 7px;
+  padding-top: 18px;
+}
 .spread figcaption span, .credit { font-size: 12px; color: #535353; }
-.spread figcaption span { letter-spacing: .06em; }
+.spread figcaption span { display: grid; grid-row: 1 / 3; justify-items: center; gap: 7px; letter-spacing: .06em; }
+.spread figcaption i { color: #171717; font-size: clamp(24px, 2.15vw, 36px); font-weight: 300; line-height: 1; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
 .spread h3 { font-size: clamp(18px, 1.48vw, 26px); font-weight: 500; letter-spacing: -.025em; }
-.spread p { flex-basis: 100%; max-width: 31em; font-size: 14px; line-height: 1.75; color: #4a4a4a; text-wrap: balance; }
+.spread p { max-width: 31em; font-size: 14px; line-height: 1.75; color: #4a4a4a; text-wrap: balance; }
 .credit { margin-top: clamp(25px, 3vw, 48px); }
 .credit a, .footer a {
   display: inline-flex;
@@ -80,13 +115,22 @@
 .footerBrand { font-family: var(--font-serif); font-size: 32px; letter-spacing: -.045em; line-height: 1; }
 .footer a { padding-inline: 18px; border-radius: 6px; color: #fff; background: #171717; }
 .footer a:hover { background: #363636; }
-@media (max-width: 1099px) {
-  .spread p br { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .viewShirt > span, .footer a { transition: color var(--duration-fast), background-color var(--duration-fast); }
+  .viewShirt svg { transition: transform 180ms var(--ease-enter); }
+  .viewShirt:hover svg { transform: rotate(90deg); }
+}
+@media (min-width: 621px) and (max-width: 1180px), (max-width: 375px) {
+  .viewShirt > span { padding: 0; border-radius: 50%; }
+  .viewShirt > span > span { display: none; }
+}
+@media (min-width: 621px) and (max-width: 1099px) {
+  .spread figcaption { grid-template-columns: minmax(0, 1fr); }
+  .spread figcaption span { grid-row: auto; display: flex; align-items: center; gap: 10px; }
 }
 @media (max-width: 900px) {
   .storyHead { display: grid; gap: 12px; }
   .storyHead p { max-width: 42em; }
-  .spread figcaption { display: grid; }
   .shoulderTag, .hemTag { font-size: 11px; gap: 4px; }
   .shoulderTag::before, .hemTag::after { width: 25px; }
 }

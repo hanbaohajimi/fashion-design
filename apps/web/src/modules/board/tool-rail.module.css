@@ -37,6 +37,7 @@
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
+  scroll-padding-inline: var(--space-1);
   scrollbar-width: none;
 }
 
@@ -55,13 +56,17 @@
 
 .toolRail[data-embedded="true"]:not(.sketchToolRail) {
   border-color: var(--color-border);
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--color-paper) 95%, transparent);
+  border-radius: var(--radius-2xl);
+  background: var(--color-paper);
+  /* Avoid filtering the moving artwork on every pan under the opaque dock. */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: none;
 }
 
 .toolRail[data-embedded="true"]:not(.sketchToolRail) .toolDivider {
   height: 24px;
-  margin-inline: 6px;
+  margin-inline: var(--space-2);
   opacity: 1;
 }
 

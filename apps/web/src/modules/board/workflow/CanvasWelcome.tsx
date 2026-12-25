@@ -9,9 +9,9 @@ function PatternStudy() {
   return (
     <svg
       className={styles.mark}
-      width="166"
-      height="112"
-      viewBox="0 0 166 112"
+      width="224"
+      height="144"
+      viewBox="-10 -5 186 120"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.2"
@@ -19,20 +19,23 @@ function PatternStudy() {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <g transform="rotate(-14 55 62)">
-        <rect x="23" y="23" width="58" height="74" rx="4" fill="var(--color-paper)" stroke="var(--assistant-reference-border)" />
-        <rect x="29" y="29" width="45" height="43" rx="2" fill="var(--color-welcome-lavender)" stroke="none" />
-        <path d="M29 40h35m-35 4h35M29 60h35m-35 4h35M37 29v43m4-43v43" stroke="var(--assistant-reference-border)" />
-        <path d="M30 80h25M30 86h15" stroke="var(--assistant-reference-border)" />
+      <g transform="rotate(-14 39 62)" stroke="var(--assistant-reference-border)">
+        <rect x="10" y="23" width="58" height="74" rx="4" fill="var(--color-paper)" />
+        <rect x="16" y="29" width="46" height="44" rx="2" fill="var(--color-welcome-lavender)" stroke="none" />
+        <path d="M16 40h46m-46 4h46M16 60h46m-46 4h46M24 29v44m4-44v44M43 29v44m4-44v44" />
+        <path d="M16 53h46M35 29v44" stroke="var(--color-paper)" strokeWidth="2" />
+        <path d="M17 81h25M17 87h15" />
       </g>
-      <g transform="rotate(14 111 62)">
-        <rect x="85" y="23" width="58" height="74" rx="4" fill="var(--color-paper)" stroke="var(--color-study-outline)" />
-        <rect x="111" y="29" width="26" height="18" rx="2" fill="var(--color-welcome-mist)" stroke="none" />
-        <rect x="111" y="51" width="26" height="18" rx="2" fill="var(--color-primary-fill)" stroke="none" />
-        <rect x="111" y="73" width="26" height="18" rx="2" fill="var(--color-action)" stroke="none" />
+      <g transform="rotate(14 127 62)" stroke="none">
+        <rect x="98" y="23" width="58" height="74" rx="4" fill="var(--color-paper)" stroke="var(--color-study-outline)" />
+        <rect x="108" y="29" width="42" height="18" rx="2" fill="var(--color-welcome-mist)" />
+        <rect x="108" y="51" width="42" height="18" rx="2" fill="var(--color-primary-fill)" />
+        <rect x="108" y="73" width="42" height="18" rx="2" fill="var(--color-action)" />
+        <path d="M143 32v3m3-3v3M143 54v3m3-3v3M143 76v3m3-3v3" stroke="var(--color-paper)" />
       </g>
       <rect x="48" y="7" width="70" height="92" rx="4" fill="var(--color-paper)" stroke="var(--color-study-outline)" />
       <path d="M55 30h56M55 54h56M55 83h56M83 12v79" stroke="var(--color-study-outline)" strokeDasharray="2 3" opacity=".65" />
+      <path d="M55 20v-6h6m44 0h6v6m0 66v6h-6m-44 0h-6v-6" stroke="var(--color-study-outline)" opacity=".6" />
       <path d="M75 25 78 20h10l3 5 13 5 8 36-8 3-6-22 3 35-15 2-3-4-3 4-15-2 3-35-6 22-8-3 8-36Z" fill="var(--color-action-subtle)" />
       <path d="m78 20 5 23 5-23m-13 5-3 5 5 1-3 3 9 12v34m8-55 3 5-5 1 3 3-9 12M63 30l5 17m35-17-5 17M70 62l7-3m12 0 7 3M90 42l6-1" />
       <path d="m55 62 8 3m40 0 8-3M69 79l10 1m8 0 10-1" strokeDasharray="1.5 2" />
@@ -70,8 +73,13 @@ export function CanvasWelcome({
     const controls = content.current;
     const dialog = floatingSurface?.current;
     if (!frame || !controls || !dialog) return;
+    const reset = () => {
+      frame.style.paddingInline = "";
+      controls.style.transform = "";
+    };
     const place = () => {
-      if (!dialog.open || dialog.hasAttribute("data-adjusting")) return;
+      if (!dialog.open) return reset();
+      if (dialog.hasAttribute("data-adjusting")) return;
       const board = frame.getBoundingClientRect();
       const panel = dialog.getBoundingClientRect();
       const left = Math.max(0, panel.left - board.left - 12);
@@ -90,8 +98,7 @@ export function CanvasWelcome({
     return () => {
       resize?.disconnect();
       move.disconnect();
-      frame.style.paddingInline = "";
-      controls.style.transform = "";
+      reset();
     };
   }, [floatingSurface]);
 
@@ -130,7 +137,7 @@ export function CanvasWelcome({
               <CanvasAction {...actionLabel("上传参考图")} icon="image" onClick={onUpload} />
               <CanvasAction {...actionLabel("绘制草图")} icon="annotate" onClick={onSketch} />
             </div>
-            <small>{assistantOpen ? "选中画布素材即可引用到对话。" : "可直接拖入或粘贴图片。"}</small>
+            <small>{assistantOpen ? "选中画布素材即可引用到对话。" : "也可以将参考图拖到画布上，或直接粘贴。"}</small>
           </>
         ) : null}
       </div>

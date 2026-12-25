@@ -12,20 +12,25 @@ export function FittingPins({ pins, width, height, show, onPick, zoom = 1 }: {
 }) {
   const element = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState({ w: 0, h: 0 });
+  const visible = show && pins.length > 0 && width > 0 && height > 0;
   useLayoutEffect(() => {
     const node = element.current;
-    if (!node) return;
-    const resize = () => setArea({ w: node.clientWidth, h: node.clientHeight });
+    if (!node || !visible) return;
+    const resize = () => {
+      const w = node.clientWidth, h = node.clientHeight;
+      setArea(previous => previous.w === w && previous.h === h ? previous : { w, h });
+    };
     resize();
     if (typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(resize);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [visible]);
+  if (!visible) return null;
   const scale = Math.min(area.w / width, area.h / height);
   const w = width * scale;
   const h = height * scale;
-  return <div ref={element} className={styles.hotspots} hidden={!show} aria-label="查看穿着单品">
+  return <div ref={element} className={styles.hotspots} role="group" aria-label="查看穿着单品">
     {pins.map(pin => {
       // The photo zooms about 50% / 4% of the viewport. Keep each visible pin at its original screen size.
       const left = area.w / 2 + (pin.x - .5) * w * zoom;

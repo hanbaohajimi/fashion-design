@@ -8,7 +8,7 @@ import { AssistantTaskMessage } from "./AssistantTaskMessage";
 import messageStyles from "./assistant-message.module.css";
 import type { AssistantCreationContext } from "./assistant-creation-context";
 
-import { AssistantHeader } from "./AssistantHeader";
+import { AssistantHeader, AssistantHistoryMenu } from "./AssistantHeader";
 import { AssistantIconButton } from "./AssistantIconButton";
 import { PromptEnhancementControl } from "./PromptEnhancementControl";
 import { ThoughtLine } from "../../../components/ThoughtLine";
@@ -44,6 +44,7 @@ import { useSerialPolling } from "../../use-serial-polling";
 import { useAuth } from "../../auth/AuthProvider";
 
 import {
+  type KeyboardEvent,
   useCallback,
   useEffect,
   useId,
@@ -149,6 +150,26 @@ function conversationDraftSnapshot({ prompt, referencedIds, adjustment, referenc
 type LocalSubmission = { conversationId: string; clientRequestId: string; content: string; phase: "sending" | "uncertain" };
 const messageDisplayKey = (conversationId: string, message: Pick<WorkflowMessageView, "role" | "clientRequestId" | "id">) =>
   message.role === "user" && message.clientRequestId ? `request:${conversationId}:${message.clientRequestId}` : message.id;
+
+function navigateReferences(event: KeyboardEvent<HTMLDivElement>) {
+  if (
+    event.defaultPrevented || event.nativeEvent.isComposing ||
+    event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+    !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
+    !(event.target instanceof HTMLButtonElement) ||
+    !event.target.hasAttribute("data-reference-preview")
+  ) return;
+
+  const previews = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-reference-preview]:enabled"));
+  const index = previews.indexOf(event.target);
+  if (index < 0 || previews.length < 2) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const next = event.key === "Home" ? 0
+    : event.key === "End" ? previews.length - 1
+    : index + (event.key === "ArrowRight" ? 1 : -1);
+  previews[next]?.focus();
+}
 
 export function WorkflowAssistantPanel({
   graph,
@@ -256,6 +277,15 @@ export function WorkflowAssistantPanel({
   const [requirementsOpen, setRequirementsOpen] = useState(false);
   const [correctionError, setCorrectionError] = useState<string | null>(null);
   const [resultIndexOpen, setResultIndexOpen] = useState(false);
+  const settingsRef = useRef<HTMLElement>(null);
+  const firstResult = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (resultIndexOpen) firstResult.current?.focus({ preventScroll: true });
+  }, [resultIndexOpen]);
+  const closeResultIndex = () => {
+    setResultIndexOpen(false);
+    settingsRef.current?.focus({ preventScroll: true });
+  };
   const [pickerOpen, setPickerOpen] = useState(false);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [composerError, onError] = useState<string | null>(null);
@@ -282,18 +312,22 @@ export function WorkflowAssistantPanel({
     update();
     return () => { observer?.disconnect(); document.removeEventListener("visibilitychange", update); };
   }, [conversationView]);
-  const active = conversations.find((item) => item.id === conversationId);
-  const pendingReply = messages.some(
-    (message) =>
+  const pendingMessage = useMemo(
+    () => messages.find((message) =>
       message.role === "assistant" &&
       message.status === "pending" &&
       message.origin !== "background_analysis" &&
-      message.origin !== "execution_result",
+      message.origin !== "execution_result"),
+    [messages],
   );
+  const pendingReply = Boolean(pendingMessage);
   const collaborationReadOnly = agentVersion === 1;
   const assistantReferenceNodes = useMemo(() => graph.nodes.filter(node => node.type !== "media"), [graph.nodes]);
   const draftReferences = useMemo(() => resolveDraftReferences(assistantReferenceNodes, prompt, referencedIds), [assistantReferenceNodes, prompt, referencedIds]);
-  const missingReferenceIds = referencedIds.filter(id => !assistantReferenceNodes.some(node => node.id === id));
+  const missingReferenceIds = useMemo(
+    () => referencedIds.filter(id => !assistantReferenceNodes.some(node => node.id === id)),
+    [assistantReferenceNodes, referencedIds],
+  );
   const discussionIds = useMemo(
     () => draftReferences.ids.length
       ? draftReferences.ids
@@ -554,6 +588,7 @@ export function WorkflowAssistantPanel({
       setConversationError(null);
       setRequirementsOpen(false);
       setHistoryTasksOpen(false);
+      setResultIndexOpen(false);
       setPreviewReferenceId(null);
       setResultPreview(null);
       setCorrectionError(null);
@@ -619,7 +654,7 @@ export function WorkflowAssistantPanel({
     };
   }, [activateConversation, projectId, conversationReload]);
 
-  const loadConversations = async () => {
+  const loadConversations = useCallback(async () => {
     if (!conversationCursor || conversationPageRequest.current) return;
     const requestedCursor = conversationCursor;
     const controller = new AbortController();
@@ -647,7 +682,7 @@ export function WorkflowAssistantPanel({
         setConversationPageLoading(false);
       }
     }
-  };
+  }, [conversationCursor, projectId]);
 
   useEffect(() => () => {
     conversationResolution.current?.abort();
@@ -768,20 +803,19 @@ export function WorkflowAssistantPanel({
   );
 
   useEffect(() => {
-    const latestContext = [...messages]
-      .reverse()
-      .find(
-        (message) => message.role === "assistant" && message.context,
-      )?.context;
+    const latestContext = messages.findLast(
+      (message) => message.role === "assistant" && message.context,
+    )?.context;
     if (latestContext && !pendingReply)
       void refreshContext().catch(() => undefined);
   }, [messages, pendingReply, refreshContext]);
 
   const latestRow = presented.rows.at(-1);
   const latestMessage = latestRow?.kind === "message" ? latestRow.message : latestRow?.task.messages[0];
-  const latestMessageKey = latestMessage
-    ? JSON.stringify([latestMessage.id, latestMessage.status, latestMessage.content])
-    : "";
+  const latestMessageKey = useMemo(
+    () => latestMessage ? JSON.stringify([latestMessage.id, latestMessage.status, latestMessage.content]) : "",
+    [latestMessage],
+  );
   const proposalResults = useMemo(() => new Map(presented.rows.map(row => row.kind === "message"
     ? [row.message.id, executionObservationKey(row.message)]
     : [row.task.id, `${row.task.executionId ?? row.task.activity?.runId}:${["preparing", "queued", "running", "processing"].includes(assistantTaskState(row.task)) ? "active" : assistantTaskState(row.task)}:${row.task.result?.images.map(image => image.assetId).join(",") ?? ""}`])), [presented]);
@@ -841,16 +875,15 @@ export function WorkflowAssistantPanel({
   };
 
   const stopReply = async () => {
-    if (stopping) return;
-    const pending = messages.find(message => message.role === "assistant" && message.status === "pending" && message.origin !== "background_analysis" && message.origin !== "execution_result");
-    const requestId = messages.find(message => message.id === pending?.replyToId)?.clientRequestId ?? localSubmission?.clientRequestId;
-    if (!pending || !requestId || !conversationId) return;
+    if (stopping || !pendingMessage || !conversationId) return;
+    const requestId = messages.find(message => message.id === pendingMessage.replyToId)?.clientRequestId ?? localSubmission?.clientRequestId;
+    if (!requestId) return;
     setStopping(true);
     try {
       const result = await cancelAssistantReply(conversationId, requestId);
       if (result.status === "canceled") {
-        streaming.stop(pending.id);
-        setMessages(current => current.map(message => message.id === pending.id ? { ...message, status: "canceled", content: streaming.drafts[pending.id]?.text ?? message.content } : message));
+        streaming.stop(pendingMessage.id);
+        setMessages(current => current.map(message => message.id === pendingMessage.id ? { ...message, status: "canceled", content: streaming.drafts[pendingMessage.id]?.text ?? message.content } : message));
       }
       messageSync.retry();
     } catch (cause) { onError(cause instanceof Error ? cause.message : "停止结果尚未确认"); messageSync.retry(); }
@@ -1173,7 +1206,7 @@ export function WorkflowAssistantPanel({
     !loading &&
     (!currentAdjustment || currentAdjustment.status !== "pending"),
   );
-  const previewReference = graph.nodes.find(node => node.id === previewReferenceId);
+  const previewReference = previewReferenceId ? graph.nodes.find(node => node.id === previewReferenceId) : undefined;
   const removeDraftReference = (id: string) => {
     setReferencedIds(current => current.filter(item => item !== id));
     setPrompt(value => renumberDiscussion(removeReferenceMentions(value, assistantReferenceNodes, [id]), discussionIds, discussionIds.filter(item => item !== id)));
@@ -1255,8 +1288,11 @@ export function WorkflowAssistantPanel({
   const refreshExecution = useCallback(() => { retryMessageSync(); window.dispatchEvent(new Event("fashion-workflow:refresh")); }, [retryMessageSync]);
   const revealExecutionResult = useCallback((executionId: string) => {
     const element = conversationView.current?.querySelector<HTMLElement>(`[data-execution-results="${CSS.escape(executionId)}"]`);
-    if (element) { followMessages.current = false; element.scrollIntoView({ block: "start", behavior: "auto" }); element.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true }); }
-  }, [conversationView, followMessages]);
+    if (!element) return;
+    element.scrollIntoView({ block: "start", behavior: "auto" });
+    preserveReading();
+    element.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  }, [conversationView, preserveReading]);
   const resultReceipts = useMemo(() => new Set(presented.rows.flatMap(row => row.kind === "task" && row.task.result?.images.length ? [row.task.result.executionId] : [])), [presented]);
   const resultIndex = useMemo(() => presented.rows.flatMap((row) => {
     if (row.kind !== "task" || !row.task.result?.images.length) return [];
@@ -1415,31 +1451,51 @@ export function WorkflowAssistantPanel({
           </article>
         ); }), [onExecuteCanvasAction, canvasBusy, canvasErrors, runCanvasAction, presented, messages, localSubmission, conversationId, streaming.drafts, graph, sending, contextSaving, pendingReply, collaborationReadOnly, submittingProposal, executionErrors, visitTaskOutput, onOpenResult, openResultImage, continueResultImage, projectId, refreshExecution, resultReceipts, revealExecutionResult]);
 
+  const nearLimit = prompt.length >= MAX_AGENT_MESSAGE_LENGTH - 100;
+  const headerBusy = loading || sending || contextSaving;
+  const composerNotice = composerError ? (
+    <Notice tone="error" onClose={() => onError(null)}>{composerError}</Notice>
+  ) : null;
   return (
     <WarmTooltipGroup><div className={`${styles.assistantBody} ${redesign.body}`}>
-      <AssistantHeader title={active?.title || "新对话"} busy={loading || sending || contextSaving} onNew={newConversation} history={<>
-        {conversations.map(item => <button key={item.id} type="button" data-conversation-id={item.id} className={redesign.historyItem} aria-current={item.id === conversationId ? "true" : undefined} onClick={() => activateConversation(item.id)}>
-          <WorkspaceIcon name="comment" /><span>{item.title || "未命名对话"}</span>
-        </button>)}
-        {!conversations.length && !loading ? <p className={redesign.menuHint}>发送第一条需求，开始新的对话。</p> : null}
-        {conversations.length ? <p className={redesign.menuHint}>已载入 {conversations.length} 条对话</p> : null}
-        {conversationCursor || conversationPageError ? <button data-menu-keep-open type="button" disabled={conversationPageLoading} onClick={() => void loadConversations()}>{conversationPageLoading ? "正在读取…" : conversationPageError ? "重试读取对话" : "读取更早对话"}</button> : null}
-        {conversationPageError ? <p role="alert" className={redesign.menuHint}>{conversationPageError}</p> : null}
-      </>}>
+      <AssistantHeader
+        busy={headerBusy}
+        onNew={newConversation}
+        settingsRef={settingsRef}
+        history={
+          <AssistantHistoryMenu
+            conversations={conversations}
+            currentId={conversationId}
+            busy={headerBusy}
+            hasMore={Boolean(conversationCursor)}
+            pageLoading={conversationPageLoading}
+            pageError={conversationPageError}
+            onLoad={loadConversations}
+            onSelect={activateConversation}
+          />
+        }
+      >
         <button type="button" onClick={() => setRequirementsOpen(true)}><WorkspaceIcon name="requirements" />设计要求</button>
         {resultIndex.length ? <button type="button" onClick={() => setResultIndexOpen(value => !value)}><WorkspaceIcon name="results" />本轮结果 ({resultIndex.length})</button> : null}
         <button type="button" onClick={() => setHistoryTasksOpen(true)}><WorkspaceIcon name="history" />历史任务</button>
       </AssistantHeader>
-      {resultIndexOpen ? (
-        <section className={ui.resultIndex} aria-label="本轮执行结果">
+      {resultIndexOpen && resultIndex.length > 0 ? (
+        <section
+          className={ui.resultIndex}
+          aria-label="本轮执行结果"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeResultIndex();
+          }}
+        >
           <header className={ui.resultIndexHeader}>
-            <div>
-              <strong>本轮结果</strong>
-            </div>
+            <strong>本轮结果</strong>
             <TooltipButton
               aria-label="关闭本轮结果"
               className={ui.panelClose}
-              onClick={() => setResultIndexOpen(false)}
+              onClick={closeResultIndex}
               type="button"
             >
               <WorkspaceIcon name="close" />
@@ -1448,6 +1504,7 @@ export function WorkflowAssistantPanel({
           <div className={ui.resultIndexList}>
             {resultIndex.map((result, index) => (
               <button
+                ref={index === 0 ? firstResult : undefined}
                 className={ui.resultIndexItem}
                 key={result.executionId}
                 onClick={() => {
@@ -1456,10 +1513,10 @@ export function WorkflowAssistantPanel({
                 }}
                 type="button"
               >
-                <span>
-                  <strong>第 {index + 1} 次执行</strong>
-                  <small>{result.status} · {result.imageCount} 张图片</small>
-                </span>
+                <strong>第 {index + 1} 次执行</strong>
+                <small>{result.status}</small>
+                <small>{result.imageCount} 张图片</small>
+                <WorkspaceIcon name="chevron" />
               </button>
             ))}
           </div>
@@ -1506,15 +1563,13 @@ export function WorkflowAssistantPanel({
                   : "先说说你想做的服装"}
             </h3>
             <AssistantStarters
-              disabled={collaborationReadOnly || loading || sending || contextSaving}
+              disabled={collaborationReadOnly || !localDraft.ready || headerBusy}
               hasDraft={Boolean(prompt)}
               hasReferences={draftReferences.ids.length > 0}
-
               onChoose={value => {
                 setPrompt(value);
                 composerInput.current?.focus({ preventScroll: true });
               }}
-
               onUpload={uploadEnabled ? () => imageInput.current?.click() : undefined}
             />
           </div>
@@ -1576,15 +1631,16 @@ export function WorkflowAssistantPanel({
           void uploads.queue.add(files);
         }}
       >
-        {composerError ? <Notice tone="error" onClose={() => onError(null)}>{composerError}</Notice> : null}
         {agentVersion === 1 ? (
           <div className={styles.assistantPaused}>
+            {composerNotice}
             <p>本项目设计助手已暂停，已有任务继续运行。</p>
             {canManageAssistant ? <Button disabled={sending} onClick={toggleAgent}>恢复设计助手</Button> : null}
           </div>
         ) : (
           <>
             <div className={redesign.references} data-composer-references>
+            {composerNotice}
             <div ref={setVoiceFeedback} />
             <div ref={setEnhancementFeedback} />
             {imagesDragging && uploadEnabled ? <p className={uploadStyles.dropHint}>松开添加参考图片</p> : null}
@@ -1604,7 +1660,7 @@ export function WorkflowAssistantPanel({
             <div className={ui.discussion} aria-label="正在讨论" data-has-references={discussionIds.length > 0}>
               {discussionIds.length > 0 ? (
                 <>
-                  <div className={ui.discussionReferences} data-discussion-references>
+                  <div className={ui.discussionReferences} data-discussion-references onKeyDown={navigateReferences}>
                     {discussionIds.map((id, index) => {
                       const node = graph.nodes.find(item => item.id === id);
                       const label = node ? referenceLabel(node, graph.nodes) : "已移除节点";
@@ -1650,7 +1706,7 @@ export function WorkflowAssistantPanel({
                           <span className={`${ui.referenceCaption} ${redesign.referenceCaption}`} id={`${inputId}-reference-${index}`}>
                             <span>{label}</span>
                             {node ? <small>{referenceTypeLabel(node)}</small> : null}
-                            <span>引用 {index + 1}。悬停预览，双击定位，Enter 查看大图。{collaborationReadOnly ? "" : "Delete 移除。"}</span>
+                            <span>引用 {index + 1}。{discussionIds.length > 1 ? "左右方向键切换引用。" : ""}悬停预览，双击定位，Enter 查看大图。{collaborationReadOnly ? "" : "Delete 移除。"}</span>
                           </span>
                         </button></Tooltip>
                         {node ? <TooltipButton title={`插入图${index + 1}引用`} type="button" className={redesign.referenceMention} aria-label={`插入图${index + 1}引用`} disabled={sending || contextSaving || collaborationReadOnly} onClick={() => insertReferenceNumber(index)}><WorkspaceIcon name="mention" /></TooltipButton> : null}
@@ -1739,6 +1795,7 @@ export function WorkflowAssistantPanel({
             </label>
             <AssistantMentionInput
               id={inputId}
+              aria-describedby={agentVersion === 2 ? `${inputId}-hint` : undefined}
               ref={composerInput}
               contextKey={`${projectId}:${conversationId}`}
               nodes={assistantReferenceNodes}
@@ -1768,7 +1825,19 @@ export function WorkflowAssistantPanel({
             <button type="button" data-assistant-reference-trigger disabled={loading || !localDraft.ready || sending || contextSaving} onClick={() => setPickerOpen(true)}><WorkspaceIcon name="variation" />添加引用</button>
           </Menu>
           </div>
-          <span className={redesign.toolsSpacer} />
+          <span className={redesign.toolsSpacer}>
+            <span
+              className={redesign.inputHint}
+              id={`${inputId}-hint`}
+              data-at-limit={nearLimit ? prompt.length >= MAX_AGENT_MESSAGE_LENGTH : undefined}
+            >
+              {nearLimit ? (
+                <>{prompt.length} / {MAX_AGENT_MESSAGE_LENGTH}</>
+              ) : (
+                "Shift + Enter 换行"
+              )}
+            </span>
+          </span>
           <PromptEnhancementControl scopeKey={`${accountId}:${projectId}:${conversationId}`} projectId={projectId} value={prompt} referenceIds={draftReferences.ids} instances={draftInstances} feedbackHost={enhancementFeedback}
             disabled={voiceBusy || loading || !localDraft.ready || sending || contextSaving || canvasSelectionPending || imagesPending || Boolean(draftReferences.error) || missingReferenceIds.length > 0} onPrepare={onBeforeEnhance} onBusy={setEnhancing}
             onChange={value => { setPrompt(value); requestAnimationFrame(() => { composerInput.current?.focus({ preventScroll: true }); composerInput.current?.setSelectionRange(value.length, value.length); }); }} />

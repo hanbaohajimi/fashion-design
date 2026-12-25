@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
 import { imageAnnotationSvgElement } from "@fashion/shared";
 import WarmTooltip, { TooltipButton } from "../../../components/WarmTooltip";
 import { startImageGeometryDrag } from "./image-geometry-drag";
@@ -22,6 +22,7 @@ const inks = [["黑", "#202124"], ["灰", "#808186"], ["棕", "#875530"], ["红"
   ["橙", "#fa8127"], ["黄", "#f4c430"], ["绿", "#39a852"], ["青绿", "#159b89"],
   ["青", "#22b8d4"], ["蓝", "#2878df"], ["靛", "#514fd2"], ["紫", "#a554f5"], ["粉", "#e958a5"]] as const;
 type Menu = "shapes" | "color" | "ratios" | "more";
+type ActiveMenu = { name: Menu; trigger: HTMLButtonElement; initialFocus: "current" | "first" | "last" };
 type Edit = ReturnType<typeof useMaskedImageEdit>;
 type Mode = typeof imageToolbarTools[number]["mode"] | "view";
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
@@ -38,6 +39,31 @@ function ToolButton({ label, help = label, children, ...props }: ButtonHTMLAttri
   return <TooltipButton type="button" aria-label={label} title={help} {...props}>{children}</TooltipButton>;
 }
 
+const popupItems = "button:enabled, input[type=color]:enabled";
+
+function navigatePopup(event: ReactKeyboardEvent<HTMLDivElement>, menu: Menu) {
+  if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey ||
+      event.target instanceof HTMLSelectElement) return;
+  const columns = menu === "shapes" ? 4 : menu === "color" ? 7 : 1;
+  const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(popupItems));
+  const index = items.indexOf(event.target as HTMLElement);
+  if (index < 0) return;
+  let next: number;
+  switch (event.key) {
+    case "Home": next = 0; break;
+    case "End": next = items.length - 1; break;
+    case "ArrowUp": next = index - columns; break;
+    case "ArrowDown": next = index + columns; break;
+    case "ArrowLeft": next = index - 1; break;
+    case "ArrowRight": next = index + 1; break;
+    default: return;
+  }
+  // The workspace also uses horizontal arrows to change the current image.
+  event.preventDefault();
+  event.stopPropagation();
+  items[(next + items.length) % items.length]?.focus();
+}
+
 export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pending, commentCount, canSendComments, retryComments, onMode, onRatio, onSendComments, onExitTool, onErase }: {
   mode: string; edit: Edit; sourceReady: boolean; locked: boolean; busy: boolean; pending: boolean;
   commentCount: number; canSendComments: boolean; retryComments: boolean;
@@ -45,17 +71,32 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
 }) {
   const bar = useRef<HTMLElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
   const drag = useRef<(() => void) | null>(null);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const [menu, setMenu] = useState<Menu | null>(null);
+  const [activeMenu, setMenu] = useState<ActiveMenu | null>(null);
+  const menu = activeMenu?.name;
   const [placement, setPlacement] = useState({ left: 0, below: false, maxHeight: 0 });
   const markup = edit.markup;
   const disabled = locked || !edit.markupReady;
-  const closeMenu = () => { setMenu(null); trigger.current?.focus({ preventScroll: true }); };
-  const toggle = (next: Menu, event: MouseEvent<HTMLButtonElement>) => {
-    trigger.current = event.currentTarget; setMenu(menu === next ? null : next);
-  };
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    activeMenu?.trigger.focus({ preventScroll: true });
+  }, [activeMenu]);
+  const popupTrigger = (next: Menu) => ({
+    "aria-expanded": menu === next,
+    "aria-controls": menu === next ? panelId : undefined,
+    onClick(event: MouseEvent<HTMLButtonElement>) {
+      setMenu(menu === next ? null : { name: next, trigger: event.currentTarget, initialFocus: "current" });
+    },
+    onKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+      if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey ||
+          (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMenu({ name: next, trigger: event.currentTarget, initialFocus: event.key === "ArrowDown" ? "first" : "last" });
+    },
+  });
   useEffect(() => () => drag.current?.(), []);
   useEffect(() => {
     if (!menu) return;
@@ -67,7 +108,7 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape, true);
     return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", escape, true); };
-  }, [menu]);
+  }, [menu, closeMenu]);
   useLayoutEffect(() => {
     const toolbar = bar.current, owner = toolbar?.closest<HTMLElement>('[aria-label="图片工作区"]');
     if (!toolbar || !owner) return;
@@ -77,8 +118,8 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
       const dx = clamp(box.left, bounds.left + 4, bounds.right - box.width - 4) - box.left;
       const dy = clamp(box.top, bounds.top + 4, bounds.bottom - box.height - 4) - box.top;
       if (Math.abs(dx) > .5 || Math.abs(dy) > .5) setOffset(value => ({ x: value.x + dx, y: value.y + dy }));
-      if (panel.current && trigger.current) {
-        const anchor = trigger.current.getBoundingClientRect(), popup = panel.current;
+      if (panel.current && activeMenu) {
+        const anchor = activeMenu.trigger.getBoundingClientRect(), popup = panel.current;
         // 列表向画面边缘展开。工具栏被拖动或窗口变化时，仍给浮层上下留出间距。
         const center = anchor.left + anchor.width / 2;
         const left = menu === "ratios" || menu === "more" ? center : center - popup.offsetWidth / 2;
@@ -98,13 +139,18 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
     if (panel.current) observer.observe(panel.current);
     contain();
     return () => observer.disconnect();
-  }, [menu, mode]);
-  useEffect(() => {
-    if (menu) panel.current?.querySelector<HTMLElement>('button[aria-pressed="true"],button,input')?.focus({ preventScroll: true });
-  }, [menu]);
+  }, [activeMenu, menu, mode]);
+  useLayoutEffect(() => {
+    if (!activeMenu || !panel.current) return;
+    const items = Array.from(panel.current.querySelectorAll<HTMLElement>(popupItems));
+    const current = items.find(item => item.matches('[aria-pressed="true"],[aria-current="true"]'));
+    const item = activeMenu.initialFocus === "last" ? items.at(-1) : activeMenu.initialFocus === "first" ? items[0] : current ?? items[0];
+    item?.focus();
+  }, [activeMenu]);
   return <nav ref={bar} className={styles.bar} aria-label="图片工具" data-action-mode={mode === "erase" || mode === "pin_comment"}
     style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
-    <ToolButton className={styles.grip} label="移动工具栏" help="移动工具栏 · 双击复位"
+    <ToolButton className={styles.grip} label="移动工具栏" help="拖动或按方向键移动，双击或按 Home 复位"
+      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home"
       onDoubleClick={() => setOffset({ x: 0, y: 0 })}
       onKeyDown={e => {
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -135,19 +181,20 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
         return <ToolButton key={tool} label={label} aria-pressed={markup.tool === tool} disabled={disabled}
           onClick={() => { setMenu(null); markup.setTool(tool); }}><WorkspaceIcon name={icon[tool]} /></ToolButton>;
       })}
-      <ToolButton label="形状" aria-haspopup="dialog" aria-expanded={menu === "shapes"}
-        aria-pressed={markupShapes.some(shape => shape === markup.tool)} disabled={disabled} onClick={e => toggle("shapes", e)}><WorkspaceIcon name="markup_shapes" /></ToolButton>
-      <ToolButton label="墨色" aria-haspopup="dialog" aria-expanded={menu === "color"} disabled={disabled || markup.tool === "eraser"}
-        onClick={e => toggle("color", e)}><span className={styles.ink} style={{ backgroundColor: markup.color }} /></ToolButton>
+      <ToolButton label="形状" aria-haspopup="dialog" {...popupTrigger("shapes")}
+        aria-pressed={markupShapes.some(shape => shape === markup.tool)} disabled={disabled}><WorkspaceIcon name="markup_shapes" /></ToolButton>
+      <ToolButton label="墨色" aria-haspopup="dialog" {...popupTrigger("color")} disabled={disabled || markup.tool === "eraser"}>
+        <span className={styles.ink} style={{ backgroundColor: markup.color }} />
+      </ToolButton>
       <ToolButton label="擦除标注线条" aria-pressed={markup.tool === "eraser"} disabled={disabled}
         onClick={() => { setMenu(null); markup.setTool(markup.tool === "eraser" ? "pen" : "eraser"); }}><WorkspaceIcon name="erase" /></ToolButton>
       <span className={styles.divider} />
-      <ToolButton label="撤销" disabled={disabled || !markup.canUndo} onClick={() => { setMenu(null); markup.undo(); }}><WorkspaceIcon name="undo" /></ToolButton>
-      <ToolButton label="重做" disabled={disabled || !markup.canRedo} onClick={() => { setMenu(null); markup.redo(); }}><WorkspaceIcon name="redo" /></ToolButton>
+      <ToolButton label="撤销" aria-keyshortcuts="Control+Z Meta+Z" disabled={disabled || !markup.canUndo} onClick={() => { setMenu(null); markup.undo(); }}><WorkspaceIcon name="undo" /></ToolButton>
+      <ToolButton label="重做" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled={disabled || !markup.canRedo} onClick={() => { setMenu(null); markup.redo(); }}><WorkspaceIcon name="redo" /></ToolButton>
       <span className={styles.divider} />
       <ToolButton label="收起工具" help="退出局部修改" disabled={busy} onClick={() => { setMenu(null); onMode("view"); }}><WorkspaceIcon name="close" /></ToolButton>
     </> : mode === "erase" || mode === "pin_comment" ? <>
-      <span className={styles.actionHint}>{mode === "erase" ? "涂抹要移除的物件" : commentCount >= 100 ? "已添加 100 条评论" : "点击图片添加评论"}</span>
+      <span className={styles.actionHint}>{mode === "erase" ? "涂抹要移除的物件" : commentCount ? `已添加 ${commentCount} 条评论` : "点击图片添加评论"}</span>
       {mode === "erase" && edit.hasSelection ? <ToolButton label="撤销一笔" disabled={locked} onClick={() => edit.mask.current?.undo()}><WorkspaceIcon name="undo" /></ToolButton> : null}
       <button type="button" className={styles.actionSend} aria-label={mode === "pin_comment" ? retryComments ? "重试发送评论" : "发送评论" : pending ? "重试擦除" : "提交擦除"}
         disabled={mode === "pin_comment" ? !canSendComments : busy || (!pending && (locked || !edit.hasSelection))}
@@ -156,8 +203,7 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
     </> : <>
       {primaryTools.map(tool => tool.mode === "resize"
         ? <button key={tool.mode} type="button" className={styles.named} data-image-tool="ratio"
-            aria-haspopup="menu" aria-expanded={menu === "ratios"} disabled={locked || !edit.markupReady}
-            onClick={event => toggle("ratios", event)}>
+            aria-haspopup="menu" {...popupTrigger("ratios")} disabled={locked || !edit.markupReady}>
             <WorkspaceIcon name="resize" /><span>{tool.label}</span><WorkspaceIcon name="chevron" />
           </button>
         : <button key={tool.mode} type="button" className={styles.named} disabled={busy || (tool.mode === "remove_background" && !sourceReady)} aria-pressed={mode === tool.mode}
@@ -165,22 +211,19 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
             onClick={() => { setMenu(null); onMode(mode === tool.mode ? "view" : tool.mode); }}>
             <WorkspaceIcon name={tool.mode === "inpaint" ? "markup_pen" : tool.mode} /><span>{tool.label}</span>
           </button>)}
-      <ToolButton label="更多" data-image-tool="more" aria-haspopup="menu" aria-expanded={menu === "more"}
-        aria-pressed={["orient", "adjust", "resize"].includes(mode)} disabled={busy} onClick={e => toggle("more", e)}>
+      <span className={styles.moreDivider} aria-hidden="true" />
+      <ToolButton label="更多" data-image-tool="more" aria-haspopup="menu" {...popupTrigger("more")}
+        aria-description="旋转、调色、精确尺寸与裁剪" aria-pressed={["orient", "adjust", "resize"].includes(mode)} disabled={busy}>
         <WorkspaceIcon name="more" />
       </ToolButton>
     </>}
-    {menu ? <div ref={panel} role={menu === "ratios" || menu === "more" ? "menu" : "dialog"} aria-label={{ shapes: "选择形状", color: "选择墨色", ratios: "画幅比例", more: "更多图片工具" }[menu]}
+    {menu ? <div key={menu} id={panelId} ref={panel} role={menu === "ratios" || menu === "more" ? "menu" : "dialog"} aria-label={{ shapes: "选择形状", color: "选择墨色", ratios: "画幅比例", more: "更多图片工具" }[menu]}
+      aria-describedby={menu === "ratios" ? panelId + "-hint" : undefined}
       className={styles.popover} data-below={placement.below}
       style={{ left: placement.left, maxHeight: placement.maxHeight || undefined }}
-      onKeyDown={event => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229 || (menu !== "ratios" && menu !== "more") || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-        event.preventDefault(); event.stopPropagation();
-        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
-        const index = items.indexOf(document.activeElement as HTMLButtonElement);
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + step + items.length) % items.length;
-        items[next]?.focus();
+      onKeyDown={event => navigatePopup(event, menu)}
+      onBlur={event => {
+        if (event.relatedTarget && event.relatedTarget !== activeMenu?.trigger && !event.currentTarget.contains(event.relatedTarget)) setMenu(null);
       }}>
       {menu === "shapes" ? <div className={styles.shapes}>{markupShapes.map(kind =>
         <TooltipButton key={kind} type="button" title={markLabels[kind]} aria-label={markLabels[kind]} aria-pressed={markup.tool === kind}
@@ -198,13 +241,15 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
       </> : null}
       {menu === "more" ? <div className={styles.ratios}>
         {moreTools.map(tool =>
-          <button key={tool.mode} type="button" role="menuitem" data-image-tool={tool.mode}
+          <button key={tool.mode} type="button" role="menuitem" data-image-tool={tool.mode} aria-current={mode === tool.mode || undefined}
             onClick={() => { closeMenu(); onMode(tool.mode); }}>
-            <WorkspaceIcon name={tool.mode} />{tool.label}
+            <WorkspaceIcon name={tool.mode} />{tool.label}{mode === tool.mode ? <WorkspaceIcon name="check" /> : null}
           </button>)}
       </div> : null}
-      {menu === "ratios" ? <div className={styles.ratios}>{imageAspectPresets.map(preset =>
-        <button key={preset.ratio} type="button" role="menuitem" disabled={locked}
+      {menu === "ratios" ? <div className={styles.ratios}>
+        <div id={panelId + "-hint"} className={styles.ratioHint}>选择画幅后立即生成新版本</div>
+        {imageAspectPresets.map(preset =>
+        <button key={preset.ratio} type="button" role="menuitem" disabled={locked} aria-label={`${preset.name} ${preset.ratio}，${preset.width} × ${preset.height} 像素`}
           onClick={() => { closeMenu(); onRatio(preset); }}>
           <i aria-hidden="true" style={{ aspectRatio: preset.width / preset.height, width: 13 * Math.min(1, preset.width / preset.height) }} />
           {preset.name}<span>{preset.ratio}</span>

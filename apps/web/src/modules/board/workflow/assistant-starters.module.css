@@ -1,20 +1,19 @@
-.root {
+.options {
+  display: flex;
+  flex-direction: column;
   padding: var(--space-1);
   border: var(--border-hairline) solid var(--color-divider);
   border-radius: 16px;
   background: var(--color-paper);
 }
-.options {
-  display: flex;
-  flex-direction: column;
-}
 .options button {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  min-height: 52px;
-  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+  min-height: 66px;
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-3);
   border: 0;
   border-radius: var(--radius-xl);
   color: var(--color-ink);
@@ -23,8 +22,19 @@
   font: inherit;
   cursor: pointer;
 }
+.options button + button::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--space-4) auto calc(36px + 2 * var(--space-3));
+  border-top: var(--border-hairline) solid var(--color-divider);
+}
+.options button:enabled:is(:hover, :focus-visible)::before,
+.options button:enabled:is(:hover, :focus-visible) + button::before {
+  visibility: hidden;
+}
 .options button::after {
   content: "";
+  flex: none;
   width: 6px;
   height: 6px;
   border-top: 1.5px solid currentColor;
@@ -35,6 +45,9 @@
 .options button:enabled:is(:hover, :focus-visible) {
   background: var(--color-action-subtle);
   color: var(--color-action);
+}
+.options button:enabled:is(:hover, :focus-visible)::after {
+  color: currentColor;
 }
 .options button:enabled:active {
   background: var(--color-selection-bg);
@@ -54,8 +67,8 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-lg);
   color: var(--color-action);
   background: var(--color-action-subtle);
@@ -67,11 +80,41 @@
 .options button:enabled:is(:hover, :focus-visible) .icon {
   background: var(--color-paper);
 }
-.cardTitle {
+.copy {
+  display: grid;
+  gap: 2px;
   flex: 1;
+  min-width: 0;
+}
+.cardTitle {
   font-size: var(--text-base);
-  font-weight: var(--font-medium);
-  line-height: 1.5;
+  font-weight: var(--font-semibold);
+  line-height: 20px;
+}
+.description {
+  color: var(--color-ink-tertiary);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+.options button:disabled .description {
+  color: inherit;
+}
+@container conversation (max-height: 284px) or (max-width: 355px) {
+  .description,
+  .options button + button::before {
+    display: none;
+  }
+  .options button {
+    min-height: 52px;
+    padding-block: var(--space-2);
+  }
+  .icon {
+    width: 32px;
+    height: 32px;
+  }
+  .cardTitle {
+    font-weight: var(--font-medium);
+  }
 }
 @container conversation (max-height: 232px) {
   .options button {

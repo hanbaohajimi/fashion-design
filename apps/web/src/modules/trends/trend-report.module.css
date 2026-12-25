@@ -22,9 +22,34 @@
 }
 
 .state {
-  min-height: 100%;
+  height: 100%;
+  overflow: auto;
   display: grid;
-  place-content: center;
+  place-content: safe center;
+  grid-template-columns: minmax(0, 420px);
+  padding: var(--space-6);
+  justify-items: center;
+  gap: var(--space-5);
+  background: linear-gradient(145deg, var(--color-paper) 45%, var(--color-action-subtle));
+}
+
+.message {
+  display: grid;
   justify-items: center;
   gap: var(--space-3);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.message h1 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-module-title);
+  font-weight: var(--font-semibold);
+}
+
+.message p {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  line-height: var(--leading-relaxed);
 }

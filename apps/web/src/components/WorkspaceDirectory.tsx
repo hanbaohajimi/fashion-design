@@ -1,9 +1,10 @@
 "use client";
 
-import Link from "next/link";
-import type { ReactNode } from "react";
+import Link, { useLinkStatus } from "next/link";
+import type { KeyboardEvent, ReactNode } from "react";
 import { BRAND_NAME } from "../brand";
 import { BrandLockup } from "./BrandLockup";
+import { StatusMark } from "./StatusMark";
 import { Dialog } from "./ui";
 import { useWorkspaceChrome } from "./WorkspaceChrome";
 import { TooltipButton } from "./WarmTooltip";
@@ -45,6 +46,29 @@ export function WorkspaceDirectoryToggle() {
   );
 }
 
+function moveNavFocus(event: KeyboardEvent<HTMLElement>) {
+  if (
+    event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+    event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229
+  ) return;
+  const direction = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+  if (!direction && event.key !== "Home" && event.key !== "End") return;
+  const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>("a[href]"));
+  const index = links.findIndex((link) => link === document.activeElement);
+  if (index === -1) return;
+  event.preventDefault();
+  const next = event.key === "Home" ? 0 : event.key === "End" ? links.length - 1 :
+    (index + direction + links.length) % links.length;
+  links[next]?.focus();
+}
+
+function NavigationProgress() {
+  const { pending } = useLinkStatus();
+  return pending ? (
+    <StatusMark status="running" label="正在打开页面" className={styles.progress ?? ""} />
+  ) : null;
+}
+
 /** Global destinations only; project operations live in the canvas catalog. */
 export function ArchiveNavigation({
   current,
@@ -77,6 +101,7 @@ export function ArchiveNavigation({
     >
       <WorkspaceToolIcon name={id} size={20} />
       <span>{label}</span>
+      <NavigationProgress />
     </Link>
   );
   const directory = (
@@ -92,6 +117,7 @@ export function ArchiveNavigation({
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&
+          !event.nativeEvent.isComposing && event.keyCode !== 229 &&
           !event.defaultPrevented &&
           !event.currentTarget.querySelector("details[open]")
         ) {
@@ -137,6 +163,7 @@ export function ArchiveNavigation({
         className={styles.navigation}
         data-guide="projects-navigation"
         data-workspace-navigation-scroll
+        onKeyDown={moveNavFocus}
       >
         {link("home", "首页", "/")}
         {link("projects", "项目", "/projects")}

@@ -5,7 +5,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AuthPageLayout } from "./AuthPageLayout";
 import { PasswordField } from "./PasswordField";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("认证页面使用完整的原彩色标志，点击字标或图形都回到首页", () => {
   render(<AuthPageLayout title="登录"><form /></AuthPageLayout>);
@@ -62,5 +65,9 @@ it("两个设密字段可以独立切换，Escape 和窗口失焦会隐藏，禁
   expect(first.type).toBe("password");
   fireEvent.click(toggle);
   fireEvent.blur(window);
+  expect(first.type).toBe("password");
+  fireEvent.click(toggle);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  fireEvent(document, new Event("visibilitychange"));
   expect(first.type).toBe("password");
 });

@@ -17,6 +17,8 @@ export function createLookbookScene(stage: HTMLElement) {
   const preference = matchMedia("(prefers-reduced-motion: reduce)");
   let width = 1;
   let height = 1;
+  let header = 0;
+  let floor = 0;
   let base = 1;
   let unit = 1;
   let view: RunwayView = "ring";
@@ -37,11 +39,14 @@ export function createLookbookScene(stage: HTMLElement) {
     const dimension = (x: number, y: number, scale: number, blur = 0, opacity = 1) =>
       ({ x, y, scale, blur, opacity });
     if (view === "grid" || (view === "focus" && fromGrid && index !== current)) {
-      const top = 80 * unit;
-      const row = (height - top - 96 * unit) / 3;
-      return dimension(width * ((index % 3) + .5) / 3, top + row * (Math.floor(index / 3) + 1) - 32 * unit,
-        Math.max(42, Math.min(row - 40 * unit, width / 3 * 7 / 4 * .92)) / base,
-        0, view === "focus" ? 0 : 1);
+      const top = header + 4;
+      const row = (height - top - 16 * unit) / 3;
+      const column = width * (width < 560 ? .32 : .29);
+      const caption = width < 700 ? 28 : 36;
+      const model = Math.max(42, Math.min(row - caption - 8, column * 7 / 4 * .9));
+      const center = top + row * (Math.floor(index / 3) + .5);
+      return dimension(width / 2 + column * (index % 3 - 1), center + (model - caption) / 2,
+        model / base, 0, view === "focus" ? 0 : 1);
     }
     if (view === "focus" && index === current) {
       const stacked = width <= 620;
@@ -50,7 +55,7 @@ export function createLookbookScene(stage: HTMLElement) {
       const right = stacked ? width - edge : width - paper - 3 * edge;
       const left = stacked ? edge : 48 * unit;
       const y = stacked ? height * .59 : height - 96 * unit;
-      const top = stacked ? 72 : 64 * unit;
+      const top = stacked ? 72 : header - 8;
       return dimension((left + right) / 2, y, Math.max(80, Math.min(y - top, (right - left) * 7 / 4)) / base);
     }
     const steps = distance(position, index);
@@ -60,9 +65,8 @@ export function createLookbookScene(stage: HTMLElement) {
     const perspective = width * (narrow ? .96 : .8);
     const k = perspective / (perspective + radius * (1 - Math.cos(angle)));
     const near = Math.max(0, 1 - Math.abs(steps));
-    const top = 136 * unit;
-    const farY = top + (height - top) * .06 - 40 * unit;
-    const nearY = height - (narrow ? 141 : 120) * unit - 40 * unit;
+    const farY = header + (height - header) * .09;
+    const nearY = floor - height * .03;
     const blur = Math.max(0, Math.min(6.5, Math.abs(steps) <= 1 ? 1.8 * Math.abs(steps) : 1.8 + (Math.abs(steps) - 1) * 2));
     return dimension(width / 2 + radius * Math.sin(angle) * k,
       farY + (nearY - farY) * k + height * .03 * near,
@@ -171,8 +175,15 @@ export function createLookbookScene(stage: HTMLElement) {
   function measure() {
     width = stage.clientWidth;
     height = stage.clientHeight;
+    // Use the visible rails' CSS dimensions even when the dock is unmounted.
+    const rails = getComputedStyle(stage);
+    header = Number.parseFloat(rails.paddingTop) || 0;
+    const dock = Number.parseFloat(rails.paddingBottom) || 0;
+    floor = height - dock - Math.min(36, height * .032);
     unit = Math.max(.7, Math.min(1.25, width / 1440));
-    base = Math.max(120, (height - (width < 700 ? 295 : 274) * unit) / 1.12);
+    const ceiling = header + height * .064 + (width < 700 ? 42 : 0);
+    base = Math.max(120, Math.min((floor - ceiling) / 1.1, width * .81));
+    floor -= Math.max(0, floor - ceiling - base * 1.1) / 2;
     stage.style.setProperty("--model-height", `${base}px`);
     cancelTransitions();
     draw();

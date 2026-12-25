@@ -1,6 +1,7 @@
 .page {
   min-height: 100dvh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: var(--space-6);
   background: var(--color-canvas);
@@ -78,11 +79,31 @@
   outline-offset: 3px;
 }
 .statusCard {
+  --status-padding: clamp(20px, 3vw, 36px);
   width: min(100%, 480px);
+  min-width: 0;
   gap: var(--space-6);
+  padding: var(--status-padding);
+  border-radius: var(--radius-2xl);
+  overflow-wrap: anywhere;
+}
+.statusCode {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: clamp(110px, 23vh, 164px);
+  margin: calc(-1 * var(--status-padding));
+  margin-bottom: 0;
+  padding-inline: var(--status-padding);
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+  background: var(--swatch-linen-wash) url("/branding/atelier-cutting-table.webp") 42% center / cover no-repeat;
+  font: italic 400 clamp(44px, 7vw, 76px)/1 var(--font-serif);
+  letter-spacing: -.035em;
+  color: var(--color-ink);
 }
 .statusCopy {
   display: grid;
+  min-width: 0;
   gap: var(--space-2);
 }
 .statusCopy h1 {
@@ -95,11 +116,14 @@
   align-items: center;
   gap: var(--space-2) var(--space-4);
 }
+.statusActions > a {
+  gap: var(--space-2);
+}
 .statusActions > button,
 .statusActions > .recoveryLink {
   min-height: var(--control-height-touch);
   padding-inline: var(--space-4);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--color-primary-fill);
   color: var(--color-on-primary-fill);
   font-weight: var(--font-medium);

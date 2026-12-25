@@ -30,7 +30,7 @@ export default function LoginPage() {
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sentEmail, setSentEmail] = useState<string | null>(null);
+  const [sentEmail, setSentEmail] = useState<{ address: string; resent: boolean } | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const sentStatus = useRef<HTMLParagraphElement>(null);
   const [formatError, setFormatError] = useState<string | null>(null);
@@ -106,7 +106,7 @@ export default function LoginPage() {
 
       rememberAuthReturnTo(returnTo);
       setEmail(normalizedEmail);
-      setSentEmail(normalizedEmail);
+      setSentEmail({ address: normalizedEmail, resent: sentEmail !== null });
       receipt.succeed();
     } catch {
       setError("无法连接认证服务，请检查网络后重试。");
@@ -140,18 +140,28 @@ export default function LoginPage() {
         <>
           <p className={styles.message} id="login-status" ref={sentStatus} role="status" tabIndex={-1}>
             <StatusIcon tone="success" />
-            <span>{mode === "register"
-              ? `请检查 ${sentEmail} 的收件箱。已有账号可通过设密入口继续。`
-              : `如果 ${sentEmail} 已注册，请打开收件箱中的设密链接。`}</span>
+            <span>
+              {sentEmail.resent && !pending && !error ? "已再次申请邮件。" : null}
+              {mode === "register"
+                ? <>请检查 <bdi>{sentEmail.address}</bdi> 的收件箱。已有账号可通过设密入口继续。</>
+                : <>如果 <bdi>{sentEmail.address}</bdi> 已注册，请打开收件箱中的设密链接。</>}
+            </span>
           </p>
           <div className={styles.messageActions}>
-            <button disabled={disabled} onClick={() => void submit(sentEmail)} type="button">重新发送</button>
+            <button aria-busy={pending} disabled={disabled} onClick={() => void submit(sentEmail.address)} type="button">
+              {pending ? "正在发送…" : "重新发送"}
+            </button>
             <button disabled={disabled} onClick={() => switchForm(mode)} type="button">换个邮箱</button>
           </div>
         </>
       ) : (
         <form aria-busy={pending} className={styles.form} method="post" onSubmit={handleSubmit}>
-          <label htmlFor="email">邮箱地址</label>
+          <div className={styles.emailHeading}>
+            <label htmlFor="email">邮箱地址</label>
+            {formatError ? (
+              <small id="login-format" className={styles.validation} role="alert">{formatError}</small>
+            ) : null}
+          </div>
           <Input
             aria-describedby={[
               formatError ? "login-format" : null,
@@ -187,22 +197,28 @@ export default function LoginPage() {
             type="email"
             value={email}
           />
-          {formatError ? (
-            <small id="login-format" className={styles.validation} role="alert">{formatError}</small>
-          ) : null}
           {mode === "password" ? (
-            <PasswordField
-              aria-describedby={error ? "login-error" : undefined}
-              autoComplete="current-password"
-              disabled={disabled}
-              id="password"
-              label="密码"
-              maxLength={MAX_SIGN_IN_PASSWORD_LENGTH}
-              name="password"
-              onChange={(event) => { setPassword(event.target.value); setError(null); }}
-              required
-              value={password}
-            />
+            <div className={styles.passwordRow}>
+              <PasswordField
+                aria-describedby={error ? "login-error" : undefined}
+                autoComplete="current-password"
+                disabled={disabled}
+                id="password"
+                label="密码"
+                maxLength={MAX_SIGN_IN_PASSWORD_LENGTH}
+                name="password"
+                onChange={(event) => { setPassword(event.target.value); setError(null); }}
+                onInvalid={(event) => {
+                  // Let the email error keep focus when both fields are empty.
+                  if (!emailInputRef.current?.validity.valid) event.preventDefault();
+                }}
+                required
+                value={password}
+              />
+              <button className={styles.recover} disabled={disabled} onClick={() => switchForm("recover")} type="button">
+                首次设密或忘记密码
+              </button>
+            </div>
           ) : null}
           <Button
             variant="primary"
@@ -223,11 +239,24 @@ export default function LoginPage() {
         </p>
       ) : null}
 
-      <div className={styles.messageActions}>
-        {mode !== "password" ? <button disabled={disabled} onClick={() => switchForm("password")} type="button">返回登录</button> : null}
-        {mode !== "recover" ? <button disabled={disabled} onClick={() => switchForm("recover")} type="button">首次设密或忘记密码</button> : null}
-        {mode !== "register" ? <button disabled={disabled} onClick={() => switchForm("register")} type="button">创建账号</button> : null}
-      </div>
+      {mode === "password" ? (
+        <div className={`${styles.messageActions} ${styles.accountPrompt}`}>
+          <span>还没有账号？</span>
+          <button disabled={disabled} onClick={() => switchForm("register")} type="button">
+            创建账号
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M3 10h14m-6-6 6 6-6 6" />
+            </svg>
+          </button>
+        </div>
+      ) : (
+        <div className={styles.messageActions}>
+          <button disabled={disabled} onClick={() => switchForm("password")} type="button">返回登录</button>
+          {mode === "register"
+            ? <button disabled={disabled} onClick={() => switchForm("recover")} type="button">首次设密或忘记密码</button>
+            : <button disabled={disabled} onClick={() => switchForm("register")} type="button">创建账号</button>}
+        </div>
+      )}
     </AuthPageLayout>
   );
 }

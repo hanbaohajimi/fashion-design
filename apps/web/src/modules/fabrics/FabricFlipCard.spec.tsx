@@ -6,12 +6,14 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { animate, type MotionValue } from "motion/react";
+import { StrictMode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FabricCard } from "./FabricCard";
+import { FabricCard, FabricUploadPanel } from "./FabricCard";
 import type { Fabric } from "./fabric-types";
 
 vi.mock("motion/react", async (importOriginal) => {
@@ -216,6 +218,48 @@ describe("面料库双面卡片", () => {
     expect(within(back).queryByText("克重")).toBeNull();
   });
 
+  it("仅有外观说明的样布保留内容及来源，键盘滚动到边界后交还页面", () => {
+    const preset: Fabric = {
+      ...fabric, canManage: false, scope: "preset",
+      details: { name: "雾蓝", appearanceNotes: "细密斜纹",
+        provenance: { appearanceNotes: { source: "ai_visual", note: "仅供参考" } } },
+    };
+    render(<FabricCard fabric={preset} flipped />);
+    const back = screen.getByRole("button", { name: "返回面料图片：雾蓝" });
+    expect(within(back).getByText("细密斜纹")).toBeTruthy();
+    expect(within(back).getByText("AI 外观建议 仅供参考")).toBeTruthy();
+    expect(within(back).queryByText("暂无规格")).toBeNull();
+    expect(within(back).queryByText("克重")).toBeNull();
+    const panel = document.getElementById(back.getAttribute("aria-describedby") ?? "");
+    if (!panel) throw new Error("规格滚动区缺失");
+    Object.defineProperties(panel, { scrollHeight: { value: 220 }, clientHeight: { value: 80 } });
+    expect(fireEvent.keyDown(back, { key: "ArrowDown", ctrlKey: true })).toBe(true);
+    expect(panel.scrollTop).toBe(0);
+    expect(fireEvent.keyDown(back, { key: "ArrowDown" })).toBe(false);
+    expect(panel.scrollTop).toBe(36);
+    fireEvent.keyDown(back, { key: "PageDown" });
+    expect(panel.scrollTop).toBe(116);
+    fireEvent.keyDown(back, { key: "PageDown" });
+    expect(panel.scrollTop).toBe(140);
+    expect(fireEvent.keyDown(back, { key: "ArrowDown" })).toBe(true);
+  });
+
+  it("档案图片加载后可放大查看，退出大图时保留档案并恢复焦点", async () => {
+    render(<FabricCard fabric={fabric} flipped />);
+    fireEvent.click(screen.getByRole("button", { name: "完整档案：棉麻斜纹" }));
+    const archive = screen.getByRole("dialog", { name: "管理或删除面料" });
+    expect(within(archive).queryByRole("button", { name: "放大查看：棉麻斜纹" })).toBeNull();
+    fireEvent.load(within(archive).getByRole("img", { name: "棉麻斜纹" }));
+    const zoom = await within(archive).findByRole("button", { name: "放大查看：棉麻斜纹" });
+    zoom.focus();
+    fireEvent.click(zoom);
+    const preview = screen.getByRole("dialog", { name: "查看大图：棉麻斜纹" });
+    fireEvent.click(within(preview).getByRole("button", { name: "关闭大图" }));
+    await waitFor(() => expect(preview.isConnected).toBe(false));
+    expect(archive.isConnected).toBe(true);
+    expect(document.activeElement).toBe(zoom);
+  });
+
   it("长名称和多成分资料原样保留", () => {
     const name = "长名称棉麻混纺面料".repeat(8);
     const fibers = Array.from({ length: 12 }, (_, index) => ({
@@ -252,4 +296,40 @@ describe("面料库双面卡片", () => {
       screen.queryByRole("button", { name: "查看面料规格：棉麻斜纹" }),
     ).toBeNull();
   });
+});
+
+it("浏览器无法预览时可更换图片，保留已填写标签并释放每个临时地址", () => {
+  let created = 0;
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static override createObjectURL() { return `blob:swatch-${++created}`; }
+    static override revokeObjectURL = revoke;
+  });
+  const uploaded = vi.fn();
+  render(<StrictMode><FabricUploadPanel onUploaded={uploaded} /></StrictMode>);
+  const input = screen.getByLabelText("选择面料图片");
+  fireEvent.change(input, { target: { files: [new File(["sample"], "样布.gif", { type: "image/gif" })] } });
+  expect(screen.getByRole("alert").textContent).toContain("HEIF");
+  expect(created).toBe(0);
+  fireEvent.change(input, { target: { files: [new File(["sample"], "样布.heic", { type: "image/heic" })] } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  const tags = screen.getByLabelText<HTMLInputElement>("标签");
+  fireEvent.change(tags, { target: { value: "长".repeat(31) } });
+  expect(tags.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(tags, { target: { value: "亚麻、亚麻、浅蓝" } });
+  expect(tags.hasAttribute("aria-invalid")).toBe(false);
+  expect(screen.getByText("2 / 12")).toBeTruthy();
+  fireEvent.error(screen.getByRole("img", { name: "待上传面料预览" }));
+  expect(screen.getByText(/当前浏览器无法预览/)).toBeTruthy();
+  expect(screen.getByText("样布.heic")).toBeTruthy();
+  expect(revoke).toHaveBeenCalledTimes(created);
+  fireEvent.change(input, { target: { files: [new File(["sample"], "样布.png", { type: "image/png" })] } });
+  expect(tags.value).toBe("亚麻、亚麻、浅蓝");
+  expect(screen.getByRole("img", { name: "待上传面料预览" })).toBeTruthy();
+  expect(created).toBeGreaterThanOrEqual(2);
+  expect(revoke).toHaveBeenCalledTimes(created - 1);
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /添加面料/ }));
+  expect(new Set(revoke.mock.calls.map(([url]) => url)).size).toBe(created);
+  expect(uploaded).not.toHaveBeenCalled();
 });

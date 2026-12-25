@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Select } from "../../components/ui";
 import type { PaletteColor } from "../board/generation/collection-types";
 import { colorForeground, explorePalette, isPaletteHex, PALETTE_LIMIT, type PaletteStrategy } from "./color-exploration";
@@ -16,25 +16,37 @@ export function PaletteExplorer({ children, colors, disabled = false, onApply }:
   const [notice, setNotice] = useState("");
   const trigger = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
+  const restoreFocus = useRef(false);
   const id = useId();
   const blocked = disabled || !colors.length || colors.length >= PALETTE_LIMIT;
-  const close = () => { setOpen(false); trigger.current?.focus({ preventScroll: true }); };
+  const close = () => { restoreFocus.current = true; setOpen(false); };
+  useLayoutEffect(() => {
+    if (open || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    // New color rows can move the trigger or disable it when the palette fills.
+    (trigger.current?.matches(":disabled") ? status.current : trigger.current)?.focus();
+  }, [open]);
   const reason = disabled ? "色板当前不可修改。" : !colors.length ? "先添加一个基准色，再探索配色。"
     : colors.length >= PALETTE_LIMIT ? "已达 12 色上限，请删除颜色后再探索。" : "";
-  return <div className={styles.panel}>
+  return <div className={styles.panel} onKeyDown={event => {
+    if (!open || blocked || event.defaultPrevented || event.key !== "Escape"
+      || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.target !== trigger.current && !document.getElementById(id)?.contains(event.target as Node)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  }}>
     <div className={styles.actions}>
       {children}
       <Button ref={trigger} type="button" aria-expanded={open && !blocked} aria-controls={open && !blocked ? id : undefined}
+        aria-describedby={reason ? `${id}-status` : undefined}
         disabled={blocked} onClick={() => { setOpen(!open); setNotice(""); }}>探索配色</Button>
     </div>
-    <p ref={status} tabIndex={-1} className={styles.hint} role="status">{notice}{reason}</p>
+    <p id={`${id}-status`} ref={status} tabIndex={-1} className={styles.hint} role="status">{notice}{reason}</p>
     {open && <PaletteOptions id={id} active={!blocked} colors={colors} onCancel={close} onApply={next => {
       onApply(next);
       setNotice(`已追加 ${next.length - colors.length} 色。`);
       close();
-      if (next.length === PALETTE_LIMIT) requestAnimationFrame(() => {
-        if (trigger.current?.disabled) status.current?.focus({ preventScroll: true });
-      });
     }} />}
   </div>;
 }
@@ -91,7 +103,7 @@ function PaletteOptions({ id, active, colors, onApply, onCancel }: {
         <div>{[...bases].map(([hex, names]) => <label key={hex} className={styles.base}>
           <input type="radio" name={id + "-base"} checked={baseHex === hex} value={hex} onChange={() => setChosen(hex)} />
           <i style={{ backgroundColor: hex }} aria-hidden="true" />
-          <span><strong>{names[0] || "未命名颜色"}</strong><code>{hex}</code></span>
+          <span><strong title={names[0]}>{names[0] || "未命名颜色"}</strong><code>{hex}</code></span>
           {names.length > 1 && <small>同色 {names.length} 项</small>}
         </label>)}</div>
       </fieldset>
@@ -115,11 +127,11 @@ function PaletteOptions({ id, active, colors, onApply, onCancel }: {
                 onChange={event => update(color.hex, { included: event.currentTarget.checked })} />
               <code>{color.hex.toUpperCase()}</code>
             </label>
-            <label className={styles.field}>建议色 {index + 1} 名称
-              <Input disabled={!included(color)} aria-invalid={included(color) && !color.name.trim() || undefined} maxLength={40}
-                value={color.name} onChange={event => update(color.hex, { name: event.currentTarget.value })}
-                onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault(); }} />
-            </label>
+            <Input aria-label={`建议色 ${index + 1} 名称`} placeholder="填写色名" maxLength={40}
+              disabled={!included(color)} aria-invalid={included(color) && !color.name.trim() || undefined}
+              aria-describedby={included(color) && !color.name.trim() ? `${id}-name-error` : undefined}
+              value={color.name} onChange={event => update(color.hex, { name: event.currentTarget.value })}
+              onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault(); }} />
           </li>)}
         </ul>
       </div>
@@ -131,11 +143,14 @@ function PaletteOptions({ id, active, colors, onApply, onCancel }: {
           {next.map((color, index) => <li key={index} style={{ backgroundColor: color.hex, color: colorForeground(color.hex) }}
             data-first-added={index === colors.length || undefined}
             aria-label={`第 ${index + 1} 色 ${color.name || "未命名颜色"} ${color.hex.toUpperCase()}`}
-            title={`${color.name || "未命名颜色"} ${color.hex.toUpperCase()}`}><span aria-hidden="true">{color.name || "未命名颜色"}</span></li>)}
+            title={`${color.name || "未命名颜色"} ${color.hex.toUpperCase()}`}>
+            <span aria-hidden="true">{color.name || "未命名颜色"}</span>
+            <code aria-hidden="true">{color.hex.toUpperCase()}</code>
+          </li>)}
         </ol>
       </div>
     </>}
-    {(result.message || warnings.length > 0 || !cleanNames) && <div className={styles.hint} role="status">
+    {(result.message || warnings.length > 0 || !cleanNames || !selected.length) && <div className={styles.hint} role="status">
       {result.message && <p>{result.message}</p>}
       {warnings.length > 0 && <><p>{exactDuplicates ? "重复色号" : "相近颜色"}</p><ul className={styles.warnings}>
         {warnings.map(({ left, right }) => {
@@ -147,7 +162,8 @@ function PaletteOptions({ id, active, colors, onApply, onCancel }: {
               : `${a.name || a.hex} 与 ${b.name || b.hex}`}</li>;
         })}
       </ul></>}
-      {!cleanNames && <p>请为选中的建议色填写名称。</p>}
+      {!cleanNames && <p className={styles.invalid} id={`${id}-name-error`}>请为选中的建议色填写名称。</p>}
+      {candidates.length > 0 && !selected.length && <p>至少勾选一个候选色才能应用配色。</p>}
     </div>}
     <div className={styles.actions}>
       <Button type="button" variant="primary" disabled={!selected.length || !cleanNames} onClick={() => onApply(next)}>应用配色</Button>

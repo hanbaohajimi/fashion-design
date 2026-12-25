@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Dialog, DialogHeading, ImagePreview } from "../../components/ui";
+import { Button, Dialog, DialogHeading, ImagePreview, Switch } from "../../components/ui";
 import { PicturePreview, type PreviewPicture } from "../../components/interactions/picture-preview";
 import { userFacingError } from "../../components/user-facing-error";
 import { FABRIC_DETAIL_FIELDS, readFabricDetail } from "./FabricDetailsEditor";
 import { fetchFabric } from "./fabric-api";
+import { FabricSwatch } from "./FabricSwatch";
+import { FabricToolIcon } from "./FabricToolIcon";
 import type { Fabric } from "./fabric-types";
 import styles from "./fabric-comparison.module.css";
 import { TooltipButton } from "../../components/WarmTooltip";
@@ -22,6 +24,7 @@ export function FabricComparison({ fabrics, onRemove, onAdd, addingId, addFeedba
   addFeedback?: { id: string; error: string | null } | null;
 }) {
   const [open, setOpen] = useState(false);
+  const [differencesOnly, setDifferencesOnly] = useState(false);
   const [preview, setPreview] = useState<{ pictures: PreviewPicture[]; index: number; origin: HTMLButtonElement; keyboard: boolean } | null>(null);
   const [details, setDetails] = useState<ReadonlyMap<string, DetailRead>>(new Map());
   const requests = useRef(new Map<string, AbortController>());
@@ -44,6 +47,12 @@ export function FabricComparison({ fabrics, onRemove, onAdd, addingId, addFeedba
       return { id, value, text, empty: record ? "未填写" : "尚未核实" };
     }),
   })).filter(row => row.cells.some(cell => cell.value));
+  const verified = columns.length >= 2 && columns.every(column => column.record);
+  // A different source or a missing value matters even if the numbers match.
+  const shownRows = differencesOnly && verified ? rows.filter(({ cells }) => {
+    const first = cells[0];
+    return cells.some(cell => cell.text !== first?.text || cell.value?.source !== first?.value?.source);
+  }) : rows;
   async function load(id: string) {
     requests.current.get(id)?.abort();
     const controller = new AbortController();
@@ -66,6 +75,7 @@ export function FabricComparison({ fabrics, onRemove, onAdd, addingId, addFeedba
   }
   const openComparison = () => {
     setDetails(new Map());
+    setDifferencesOnly(false);
     setOpen(true);
     for (const fabric of fabrics) void load(fabric.id);
   };
@@ -87,19 +97,28 @@ export function FabricComparison({ fabrics, onRemove, onAdd, addingId, addFeedba
         {fabrics.map((fabric, index) => <button type="button" key={fabric.id} data-remove-fabric
           aria-label={`移出对比：${fabricComparisonName(fabric)}`}
           onClick={() => remove(fabric.id, index)}>
-          <span>{fabricComparisonName(fabric)}</span><span aria-hidden="true">×</span>
+          <FabricSwatch fabric={fabric} />
+          <span className={styles.pickLabel}>{fabricComparisonName(fabric)}</span>
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"
+            stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+            <path d="m4 4 8 8m0-8-8 8" />
+          </svg>
         </button>)}
       </div>
       <Button data-open-fabric-comparison variant="primary" disabled={fabrics.length < 2}
-        onClick={openComparison}>查看对比</Button>
+        onClick={openComparison}><FabricToolIcon name="compare" />查看对比</Button>
     </section>
     <Dialog open={open} label="面料对比" className={`${styles.dialog} ${fabrics.length === 2 ? styles.pair : ""}`}
       onClose={closeComparison} returnFocusSelector="[data-open-fabric-comparison]">
-      <DialogHeading title="面料对比" onClose={closeComparison} />
+      <DialogHeading title="面料对比" icon={<FabricToolIcon name="compare" />} onClose={closeComparison} />
       <div className={styles.scroll} tabIndex={0} role="region" aria-label="并排查看面料图片和规格">
         <table ref={table} className={styles.table} data-columns={fabrics.length} aria-label="面料规格对比">
           <thead><tr>
-            <th scope="col">对比项目</th>
+            <th scope="col" aria-label="对比项目">
+              {verified && rows.length > 0 ? (
+                <Switch label="仅看差异" checked={differencesOnly} onCheckedChange={setDifferencesOnly} />
+              ) : "对比项目"}
+            </th>
             {columns.map(column => <th scope="col" key={column.id}>
               <span className={styles.columnName} title={column.name}>{column.name}</span>
             </th>)}
@@ -135,11 +154,15 @@ export function FabricComparison({ fabrics, onRemove, onAdd, addingId, addFeedba
                 </small>}
               </> : <span className={styles.missing}>尚未核实</span>}
             </td>)}</tr>}
-            {rows.map(row => <tr key={row.key}><th scope="row">{row.label}</th>
+            {shownRows.map(row => <tr key={row.key}><th scope="row">{row.label}</th>
               {row.cells.map(({ id, value: cell, text, empty }) => <td key={id}>
                 {cell ? <>{text}{cell.source && <small>{cell.source}</small>}</> : <span className={styles.missing}>{empty}</span>}
               </td>)}
             </tr>)}
+            {rows.length > 0 && !shownRows.length && <tr>
+              <th scope="row">规格资料</th>
+              <td colSpan={columns.length} className={styles.missing}><span role="status">已填写的规格和来源相同。</span></td>
+            </tr>}
             {!rows.length && <tr><th scope="row">规格资料</th>{columns.map(column => <td className={styles.missing} key={column.id}>
               {column.record ? "未填写" : "尚未核实"}
             </td>)}</tr>}

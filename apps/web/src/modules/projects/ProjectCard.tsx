@@ -9,11 +9,13 @@ import type { Project } from "./project-types";
 import styles from "./projects.module.css";
 import motion from "./project-motion.module.css";
 import { useProjectNameValidation } from "./project-name";
+import { ProjectEditedTime } from "./ProjectEditedTime";
 import { ProjectPlaceholder } from "./ProjectPlaceholder";
 
 interface ProjectCardProps {
   readonly duplicating: boolean;
   readonly index: number;
+  readonly highlight?: string;
   readonly onArchive: (project: Project) => Promise<void>;
   readonly onDelete: (project: Project) => Promise<void>;
   readonly onDuplicate: (project: Project) => Promise<void>;
@@ -22,11 +24,13 @@ interface ProjectCardProps {
   readonly project: Project;
 }
 
-const projectDateFormat = new Intl.DateTimeFormat("zh-CN", {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
+function projectTitle(name: string, search: string) {
+  if (!search) return name;
+  const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return name.split(new RegExp(`(${escaped})`, "iu")).map((part, index) =>
+    index % 2 ? <mark key={index}>{part}</mark> : part,
+  );
+}
 
 function getStyleLabel(style?: string): string {
   const labels: Record<string, string> = {
@@ -54,6 +58,7 @@ function getMaterialLabel(material?: string): string {
 
 export function ProjectCard({
   duplicating,
+  highlight = "",
   onArchive,
   onDelete,
   onDuplicate,
@@ -73,7 +78,6 @@ export function ProjectCard({
   const menuTrigger = useRef<HTMLElement>(null);
   const restoreFocus = useRef(false);
   const validation = useProjectNameValidation(name, renaming);
-  const editedAt = project.lastEditedAt ?? project.updatedAt;
   const contentSummary = [
     project.canvasObjectCount ? `${project.canvasObjectCount} 个画布对象` :
       project.creationCount ? `${project.creationCount} 项创作记录` : "",
@@ -85,7 +89,11 @@ export function ProjectCard({
       menuTrigger.current?.focus();
     }
   }, [renaming, confirmingDelete]);
-  const finishRename = () => { restoreFocus.current = true; setRenaming(false); };
+  const finishRename = () => {
+    restoreFocus.current = document.activeElement === document.body ||
+      Boolean(renameInput.current?.form?.contains(document.activeElement));
+    setRenaming(false);
+  };
   const cancelRename = () => {
     if (renameFlight.current) return;
     setName(project.name);
@@ -136,9 +144,7 @@ export function ProjectCard({
       await onDelete(project);
       setConfirmingDelete(false);
     } catch (error) {
-      setDeleteError(
-        error instanceof Error ? error.message : "删除项目失败，请重试",
-      );
+      setDeleteError(userFacingError(error, "删除项目失败，请重试"));
     } finally {
       setDeletePending(false);
     }
@@ -152,9 +158,9 @@ export function ProjectCard({
         project.optimistic ? styles.optimisticCard : ""
       }`}
     >
-      <div className={styles.projectCover} data-has-cover={project.coverUrl ? "true" : undefined}>
+      <div className={styles.projectCover} data-empty={!project.coverUrl || undefined}>
         {project.coverUrl ? <ImagePreview src={project.coverUrl} alt={`${project.name} 封面`} retryable={false} />
-          : <ProjectPlaceholder />}
+          : <ProjectPlaceholder variant={project.archived ? "archive" : "project"} />}
       </div>
 
       <div className={styles.cardBody}>
@@ -210,14 +216,15 @@ export function ProjectCard({
             </form>
           ) : (
             <h2>
-              {project.optimistic || deletePending ? project.name : (
+              {project.optimistic || confirmingDelete ? project.name : (
                 <Link
                   className={styles.projectOpen}
-                  href={`/${project.id}`}
+                  href={`/${encodeURIComponent(project.id)}`}
                   aria-label={`打开项目 ${project.name}`}
+                  aria-describedby={`project-meta-${project.id}`}
                   title={project.name}
                 >
-                  {project.name}
+                  {projectTitle(project.name, highlight)}
                 </Link>
               )}
             </h2>
@@ -308,10 +315,12 @@ export function ProjectCard({
           </div>
         ) : null}
 
-        <div className={styles.cardMeta}>
-          <time dateTime={editedAt}>{projectDateFormat.format(new Date(editedAt))}</time>
-          {project.optimistic || contentSummary ? (
-            <span className={styles.cardSummary}>{project.optimistic ? "正在保存" : contentSummary}</span>
+        <div className={styles.cardMeta} id={`project-meta-${project.id}`}>
+          <ProjectEditedTime project={project} />
+          {project.optimistic || duplicating ? (
+            <span className={styles.cardProgress} role="status">{duplicating ? "正在创建副本…" : "正在保存"}</span>
+          ) : contentSummary ? (
+            <span className={styles.cardSummary} title={contentSummary}>{contentSummary}</span>
           ) : null}
         </div>
 

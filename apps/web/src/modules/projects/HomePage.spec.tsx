@@ -1,11 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkspaceHome } from "./HomePage";
 import type { useProjectEntry } from "./ProjectEntryProvider";
+import type { Project } from "./project-types";
 
 let loading = true;
 let pending: ReturnType<typeof useProjectEntry>["pending"] = null;
+let projects: {
+  isPending: boolean;
+  isError?: boolean;
+  refetch?: () => void;
+  data?: { pages: { items: Project[] }[] };
+} = { isPending: true };
 vi.mock("next/navigation", () => ({
   useRouter: () => ({}),
   useSearchParams: () => new URLSearchParams(),
@@ -13,7 +20,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("../auth/AuthProvider", () => ({
   useAuth: () => ({ loading, session: loading ? null : { user: { id: "owner" } } }),
 }));
-vi.mock("./use-projects", () => ({ useProjects: () => ({ isPending: true }) }));
+vi.mock("./use-projects", () => ({ useProjects: () => projects }));
 vi.mock("./ProjectEntryProvider", () => ({
   useProjectEntry: () => ({ creating: pending !== null, pending }),
 }));
@@ -24,7 +31,49 @@ afterEach(() => {
   cleanup();
   loading = true;
   pending = null;
+  projects = { isPending: true };
   vi.unstubAllGlobals();
+});
+
+function recentProject(id: string): Project {
+  return {
+    id, name: `设计项目${id}`, archived: false, assetCount: 0, coverUrl: null,
+    coverAssetId: null, updatedAt: "2026-10-19", createdAt: "2026-10-02",
+  };
+}
+
+it("首页跨页跳过临时记录和重复项目，按服务端顺序保留六项", () => {
+  loading = false;
+  projects = {
+    isPending: false,
+    data: { pages: [
+      { items: [{ ...recentProject("temp"), optimistic: true }, recentProject("a"), recentProject("b")] },
+      { items: ["b", "c", "d", "e", "f", "g"].map(recentProject) },
+    ] },
+  };
+  render(<WorkspaceHome />);
+  const recent = within(screen.getByRole("region", { name: "最近项目" }));
+  expect(recent.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+    "/projects", "/a", "/b", "/c", "/d", "/e", "/f",
+  ]);
+});
+
+it("刷新失败时保留可打开的项目，在同一提示里重试，不显示空状态", () => {
+  loading = false;
+  const refetch = vi.fn();
+  projects = {
+    isPending: false,
+    isError: true,
+    refetch,
+    data: { pages: [{ items: [recentProject("cached")] }] },
+  };
+  render(<WorkspaceHome />);
+  expect(screen.getByRole("link", { name: /设计项目cached/ }).getAttribute("href")).toBe("/cached");
+  expect(screen.queryByText("暂无最近项目")).toBeNull();
+  const notice = screen.getByRole("alert");
+  expect(notice.textContent).toContain("仍显示上次载入的项目");
+  fireEvent.click(within(notice).getByRole("button", { name: "重新加载" }));
+  expect(refetch).toHaveBeenCalledOnce();
 });
 
 it("确认登录后立即加载创作首页的横幅图，不必等最近项目读取完毕", () => {

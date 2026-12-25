@@ -53,6 +53,7 @@ export function Menu({
   guideAnchor,
   disabled = false,
   tooltip,
+  searchPlaceholder = "搜索命令或页面",
 }: {
   readonly label: string;
   readonly children: ReactNode;
@@ -68,6 +69,7 @@ export function Menu({
   readonly disabled?: boolean;
   /** Enable for an icon trigger. True uses its accessible name. */
   readonly tooltip?: true | string;
+  readonly searchPlaceholder?: string;
   readonly portal?: boolean;
 }) {
   const anchor = useRef<HTMLElement>(null);
@@ -207,7 +209,7 @@ export function Menu({
               ref={search}
               type="search"
               aria-label={`搜索${label}`}
-              placeholder="搜索命令或页面"
+              placeholder={searchPlaceholder}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -229,7 +231,7 @@ export function Menu({
           >
             {visible}
             {query && !visible.some((item) => commands.includes(item)) ? (
-              <p role="status">没有匹配的命令或页面</p>
+              <p role="status">没有匹配的选项</p>
             ) : null}
           </div>
         </div>
