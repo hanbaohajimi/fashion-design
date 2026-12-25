@@ -99,6 +99,8 @@ export function ProjectLibrary() {
   }, [displayedData]);
   const total = displayedData?.pages[0]?.total;
   const searching = searchState.pending || projectsQuery.isPlaceholderData;
+  const showEmptyState = projectsQuery.isSuccess && !searching && projects.length === 0;
+  const primaryEmptyAction = showEmptyState && (projectStatus !== "archived" || Boolean(deferredSearch));
   const previousList = projectsQuery.previousList;
   const resultKey = JSON.stringify([projectStatus, previousList?.search ?? deferredSearch, listView]);
   const nextPageFailed = projectsQuery.isFetchNextPageError;
@@ -316,7 +318,7 @@ export function ProjectLibrary() {
             <Button
               data-guide="projects-create"
               interaction="ripple"
-              variant="primary"
+              variant={primaryEmptyAction ? "secondary" : "primary"}
               onClick={() => setCreateOpen(true)}
             >
               <WorkspaceToolIcon name="plus" size={17} />
@@ -439,7 +441,7 @@ export function ProjectLibrary() {
             projects={projects}
             busy={searchState.pending || projectsQuery.isFetching}
           />
-          {projects.length === 0 && !searching && !projectsQuery.isError ? <EmptyState
+          {showEmptyState ? <EmptyState
             archived={projectStatus === "archived"}
             onClearSearch={() => { setSearch(""); searchInputRef.current?.focus(); }}
             onCreate={() => setCreateOpen(true)}

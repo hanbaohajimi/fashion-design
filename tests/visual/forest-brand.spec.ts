@@ -10,7 +10,7 @@ for (const width of [1440, 1024, 390, 320]) {
   test(`Atelier 登录 ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: width < 900 ? 844 : 900 });
     await page.goto("/login");
-    await expect(page).toHaveTitle("Atelier");
+    await expect(page).toHaveTitle("登录与注册 · Atelier");
     await expect(
       page.getByRole("complementary", { name: "Atelier" }),
     ).toBeVisible();

@@ -199,9 +199,10 @@ test("project empty and failure states", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "还没有项目" }),
   ).toBeVisible();
-  await expect(page.locator('main button[data-variant="primary"]')).toHaveCount(
-    1,
-  );
+  await expect(page.locator('main button[data-variant="primary"]')).toHaveText([
+    "创建第一个项目",
+  ]);
+  await expect(page.getByRole("button", { name: "新建项目", exact: true })).toBeEnabled();
   await expect(page).toHaveScreenshot("projects-empty.png");
   await page.route("**/api/projects?*", (route) =>
     route.fulfill({
@@ -276,14 +277,19 @@ test("核心款预览失败保留编辑区，刷新资料可恢复原图", async
     offline ? route.fulfill({ status: 503, body: "" }) : route.fallback(),
   );
   await page.goto(`/${PROJECT}/studio?tab=planning`);
-  await expect(page.getByRole("img", { name: "系列核心款预览暂不可用" })).toBeVisible();
+  const reference = page.getByRole("region", { name: "系列参考" });
+  const preview = reference.getByRole("img", { name: "系列核心款", exact: true });
+  await expect(preview).toHaveText("图片暂时无法加载");
+  await expect(reference.getByRole("button", { name: "重试预览" })).toBeEnabled();
   await expect(page.getByRole("textbox", { name: "面料关键词，以逗号或换行分隔" })).toBeEditable();
   await settleImages(page);
   expect(await contrastFailures(page, true)).toEqual([]);
   await expect(page).toHaveScreenshot("workspace-hero-image-failure.png", { fullPage: true });
   offline = false;
   await page.getByRole("button", { name: "刷新资料" }).click();
-  await expect(page.getByRole("img", { name: "系列核心款", exact: true })).toBeVisible();
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveJSProperty("naturalWidth", 600);
+  await expect(reference.getByRole("button", { name: "重试预览" })).toHaveCount(0);
 });
 
 test.describe("studio desktop", () => {
