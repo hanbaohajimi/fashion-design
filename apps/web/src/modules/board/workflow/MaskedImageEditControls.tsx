@@ -1,5 +1,6 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import type { useMaskedImageEdit } from "./use-masked-image-edit";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import styles from "./image-markup.module.css";
@@ -8,19 +9,18 @@ import { TooltipButton } from "../../../components/WarmTooltip";
 type Edit = ReturnType<typeof useMaskedImageEdit>;
 export function ImageBrushSize({ edit, erasing, locked }: { edit: Edit; erasing: boolean; locked: boolean }) {
   if (!erasing && edit.markup.tool === "select" && !edit.markup.selected) return null;
-  if (!erasing && edit.markup.tool === "eraser") return (
-    <label className={styles.slider}>
-      <input type="range" aria-label="标注橡皮大小" min={8} max={64} value={edit.markup.eraserSize}
-        aria-valuetext={`${edit.markup.eraserSize} 像素`} disabled={locked}
-        onChange={event => edit.markup.setEraserSize(event.currentTarget.valueAsNumber)} />
-    </label>
-  );
-  const label = erasing ? "擦除笔刷大小" : "笔画粗细";
-  return <label className={styles.slider}>
-    <input type="range" aria-label={label} min={erasing ? 2 : 1} max={erasing ? 16 : 36}
-      value={erasing ? Math.round(edit.brushRatio * 100) : edit.markup.width} disabled={locked}
-      aria-valuetext={erasing ? `${Math.round(edit.brushRatio * 100)}%` : `${edit.markup.width} 像素`}
-      onChange={e => { if (erasing) edit.setBrushRatio(e.currentTarget.valueAsNumber / 100); else edit.markup.setWidth(e.currentTarget.valueAsNumber); }} />
+  const { label, min, max, value, change } = erasing
+    ? { label: "擦除笔刷大小", min: 2, max: 16, value: Math.round(edit.brushRatio * 100),
+        change: (next: number) => edit.setBrushRatio(next / 100) }
+    : edit.markup.tool === "eraser"
+      ? { label: "标注橡皮大小", min: 8, max: 64, value: edit.markup.eraserSize, change: edit.markup.setEraserSize }
+      : { label: "笔画粗细", min: 1, max: 36, value: edit.markup.width, change: edit.markup.setWidth };
+  const progress = { "--brush-progress": `${(value - min) / (max - min) * 100}%` } as CSSProperties;
+  return <label className={styles.slider} style={progress}>
+    <input type="range" aria-orientation="vertical" aria-label={label} min={min} max={max} value={value}
+      aria-valuetext={erasing ? `${value}%` : `${value} 像素`} disabled={locked}
+      onChange={event => change(event.currentTarget.valueAsNumber)} />
+    <span aria-hidden="true">{value}{erasing ? "%" : "px"}</span>
   </label>;
 }
 

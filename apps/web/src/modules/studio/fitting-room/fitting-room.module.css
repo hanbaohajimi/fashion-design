@@ -1,8 +1,8 @@
 .page {
   --loft-margin: clamp(12px, 1.45vw, 26px);
-  --glass: rgb(34 40 47 / 76%);
-  --line: rgba(255, 255, 255, 0.31);
-  --room-muted: #e4e9ee;
+  --glass: rgb(30 37 44 / 77%);
+  --line: rgb(255 255 255 / 24%);
+  --room-muted: #e3e8ee;
   position: relative;
   isolation: isolate;
   width: 100%;
@@ -24,10 +24,11 @@
   left: 50%;
   transform: translateX(-50%);
   width: min(440px, 92%);
-  padding: 14px;
+  padding: var(--space-5);
   color: var(--color-ink);
-  background: #fffffff0;
-  border-radius: 16px;
+  background: var(--color-paper);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-panel-v3);
 }
 .pageState:empty {
   display: none;
@@ -35,9 +36,9 @@
 .header {
   position: absolute;
   inset: 0 var(--loft-margin) auto;
-  height: clamp(56px, 7dvh, 74px);
   display: flex;
   align-items: center;
+  padding-top: clamp(12px, 2dvh, 22px);
   gap: 16px;
   z-index: 6;
   pointer-events: none;
@@ -56,27 +57,44 @@
   white-space: nowrap;
 }
 .projectChoice {
-  width: min(220px, 30vw);
+  position: relative;
+  max-width: min(320px, 42vw);
+}
+.projectChoice > svg {
+  position: absolute;
+  z-index: 1;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 .projectChoice button,
 .backButton {
   border: 1px solid var(--line);
-  border-radius: 99px;
-  background: rgb(40 46 54 / 70%);
+  border-radius: 12px;
+  background: var(--glass);
   color: white;
-  min-height: 34px;
-  backdrop-filter: blur(16px);
+  min-height: 38px;
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
+  backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 #ffffff14, 0 2px 7px rgb(24 29 36 / 12%);
+  transition: background-color var(--t-state), border-color var(--t-state);
 }
 .projectChoice button {
-  padding: 4px 14px;
+  padding: 5px 12px 5px 38px;
+}
+.projectChoice button > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .backButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 5px 12px 5px 9px;
-  font-size: var(--text-base);
+  gap: 6px;
+  padding: 5px 14px 5px 10px;
   cursor: pointer;
   margin-left: auto;
 }
@@ -84,14 +102,13 @@
   --scene-filter: none;
   --scene-tint: transparent;
   --rail-width: clamp(275px, 28vw, 410px);
-  --tools-width: clamp(310px, 35.5vw, 530px);
-  --tools-bottom: clamp(9px, 1.45dvh, 19px);
-  --filter-h: clamp(50px, 7dvh, 73px);
-  --bar-h: clamp(36px, 4.9dvh, 51px);
-  --controls-y: calc(var(--tools-bottom) + var(--filter-h) + 5px);
+  --tools-width: clamp(360px, 35.5vw, 530px);
+  --tools-bottom: clamp(12px, 1.6dvh, 20px);
+  --filter-h: clamp(60px, 8.7dvh, 84px);
+  --bar-h: clamp(40px, 5.4dvh, 52px);
+  --controls-y: calc(var(--tools-bottom) + var(--filter-h));
   --figure-bottom: max(17.5%, calc(var(--controls-y) + var(--bar-h) + 2px));
-  --room-border: rgba(255, 255, 255, 0.28);
-  --room-muted: #e4e9ee;
+  --room-border: rgb(255 255 255 / 20%);
   position: absolute;
   inset: 0;
   isolation: isolate;
@@ -132,15 +149,15 @@
 .filterControls,
 .orbitControls {
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--glass);
   color: white;
-  -webkit-backdrop-filter: blur(22px) saturate(1.35);
-  backdrop-filter: blur(22px) saturate(1.35);
-  /* The rails and tools can sit just 9px from a clipped viewport edge. */
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  backdrop-filter: blur(22px) saturate(1.15);
+  /* Keep the shadow inside the minimum 12px viewport gutter. */
   box-shadow:
-    inset 0 1px 0 #ffffff24,
-    0 2px 7px rgb(24 29 36 / 9%);
+    inset 0 1px 0 #ffffff12,
+    0 4px 12px -4px rgb(24 29 36 / 22%);
 }
 .stageImage {
   position: absolute;
@@ -203,7 +220,10 @@
 .orbitControls {
   bottom: var(--controls-y);
   height: var(--bar-h);
-  padding: 3px;
+  padding: 5px 7px 4px;
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  box-shadow: inset 0 1px 0 #ffffff12;
 }
 .filterControls {
   bottom: var(--tools-bottom);
@@ -211,8 +231,11 @@
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   align-items: stretch;
-  gap: 4px;
-  padding: 3px;
+  gap: 5px;
+  padding: 2px 7px 7px;
+  border-top: 0;
+  border-radius: 0 0 16px 16px;
+  box-shadow: 0 4px 12px -4px rgb(24 29 36 / 22%);
 }
 .viewControls button,
 .categories button,
@@ -232,26 +255,31 @@
   justify-content: center;
   gap: 6px;
   white-space: nowrap;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
+  transition: background-color var(--t-state), border-color var(--t-state);
 }
 .viewControls .frameChoice,
 .setsToggle[aria-pressed="true"] {
-  border-color: #ffffffae;
-  background: #ffffff23;
+  border-color: var(--room-border);
+  background: #ffffff1f;
 }
 .viewControls button:disabled {
-  opacity: 0.42;
+  opacity: 0.56;
   cursor: default;
 }
-.viewControls button:not(:disabled):hover,
-.backButton:hover {
+.viewControls button:not(:disabled):hover {
   background-color: #ffffff2e;
 }
+.header .projectChoice button:is(:hover, [aria-expanded="true"]):enabled,
+.backButton:hover {
+  background: rgb(30 37 44 / 90%);
+  border-color: rgb(255 255 255 / 52%);
+}
 .viewControls svg {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 .swatch {
   position: relative;
@@ -259,13 +287,15 @@
   grid-template-rows: minmax(0, 1fr) auto;
   align-items: stretch;
   overflow: hidden;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  border: 2px solid transparent;
+  border-radius: 9px;
   color: white;
   font-size: 12px;
   line-height: 1.45;
+  white-space: nowrap;
   text-align: center;
   cursor: pointer;
+  transition: border-color var(--t-state), background-color var(--t-state);
 }
 .swatch input {
   position: absolute;
@@ -277,8 +307,9 @@
   cursor: pointer;
 }
 .swatch:has(:checked) {
-  border-color: white;
-  background: rgb(255 255 255 / 16%);
+  border-color: var(--color-selection-bg);
+  background: var(--color-selection-bg);
+  color: var(--color-selection-ink);
   font-weight: 600;
 }
 .swatch:has(:focus-visible) {
@@ -288,7 +319,7 @@
 .faceCrop {
   position: relative;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: 7px;
   background: #a7a4a1 center 3.5% / auto 580% no-repeat;
   filter: var(--scene-filter);
   pointer-events: none;
@@ -326,6 +357,7 @@
 .orbitControls output {
   min-width: 4ch;
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .reveal,
 .retiring,
@@ -402,12 +434,14 @@
   padding: 0;
   border: 1px solid white;
   border-radius: 50%;
-  background: #514d487a;
+  background: var(--glass);
   box-shadow: 0 0 0 3px #ffffff38;
   color: white;
   cursor: pointer;
   pointer-events: auto;
-  font: 600 11px/1 sans-serif;
+  font-size: var(--text-xs);
+  line-height: 1;
+  font-weight: var(--font-semibold);
 }
 .hotspot > span {
   display: none;
@@ -443,7 +477,7 @@
 }
 .rail {
   position: absolute;
-  inset: clamp(65px, 9.5dvh, 100px) var(--loft-margin) var(--tools-bottom) auto;
+  inset: clamp(65px, 8.5dvh, 88px) var(--loft-margin) var(--tools-bottom) auto;
   z-index: 4;
   width: var(--rail-width);
   display: flex;
@@ -456,7 +490,7 @@
 .catalogPanel,
 .actions {
   pointer-events: auto;
-  padding: 11px clamp(10px, 1vw, 18px);
+  padding: clamp(10px, 1.05vw, 16px);
 }
 .catalogPanel {
   min-height: 0;
@@ -468,28 +502,29 @@
   display: grid;
   flex: none;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
+  gap: 3px;
   width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 2px;
-  background: #25232335;
+  border: 0;
+  border-radius: 13px;
+  padding: 3px;
+  background: rgb(18 25 32 / 34%);
 }
 .tabs [role="tab"] {
-  min-height: 32px;
+  min-height: 36px;
   padding: 3px 0;
-  color: #eee;
+  color: #f2f5f8;
   font-size: var(--text-base);
-  font-weight: 500;
-  border-radius: 999px;
+  font-weight: var(--font-medium);
+  border-radius: var(--radius-control);
   border: 1px solid transparent;
   background: transparent;
+  transition: color var(--t-state), background-color var(--t-state);
 }
 .tabs [role="tab"][aria-selected="true"] {
   color: var(--color-selection-ink);
   background: var(--color-selection-bg);
-  border-color: var(--color-primary-fill);
-  font-weight: 650;
+  border-color: var(--color-selection-bg);
+  font-weight: var(--font-semibold);
 }
 .room .tabs [role="tab"]:not([aria-selected="true"]):hover:enabled {
   background: #ffffff32;
@@ -503,14 +538,16 @@
 .categoryHeading {
   display: flex;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   align-items: baseline;
   margin-bottom: 9px;
 }
 .categoryHeading > :last-child {
   color: var(--room-muted);
-  font-size: 10px;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
 }
 .categories {
   display: grid;
@@ -522,7 +559,7 @@
   justify-items: center;
   gap: 4px;
   padding: 0;
-  font-size: 10px;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .categories button > span {
@@ -531,9 +568,10 @@
   width: 100%;
   max-width: 42px;
   aspect-ratio: 1;
-  border: 1px solid #ffffff60;
+  border: 1px solid var(--room-border);
   border-radius: 9px;
-  background: #ffffff12;
+  background: #ffffff0a;
+  transition: color var(--t-state), border-color var(--t-state), background-color var(--t-state);
 }
 .categories button[aria-pressed="true"] > span { background: var(--color-selection-bg); color: var(--color-selection-ink); border-color: var(--color-primary-fill); }
 .categories button:hover:not([aria-pressed="true"]) > span {
@@ -552,17 +590,18 @@
 }
 .actions {
   display: grid;
-  gap: 7px;
+  gap: 10px;
   flex: none;
+  padding: 10px;
 }
 .room .actions .primary[data-variant="primary"] {
   display: flex;
   justify-content: center;
   padding-inline: 16px;
-  min-height: 40px;
+  min-height: var(--control-height-touch);
   width: 100%;
-  border: 1px solid #fff9;
-  border-radius: 9px;
+  border: var(--border-hairline) solid rgb(255 255 255 / 34%);
+  border-radius: var(--radius-control);
   background: var(--color-primary-fill);
   color: var(--color-on-primary-fill);
   font-weight: 600;
@@ -580,6 +619,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 8px;
+  padding-inline: var(--space-1);
 }
 .compare {
   padding: 4px 8px;
@@ -600,8 +640,8 @@
   background: var(--color-selection-bg);
 }
 .status {
-  font-size: 12px;
-  color: #f5f1ed;
+  font-size: var(--text-sm);
+  color: var(--room-muted);
 }
 .taskIssue {
   color: #ffdfcb;
@@ -616,12 +656,12 @@
 }
 .lineButton {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: 52px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   width: 100%;
   min-width: 0;
-  padding: 7px 0;
+  padding: 10px 0;
   border: 0;
   color: inherit;
   background: transparent;
@@ -630,10 +670,10 @@
   cursor: pointer;
 }
 .lineButton > :first-child {
-  width: 48px;
-  height: 57px;
-  background: #ffffffbf;
-  border-radius: 6px;
+  width: 52px;
+  height: 64px;
+  background: var(--image-stage-background);
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 .lineButton img,
@@ -642,8 +682,10 @@
 }
 .lineButton div > span {
   display: block;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--room-muted);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 3px;
 }
 .lineButton strong {
   font-size: 14px;
@@ -657,11 +699,11 @@
 .secondaryActions button,
 .modelPanel > button {
   color: white;
-  background: #ffffff11;
+  background: #ffffff0f;
   border: 1px solid var(--room-border);
-  border-radius: 7px;
-  min-height: 30px;
-  font-size: 12px;
+  border-radius: 9px;
+  min-height: var(--control-height-compact);
+  font-size: var(--text-sm);
 }
 .room .railBody button[data-variant="ghost"],
 .room .railBody button[data-variant="secondary"] {
@@ -680,25 +722,35 @@
   gap: 7px;
 }
 .outfitActions {
-  padding: 10px 0 1px;
+  padding: var(--space-3) 0 1px;
 }
 .empty {
-  padding: clamp(18px, 3dvh, 32px) 0 15px;
+  padding: clamp(18px, 3.4dvh, 36px) 0 clamp(10px, 2dvh, 24px);
   text-align: center;
 }
 .emptyMark {
-  display: inline-grid; place-items: center; width: 48px; height: 48px; margin-bottom: 3px;
-  color: #f3f0e6; border: 1px solid var(--room-border); border-radius: 14px; background: #ffffff12;
+  display: inline-grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  margin-bottom: 6px;
+  color: var(--color-selection-bg);
+  border-radius: 18px;
+  background: rgb(210 231 254 / 12%);
 }
 .empty h3,
 .modelPanel h3 {
-  font-size: 14px;
-  font-weight: 540;
-  margin: 6px 0 12px;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  margin: 6px 0 var(--space-3);
+}
+.empty h3 {
+  font-size: var(--text-lg);
+  margin-bottom: var(--space-2);
 }
 .muted {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   color: var(--room-muted, var(--color-ink-secondary));
 }
@@ -723,7 +775,8 @@
   padding: 4px 8px;
 }
 .setsToggle span {
-  font-size: 10px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .closetGrid,
 .modelGrid {
@@ -749,13 +802,14 @@
 }
 .tile {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
   text-align: left;
   font: inherit;
   color: inherit;
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   padding: 0;
   cursor: pointer;
@@ -764,18 +818,19 @@
   cursor: default;
 }
 .tile > span {
-  font-size: 12px;
+  font-size: var(--text-sm);
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
 .tileImage {
   position: relative;
-  height: 88px;
+  height: clamp(84px, 11dvh, 112px);
   background: var(--image-stage-background);
-  border: 1px solid transparent;
-  border-radius: 7px;
+  border: 2px solid transparent;
+  border-radius: var(--radius-control);
   overflow: hidden;
   padding: 3px;
+  transition: border-color var(--t-state);
 }
 .tileImage > * {
   display: block;
@@ -783,11 +838,11 @@
   height: 100%;
 }
 .modelGrid .tileImage {
-  height: 114px;
+  height: clamp(110px, 15dvh, 150px);
 }
 .tile[aria-pressed="true"] .tileImage {
-  border: 2px solid #fff;
-  box-shadow: 0 0 0 1px var(--color-selection-border);
+  border-color: var(--color-primary-fill);
+  background: var(--color-selection-bg);
 }
 .tile[aria-pressed="true"] .tileImage::before, .tile[aria-pressed="true"] .tileImage::after { content: ""; position: absolute; z-index: 1; }
 .tile[aria-pressed="true"] .tileImage::before { top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--color-action); }
@@ -799,7 +854,7 @@
   color: var(--room-muted);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .sets {
   display: grid;
@@ -832,22 +887,29 @@
   outline-offset: 2px;
   box-shadow: 0 0 0 4px #514c47;
 }
+.railBody :is(button, input, select):focus-visible {
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 4px var(--color-action);
+}
 .compactDialog { width: min(440px, calc(100vw - 32px)); }
 .dialogText { margin: 0; font-size: var(--text-base); line-height: 1.7; color: var(--color-ink-secondary); }
 
 @media (hover: hover) and (pointer: fine) {
+  .swatch:hover:not(:has(:checked)) {
+    border-color: var(--room-border);
+    background: #ffffff12;
+  }
   .lineButton:hover,
   .set:hover {
     background: #ffffff16;
   }
-  .tile:hover .tileImage {
+  .tile:hover:not([aria-pressed="true"]) .tileImage {
     border-color: #fff;
   }
 }
 @media (max-width: 1000px) and (min-width: 701px) {
   .room {
     --rail-width: clamp(236px, 28vw, 280px);
-    --tools-width: clamp(328px, 38vw, 360px);
   }
   .viewControls,
   .filterControls,
@@ -859,7 +921,18 @@
     gap: 2px;
   }
   .categories svg {
-    width: 16px;
+    width: 17px;
+  }
+  .filterControls {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .viewControls button {
+    gap: 4px;
+  }
+  .tabs [role="tab"],
+  .viewControls button {
+    font-size: var(--text-sm);
   }
   .catalogPanel,
   .actions {
@@ -879,9 +952,10 @@
   .header {
     height: 50px;
     gap: 8px;
+    padding-top: 0;
   }
   .projectChoice {
-    width: 27vw;
+    max-width: 50vw;
   }
   .room {
     position: relative;

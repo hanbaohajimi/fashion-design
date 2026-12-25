@@ -12,6 +12,7 @@ import {
 } from "../../../components/ui";
 
 import { createCollectionLook } from "./collection-api";
+import { WorkspaceIcon } from "../workflow/WorkspaceIcon";
 import { LookSimilarityRetry } from "./LookSimilarityRetry";
 import type {
   CollectionLook,
@@ -271,6 +272,7 @@ export function LookGrid({
           onClick={() => void generate()}
           type="button"
         >
+          {!busy && !pending && <WorkspaceIcon name="enhance" />}
           {submitting ? "提交中" : tracking ? "生成中"
             : pending?.taskId ? "刷新生成结果" : pending ? "重试提交" : "生成"}
         </Button>
@@ -283,7 +285,10 @@ export function LookGrid({
       )}
       <div className={styles.lookGrid}>
         {extensionLooks.length === 0 ? (
-          <EmptyState title={pending?.taskId ? "扩展款任务已提交" : "还没有扩展款"}>
+          <EmptyState
+            illustration={<LookSketch />}
+            title={pending?.taskId ? "扩展款任务已提交" : "还没有扩展款"}
+          >
             {pending?.taskId ? "完成后，款式会显示在这里。"
               : "选择服装类型后点击“生成”，沿当前系列继续设计。"}
           </EmptyState>
@@ -314,6 +319,27 @@ export function LookGrid({
           ))}
       </div>
     </section>
+  );
+}
+
+function LookSketch() {
+  return (
+    <svg width="120" height="80" viewBox="0 0 120 80" fill="none" aria-hidden="true"
+      stroke="var(--color-study-outline)" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round">
+      <g transform="rotate(-13 34 44)">
+        <rect x="12" y="16" width="44" height="54" rx="4" fill="var(--color-action-subtle)" />
+        <path d="M32 26v34M22 32l5 5-4 16M19 57h15" strokeDasharray="3 3" />
+      </g>
+      <g transform="rotate(13 86 44)">
+        <rect x="64" y="16" width="44" height="54" rx="4" fill="var(--color-welcome-lavender)" />
+        <path d="M86 26v34M95 32l-4 5 6 16M89 57h12" strokeDasharray="3 3" />
+      </g>
+      <rect x="34" y="5" width="52" height="66" rx="4" fill="var(--color-paper)" />
+      <path d="m54 20 2-3h8l2 3 8 4 5 24-5 1-4-14 1 20H49l1-20-4 14-5-1 5-24z"
+        fill="var(--color-welcome-mist)" stroke="var(--color-action)" />
+      <path d="m56 17 4 15 4-15m-10 3-1 6 3 1-2 3 6 7 6-7-2-3 3-1-1-6M60 32v23m-7-12 3-2m8 0 3 2" />
+      <path d="M51 63h18" />
+    </svg>
   );
 }
 

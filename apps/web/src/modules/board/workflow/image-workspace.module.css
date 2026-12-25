@@ -49,32 +49,48 @@
 }
 .workspace svg { flex: none; }
 .topActions { display: flex; flex-shrink: 0; align-items: center; gap: 5px; }
-.nameBar, .topbar .headerMenu, .topbar .topActions > button { pointer-events: auto; }
-.nameBar, .topbar .topActions > button, .topbar .headerMenu summary {
+.nameBar, .topbar .topActions {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 38px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-workspace-card);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-nav-v3);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.topbar .topActions { padding: 3px; gap: 2px; }
+.topbar .topActions > button, .topbar .headerMenu summary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 38px;
+  height: 30px;
   min-height: 0;
-  padding: 0 12px;
-  border: 1px solid var(--color-border);
-  border-radius: 22px;
-  background: var(--color-paper);
-  color: var(--color-ink);
-  box-shadow: 0 2px 10px rgb(24 29 36 / 5%);
-  font-size: 14px;
-  white-space: nowrap;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
   cursor: pointer;
 }
-.topbar .topActions > button:hover:enabled, .headerMenu summary:hover { background: var(--color-overlay); }
+.topbar .topActions > button:hover:enabled,
+.topbar summary:hover, .topbar summary[aria-expanded=true] {
+  color: var(--color-action-hover);
+  background-color: var(--color-action-subtle);
+}
 .nameBar {
   box-sizing: border-box;
   min-width: 0;
   max-width: min(42%, 32rem);
-  padding-inline-end: 4px;
+  gap: 7px;
+  padding-inline: 12px 4px;
   cursor: default;
 }
+.nameBar > svg, .headerMenu summary svg:first-child { color: var(--color-action); }
 .nameBar[data-editing-name="true"] {
   width: min(42%, 24rem);
   --artwork-name-input-height: 26px;
@@ -111,13 +127,43 @@
 .topbar svg { width: 16px; height: 16px; }
 .nameBar .imageInfoMenu svg { width: 11px; height: 11px; }
 .headerMenu summary svg:last-child { width: 11px; }
-.headerMenu summary span { font-variant-numeric: tabular-nums; }
+.headerMenu summary span { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
 .topbar .topActions > :is(.download, .closeWorkspace) {
   width: 38px;
-  min-width: var(--control-height-compact);
-  min-height: var(--control-height-compact);
+  height: 38px;
   padding: 0;
+  border: 3px solid transparent;
   border-radius: 50%;
+  background-clip: padding-box;
+}
+.topbar .closeWorkspace { position: relative; margin-left: 7px; }
+.topbar .closeWorkspace::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  width: 1px;
+  height: 16px;
+  background: var(--color-border);
+}
+.zoomChoices [role="menuitemradio"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.zoomChoices [role="menuitemradio"] span { margin-right: auto; }
+.zoomChoices [role="menuitemradio"][aria-checked=true] {
+  background: var(--color-action-subtle);
+  color: var(--color-action);
+}
+.zoomChoices svg { width: 16px; height: 16px; }
+.zoomChoices kbd {
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-secondary);
+  background: var(--color-paper);
+  font: 12px/18px var(--font-sans);
 }
 .notices {
   position: absolute;
@@ -565,9 +611,10 @@
 .currentImage span { color: var(--color-ink-secondary); font-size: 13px; }
 @media (max-width: 560px) {
   .topbar { inset-inline: 4px; gap: 4px; }
-  .topbar .topActions > button, .topbar .headerMenu summary { padding-inline: 8px; }
-  .nameBar { padding-inline: 8px 2px; }
+  .topbar .topActions > button, .topbar .headerMenu summary { padding-inline: 6px; gap: 4px; }
   .topbar .topActions > :is(.download, .closeWorkspace) { width: 34px; height: 34px; }
+  .headerMenu summary svg:first-child { display: none; }
+  .nameBar { padding-inline: 8px 2px; }
   .leftRail { left: 4px; }
 }
 

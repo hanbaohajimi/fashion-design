@@ -7,12 +7,11 @@
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  gap: var(--space-6);
+  padding: var(--space-5) var(--space-3) var(--space-4);
   background: var(--color-navigation);
   color: var(--color-navigation-ink);
   border-right: var(--border-hairline) solid var(--color-navigation-border);
-  /* v3：导航是"纸"，画布是"墙"；浅投影让两者之间有一道空气。 */
   box-shadow: var(--shadow-nav-v3);
 }
 .rail[data-expanded="false"] {
@@ -20,11 +19,28 @@
   pointer-events: none;
 }
 .rail a { text-decoration: none; }
-.navigation { display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; min-width: 0; overflow-y: auto; scrollbar-width: thin; padding: 4px; margin: -4px; }
-.rail :focus-visible, .toggle:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; }
-.brandRow { display: flex; align-items: center; gap: 4px; flex: none; }
-.brand { display: flex; flex: 1; align-items: center; min-width: 0; min-height: 56px; color: inherit; }
-.brand > span { min-width: 0; }
+.rail :focus-visible,
+.toggle:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 3px;
+}
+.brandRow {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-inline-start: var(--space-1);
+  min-height: 48px;
+}
+.brand {
+  --brand-name-size: 25px;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--control-height-touch);
+  color: inherit;
+}
+.brand > span { min-width: 0; gap: var(--space-2); }
 .toggle {
   display: inline-flex;
   justify-content: center;
@@ -34,28 +50,112 @@
   height: var(--control-height-touch);
   padding: 0;
   border: 0;
-  border-radius: var(--radius-md);
-  color: var(--color-ink);
+  border-radius: var(--radius-control);
+  color: var(--color-ink-tertiary);
   background: transparent;
   cursor: pointer;
   font: inherit;
   touch-action: manipulation;
 }
-.brandRow .toggle { width: 32px; color: inherit; }
-.brandRow .toggle svg { display: block; }
+.brandRow .toggle { margin-inline-end: -4px; }
 .reopen { margin-inline-start: calc(-1 * var(--space-2)); }
 .reopen[hidden] { display: none; }
-@media (hover: hover) and (pointer: fine) {
-  .reopen:hover { background: var(--color-navigation-hover); }
+.navigation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 5px;
+  margin: -5px;
 }
-.navigation a { display: flex; align-items: center; gap: var(--space-2); min-height: 40px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); color: var(--color-navigation-muted); font-size: var(--text-base); }
-.navigation svg { flex: none; }
-.navigation a:hover { color: var(--color-navigation-ink); background: var(--color-navigation-hover); }
-.navigation a[aria-current="page"] { color: var(--color-selection-ink); background: var(--color-navigation-selected); font-weight: var(--font-semibold); }
-.account { flex: none; margin-top: auto; min-width: 0; font-size: var(--text-base); border-top: var(--border-hairline) solid var(--color-navigation-border); padding-top: var(--space-3); }
-.account > div { min-width: 0; }
-.rail .account summary { color: var(--color-navigation-ink); background: var(--color-navigation); border-color: var(--color-navigation-border); min-height: 44px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account details > div { top: auto; bottom: calc(100% + 8px); right: 0; min-width: 160px; }
+.navigation a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-height-touch);
+  padding: var(--space-2) 14px;
+  border-radius: var(--radius-control);
+  color: var(--color-navigation-muted);
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
+}
+.navigation svg {
+  flex: none;
+  color: var(--color-ink-tertiary);
+}
+.navigation a[aria-current="page"] {
+  color: var(--color-selection-ink);
+  background: var(--color-navigation-selected);
+  font-weight: var(--font-semibold);
+}
+.navigation a[aria-current="page"] svg {
+  color: var(--color-action);
+  stroke-width: 1.8;
+}
+.account {
+  min-width: 0;
+  border-top: var(--border-hairline) solid var(--color-navigation-border);
+  padding-top: var(--space-3);
+}
+.rail .account summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--control-height-touch);
+  padding: 6px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--assistant-reference-surface);
+  color: var(--assistant-reference-ink);
+  font-weight: var(--font-semibold);
+}
+.accountName {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account summary svg {
+  flex: none;
+  color: var(--color-ink-tertiary);
+}
+.rail .account summary[aria-expanded="true"] {
+  background: var(--color-navigation-selected);
+}
+@media (hover: hover) and (pointer: fine) {
+  .toggle:hover,
+  .rail .account summary:hover,
+  .navigation a:not([aria-current]):hover {
+    background: var(--color-navigation-hover);
+    color: var(--color-navigation-ink);
+  }
+  .navigation a:hover svg { color: var(--color-action); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toggle,
+  .navigation a {
+    transition: background-color var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard);
+  }
+}
+@media (forced-colors: active) {
+  .navigation a[aria-current="page"] { outline: 2px solid Highlight; }
+}
 .drawer.drawer {
   width: min(280px, calc(100vw - 32px));
   height: 100dvh;
@@ -68,21 +168,26 @@
 }
 .drawer .rail { position: relative; width: 100%; height: 100%; border: 0; padding-top: max(12px, env(safe-area-inset-top)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 .drawer .rail[data-expanded="false"] { visibility: visible; }
-.drawer .navigation a { min-height: 44px; }
 
 @media (width < 600px) and (not (pointer: coarse)) {
   :global(.app-root):has(.rail) { --workspace-nav-width: calc(var(--control-height-touch) + var(--space-5)); }
-  .rail { padding: var(--space-2); }
-  .brandRow { flex-direction: column; }
-  .brand { min-height: var(--control-height-touch); }
-  .brand > span > span { display: none; }
-  .brandRow .toggle { width: var(--control-height-touch); }
+  .rail { padding: var(--space-2); gap: var(--space-2); }
+  .brandRow { flex-direction: column; padding: 0; }
+  .brand > span > span,
+  .accountName,
+  .account summary svg { display: none; }
+  .brandRow .toggle { margin: 0; }
   .navigation a {
     flex-direction: column;
     gap: var(--space-1);
     padding: var(--space-2) 0;
+    font-size: var(--text-sm);
   }
-  .rail .account summary { padding-inline: var(--space-1); }
+  .rail .account summary { justify-content: center; padding: var(--space-1); }
 }
 
+@media (max-height: 440px) {
+  .rail { padding-block: var(--space-2); gap: var(--space-2); }
+  .account { padding-top: var(--space-1); }
+}
 @media print { .rail, .reopen { display: none; } }

@@ -89,6 +89,7 @@ function ProjectFittingRoom({ accountId }: { accountId: string }) {
       <div className={styles.projectChoice}
         onFocusCapture={event => setLoadChoices(event.target instanceof HTMLInputElement)}
         onBlurCapture={() => setLoadChoices(false)}>
+        <FittingIcon name="project" size={17} />
         <ChoiceSelect aria-label="试衣间项目" compact searchable value={catalog.has(id) ? id : ""} options={options}
           placeholder="选择项目" disabled={!options.length} onValueChange={value => void router.push(fittingRoomHref(value, { fromProjectId }))} />
       </div>

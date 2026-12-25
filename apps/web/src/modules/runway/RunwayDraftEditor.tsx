@@ -14,6 +14,7 @@ import {
   Notice,
   Textarea,
 } from "../../components/ui";
+import { WorkspaceToolIcon } from "../projects/WorkspaceToolIcon";
 import {
   useStudioForm,
   type StudioPanelProps,
@@ -28,6 +29,18 @@ import {
   type RunwayReferencePicker,
 } from "./runway-ui";
 import styles from "./runway.module.css";
+
+function ReferenceIcon({ kind }: { kind: RunwayReferenceKind }) {
+  if (kind === "cloth") return <WorkspaceToolIcon name="fitting-room" />;
+  if (kind === "background") return <WorkspaceToolIcon name="image" />;
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5.5 20a6.5 6.5 0 0 1 13 0M3 7V4a1 1 0 0 1 1-1h3m10 0h3a1 1 0 0 1 1 1v3" />
+    </svg>
+  );
+}
 
 export function RunwayDraftEditor({
   projectId,
@@ -149,12 +162,12 @@ export function RunwayDraftEditor({
     >
       <div className={styles.draftHeading}>
         <RunwayProgress />
-        <div className={styles.stepTitle}>
-          <h3>{canEdit ? "准备秀场需求" : "秀场需求与素材"}</h3>
-          {canEdit && <p>写下这场秀要呈现的服装、场景和走秀方式。</p>}
-        </div>
       </div>
       <div className={styles.specification}>
+        <div className={styles.stepTitle}>
+          <h3>{canEdit ? "基本信息" : "秀场需求与素材"}</h3>
+          {canEdit && <p>写下这场秀要呈现的服装、场景和走秀方式。</p>}
+        </div>
         <div className={styles.formGrid}>
           <Field label="服装秀名称">
             <Input
@@ -235,11 +248,15 @@ export function RunwayDraftEditor({
                   disabled={!onPickReference}
                   onClick={() => void pickReference(kind)}
                 >
+                  <span className={styles.referenceIcon}><ReferenceIcon kind={kind} /></span>
                   <span className={styles.referenceLabel}>
                     <strong>{label}</strong>
                     <small id={`${id}-${kind}-details`}>{details}</small>
                   </span>
-                  <span id={`${id}-${kind}-action`} className={styles.referenceAction}>{action}</span>
+                  <span id={`${id}-${kind}-action`} className={styles.referenceAction}>
+                    {(!inputs.length || kind !== "background") && <WorkspaceToolIcon name="plus" size={16} />}
+                    {action}
+                  </span>
                 </Button>
               ) : <strong>{label}</strong>}
               {inputs.length > 0 && (
@@ -330,10 +347,15 @@ export function RunwayDraftEditor({
               loading={form.busy}
               disabled={disabled || !ready || saving.stale || saving.archived}
             >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v6h8V3m1 18v-8H7v8" />
+              </svg>
               {saving.pending ? "确认原创建请求" : saving.retainedHere ? "保存到已创建作品" : "保存需求"}
             </Button>
             {production && <Button variant="primary" aria-describedby={`${id}-next`}
               loading={busy && production.pending} disabled={disabled || !canStart} onClick={production.onStart}>
+              <WorkspaceToolIcon name="runway" size={18} />
               开始制作服装秀
             </Button>}
           </div>

@@ -4,13 +4,14 @@ import { MAX_SIGN_IN_PASSWORD_LENGTH } from "@fashion/shared";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { Button, Input } from "../../../components/ui";
+import { Button, Input, StatusIcon } from "../../../components/ui";
 import { motionEase, motionTime } from "../../../components/interactions/motion-policy";
 import { useSubmitFeedback } from "../../../components/interactions/use-submit-feedback";
 import { announceSessionChange } from "../../../modules/auth/AuthProvider";
 import { readErrorMessage, submitAuth, type SignInResponse } from "../../../modules/auth/auth-api";
 import { rememberAuthReturnTo, safeAuthReturnTo } from "../../../modules/auth/auth-return";
 import { AuthPageLayout } from "../AuthPageLayout";
+import { PasswordField } from "../PasswordField";
 import { clearLoginGuide, rememberLoginGuide } from "../../../components/feature-guide/login-guide";
 import styles from "./forest-login.module.css";
 
@@ -138,9 +139,10 @@ export default function LoginPage() {
       {sentEmail ? (
         <>
           <p className={styles.message} id="login-status" ref={sentStatus} role="status" tabIndex={-1}>
-            {mode === "register"
+            <StatusIcon tone="success" />
+            <span>{mode === "register"
               ? `请检查 ${sentEmail} 的收件箱。已有账号可通过设密入口继续。`
-              : `如果 ${sentEmail} 已注册，请打开收件箱中的设密链接。`}
+              : `如果 ${sentEmail} 已注册，请打开收件箱中的设密链接。`}</span>
           </p>
           <div className={styles.messageActions}>
             <button disabled={disabled} onClick={() => void submit(sentEmail)} type="button">重新发送</button>
@@ -189,21 +191,18 @@ export default function LoginPage() {
             <small id="login-format" className={styles.validation} role="alert">{formatError}</small>
           ) : null}
           {mode === "password" ? (
-            <>
-              <label htmlFor="password">密码</label>
-              <Input
-                aria-describedby={error ? "login-error" : undefined}
-                autoComplete="current-password"
-                disabled={disabled}
-                id="password"
-                maxLength={MAX_SIGN_IN_PASSWORD_LENGTH}
-                name="password"
-                onChange={(event) => { setPassword(event.target.value); setError(null); }}
-                required
-                type="password"
-                value={password}
-              />
-            </>
+            <PasswordField
+              aria-describedby={error ? "login-error" : undefined}
+              autoComplete="current-password"
+              disabled={disabled}
+              id="password"
+              label="密码"
+              maxLength={MAX_SIGN_IN_PASSWORD_LENGTH}
+              name="password"
+              onChange={(event) => { setPassword(event.target.value); setError(null); }}
+              required
+              value={password}
+            />
           ) : null}
           <Button
             variant="primary"
@@ -217,7 +216,12 @@ export default function LoginPage() {
           </Button>
         </form>
       )}
-      {error ? <p className={`${styles.message} ${styles.error}`} id="login-error" role="alert">{error}</p> : null}
+      {error ? (
+        <p className={`${styles.message} ${styles.error}`} id="login-error" role="alert">
+          <StatusIcon tone="error" />
+          <span>{error}</span>
+        </p>
+      ) : null}
 
       <div className={styles.messageActions}>
         {mode !== "password" ? <button disabled={disabled} onClick={() => switchForm("password")} type="button">返回登录</button> : null}

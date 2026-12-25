@@ -75,7 +75,7 @@ export function ArchiveNavigation({
           : undefined
       }
     >
-      <WorkspaceToolIcon name={id} size={18} />
+      <WorkspaceToolIcon name={id} size={20} />
       <span>{label}</span>
     </Link>
   );
@@ -107,7 +107,7 @@ export function ArchiveNavigation({
           className={styles.brand}
           aria-label={`${BRAND_NAME} 首页`}
         >
-          <BrandLockup tone="color" size={44} />
+          <BrandLockup tone="color" size={40} />
         </Link>
         <TooltipButton
           className={styles.toggle}
@@ -117,15 +117,18 @@ export function ArchiveNavigation({
           onClick={(event) => close(event.detail > 0)}
         >
           <svg
-            width="18"
-            height="18"
+            width="19"
+            height="19"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
             strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
             aria-hidden="true"
           >
-            <path d="m15 5-7 7 7 7" />
+            <rect x="2.75" y="4" width="18.5" height="16" rx="3" />
+            <path d="M9 4v16m7-11-3 3 3 3" />
           </svg>
         </TooltipButton>
       </div>

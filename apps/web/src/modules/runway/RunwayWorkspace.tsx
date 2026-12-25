@@ -574,9 +574,21 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
       if (mounted.current && epoch === selectionEpoch.current) setBusy(false);
     }
   };
+  const generationNotice = editable &&
+    (showDraft || (run && ["RUNNING", "QUEUED", "WAITING_INPUT", "FAILED", "NEEDS_ATTENTION"].includes(run.status))) &&
+    (!canProduce || (showDraft && !startReady)) && (
+      <Notice tone="warning">
+        {capabilities.mode !== "live" ? showDraft ? "真实生成尚未启用，可以先保存需求。" : "真实生成尚未启用，仍可查看已有成果。"
+          : !capabilities.workerOnline ? "制作服务暂时离线，请稍后再试。"
+            : missingAbility === "music" ? "配乐服务暂不可用，可以先保存需求。"
+            : "当前需求所需的生成服务暂不可用，可以先保存需求。"}
+      </Notice>
+    );
   return (
     <div className={styles.shell}>
-      <StudioPageHeader title={title} titleControl={recentShows.length > 0 || canArchive ? (
+      <StudioPageHeader title={title}
+        status={showDraft && generationNotice ? <div className={styles.draftNotice}>{generationNotice}</div> : null}
+        titleControl={recentShows.length > 0 || canArchive ? (
         <Menu label="服装秀菜单" align="start" disabled={busy} className={styles.showMenu}
           trigger={<h2>{title}<span aria-hidden="true" className={styles.caret} /></h2>}>
           {recentShows.map(item => <Button key={item.id} onClick={() => void selectShow(item.id)}>
@@ -593,13 +605,7 @@ function RunwayProject(props: RunwayWorkspaceProps & { accountId: string | undef
         </>}
       />
       {directory}
-      {editable && (showDraft || (run && ["RUNNING", "QUEUED", "WAITING_INPUT", "FAILED", "NEEDS_ATTENTION"].includes(run.status))) &&
-        (!canProduce || (showDraft && !startReady)) && <Notice tone="warning">
-          {capabilities.mode !== "live" ? showDraft ? "真实生成尚未启用，可以先保存需求。" : "真实生成尚未启用，仍可查看已有成果。"
-            : !capabilities.workerOnline ? "制作服务暂时离线，请稍后再试。"
-              : missingAbility === "music" ? "配乐服务暂不可用，可以先保存需求。"
-              : "当前需求所需的生成服务暂不可用，可以先保存需求。"}
-        </Notice>}
+      {!showDraft && generationNotice}
       {error && <Notice tone="error" onClose={() => setError(null)} action={selectionChanged && selected &&
         <Button onClick={() => void selectShow(selected.id)}>读取最新作品</Button>}>{error}</Notice>}
       {pendingStart && busy && <Notice tone="info">正在确认制作请求…</Notice>}

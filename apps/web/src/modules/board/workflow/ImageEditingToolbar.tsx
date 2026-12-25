@@ -26,6 +26,14 @@ type Edit = ReturnType<typeof useMaskedImageEdit>;
 type Mode = typeof imageToolbarTools[number]["mode"] | "view";
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 
+function toolBounds(toolbar: HTMLElement, owner: Element) {
+  const bounds = owner.getBoundingClientRect();
+  const top = owner.querySelector(":scope > header")?.getBoundingClientRect().bottom ?? bounds.top;
+  const bottom = toolbar.nextElementSibling?.getBoundingClientRect().top ?? bounds.bottom;
+  if (bottom - top < toolbar.offsetHeight + 8) return bounds;
+  return { left: bounds.left, right: bounds.right, width: bounds.width, top, bottom };
+}
+
 function ToolButton({ label, help = label, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; help?: string }) {
   return <TooltipButton type="button" aria-label={label} title={help} {...props}>{children}</TooltipButton>;
 }
@@ -41,7 +49,7 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
   const drag = useRef<(() => void) | null>(null);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [placement, setPlacement] = useState({ left: 0, below: false });
+  const [placement, setPlacement] = useState({ left: 0, below: false, maxHeight: 0 });
   const markup = edit.markup;
   const disabled = locked || !edit.markupReady;
   const closeMenu = () => { setMenu(null); trigger.current?.focus({ preventScroll: true }); };
@@ -64,19 +72,29 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
     const toolbar = bar.current, owner = toolbar?.closest<HTMLElement>('[aria-label="图片工作区"]');
     if (!toolbar || !owner) return;
     const contain = () => {
-      const bounds = owner.getBoundingClientRect(), box = toolbar.getBoundingClientRect();
+      const bounds = toolBounds(toolbar, owner), box = toolbar.getBoundingClientRect();
       if (!bounds.width || !box.width) return;
       const dx = clamp(box.left, bounds.left + 4, bounds.right - box.width - 4) - box.left;
       const dy = clamp(box.top, bounds.top + 4, bounds.bottom - box.height - 4) - box.top;
       if (Math.abs(dx) > .5 || Math.abs(dy) > .5) setOffset(value => ({ x: value.x + dx, y: value.y + dy }));
       if (panel.current && trigger.current) {
         const anchor = trigger.current.getBoundingClientRect(), popup = panel.current;
-        setPlacement({ left: clamp(anchor.left + anchor.width/2 - popup.offsetWidth/2, bounds.left + 8,
-          bounds.right - popup.offsetWidth - 8) - box.left, below: box.top - bounds.top < popup.offsetHeight + 8 });
+        // 列表向画面边缘展开。工具栏被拖动或窗口变化时，仍给浮层上下留出间距。
+        const center = anchor.left + anchor.width / 2;
+        const left = menu === "ratios" || menu === "more" ? center : center - popup.offsetWidth / 2;
+        const above = box.top + dy - bounds.top - 16;
+        const below = bounds.bottom - box.bottom - dy - 16;
+        const openBelow = above < popup.scrollHeight + 2 && below > above;
+        setPlacement({
+          left: clamp(left + dx, bounds.left + 8, bounds.right - popup.offsetWidth - 8) - box.left - dx,
+          below: openBelow,
+          maxHeight: Math.max(0, openBelow ? below : above),
+        });
       }
     };
     const observer = new ResizeObserver(contain);
     observer.observe(toolbar); observer.observe(owner);
+    if (toolbar.nextElementSibling) observer.observe(toolbar.nextElementSibling);
     if (panel.current) observer.observe(panel.current);
     contain();
     return () => observer.disconnect();
@@ -93,8 +111,9 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
         if (e.key === "Home") { e.preventDefault(); setOffset({ x: 0, y: 0 }); return; }
         const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
         const dy = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-        const box = bar.current?.getBoundingClientRect(), bounds = bar.current?.closest('[aria-label="图片工作区"]')?.getBoundingClientRect();
-        if ((!dx && !dy) || !box || !bounds) return;
+        const owner = bar.current?.closest('[aria-label="图片工作区"]');
+        if ((!dx && !dy) || !bar.current || !owner) return;
+        const box = bar.current.getBoundingClientRect(), bounds = toolBounds(bar.current, owner);
         e.preventDefault(); e.stopPropagation(); setMenu(null);
         setOffset({ x: offset.x + clamp(dx * 16, bounds.left + 4 - box.left, bounds.right - 4 - box.right),
           y: offset.y + clamp(dy * 16, bounds.top + 4 - box.top, bounds.bottom - 4 - box.bottom) });
@@ -102,7 +121,7 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
       onPointerDown={e => {
         const owner = bar.current?.closest('[aria-label="图片工作区"]');
         if (e.button !== 0 || drag.current || !bar.current || !owner) return;
-        const bounds = owner.getBoundingClientRect(), box = bar.current.getBoundingClientRect();
+        const bounds = toolBounds(bar.current, owner), box = bar.current.getBoundingClientRect();
         const start = { x: e.clientX, y: e.clientY }; setMenu(null);
         drag.current = startImageGeometryDrag(e, next => setOffset({
           x: offset.x + clamp(next.clientX - start.x, bounds.left + 4 - box.left, bounds.right - 4 - box.right),
@@ -138,7 +157,9 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
       {primaryTools.map(tool => tool.mode === "resize"
         ? <button key={tool.mode} type="button" className={styles.named} data-image-tool="ratio"
             aria-haspopup="menu" aria-expanded={menu === "ratios"} disabled={locked || !edit.markupReady}
-            onClick={event => toggle("ratios", event)}><WorkspaceIcon name="resize" /><span>{tool.label}</span></button>
+            onClick={event => toggle("ratios", event)}>
+            <WorkspaceIcon name="resize" /><span>{tool.label}</span><WorkspaceIcon name="chevron" />
+          </button>
         : <button key={tool.mode} type="button" className={styles.named} disabled={busy || (tool.mode === "remove_background" && !sourceReady)} aria-pressed={mode === tool.mode}
             data-image-tool={tool.mode}
             onClick={() => { setMenu(null); onMode(mode === tool.mode ? "view" : tool.mode); }}>
@@ -150,7 +171,8 @@ export function ImageEditingToolbar({ mode, edit, sourceReady, locked, busy, pen
       </ToolButton>
     </>}
     {menu ? <div ref={panel} role={menu === "ratios" || menu === "more" ? "menu" : "dialog"} aria-label={{ shapes: "选择形状", color: "选择墨色", ratios: "画幅比例", more: "更多图片工具" }[menu]}
-      className={styles.popover} data-below={placement.below} style={{ left: placement.left }}
+      className={styles.popover} data-below={placement.below}
+      style={{ left: placement.left, maxHeight: placement.maxHeight || undefined }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229 || (menu !== "ratios" && menu !== "more") || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
         event.preventDefault(); event.stopPropagation();

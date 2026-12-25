@@ -24,6 +24,7 @@ import {
   TabPanel,
 } from "../../../components/ui";
 import controls from "../../../components/ui.module.css";
+import { WorkspaceIcon } from "../workflow/WorkspaceIcon";
 
 import {
   fetchCollection,
@@ -334,7 +335,7 @@ function CollectionDrawerContent({
                 ref={exportTriggerRef}
                 type="button"
               >
-                导出 PDF
+                <WorkspaceIcon name="download" />导出 PDF
               </Button>
               <Button
                 aria-label={embedded ? "切换系列" : "关闭系列工作台"}
@@ -449,22 +450,24 @@ function CollectionDrawerContent({
                   value={collection.sourceGarmentType}
                 />
               </section>
-              {checkingExtraction ? <Notice tone="info">正在重新读取设计方向…</Notice> : extractionError && <Notice tone="error" action={<Button size="small" onClick={readExtractionAgain}>重试读取</Button>}>
-                {extractionError}
-              </Notice>}
-              <fieldset disabled={!canEdit} className={styles.dnaFields}>
-                <legend>设计要点</legend>
-                {extractionStatus === "running" && <Notice tone="info">正在整理核心款的设计方向。当前已保存资料可以继续编辑。</Notice>}
-                {extractionStatus === "manual" && <Notice tone="info">自动提取已停止，当前资料按手工编辑保存。</Notice>}
-                {extractionStatus === "unconfirmed" && <Notice tone="warning" action={extractionRetryButton}>上次提取结果尚未确认。当前手工修改已保留。</Notice>}
-                {extractionStatus === "failed" && <Notice tone="warning" action={extractionRetryButton}>自动提取未完成，请填写系列要点。</Notice>}
-                <p>多个关键词可用逗号或换行分隔。</p>
-                <DNACard
-                  dna={draft}
-                  onSampleImage={canEdit ? () => setSampling(true) : undefined}
-                  onChange={changeDna}
-                />
-              </fieldset>
+              <div className={styles.directionEditor}>
+                {checkingExtraction ? <Notice tone="info">正在重新读取设计方向…</Notice> : extractionError && <Notice tone="error" action={<Button size="small" onClick={readExtractionAgain}>重试读取</Button>}>
+                  {extractionError}
+                </Notice>}
+                <fieldset disabled={!canEdit} className={styles.dnaFields}>
+                  <legend>设计要点</legend>
+                  {extractionStatus === "running" && <Notice tone="info">正在整理核心款的设计方向。当前已保存资料可以继续编辑。</Notice>}
+                  {extractionStatus === "manual" && <Notice tone="info">自动提取已停止，当前资料按手工编辑保存。</Notice>}
+                  {extractionStatus === "unconfirmed" && <Notice tone="warning" action={extractionRetryButton}>上次提取结果尚未确认。当前手工修改已保留。</Notice>}
+                  {extractionStatus === "failed" && <Notice tone="warning" action={extractionRetryButton}>自动提取未完成，请填写系列要点。</Notice>}
+                  <p>多个关键词可用逗号或换行分隔。</p>
+                  <DNACard
+                    dna={draft}
+                    onSampleImage={canEdit ? () => setSampling(true) : undefined}
+                    onChange={changeDna}
+                  />
+                </fieldset>
+              </div>
             </TabPanel>
             <TabPanel
               tabsId={tabsId}

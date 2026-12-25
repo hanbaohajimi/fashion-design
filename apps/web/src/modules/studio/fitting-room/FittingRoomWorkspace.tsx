@@ -434,7 +434,9 @@ function FittingRoomEditor({
         <div className={styles.railBody}>
           <TabPanel tabsId={tabsId} value="outfit" activeValue={tab}>
             {!draft.items.length ? <div className={styles.empty}>
-              <span className={styles.emptyMark}><FittingIcon name="hanger" size={29} /></span><h3>还没有选中单品</h3>
+              <span className={styles.emptyMark}><FittingIcon name="hanger" size={34} /></span>
+              <h3>还没有选中单品</h3>
+              {!catalog.length && canEdit ? <p className={styles.muted}>从项目中选图，或上传单品照片。</p> : null}
               {catalog.length > 0 ? <Button variant="ghost" onClick={() => setTab("closet")}>打开项目衣橱</Button> : null}
             </div> : null}
             {selected.map(({ entry, revision, index }) => <article className={styles.line} key={entry.revisionId}>
@@ -523,6 +525,7 @@ function FittingRoomEditor({
                 isFitting(front) || orbitPending || orbit?.status === "needs_attention" && !canRecheck
               ))}
             loading={busy === "front" || busy === "orbit" || isFitting(front) || orbitPending}>
+            {!draft.items.length && !inOrbit ? <FittingIcon name="add" size={18} /> : null}
             {mainLabel}
           </Button>
         </div>

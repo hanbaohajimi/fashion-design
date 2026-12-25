@@ -36,6 +36,8 @@ const paths = {
   upload: "M12 15V3m-5 5 5-5 5 5 M4 15v5h16v-5",
   runway: "M5 4h14v12H5z M9 16l-3 5h12l-3-5 M9 8h6",
   crop: "M7 3v13a1 1 0 0 0 1 1h13 M3 7h13a1 1 0 0 1 1 1v13",
+  add: "M12 5v14M5 12h14",
+  project: "M3 18V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18",
   undo: "m8 4-5 5 5 5 M4 9h9a6 6 0 0 1 0 12h-3",
   redo: "m16 4 5 5-5 5 M20 9h-9a6 6 0 0 0 0 12h3",
   frame: "M3 9V4h5 M16 4h5v5 M21 15v5h-5 M8 20H3v-5 M9 8h6v8H9z",
@@ -59,7 +61,7 @@ export function FittingIcon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.35"
+      strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

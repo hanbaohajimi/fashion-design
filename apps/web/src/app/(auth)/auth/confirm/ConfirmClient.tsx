@@ -5,10 +5,11 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { PageStatus } from "../../../../components/PageStatus";
-import { Button, Input } from "../../../../components/ui";
+import { Button, StatusIcon } from "../../../../components/ui";
 import { readErrorMessage, submitAuth } from "../../../../modules/auth/auth-api";
 import { consumeAuthReturnTo, loginPathWithReturnTo } from "../../../../modules/auth/auth-return";
 import { AuthPageLayout } from "../../AuthPageLayout";
+import { PasswordField } from "../../PasswordField";
 import styles from "../../login/forest-login.module.css";
 
 type PasswordLink = { purpose: PasswordLinkPurpose; tokenHash: string };
@@ -89,20 +90,23 @@ export function ConfirmClient() {
     <AuthPageLayout title={link.purpose === "signup" ? "设置登录密码" : "设置新密码"}
       intro="保存后，使用这个邮箱和新密码登录。">
       <form aria-busy={pending} className={styles.form} method="post" onSubmit={savePassword}>
-        <label htmlFor="new-password">新密码</label>
-        <Input id="new-password" name="new-password" type="password" autoComplete="new-password"
+        <PasswordField id="new-password" name="new-password" label="新密码" autoComplete="new-password"
           aria-describedby="password-hint" required disabled={pending} value={password}
           onChange={(event) => { setPassword(event.target.value); setError(null); }} />
         <small id="password-hint" className={styles.hint}>至少 {MIN_PASSWORD_LENGTH} 个字符。</small>
-        <label htmlFor="confirm-password">确认新密码</label>
-        <Input id="confirm-password" name="confirm-password" type="password" autoComplete="new-password"
+        <PasswordField id="confirm-password" name="confirm-password" label="确认新密码" autoComplete="new-password"
           required disabled={pending} value={confirmation}
           onChange={(event) => { setConfirmation(event.target.value); setError(null); }} />
         <Button type="submit" variant="primary" loading={pending} disabled={pending}>
           {pending ? "正在保存…" : "保存密码"}
         </Button>
       </form>
-      {error ? <p className={`${styles.message} ${styles.error}`} role="alert">{error}</p> : null}
+      {error ? (
+        <p className={`${styles.message} ${styles.error}`} role="alert">
+          <StatusIcon tone="error" />
+          <span>{error}</span>
+        </p>
+      ) : null}
       <div className={styles.messageActions}><Link href="/login">返回登录</Link></div>
     </AuthPageLayout>
   );

@@ -1085,10 +1085,14 @@ function ImageWorkspace({
         </div>
         <div className={styles.topActions}>
           {!aspectRun && !historyOpen ? <Menu label="缩放比例" itemsRole="menu" className={styles.headerMenu}
-            trigger={<><span>{Math.round(zoom ?? fitPercent)}%</span><WorkspaceIcon name="chevron" /></>}>
+            popupClassName={styles.zoomChoices} tooltip={fitted ? "已适合窗口" : "缩放比例 · 按 F 适合窗口"}
+            trigger={<>{fitted ? <WorkspaceIcon name="expand" /> : null}<span>{Math.round(zoom ?? fitPercent)}%</span><WorkspaceIcon name="chevron" /></>}>
             {[25, 50, 100, 150, 200, null].map(percent =>
-              <button key={percent ?? "fit"} role="menuitemradio" aria-checked={zoom === percent} onClick={() => setZoom(percent)}>
-                {percent === null ? "适合窗口" : `${percent}%`}{zoom === percent ? <span aria-hidden="true"> ✓</span> : null}
+              <button key={percent ?? "fit"} role="menuitemradio" aria-checked={zoom === percent}
+                aria-keyshortcuts={percent === null ? "F" : undefined} onClick={() => setZoom(percent)}>
+                <span>{percent === null ? "适合窗口" : `${percent}%`}</span>
+                {percent === null ? <kbd aria-hidden="true">F</kbd> : null}
+                {zoom === percent ? <WorkspaceIcon name="check" /> : null}
               </button>)}
           </Menu> : null}
           <IconButton className={styles.download} label="下载图片" disabled={busy || Boolean(aspectRun)} onClick={() => void act(download)}>

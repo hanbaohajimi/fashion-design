@@ -70,7 +70,9 @@ export function RunwayProgress({ run, confirmationSubmitted = false, hasFinalMov
       else feedback = { mark: "pending", label: index < at || run?.status === "CANCELED" ? "无确认记录" : "待进行" };
       return <li key={stage} data-stage={stage} aria-current={active ? "step" : undefined} className={styles.step}
         title={`${name}，${feedback.label}`}>
-        <StatusMark status={feedback.mark} size={15} decorative />
+        {run
+          ? <StatusMark status={feedback.mark} size={22} decorative />
+          : <span className={styles.number} aria-hidden="true">{index + 1}</span>}
         <div><strong>{name}</strong><small aria-live={active ? "polite" : undefined}>{feedback.label}</small></div>
       </li>;
     })}

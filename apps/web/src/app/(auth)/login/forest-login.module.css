@@ -1,32 +1,41 @@
 .page {
   display: grid;
-  /* v4：5:7 双栏比例 */
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   min-height: 100dvh;
-  background: var(--color-canvas);
+  background: var(--color-paper);
   color: var(--color-ink);
 }
 
 .brandPanel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 36px;
+  display: grid;
+  place-items: center;
   min-width: 0;
-  padding: 56px 32px;
-  text-align: center;
-  background: radial-gradient(ellipse 85% 48% at 50% 48%, var(--color-action-subtle), transparent), var(--color-canvas);
+  padding: clamp(24px, 6dvh, 56px) 32px;
+  background:
+    radial-gradient(ellipse 85% 48% at 50% 48%, var(--color-action-subtle), transparent),
+    var(--color-canvas);
 }
 
-.brand {
-  --brand-name-size: 44px;
+.home {
+  display: inline-flex;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-workspace-card);
+}
+
+.home:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 5px;
+}
+
+.home .brand {
+  --brand-name-size: clamp(32px, 3.2vw, 44px);
   flex-direction: column;
-  gap: 20px;
+  gap: clamp(12px, 2.4dvh, 20px);
 }
 
 .brand img {
-  width: clamp(240px, 25vw, 360px);
+  width: min(clamp(204px, 25vw, 360px), max(168px, 52dvh));
   height: auto;
   aspect-ratio: 1;
 }
@@ -36,20 +45,12 @@
   align-items: center;
   justify-content: center;
   min-width: 0;
-  padding: 48px clamp(24px, 3.3vw, 64px);
-  background: var(--color-paper);
+  padding: clamp(28px, 6dvh, 56px) clamp(24px, 4vw, 96px);
 }
 
 .formPanel {
-  width: 100%;
-  max-width: 400px;
+  width: min(100%, 384px);
   min-width: 0;
-  /* v4：表单面板 padding 加大，更像书页；边框换 hairline */
-  padding: clamp(32px, 4vw, 48px);
-  border: 1px solid var(--border-thin, color-mix(in oklab, var(--color-ink) 7%, transparent));
-  border-radius: var(--radius-xl);
-  background: var(--color-paper);
-  box-shadow: var(--shadow-panel-v3);
 }
 
 .formHeader {
@@ -65,32 +66,96 @@
 }
 
 .intro {
-  margin: 16px 0 0;
+  margin: 10px 0 0;
   color: var(--color-ink-secondary);
   font-size: 14px;
-  line-height: 1.8;
+  line-height: 1.7;
 }
 
 .form {
   --control-height-primary: 48px;
   display: grid;
-  gap: 12px;
+  gap: 9px;
 }
 
 .form label {
   font-size: 14px;
+  font-weight: var(--font-medium);
   line-height: 1.5;
+}
+
+.form label:not(:first-child) {
+  margin-top: 12px;
 }
 
 .form input {
   width: 100%;
   min-width: 0;
   min-height: 48px;
+  padding-inline: 14px;
+  border-color: var(--color-border-strong);
   font-size: 16px;
 }
 
-.form button {
-  margin-top: 12px;
+.form input:focus {
+  border-color: var(--color-focus-ring);
+}
+
+.form input[aria-invalid="true"] {
+  border-color: var(--color-status-error);
+}
+
+.passwordField {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.passwordField input {
+  padding-inline-end: 48px;
+}
+
+.passwordField input::-ms-reveal {
+  display: none;
+}
+
+.passwordToggle {
+  position: absolute;
+  inset-inline-end: 4px;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-ink-secondary);
+  cursor: pointer;
+}
+
+.passwordToggle:hover:enabled,
+.passwordToggle:focus-visible {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.passwordToggle:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.passwordToggle:disabled {
+  color: var(--color-disabled-ink);
+  cursor: default;
+}
+
+.form button[type="submit"] {
+  margin-top: 19px;
+  font-size: 16px;
+  font-weight: var(--font-semibold);
+  border-radius: var(--radius-md);
 }
 
 .hint {
@@ -100,9 +165,12 @@
 }
 
 .message {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
   margin: 24px 0 0;
   padding: 16px;
-  border-left: 0;
+  border-radius: var(--radius-md);
   background: var(--color-status-success-bg);
   color: var(--color-status-success);
   font-size: 14px;
@@ -110,16 +178,21 @@
   overflow-wrap: anywhere;
 }
 
+.message > svg {
+  align-self: start;
+  margin-top: 3px;
+}
+
 .error {
-  border-color: var(--color-status-error);
   background: var(--color-status-error-bg);
   color: var(--color-status-error);
 }
 
 .messageActions {
   display: flex;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: 4px 16px;
   margin-top: 12px;
 }
 
@@ -132,7 +205,7 @@
   color: var(--color-action);
   font: inherit;
   font-size: 14px;
-  text-decoration: underline;
+  text-decoration: none;
   text-underline-offset: 4px;
   cursor: pointer;
 }
@@ -140,6 +213,26 @@
 .messageActions button:hover:not(:disabled),
 .messageActions a:hover {
   color: var(--color-action-hover);
+  text-decoration: underline;
+}
+
+.message[role="status"] + .messageActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+:where(.message[role="status"]) + .messageActions button {
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-ink);
+}
+
+:where(.message[role="status"]) + .messageActions button:hover:enabled {
+  background: var(--color-surface);
+  border-color: var(--color-border-strong);
+  text-decoration: none;
 }
 
 .messageActions button:disabled {
@@ -153,7 +246,7 @@
   outline-offset: 3px;
 }
 
-@media (max-width: 899px) {
+@media (max-width: 767px) {
   .page {
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
@@ -162,31 +255,24 @@
   }
 
   .brandPanel {
-    align-items: flex-start;
-    width: min(100%, 488px);
+    width: min(100%, 432px);
     margin-inline: auto;
-    padding: 32px 24px 24px;
+    padding: clamp(22px, 6dvh, 64px) 24px clamp(24px, 5dvh, 40px);
+    background: transparent;
   }
 
-  .brand {
-    --brand-name-size: 24px;
+  .home .brand {
+    --brand-name-size: 28px;
     flex-direction: row;
-    gap: 16px;
-    text-align: left;
+    gap: var(--space-3);
   }
 
   .brand img {
-    width: 64px;
-    height: 64px;
+    width: 58px;
   }
 
   .formRegion {
     padding: 0 24px 40px;
-    background: transparent;
-  }
-
-  .formPanel {
-    padding: 28px 24px;
   }
 }
 
@@ -198,11 +284,8 @@
   .formRegion {
     padding-inline: 16px;
   }
-
-  .formPanel {
-    padding: 24px 20px;
-  }
 }
+
 .validation {
   animation: validation-enter 220ms var(--ease-enter);
   min-height: 1.5em;

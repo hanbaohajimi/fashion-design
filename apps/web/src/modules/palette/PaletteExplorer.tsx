@@ -1,12 +1,13 @@
 "use client";
 
-import { useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { Button, Input, Select } from "../../components/ui";
 import type { PaletteColor } from "../board/generation/collection-types";
 import { colorForeground, explorePalette, isPaletteHex, PALETTE_LIMIT, type PaletteStrategy } from "./color-exploration";
 import styles from "./palette-explorer.module.css";
 
-export function PaletteExplorer({ colors, disabled = false, onApply }: {
+export function PaletteExplorer({ children, colors, disabled = false, onApply }: {
+  readonly children?: ReactNode;
   readonly colors: readonly PaletteColor[];
   readonly disabled?: boolean;
   readonly onApply: (colors: PaletteColor[]) => void;
@@ -21,8 +22,11 @@ export function PaletteExplorer({ colors, disabled = false, onApply }: {
   const reason = disabled ? "色板当前不可修改。" : !colors.length ? "先添加一个基准色，再探索配色。"
     : colors.length >= PALETTE_LIMIT ? "已达 12 色上限，请删除颜色后再探索。" : "";
   return <div className={styles.panel}>
-    <Button ref={trigger} type="button" aria-expanded={open && !blocked} aria-controls={open && !blocked ? id : undefined}
-      disabled={blocked} onClick={() => { setOpen(!open); setNotice(""); }}>探索配色</Button>
+    <div className={styles.actions}>
+      {children}
+      <Button ref={trigger} type="button" aria-expanded={open && !blocked} aria-controls={open && !blocked ? id : undefined}
+        disabled={blocked} onClick={() => { setOpen(!open); setNotice(""); }}>探索配色</Button>
+    </div>
     <p ref={status} tabIndex={-1} className={styles.hint} role="status">{notice}{reason}</p>
     {open && <PaletteOptions id={id} active={!blocked} colors={colors} onCancel={close} onApply={next => {
       onApply(next);

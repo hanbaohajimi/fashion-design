@@ -2,6 +2,7 @@
 
 import { type ReactNode, useId, useRef, useState } from "react";
 import { Button, Input, Textarea } from "../../../components/ui";
+import { WorkspaceIcon } from "../workflow/WorkspaceIcon";
 
 import type { CollectionDna, PaletteColor } from "./collection-types";
 import styles from "./collection-workbench.module.css";
@@ -78,25 +79,24 @@ export function DNACard({
             ))}
           </div>
         )}
-        <div className={styles.paletteActions}>
+        <PaletteExplorer
+          colors={dna.palette}
+          disabled={dna.locks.palette}
+          onApply={setPalette}
+        >
           <Button
-            className={styles.dnaAdd}
             disabled={dna.locks.palette || dna.palette.length >= 12}
             onClick={() =>
               setPalette([...dna.palette, { hex: "#D8C8B6", name: "新系列色" }])
             }
             type="button"
           >
+            <WorkspaceIcon name="add" />
             {dna.palette.length >= 12 ? "已达上限" : "添加颜色"}
           </Button>
           {onSampleImage && <Button type="button" data-collection-pick-color disabled={dna.locks.palette || dna.palette.length >= 12}
-            onClick={onSampleImage}>从图取色</Button>}
-        </div>
-        <PaletteExplorer
-          colors={dna.palette}
-          disabled={dna.locks.palette}
-          onApply={setPalette}
-        />
+            onClick={onSampleImage}><WorkspaceIcon name="palette" />从图取色</Button>}
+        </PaletteExplorer>
       </DnaSection>
 
       <DnaSection
@@ -179,6 +179,12 @@ function DnaSection({
             onClick={() => onLock(!locked)}
             type="button"
           >
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none"
+              stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+              <rect x="4" y="8.5" width="12" height="9" rx="2" />
+              <path d={locked ? "M6.5 8V6a3.5 3.5 0 1 1 7 0v2" : "M6.5 8V6a3.5 3.5 0 1 1 7 0"} />
+              <path d="M10 12v2" />
+            </svg>
             {locked ? "解锁" : "锁定"}
           </Button>
         ) : null}
