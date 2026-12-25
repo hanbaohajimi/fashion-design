@@ -223,10 +223,17 @@ test("画布帮助可重播指引并正确介绍助手入口", async ({ page }) 
   const guide = page.getByRole("dialog", { name: "界面功能指引", exact: true });
   await expect(guide).toBeVisible();
   await expect(page.getByRole("dialog", { name: "工作区目录", exact: true })).toBeHidden();
+  const heading = guide.getByRole("heading", { level: 2 });
+  const assistantTitle = "和设计助手一起创作";
   for (let i = 0; i < 8; i++) {
-    if (await guide.getByRole("heading", { name: "和设计助手一起创作", exact: true }).isVisible()) break;
+    // Each step hides the card while measuring its new position.
+    await expect(heading).toBeVisible();
+    const title = await heading.innerText();
+    if (title === assistantTitle) break;
     await guide.getByRole("button", { name: "下一步", exact: true }).click();
+    await expect(heading).not.toHaveText(title);
   }
+  await expect(heading).toHaveText(assistantTitle);
   await expect(guide).toContainText("点击底部工具栏右侧的“设计助手”");
   const highlight = await elementBox(guide.locator("[data-feature-guide-highlight]"));
   const target = await elementBox(assistantTool(page));
