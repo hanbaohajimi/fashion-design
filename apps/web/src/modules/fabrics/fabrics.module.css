@@ -89,61 +89,14 @@
 }
 
 .resultMeta {
-  display: flex;
-  min-height: 46px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--space-2);
+  color: var(--color-ink-tertiary);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .scopeTabs {
-  display: inline-flex;
-  padding: 3px;
-  border-radius: 9px;
-  background: var(--color-surface);
-  gap: 2px;
-}
-
-.scopeTabs button {
-  min-height: var(--control-height);
-  border: 0;
-  border-radius: 7px;
-  padding: 0 13px;
-  background: transparent;
-  color: var(--color-ink-secondary);
-  cursor: pointer;
-  font-size: var(--text-base);
-  font-weight: 600;
-  transition:
-    background-color var(--transition-fast, 120ms),
-    color var(--transition-fast, 120ms),
-    transform var(--transition-fast, 120ms);
-}
-
-.scopeTabs button:hover {
-  color: var(--text-primary, var(--color-ink));
-}
-
-.scopeTabs button:active {
-  transform: scale(0.98);
-}
-
-.scopeTabs button[aria-pressed="true"] {
-  background: var(--color-selection-bg);
-  box-shadow: inset 0 -2px var(--color-selection-border);
-  color: var(--color-selection-ink);
-}
-
-.scopeTabs button:focus-visible {
-  outline: 3px solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
-
-.resultMeta p,
-.resultMeta span {
-  margin: 0;
-  color: var(--color-ink-secondary);
-  font-size: var(--text-sm);
+  margin-inline-end: auto;
 }
 
 .virtualGridHost {
@@ -171,18 +124,17 @@
 }
 
 .libraryGridHost {
-  width: calc(100% + var(--space-3) * 2);
-  margin-inline: calc(-1 * var(--space-3));
+  width: calc(100% + var(--space-5));
+  margin: -10px;
   overflow: visible;
 }
 
 .libraryVirtualGrid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 284px), 1fr));
-  padding-block: var(--space-2);
 }
 
 .libraryVirtualCell {
-  padding: var(--space-3);
+  padding: 10px;
 }
 
 .libraryFabricCard {
@@ -287,13 +239,13 @@
   display: inline-flex;
   min-height: 25px;
   align-items: center;
-  border: 0;
-  border-radius: var(--radius-pill, 999px);
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-md);
   padding: var(--space-1) 9px;
-  background: var(--color-border);
-  color: var(--text-primary, var(--color-ink));
+  background: var(--color-action-subtle);
+  color: var(--color-action);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--font-medium);
 }
 
 .fabricManageButton {
@@ -601,7 +553,6 @@
 
 .fabricUploadForm {
   display: grid;
-  border-top: var(--border-hairline) solid var(--border-light, var(--color-border));
   padding: var(--space-4);
   align-items: start;
   grid-template-columns: minmax(140px, 190px) minmax(0, 1fr);
@@ -612,21 +563,24 @@
   position: relative;
   height: 142px;
   overflow: hidden;
-  border: var(--border-hairline) solid var(--border-primary, var(--color-ink));
-  background: var(--color-border);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--image-stage-background);
 }
 
 .fabricUploadPreview img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .fabricUploadPreview button {
   position: absolute;
   right: 8px;
   bottom: 8px;
-  border: var(--border-hairline) solid var(--color-ink);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card-rest);
   padding: 6px 9px;
   background: var(--color-surface);
   color: var(--color-ink);
@@ -659,15 +613,14 @@
   color: var(--text-muted, var(--color-ink-secondary));
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  letter-spacing: 0.1em;
 }
 
 .fabricUploadFields input,
 .fabricUploadFields select {
   width: 100%;
   min-height: var(--control-height);
-  border: var(--border-hairline) solid var(--border-primary, var(--color-ink));
-  border-radius: 0;
+  border: var(--border-hairline) solid var(--color-control-border);
+  border-radius: var(--radius-control);
   outline: none;
   padding: 0 10px;
   background: var(--color-paper);
@@ -688,36 +641,6 @@
   justify-content: flex-end;
   grid-column: 1 / -1;
   gap: var(--space-2);
-}
-
-.fabricUploadActions button {
-  min-height: var(--control-height);
-  border: var(--border-hairline) solid var(--border-primary, var(--color-ink));
-  padding: 0 14px;
-  background: transparent;
-  color: var(--text-primary, var(--color-ink));
-  cursor: pointer;
-  font-weight: var(--font-semibold);
-  transition:
-    background-color var(--transition-fast, 120ms),
-    transform var(--transition-fast, 120ms);
-}
-
-.fabricUploadActions button[type="submit"] {
-  border-color: var(--color-primary-fill);
-  background: var(--color-primary-fill);
-  color: var(--color-on-primary-fill);
-}
-
-.fabricUploadActions button:not(:disabled):hover {
-  transform: translateY(-1px);
-}
-
-.fabricUploadActions button:disabled {
-  cursor: wait;
-  background: var(--color-disabled-bg);
-  color: var(--color-disabled-ink);
-  border-color: var(--color-disabled-border);
 }
 
 .fabricUploadError,
@@ -803,111 +726,123 @@
   place-items: center;
 }
 
-.fabricDialog {
-  width: min(680px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
-  overflow: auto;
-  border: var(--border-hairline) solid var(--border-primary, var(--color-ink));
+.fabricDialog[open] {
+  --record-height: min(460px, calc(100dvh - 200px));
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(860px, calc(100vw - 48px));
+  max-height: calc(100dvh - 48px);
+  overflow: hidden;
+  border-color: var(--color-border);
   background: var(--color-paper);
-  box-shadow: 0 24px 70px var(--color-border-strong);
+}
+
+.fabricDialog > header,
+.fabricDialogActions,
+.fabricDialog > .fabricUploadError {
+  grid-column: 1 / -1;
 }
 
 .fabricDialog > header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  border-bottom: var(--border-hairline) solid var(--border-light, var(--color-border));
-  padding: 18px var(--space-5);
-}
-
-.fabricDialog > header span {
-  font-size: var(--text-sm);
-  font-weight: 600;
+  border-bottom: var(--border-hairline) solid var(--color-divider);
+  padding: 14px var(--space-5);
 }
 
 .fabricDialog > header h2 {
   margin: 0;
-  font-size: var(--text-xl);
-}
-
-.fabricDialog > header button {
-  width: var(--control-height);
-  height: var(--control-height);
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  font-size: var(--text-2xl);
+  font-size: 20px;
 }
 
 .fabricDialogImage {
-  height: min(340px, 42vh);
+  height: var(--record-height);
+  max-height: 100%;
+  min-height: 0;
   overflow: hidden;
-  background: var(--color-border);
+  background: var(--image-stage-background);
 }
 
 .fabricDialogImage img {
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
-.fabricDialogTags {
+.fabricRecord,
+.fabricEditForm {
+  min-width: 0;
+  min-height: 0;
+  max-height: var(--record-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.fabricRecord {
   padding: var(--space-5);
 }
 
+.fabricRecord:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.fabricDialogTags:not(:empty) {
+  margin-bottom: var(--space-4);
+}
+
 .fabricDetailList {
-  display: grid;
   margin: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .fabricDetailList > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 34%) minmax(0, 1fr);
+  gap: var(--space-2);
   min-width: 0;
-  border-right: var(--border-hairline) solid var(--border-light, var(--color-border));
-  border-bottom: var(--border-hairline) solid var(--border-light, var(--color-border));
-  padding: 14px var(--space-5);
+  border-top: var(--border-hairline) solid var(--color-divider);
+  padding-block: 9px;
+  line-height: 1.5;
 }
 
 .fabricDetailList dt {
-  margin-bottom: 5px;
-  color: var(--text-secondary, var(--color-ink-tertiary));
+  color: var(--color-ink-secondary);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--font-medium);
 }
 
 .fabricDetailList dd {
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
 }
 
 .fabricDialogActions,
 .fabricEditForm footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   min-height: 64px;
+  border-top: var(--border-hairline) solid var(--color-divider);
   padding: var(--space-3) var(--space-5);
   gap: var(--space-2);
 }
 
 .fabricDialogActions span {
   margin-right: auto;
+  color: var(--color-ink-secondary);
   font-size: var(--text-sm);
-}
-
-.fabricDialogActions button,
-.fabricEditForm button {
-  min-height: var(--control-height);
-  border: var(--border-hairline) solid var(--border-primary, var(--color-ink));
-  padding: 0 14px;
-  background: transparent;
-  cursor: pointer;
-  font-weight: var(--font-semibold);
 }
 
 .fabricEditForm {
   display: grid;
+  scroll-padding-bottom: 76px;
   padding: 18px var(--space-5) 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
@@ -931,7 +866,8 @@
 .fabricEditForm select,
 .fabricEditForm textarea {
   min-width: 0;
-  border: var(--border-hairline) solid var(--border-primary, var(--color-ink));
+  border: var(--border-hairline) solid var(--color-control-border);
+  border-radius: var(--radius-control);
   padding: 9px 10px;
   background: var(--color-paper);
   color: var(--text-primary, var(--color-ink));
@@ -939,9 +875,27 @@
   font-size: var(--text-sm);
 }
 
-.fabricCompositionEditor,
 .fabricEditForm footer {
+  position: sticky;
+  bottom: 0;
   grid-column: 1 / -1;
+  padding-inline: 0;
+  background: var(--color-paper);
+}
+
+@media (max-width: 767px), (max-height: 500px) {
+  .fabricDialog[open] {
+    display: block;
+    overflow: auto;
+  }
+  .fabricDialogImage {
+    height: min(240px, 38dvh);
+  }
+  .fabricRecord,
+  .fabricEditForm {
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 @media (max-width: 920px) {
@@ -980,23 +934,8 @@
     grid-template-columns: 1fr;
   }
 
-  .resultMeta span {
+  .scopeTabs button > svg {
     display: none;
-  }
-
-  .resultMeta {
-    align-items: flex-start;
-    flex-direction: column;
-    padding-block: var(--space-2);
-    gap: var(--space-2);
-  }
-
-  .scopeTabs {
-    width: 100%;
-  }
-
-  .scopeTabs button {
-    flex: 1;
   }
 }
 
@@ -1022,72 +961,142 @@
 .uploadDisclosure,
 .specDisclosure {
   min-width: 0;
-  margin: 0;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--surface-menu-border);
-  background: var(--surface-menu);
-  border-radius: 12px;
 }
 .uploadDisclosure > summary,
 .specDisclosure > summary {
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  max-width: 100%;
   list-style: none;
 }
-.uploadDisclosure > summary::before,
-.specDisclosure > summary::before {
+.uploadDisclosure > summary::after,
+.specDisclosure > summary::after {
   content: "";
-  display: inline-block;
-  width: 7px; height: 7px; margin-right: 4px;
-  border: solid currentColor; border-width: 1.5px 1.5px 0 0;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: -2px 2px 0 3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
+  transition: transform var(--t-state);
 }
-.uploadDisclosure[open] > summary::before,
-.specDisclosure[open] > summary::before {
-  transform: translateY(-2px) rotate(135deg);
+.uploadDisclosure[open] > summary::after,
+.specDisclosure[open] > summary::after {
+  transform: translateY(2px) rotate(225deg);
 }
-.libraryTools details[open] {
-  padding-bottom: var(--space-3);
-  border-color: var(--color-navigation-border);
-}
-.libraryTools details:is(:hover, [open]) > summary { color: var(--color-action); }
-.libraryTools summary:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; border-radius: 5px; }
 .libraryTools {
-  display: flex;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
+  --control-height: var(--control-height-primary);
+  gap: var(--space-2) var(--space-1);
 }
 .libraryTools details[open] {
+  order: 2;
   flex-basis: 100%;
+  padding-block: var(--space-2);
+  border-top: var(--border-hairline) solid var(--color-divider);
 }
-.specDisclosure > summary {
-  cursor: pointer;
-  color: var(--color-ink-secondary);
-  font-size: var(--text-base);
-  overflow-wrap: anywhere;
+.libraryTools details[open] > summary {
+  color: var(--color-action);
+  background: var(--color-action-subtle);
+}
+/* Keep the summary in the toolbar and let only the open panel start a new row. */
+@supports selector(details::details-content) {
+  @media (min-width: 768px) {
+    .libraryTools details[open] {
+      display: contents;
+    }
+    .libraryTools details[open]::details-content {
+      display: block;
+      order: 2;
+      flex-basis: 100%;
+      min-width: 0;
+      padding-bottom: var(--space-2);
+      border-top: var(--border-hairline) solid var(--color-divider);
+    }
+  }
+}
+.uploadDisclosure .fabricUploadPanel {
+  margin: var(--space-3) var(--space-2) 0;
+  border-color: var(--color-border-strong);
+  background: var(--color-canvas);
+}
+.uploadDisclosure .fabricUploadPanel[data-has-file="true"] {
+  overflow: clip;
+  border-style: solid;
+  border-color: var(--color-border);
+  background: var(--color-paper);
+}
+.uploadDisclosure .fabricUploadPreview {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  height: min(310px, 48dvh);
+  overflow: visible;
+  border: 0;
+  background: transparent;
+}
+.uploadDisclosure .fabricUploadPreview img {
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--image-stage-background);
+}
+.uploadDisclosure .fabricUploadPreview button {
+  position: static;
+  grid-row: 2;
+  border-radius: var(--radius-control);
+  background: var(--color-paper);
+  box-shadow: none;
+}
+.uploadDisclosure .fabricUploadPreview button:hover:enabled {
+  background: var(--color-action-subtle);
+  color: var(--color-action);
+}
+@media (min-width: 768px) {
+  .uploadDisclosure .fabricUploadForm {
+    padding-bottom: 0;
+  }
+  .uploadDisclosure .fabricUploadPreview {
+    position: sticky;
+    top: var(--space-4);
+  }
+  .uploadDisclosure .fabricUploadActions {
+    position: sticky;
+    bottom: 0;
+    padding-block: var(--space-3);
+    border-top: var(--border-hairline) solid var(--color-divider);
+    background: var(--color-paper);
+  }
+  .uploadDisclosure input {
+    scroll-margin-bottom: 76px;
+  }
+}
+.uploadDisclosure .fabricUploadPanel[data-dragging="true"] {
+  border-color: var(--color-action);
+  background: var(--color-selection-bg);
+}
+.uploadDisclosure .fabricUploadTrigger {
+  min-height: 84px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px var(--space-4);
+  color: var(--color-action);
+}
+.uploadDisclosure .fabricUploadTrigger:hover:enabled {
+  background: var(--color-action-subtle);
 }
 .librarySkeletons {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 264px), 1fr));
+  gap: var(--space-5);
 }
 .librarySkeleton {
-  aspect-ratio: 4/5;
-}
-.uploadDisclosure > summary {
-  cursor: pointer;
-  color: var(--color-ink-secondary);
-  font-size: var(--text-base);
-}
-.uploadDisclosure[open] > summary {
-  margin-bottom: var(--space-4);
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-workspace-card);
 }
 @media (max-width: 767px) {
   .librarySearch {
     width: 100%;
+  }
+  .libraryTools {
+    --control-height: var(--control-height-touch);
   }
 }
 
@@ -1110,6 +1119,7 @@
 .provenanceHelp {
   margin: 0 0 var(--space-4);
   padding: var(--space-3);
+  border-radius: var(--radius-control);
   color: var(--color-ink-secondary);
   background: var(--color-surface);
   font-size: var(--text-base);
@@ -1121,6 +1131,10 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
+}
+
+.specFields {
+  align-items: start;
 }
 
 .specField,
@@ -1145,7 +1159,7 @@
   min-width: 0;
   min-height: var(--control-height);
   border: var(--border-hairline) solid var(--color-control-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   padding: var(--space-2) var(--space-3);
   background: var(--color-paper);
   color: var(--color-ink);
@@ -1175,7 +1189,7 @@
 
 .sourceNote {
   display: block;
-  margin-top: var(--space-2);
+  margin-top: var(--space-1);
   color: var(--color-ink-secondary);
   font-size: var(--text-sm);
   line-height: 1.5;
@@ -1187,51 +1201,74 @@
 }
 
 .structuredFilters {
-  margin: var(--space-1) 0 0;
-  border-top: var(--border-hairline) solid var(--color-border);
-  padding-block: var(--space-4);
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 0;
+  padding: var(--space-3) var(--space-2) 0;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+  align-items: end;
 }
 .structuredFilters :is(input, button) { font-size: var(--text-base); }
 .structuredFilters label > span { color: var(--color-ink); font-size: var(--text-sm); }
 
 .filterActions {
   display: flex;
-  grid-column: 1 / -1;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  flex-wrap: wrap;
   align-items: center;
   color: var(--color-ink-secondary);
   font-size: var(--text-sm);
 }
 
-.filterActions button {
-  min-height: var(--control-height);
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding-inline: var(--space-3);
-  background: var(--color-paper);
-  color: var(--color-ink);
-  cursor: pointer;
-}
-
-.filterActions button:active {
-  transform: scale(0.98);
-}
 .filterError {
+  grid-column: 1 / -1;
+  margin: 0;
   color: var(--color-error);
 }
 
-@media (max-width: 920px) {
+@media (min-width: 768px) and (max-width: 1060px) {
+  .libraryTools .scopeTabs button { padding-inline: var(--space-2); }
+  .scopeTabs button > svg { display: none; }
+}
+
+@media (min-width: 768px) and (max-width: 1150px) {
   .structuredFilters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 768px) and (max-width: 940px) {
+  .librarySearch {
+    width: 37vw;
+  }
+  .libraryTools .scopeTabs {
+    flex-basis: 100%;
+    padding-bottom: var(--space-2);
+    border-bottom: var(--border-hairline) solid var(--color-divider);
+  }
+  .scopeTabs button {
+    flex: 1;
+  }
+  .scopeTabs button > svg {
+    display: block;
+  }
+  .libraryVirtualGrid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 252px), 1fr));
+  }
+  .librarySkeletons {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr));
+  }
+  .structuredFilters {
+    gap: var(--space-3);
+    padding-inline: 0;
+  }
+  .structuredFilters .filterActions button {
+    padding-inline: 10px;
   }
 }
 
 @media (max-width: 620px) {
   .specFields,
   .structuredFilters,
-  .fabricEditForm,
-  .fabricDetailList {
+  .fabricEditForm {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -1262,10 +1299,23 @@
   }
 }
 .filterChips {
+  order: 1;
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  padding: var(--space-2) 0 0;
+  border-top: var(--border-hairline) solid var(--color-divider);
+}
+.filterChips button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.filterChips button:not([data-variant="ghost"]) {
+  color: var(--color-action);
+  border-color: transparent;
+  background: var(--color-action-subtle);
 }
 .filterChips:empty {
   display: none;

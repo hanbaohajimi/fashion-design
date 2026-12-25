@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FabricSpecs } from "./fabric-filters";
 import styles from "./fabrics.module.css";
 import { Button, Dialog } from "../../components/ui";
+import toolbar from "../../components/library-toolbar.module.css";
+import { FabricToolIcon } from "./FabricToolIcon";
 
 const EMPTY = { category: "", fiber: "", supplier: "", minWeightGsm: "", maxWeightGsm: "" };
 const FIELDS = [
@@ -95,7 +97,10 @@ export function FabricStructuredFilters({ activeQuery, onApply }: { readonly act
         {form}
       </Dialog>
     </> : <details ref={disclosure} className={styles.specDisclosure}>
-      <summary data-fabric-filter-trigger data-guide="fabrics-filters">规格筛选{applied.length ? ` ${applied.length} 项已启用` : ""}</summary>
+      <summary className={toolbar.action} data-fabric-filter-trigger data-guide="fabrics-filters">
+        <FabricToolIcon name="filter" />
+        规格筛选{applied.length ? ` ${applied.length} 项已启用` : ""}
+      </summary>
       {form}
     </details>}
   </>;

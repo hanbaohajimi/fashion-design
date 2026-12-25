@@ -1,10 +1,8 @@
 "use client";
-import { ImagePreview } from "../../components/ui";
-
 import type { DragEvent as ReactDragEvent } from "react";
-import { Dialog } from "../../components/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { Button, Dialog, IconButton, ImagePreview } from "../../components/ui";
 import { FABRIC_DRAG_MIME, fabricToDragPayload } from "../board/fabric-drag";
 import {
   createFabric,
@@ -27,7 +25,6 @@ import {
   FabricDetailsEditor,
   FabricDetailsSummary,
 } from "./FabricDetailsEditor";
-import { TooltipButton } from "../../components/WarmTooltip";
 
 const FABRIC_IMAGE_ACCEPT =
   "image/jpeg,image/png,image/webp,image/heic,image/heif";
@@ -250,12 +247,12 @@ export function FabricUploadPanel({
             />
           </div>
           <div className={styles.fabricUploadActions}>
-            <button disabled={submitting} onClick={reset} type="button">
+            <Button disabled={submitting} onClick={reset} type="button">
               取消
-            </button>
-            <button disabled={submitting} type="submit">
+            </Button>
+            <Button variant="primary" disabled={submitting} type="submit">
               {submitting ? "正在上传…" : "保存到面料库"}
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -484,14 +481,17 @@ export function FabricCard({
         >
           <header>
             <h2>{manageable ? "管理面料" : "面料档案"}</h2>
-            <TooltipButton
-              aria-label="关闭"
+            <IconButton
+              label="关闭"
+              variant="ghost"
               disabled={saving}
               onClick={() => setDialogOpen(false)}
               type="button"
             >
-              ×
-            </TooltipButton>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                <path d="m4 4 10 10M14 4 4 14" />
+              </svg>
+            </IconButton>
           </header>
           <div className={styles.fabricDialogImage}>
             <ImagePreview alt={label} src={fabric.mainImageUrl} />
@@ -522,7 +522,7 @@ export function FabricCard({
                 disabled={saving}
               />
               <footer>
-                <button
+                <Button
                   disabled={saving}
                   onClick={() => {
                     setEditing(false);
@@ -533,50 +533,59 @@ export function FabricCard({
                   type="button"
                 >
                   取消
-                </button>
-                <button disabled={saving} type="submit">
+                </Button>
+                <Button variant="primary" disabled={saving} type="submit">
                   {saving ? "保存中…" : "保存档案"}
-                </button>
+                </Button>
               </footer>
             </form>
           ) : (
             <>
-              <div className={styles.fabricDialogTags}>
-                {fabric.tags.map((tag) => (
-                  <span key={tag}>#{tag}</span>
-                ))}
+              <div
+                className={styles.fabricRecord}
+                tabIndex={0}
+                role="region"
+                aria-label="面料规格资料"
+              >
+                <div className={styles.fabricDialogTags}>
+                  {fabric.tags.map((tag) => (
+                    <span key={tag}>#{tag}</span>
+                  ))}
+                </div>
+                <FabricDetailsSummary details={fabric.details} />
               </div>
-              <FabricDetailsSummary details={fabric.details} />
               <footer className={styles.fabricDialogActions}>
                 {manageable && deleteConfirm ? (
                   <>
                     <span>确认删除这张面料？删除后将不再显示在面料库中。</span>
-                    <button
+                    <Button
                       disabled={saving}
                       onClick={() => setDeleteConfirm(false)}
                       type="button"
                     >
                       取消
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant="danger"
                       disabled={saving}
                       onClick={() => void removeFabric()}
                       type="button"
                     >
                       {saving ? "删除中…" : "确认删除"}
-                    </button>
+                    </Button>
                   </>
                 ) : manageable ? (
                   <>
-                    <button onClick={() => setEditing(true)} type="button">
+                    <Button variant="primary" onClick={() => setEditing(true)} type="button">
                       编辑档案
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant="danger"
                       onClick={() => setDeleteConfirm(true)}
                       type="button"
                     >
                       删除
-                    </button>
+                    </Button>
                   </>
                 ) : (
                   <span>此面料为只读资料</span>

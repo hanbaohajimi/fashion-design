@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
+import { BrandLockup } from "../../../components/BrandLockup";
 import {
   Button,
   Dialog,
@@ -24,7 +25,9 @@ import { useProjectEntry } from "../../projects/ProjectEntryProvider";
 import { validateProjectName } from "../../projects/project-name";
 import { navigateAfterSave } from "../../navigation";
 import { fetchProject } from "../../projects/projects-api";
+import { WorkspaceToolIcon } from "../../projects/WorkspaceToolIcon";
 import { useAuth } from "../../auth/AuthProvider";
+import { WorkspaceIcon } from "./WorkspaceIcon";
 import styles from "./workflow-canvas.module.css";
 
 export function CanvasProjectMenu({
@@ -46,30 +49,25 @@ export function CanvasProjectMenu({
     <>
       <Menu
         label="项目菜单"
+        align="start"
         className={styles.canvasProjectMenu}
+        popupClassName={styles.projectCommands}
         trigger={
           <>
+            <BrandLockup size={26} showText={false} alt="" className={styles.projectMark} />
             <MotionReceipt receiptKey={`project:${projectId}`}>
               <span>{projectName}</span>
             </MotionReceipt>
-            <svg
-              aria-hidden="true"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-            >
-              <path d="m7 10 5 5 5-5" />
-            </svg>
+            <WorkspaceIcon name="chevron" />
           </>
         }
       >
         <button type="button" onClick={() => void router.push("/")}>
+          <WorkspaceToolIcon name="home" size={18} />
           回到主页
         </button>
         <button type="button" onClick={() => void router.push("/projects")}>
+          <WorkspaceToolIcon name="projects" size={18} />
           全部项目
         </button>
         <hr />
@@ -78,6 +76,7 @@ export function CanvasProjectMenu({
           disabled={entry.creating}
           onClick={() => void entry.create()}
         >
+          <WorkspaceToolIcon name="plus" size={18} />
           {entry.creating ? "正在创建…" : "创建新项目"}
         </button>
         <button
@@ -85,13 +84,18 @@ export function CanvasProjectMenu({
           disabled={!canEdit || entry.creating}
           onClick={() => setRenaming(true)}
         >
+          <WorkspaceIcon name="annotate" />
           重命名项目
         </button>
         <button
           type="button"
+          className={styles.deleteCommand}
           disabled={!canEdit || entry.creating}
           onClick={() => setDeleting(true)}
         >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 6h18m-12 0V3h6v3M5 6l1 14h12l1-14m-9 4v6m4-6v6" />
+          </svg>
           删除项目
         </button>
       </Menu>

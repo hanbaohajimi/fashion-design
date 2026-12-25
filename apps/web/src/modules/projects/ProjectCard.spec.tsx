@@ -110,3 +110,24 @@ it("确认删除期间不可打开其他操作，选择保留后恢复菜单焦�
   fireEvent.click(trigger);
   expect(screen.getByRole("button", { name: "重命名" })).toBeTruthy();
 });
+
+it("删除确认区按 Escape 保留项目并返回原操作入口", () => {
+  const onDelete = vi.fn();
+  render(<ProjectCard project={project} index={0} duplicating={false}
+    onRename={vi.fn()} onDelete={onDelete} onArchive={vi.fn()} onDuplicate={vi.fn()} onRestore={vi.fn()} />);
+  const trigger = screen.getByLabelText("原有设计项目 项目操作");
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "删除" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "确认删除" }), { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "确认删除" })).toBeNull();
+  expect(onDelete).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(trigger);
+});
+
+it("输入法组字期间按 Escape 不退出重命名", () => {
+  const input = setup();
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  expect(input.isConnected).toBe(true);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input.isConnected).toBe(false);
+});

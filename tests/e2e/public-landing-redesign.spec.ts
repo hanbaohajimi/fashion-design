@@ -74,6 +74,25 @@ test("方向键、造型目录、九宫格、款式单与编号使用同一套�
   await expect(deck.getByRole("button", { name: "造型 04 Low Battery", exact: true })).toBeFocused();
 });
 
+test("款式单内首尾换款，选中单品和关闭后的焦点跟随当前造型", async ({ page }) => {
+  await openLanding(page, 1024, 700);
+  const deck = page.locator("[data-lookbook]");
+  const receipt = deck.getByRole("complementary", { name: "款式单" });
+  await deck.getByRole("button", { name: "九宫格" }).click();
+  await deck.getByRole("button", { name: "造型 01 Somewhere Else" }).click();
+  await receipt.getByRole("button", { name: "上一套造型" }).click();
+  await expect(receipt.getByRole("heading", { name: "Paper Maps" })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(receipt.getByRole("heading", { name: "Somewhere Else" })).toBeVisible();
+  await deck.getByRole("button", { name: "02 蓝白条纹衬衫", exact: true }).click();
+  await page.keyboard.press("ArrowRight");
+  await expect(receipt.getByRole("heading", { name: "Dial-Up" })).toBeVisible();
+  await expect(receipt.getByRole("listitem").first().getByRole("button")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(deck).toHaveAttribute("data-view", "grid");
+  await expect(deck.getByRole("button", { name: "造型 02 Dial-Up" })).toBeFocused();
+});
+
 test("拖动和横向滚轮换款，纵向滚轮阅读手记，浏览不提交创作任务", async ({ page }) => {
   const writes: string[] = [];
   page.on("request", (request) => {

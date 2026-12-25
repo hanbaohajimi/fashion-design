@@ -7,6 +7,9 @@ import { AppHeader } from "../../components/AppHeader";
 import { SearchField } from "../../components/SearchField";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import pageStyles from "../../components/workspace-page.module.css";
+import toolbar from "../../components/library-toolbar.module.css";
+import { TooltipButton } from "../../components/WarmTooltip";
+import { WorkspaceToolIcon } from "./WorkspaceToolIcon";
 import { Button, Notice, Skeleton, SkeletonGroup } from "../../components/ui";
 import { useSlidingIndicator } from "../../components/interactions/use-sliding-indicator";
 import { notifyOperation } from "../../components/operation-notice";
@@ -38,7 +41,7 @@ function errorMessage(error: unknown): string {
   return userFacingError(error, "操作失败，请稍后重试");
 }
 
-function replaceLibraryParam(key: "status" | "new", value: string) {
+function replaceLibraryParam(key: "status" | "new" | "view", value: string) {
   const url = new URL(window.location.href);
   if (value) url.searchParams.set(key, value);
   else url.searchParams.delete(key);
@@ -56,6 +59,7 @@ export function ProjectLibrary() {
     session,
   } = useAuth();
   const urlSearch = (searchParams.get("q") ?? "").slice(0, 80);
+  const listView = searchParams.get("view") === "list";
   const projectStatus: ProjectStatusFilter = searchParams.get("status") === "archived" ? "archived" : "active";
   const [createOpen, setCreateOpen] = useState(false);
   const createDialogOpen = createOpen || openCreateFromNavigation;
@@ -96,7 +100,7 @@ export function ProjectLibrary() {
   const total = displayedData?.pages[0]?.total;
   const searching = searchState.pending || projectsQuery.isPlaceholderData;
   const previousList = projectsQuery.previousList;
-  const resultKey = JSON.stringify([projectStatus, previousList?.search ?? deferredSearch]);
+  const resultKey = JSON.stringify([projectStatus, previousList?.search ?? deferredSearch, listView]);
   const nextPageFailed = projectsQuery.isFetchNextPageError;
   const invalidPage = nextPageFailed && projectsQuery.error instanceof ProjectApiError && projectsQuery.error.status === 400;
   let countLabel = "";
@@ -293,7 +297,7 @@ export function ProjectLibrary() {
       <main className={`${pageStyles.page} ${styles.library}`}>
         <WorkspacePageHeader title="项目" />
         <SkeletonGroup className={styles.skeletonGrid ?? ""}>
-          {Array.from({ length: 3 }, (_, index) => <Skeleton key={index} className={styles.projectSkeleton} label="正在打开项目库" />)}
+          {Array.from({ length: 3 }, (_, index) => <Skeleton key={index} className={styles.projectCover} label="正在打开项目库" />)}
         </SkeletonGroup>
       </main>
     );
@@ -303,71 +307,96 @@ export function ProjectLibrary() {
     <main
       ref={motionRoot}
       className={`${pageStyles.page} ${styles.library} ${controls.controlSurface}`}
+      data-project-view={listView ? "list" : "grid"}
       data-guide-page="projects"
       data-guide-ready={projectsQuery.isSuccess ? "true" : "false"}
     >
       <AppHeader current="projects" guideReady={projectsQuery.isSuccess} />
 
-      <WorkspacePageHeader title="项目" showDirectoryToggle />
+      <WorkspacePageHeader
+        title="项目"
+        showDirectoryToggle
+        actions={
+          <>
+            <div className={styles.projectSearch} data-guide={projects.length ? "projects-search" : undefined}>
+              <SearchField
+                aria-label="搜索项目"
+                aria-keyshortcuts="Control+K Meta+K"
+                maxLength={80}
+                onChange={(event) => setSearch(event.target.value)}
+                onCompositionStart={searchState.onCompositionStart}
+                onCompositionEnd={searchState.onCompositionEnd}
+                onClear={() => { setSearch(""); searchInputRef.current?.focus(); }}
+                clearLabel="清除项目搜索词"
+                placeholder="搜索项目名称"
+                ref={searchInputRef}
+                value={search}
+              />
+            </div>
+            <Button
+              data-guide="projects-create"
+              interaction="ripple"
+              variant="primary"
+              onClick={() => setCreateOpen(true)}
+            >
+              <WorkspaceToolIcon name="plus" size={17} />
+              新建项目
+            </Button>
+          </>
+        }
+      />
 
-      <section className={styles.toolbar} aria-label="项目工具栏">
-        <div ref={indicator} style={{ position: "relative" }} className={styles.statusFilters} aria-label="项目状态">
+      <section className={toolbar.toolbar} aria-label="项目工具栏">
+        <div ref={indicator} className={`${toolbar.tabs} ${styles.statusFilters}`} role="group" aria-label="项目状态">
           <button
             aria-pressed={projectStatus === "active"}
             data-indicator-value="active"
-            className={
-              projectStatus === "active"
-                ? styles.statusFilterActive
-                : styles.statusFilter
-            }
             onClick={() => replaceLibraryParam("status", "")}
             type="button"
           >
+            <WorkspaceToolIcon name="projects" size={17} />
             进行中
           </button>
           <button
             aria-pressed={projectStatus === "archived"}
             data-indicator-value="archived"
-            className={
-              projectStatus === "archived"
-                ? styles.statusFilterActive
-                : styles.statusFilter
-            }
             onClick={() => replaceLibraryParam("status", "archived")}
             type="button"
           >
+            <WorkspaceToolIcon name="archive" size={17} />
             已归档
           </button>
         </div>
-        <div className={styles.projectSearch} data-guide={projects.length ? "projects-search" : undefined}>
-          <SearchField
-            aria-label="搜索项目"
-            aria-keyshortcuts="Control+K Meta+K"
-            maxLength={80}
-            onChange={(event) => setSearch(event.target.value)}
-            onCompositionStart={searchState.onCompositionStart}
-            onCompositionEnd={searchState.onCompositionEnd}
-            placeholder="搜索项目名称"
-            ref={searchInputRef}
-            value={search}
-          />
-        </div>
-        <span aria-live="polite" className={styles.projectCount} role="status">
-          {countLabel}
-        </span>
-        <Button
-          data-guide="projects-create"
-          interaction="ripple"
-          variant="primary"
-          onClick={() => setCreateOpen(true)}
-        >
-          <span aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
+        <div className={styles.viewOptions}>
+          <span aria-live="polite" className={styles.projectCount} role="status">
+            {countLabel}
           </span>
-          新建项目
-        </Button>
+          <div className={styles.viewSwitch} role="group" aria-label="项目显示方式">
+            <TooltipButton
+              type="button"
+              aria-label="网格视图"
+              aria-pressed={!listView}
+              onClick={() => replaceLibraryParam("view", "")}
+            >
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <rect x="2" y="2" width="6" height="6" rx="1" />
+                <rect x="12" y="2" width="6" height="6" rx="1" />
+                <rect x="2" y="12" width="6" height="6" rx="1" />
+                <rect x="12" y="12" width="6" height="6" rx="1" />
+              </svg>
+            </TooltipButton>
+            <TooltipButton
+              type="button"
+              aria-label="列表视图"
+              aria-pressed={listView}
+              onClick={() => replaceLibraryParam("view", "list")}
+            >
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+                <path d="M2 4h1m4 0h11M2 10h1m4 0h11M2 16h1m4 0h11" />
+              </svg>
+            </TooltipButton>
+          </div>
+        </div>
       </section>
 
 
@@ -388,6 +417,14 @@ export function ProjectLibrary() {
           </Button>
         </Notice>
       ) : null}
+      {listView && (projects.length > 0 || projectsQuery.isPending) ? (
+        <div aria-hidden="true" className={styles.listColumns}>
+          <span>项目名称</span>
+          <span>最近编辑</span>
+          <span>项目内容</span>
+          <span>操作</span>
+        </div>
+      ) : null}
       {projectsQuery.isPending ? (
         <section aria-label="正在加载项目"><SkeletonGroup className={styles.skeletonGrid ?? ""}>
           {Array.from({ length: 6 }, (_, index) => (
@@ -407,7 +444,6 @@ export function ProjectLibrary() {
         <section className={styles.errorState} role="alert">
           <p>{errorMessage(projectsQuery.error)}</p>
           <Button
-            className={styles.secondaryButton}
             loading={projectsQuery.isFetching}
             onClick={() => void projectsQuery.refetch()}
             type="button"
@@ -431,6 +467,7 @@ export function ProjectLibrary() {
           {projects.length === 0 && !searching && !projectsQuery.isError ? <EmptyState
             archived={projectStatus === "archived"}
             onClearSearch={() => { setSearch(""); searchInputRef.current?.focus(); }}
+            onCreate={() => setCreateOpen(true)}
             searching={Boolean(deferredSearch)}
           /> : null}
           {nextPageFailed ? (
@@ -443,8 +480,7 @@ export function ProjectLibrary() {
             </Notice>
           ) : projectsQuery.hasNextPage && !searching ? (
             <div className={styles.loadMore}>
-              <button
-                className={styles.secondaryButton}
+              <Button
                 disabled={projectsQuery.isFetching}
                 ref={pageButton}
                 onClick={(event) => loadPage(event.currentTarget, event.detail === 0)}
@@ -453,7 +489,7 @@ export function ProjectLibrary() {
                 {projectsQuery.isFetchingNextPage
                   ? "正在加载…"
                   : "加载更多项目"}
-              </button>
+              </Button>
             </div>
           ) : null}
         </>

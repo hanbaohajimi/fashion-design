@@ -362,15 +362,18 @@ export function StatusIcon({ tone }: { readonly tone: string }) {
 }
 export function EmptyState({
   title,
+  illustration,
   children,
   action,
 }: {
   readonly title: string;
+  readonly illustration?: ReactNode;
   readonly children?: ReactNode;
   readonly action?: ReactNode;
 }) {
   return (
     <section className={styles.empty}>
+      {illustration}
       <h2>{title}</h2>
       {children ? <p>{children}</p> : null}
       {action}

@@ -12,6 +12,8 @@ import { createLookbookScene, type RunwayView } from "./lookbook-scene";
 import s from "./runway-gallery.module.css";
 import { TooltipButton } from "../../components/WarmTooltip";
 
+const lookCount = String(looks.length).padStart(2, "0");
+
 function watchMotion(notify: () => void) {
   const media = matchMedia("(prefers-reduced-motion: reduce)");
   media.addEventListener("change", notify);
@@ -24,12 +26,49 @@ function PieceThumb({ index, item }: { index: number; item: number }) {
   return <span className={s.thumb} aria-hidden="true" style={packshot(index, item)} />;
 }
 
-function Receipt({ index, selected, onSelect }: { index: number; selected: number; onSelect: (item: number) => void }) {
+function ViewIcon({ mode }: { mode: "ring" | "grid" | "index" }) {
+  return (
+    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+      {mode === "ring" && <>
+        <ellipse cx="12" cy="12" rx="9.5" ry="5" />
+        <circle cx="12" cy="17" r="2" fill="currentColor" />
+      </>}
+      {mode === "grid" && (
+        <path strokeWidth="3.5" strokeDasharray="3.5 3" d="M3.75 5.5h16.5m-16.5 6.5h16.5m-16.5 6.5h16.5" />
+      )}
+      {mode === "index" && <path d="M3 6h2m3 0h13M3 12h2m3 0h13M3 18h2m3 0h13" />}
+    </svg>
+  );
+}
+
+function Arrow() {
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M2 10h15m-6-6 6 6-6 6" />
+    </svg>
+  );
+}
+
+function Receipt({ index, selected, onSelect, onStep }: {
+  index: number;
+  selected: number;
+  onSelect: (item: number) => void;
+  onStep: (offset: number) => void;
+}) {
   const look = looks[index] ?? looks[0];
   return (
     <aside className={s.receipt} aria-label="款式单">
       <header><span className={s.receiptBrand} lang="en">{BRAND_NAME}</span><span>LOOKBOOK　/　VOL. 01</span></header>
-      <h3><span>LOOK {lookNumber(index)}</span>{look.name}</h3>
+      <div className={s.receiptSwitch} role="group" aria-label="切换造型">
+        <TooltipButton aria-label="上一套造型" aria-keyshortcuts="ArrowLeft" type="button" data-tooltip-escape-owner onClick={() => onStep(-1)}>
+          <Arrow />
+        </TooltipButton>
+        <span>LOOK {lookNumber(index)} / {lookCount}</span>
+        <TooltipButton aria-label="下一套造型" aria-keyshortcuts="ArrowRight" type="button" data-tooltip-escape-owner onClick={() => onStep(1)}>
+          <Arrow />
+        </TooltipButton>
+      </div>
+      <h3 aria-live="polite" aria-atomic="true">{look.name}</h3>
       <ol>{look.pieces.map((piece, item) => (
         <li key={piece.english}>
           <button type="button" aria-pressed={selected === item} onClick={() => onSelect(item)}
@@ -42,7 +81,7 @@ function Receipt({ index, selected, onSelect }: { index: number; selected: numbe
       ))}</ol>
       <p className={s.receiptNote} aria-live="polite">{(look.pieces[selected] ?? look.pieces[0]).detail}</p>
       <Link className={s.paperAction} href="/login">进入设计工作室</Link>
-      <footer><span className={s.barcode} aria-hidden="true" /><span>系列造型档案　/　{lookNumber(index)} OF 09</span></footer>
+      <footer><span className={s.barcode} aria-hidden="true" /><span>系列造型档案　/　{lookNumber(index)} OF {lookCount}</span></footer>
     </aside>
   );
 }
@@ -147,10 +186,17 @@ export function RunwayGallery() {
     const session = drag.current;
     if (view !== "focus" && event.pointerType === "mouse" && cursor.current) {
       const bounds = node.getBoundingClientRect();
-      const actor = (event.target as HTMLElement).closest<HTMLElement>("[data-figure]");
-      cursor.current.style.transform = `translate3d(${event.clientX - bounds.left}px,${event.clientY - bounds.top}px,0)`;
-      cursor.current.dataset.state = session?.moving ? "dragging" : actor
-        ? (view === "grid" || Number(actor.dataset.figure) === active ? "view" : "dot") : (view === "grid" ? "off" : "drag");
+      const x = event.clientX - bounds.left;
+      const y = event.clientY - bounds.top;
+      // Use the native pointer where the 70px cursor would be clipped by the stage.
+      if (Math.min(x, y, bounds.width - x, bounds.height - y) < 35) {
+        cursor.current.dataset.state = "off";
+      } else {
+        const actor = (event.target as HTMLElement).closest<HTMLElement>("[data-figure]");
+        cursor.current.style.transform = `translate3d(${x}px,${y}px,0)`;
+        cursor.current.dataset.state = session?.moving ? "dragging" : actor
+          ? (view === "grid" || Number(actor.dataset.figure) === active ? "view" : "dot") : (view === "grid" ? "off" : "drag");
+      }
     }
     if (!session || event.pointerId !== session.id || view !== "ring") return;
     const dx = event.clientX - session.x;
@@ -204,16 +250,48 @@ export function RunwayGallery() {
     catalog.current?.querySelector<HTMLElement>('[aria-current="true"]')?.focus();
   }
 
+  function stepLook(offset: number, instant: boolean) {
+    setPlaying(false);
+    display("ring", active + offset, instant);
+  }
+
+  function stepDetail(offset: number) {
+    const next = wrapLook(active + offset);
+    if (origin.current.startsWith("model-")) origin.current = `model-${next}`;
+    setSelected(0);
+    display("focus", next, true);
+  }
+
+  function detailKeys(event: KeyboardEvent<HTMLElement>) {
+    if (view !== "focus" || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeLook(true);
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      // Pins and receipt rows are replaced when moving to another outfit.
+      if (event.target instanceof Element && event.target.closest("[aria-pressed]")) {
+        closeButton.current?.focus({ preventScroll: true });
+      }
+      stepDetail(event.key === "ArrowLeft" ? -1 : 1);
+    }
+  }
+
   return (
     <section id="inspiration" className={s.deck} data-lookbook data-view={view} aria-label={`${BRAND_NAME} 系列秀场`}
-      onKeyDown={(event) => { if (event.key === "Escape" && view === "focus") { event.preventDefault(); closeLook(true); } }}>
+      onKeyDown={detailKeys}>
       <h1 className={s.sr}>{BRAND_NAME} AI 服装设计工作室 · 系列秀场</h1>
       <header className={s.header}>
-        <span className={s.volume}>VOL. 01 <span>系列秀场</span></span>
-        <a className={s.brand} href="#top" aria-label={`${BRAND_NAME} 首页`}>{BRAND_NAME}<span>LOOKBOOK</span></a>
-        <nav aria-label="公开页面导航" inert={view === "focus"}><a className={s.storyLink} href="#process">设计手记</a><Link className={s.pill} href="/login">开始创作</Link></nav>
+        <a className={s.brand} href="#top" aria-label={`${BRAND_NAME} 首页`}>
+          <Image className={s.stamp} src="/branding/logo-original-transparent-256.webp" alt="" width={44} height={44} unoptimized />
+          {BRAND_NAME}
+        </a>
+        <span className={s.volume}><span>系列秀场</span> LOOKBOOK VOL. 01</span>
+        <nav aria-label="公开页面导航" inert={view === "focus"}>
+          <a className={s.storyLink} href="#process">设计手记<Arrow /></a>
+          <Link className={s.pill} href="/login">开始创作<Arrow /></Link>
+        </nav>
       </header>
-      {view !== "focus" && <Image className={s.stamp} src="/branding/logo-original-transparent-256.webp" alt="" width={48} height={48} unoptimized />}
       <div className={s.stage} ref={stage} role="group" aria-roledescription={view === "grid" ? "造型总览" : "造型轮播"}
         aria-label="系列造型，左右方向键换款，回车查看" onKeyDown={keys}
         onFocusCapture={(event) => { if (event.target.matches(":focus-visible")) setPlaying(false); }}
@@ -259,7 +337,7 @@ export function RunwayGallery() {
                   if (view === "grid" || index === active) openLook(index, 0, event.currentTarget, event.detail === 0);
                   else display("ring", index, event.detail === 0);
                 }} />}
-              {view === "grid" && <span className={s.gridName}>{lookNumber(index)}　{outfit.name}</span>}
+              {view === "grid" && <span className={s.gridName}><span>{lookNumber(index)}</span>{outfit.name}</span>}
             </div>
           );
         })}
@@ -267,28 +345,45 @@ export function RunwayGallery() {
       </div>
       {view === "focus" ? <>
         <div className={s.detailHead}><h2>{lookNumber(active)}. <em>{look.name}</em></h2>
-          <TooltipButton ref={closeButton} className={s.close} type="button" aria-label="关闭款式单" onClick={(event) => closeLook(event.detail === 0)}>×</TooltipButton></div>
-        <Receipt index={active} selected={selected} onSelect={setSelected} />
-        <p className={s.detailHint}>点选编号查看单品</p>
+          <TooltipButton ref={closeButton} className={s.close} type="button" data-tooltip-escape-owner aria-label="关闭款式单" onClick={(event) => closeLook(event.detail === 0)}>×</TooltipButton></div>
+        <Receipt index={active} selected={selected} onSelect={setSelected} onStep={stepDetail} />
+        <p className={s.detailHint}>点选编号查看单品　·　左右方向键换款</p>
       </> : <>
-        <button type="button" className={s.catalogTab} aria-haspopup="dialog" onClick={openCatalog}>LOOKS</button>
-        <div className={s.viewSwitch} aria-label="切换造型视图">
-          {(["ring", "grid"] as const).map((mode) => <button key={mode} type="button" aria-label={mode === "ring" ? "环形" : "九宫格"}
-            aria-pressed={view === mode} onClick={(event) => { setPlaying(false); display(mode, active, event.detail === 0); }}>{mode.toUpperCase()}</button>)}
+        <TooltipButton type="button" className={s.catalogTab} aria-haspopup="dialog" title="造型目录" aria-label="LOOKS" onClick={openCatalog}>
+          <ViewIcon mode="index" /><span>LOOKS</span>
+        </TooltipButton>
+        <div className={s.viewSwitch} role="group" aria-label="切换造型视图">
+          {(["ring", "grid"] as const).map((mode) => <TooltipButton key={mode} type="button" aria-label={mode === "ring" ? "环形" : "九宫格"}
+            aria-pressed={view === mode} onClick={(event) => { setPlaying(false); display(mode, active, event.detail === 0); }}>
+            <ViewIcon mode={mode} /><span>{mode.toUpperCase()}</span>
+          </TooltipButton>)}
         </div>
         {view === "ring" && <div className={s.dock}>
-          <div className={s.caption}><div><span>{lookNumber(active)} / 09</span>
-            {!reduced && <TooltipButton className={s.play} type="button" aria-label={playing ? "暂停自动换款" : "播放自动换款"}
-              onClick={() => setPlaying(!playing)}>{playing ? "Ⅱ" : "▷"}</TooltipButton>}</div>
-            <h2 key={active}>{look.name}</h2></div>
+          <div className={s.caption}>
+            <div className={s.playback}>
+              <span>LOOK {lookNumber(active)} / {lookCount}</span>
+              <TooltipButton type="button" aria-label="上一套造型" onClick={(event) => stepLook(-1, event.detail === 0)}>
+                <Arrow />
+              </TooltipButton>
+              {!reduced && <TooltipButton type="button" aria-label={playing ? "暂停自动换款" : "播放自动换款"} onClick={() => setPlaying(!playing)}>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d={playing ? "M4 3h2.5v10H4zm5.5 0H12v10H9.5z" : "M4 2 14 8 4 14Z"} />
+                </svg>
+              </TooltipButton>}
+              <TooltipButton type="button" aria-label="下一套造型" onClick={(event) => stepLook(1, event.detail === 0)}>
+                <Arrow />
+              </TooltipButton>
+            </div>
+            <h2 key={active} lang="en">{look.name}</h2>
+          </div>
           <div className={s.pieces} key={look.name} aria-label="当前造型的单品">
             {look.pieces.map((piece, item) => <button className={s.piece} key={piece.english} type="button" data-return-focus={`piece-${item}`} aria-label={`查看${piece.name}`}
               style={{ "--order": item } as CSSProperties} onClick={(event) => openLook(active, item, event.currentTarget, event.detail === 0)}>
-              <PieceThumb index={active} item={item} /><span><strong>{piece.english}</strong><small>{piece.name}</small></span>
+              <PieceThumb index={active} item={item} /><span><strong>{piece.name}</strong><small lang="en">{piece.english}</small></span>
             </button>)}
           </div>
-          <button type="button" data-return-focus="open" className={s.openLook} onClick={(event) => openLook(active, 0, event.currentTarget, event.detail === 0)}>
-            <span>查看造型</span><i aria-hidden="true">+</i></button>
+          <button type="button" aria-label="查看造型" data-return-focus="open" className={s.openLook} onClick={(event) => openLook(active, 0, event.currentTarget, event.detail === 0)}>
+            <span>查看造型</span><i aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.5"><path d="M12 3v18M3 12h18" /></svg></i></button>
         </div>}
       </>}
       <span className={s.sr} aria-live={playing && !reduced ? "off" : "polite"}>造型 {lookNumber(active)} {look.name}</span>
@@ -301,9 +396,11 @@ export function RunwayGallery() {
         <header><span>LOOKS　/　VOL. 01</span><button type="button" className={s.pill} onClick={() => catalog.current?.close()}>关闭 ×</button></header>
         <ol>{looks.map((outfit, index) => <li key={outfit.name}><button type="button" aria-current={index === active}
           onClick={(event) => { catalog.current?.close(); display("ring", index, event.detail === 0); }}>
-          <small>{lookNumber(index)}</small><strong>{outfit.name}</strong><span>3 件单品</span>
+          <small>{lookNumber(index)}</small>
+          <Image src={lookImage(index, true)} width={32} height={56} alt="" unoptimized />
+          <strong lang="en">{outfit.name}</strong><span>{outfit.pieces.length} 件单品</span>
         </button></li>)}</ol>
-        <a className={s.storyLink} href="#process" onClick={() => catalog.current?.close()}>本期设计手记</a>
+        <a className={s.storyLink} href="#process" onClick={() => catalog.current?.close()}>本期设计手记<Arrow /></a>
       </dialog>
     </section>
   );

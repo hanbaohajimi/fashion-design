@@ -41,9 +41,62 @@
 .canvasChrome > * { pointer-events: auto; }
 .canvasProjectMenu { min-width: 0; max-width: min(320px, 100%); margin-right: auto; }
 .projectNameDialog { width: min(460px, calc(100vw - 32px)); }
-.canvasProjectMenu > summary { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 0 12px; background: var(--color-paper); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-material-1); }
-.canvasProjectMenu > summary > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.canvasProjectMenu > summary > svg { flex: none; }
+.canvasProjectMenu > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height-touch);
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-paper);
+  box-shadow: var(--shadow-card-rest);
+  font-weight: var(--font-semibold);
+}
+.canvasProjectMenu > summary > span:not(.projectMark) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projectMark,
+.canvasProjectMenu > summary > svg {
+  flex: none;
+}
+.canvasProjectMenu > summary > svg {
+  width: 16px;
+  color: var(--color-ink-tertiary);
+}
+.canvasProjectMenu > summary:hover,
+.canvasProjectMenu[open] > summary {
+  background: var(--color-paper);
+  border-color: var(--color-study-outline);
+  box-shadow: var(--shadow-nav-v3);
+}
+.canvasProjectMenu[open] > summary > svg {
+  transform: rotate(180deg);
+}
+.projectCommands [role="group"] button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-height-primary);
+  border-radius: var(--radius-lg);
+}
+.projectCommands [role="group"] hr {
+  margin: var(--space-1) var(--space-2);
+  border: 0;
+  border-top: var(--border-hairline) solid var(--color-divider);
+}
+.projectCommands .deleteCommand:enabled {
+  color: var(--color-status-error);
+}
+.projectCommands .deleteCommand:enabled:hover {
+  background: var(--color-status-error-bg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .canvasProjectMenu > summary > svg { transition: transform var(--t-state); }
+}
 .canvasChrome > :last-child { flex: none; }
 .runwayPicker {
   position: absolute;
@@ -3029,6 +3082,7 @@
 }
 .workspace[data-split-docked="false"] { --studio-sidebar-width: 384px; }
 .workspace[data-split-docked="false"] .sidebar { position: absolute; inset: 0 0 0 auto; width: min(384px, 100%); z-index: 10; }
+.workspace[data-assistant-window="floating"] .sidebar { padding-bottom: 0; }
 @media (max-width: 767px) {
   .workspace[data-split-docked="false"] .sidebar { inset: 0; width: 100%; }
 }

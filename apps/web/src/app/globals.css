@@ -82,6 +82,7 @@ body :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):no
 }
 body :is(input, textarea, select)[aria-invalid="true"]:focus {
   --color-focus-ring: var(--color-status-error);
+  --shadow-input-focus: var(--shadow-input-error);
 }
 @media (forced-colors: active) {
   body :is(input, textarea, select):focus {

@@ -19,6 +19,7 @@ import { PageStatus } from "../../components/PageStatus";
 import { SearchField } from "../../components/SearchField";
 import { PicturePreview } from "../../components/interactions/picture-preview";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
+import toolbar from "../../components/library-toolbar.module.css";
 import pageStyles from "../../components/workspace-page.module.css";
 import {
   Button,
@@ -31,6 +32,7 @@ import {
 import { useAuth } from "../auth/AuthProvider";
 import { loginPathWithReturnTo } from "../auth/auth-return";
 import { useLibrarySearchInput } from "../projects/use-search-query";
+import { WorkspaceToolIcon } from "../projects/WorkspaceToolIcon";
 import { useGuardedRouter } from "../use-guarded-router";
 import { BoardProjectContext } from "../board/board-context";
 import type { ExportSource } from "../board/generation/export-api";
@@ -66,14 +68,17 @@ const sorts = [
   { value: "rating-desc", label: "评级从高到低" },
   { value: "rating-asc", label: "评级从低到高" },
 ] as const;
-function Star() {
+function Star({ filled = true }: { filled?: boolean }) {
   return (
     <svg
-      className={styles.star}
+      className={filled ? styles.star : styles.emptyStar}
       width="13"
       height="13"
       viewBox="0 0 24 24"
-      fill="currentColor"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth={filled ? 0 : 1.6}
+      strokeLinejoin="round"
       aria-hidden="true"
     >
       <path d="m12 2 3 6.5 7 .9-5.1 5 1.3 7.1-6.2-3.4-6.2 3.4 1.3-7.1L2 9.4l7-.9Z" />
@@ -91,17 +96,27 @@ const ratingFilters = [
   ...stars,
 ];
 const ratingOptions = [{ value: "unrated", label: "未评级" }, ...stars];
+const detailRatingOptions = ratingOptions.map((option, rating) => ({
+  ...option,
+  decoration: (
+    <span className={styles.starScale} aria-hidden="true">
+      {stars.map((star) => (
+        <Star key={star.value} filled={Number(star.value) <= rating} />
+      ))}
+    </span>
+  ),
+}));
 type AssetFeedback = { id: string; message: string; error?: boolean };
 
-function FileIcon({ kind }: { kind: GeneratedFileKind }) {
+function FileIcon({ kind, size = 30 }: { kind: GeneratedFileKind; size?: number }) {
   return (
     <svg
-      width="30"
-      height="30"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.3"
+      strokeWidth={size < 24 ? 1.6 : 1.3}
       strokeLinejoin="round"
       strokeLinecap="round"
       aria-hidden="true"
@@ -144,7 +159,7 @@ function AssetThumbnail({ asset }: { asset: LibraryAsset }) {
   ) : (
     <span className={styles.filePlaceholder}>
       <FileIcon kind={asset.kind} />
-      {failed && asset.status !== "expired" ? <span>预览暂不可用</span> : null}
+      {failed && asset.status === "ready" ? <span>预览暂不可用</span> : null}
     </span>
   );
 }
@@ -152,19 +167,21 @@ function AssetRating({
   asset,
   busy,
   onRate,
+  showScale = false,
 }: {
   asset: LibraryAsset;
   busy: boolean;
   onRate: (asset: LibraryAsset, rating: number | null) => void;
+  showScale?: boolean;
 }) {
   return (
-    <span data-asset-rating={asset.id}>
+    <span className={styles.rating} data-asset-rating={asset.id}>
       <ChoiceSelect
         aria-label={`评级 ${asset.title}`}
         compact
         motionVariant="glide"
         value={asset.rating === null ? "unrated" : String(asset.rating)}
-        options={ratingOptions}
+        options={showScale ? detailRatingOptions : ratingOptions}
         pending={busy}
         onValueChange={(value) =>
           onRate(asset, value === "unrated" ? null : Number(value))
@@ -476,8 +493,8 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
               onCompositionEnd={search.onCompositionEnd}
             />
         } />
-        <div className={styles.toolbar} data-guide="assets-filters">
-          <div className={styles.typeTabs} role="group" aria-label="资产类型">
+        <div className={toolbar.toolbar} data-guide="assets-filters">
+          <div className={`${toolbar.tabs} ${styles.typeTabs}`} role="group" aria-label="资产类型">
             {kinds.map((kind) => (
               <button
                 type="button"
@@ -485,16 +502,22 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                 aria-pressed={filters.kind === kind.value}
                 onClick={() => changeFilter({ kind: kind.value })}
               >
+                {kind.value === "all" ? (
+                  <WorkspaceToolIcon name="projects" size={17} />
+                ) : (
+                  <FileIcon kind={kind.value} size={17} />
+                )}
                 <span>{kind.label}</span>
-                <span className={styles.count}>
+                <span className={toolbar.count}>
                   {counts?.[kind.value] ?? "—"}
                 </span>
               </button>
             ))}
           </div>
-          <div className={styles.filters}>
+          <div className={`${toolbar.actions} ${styles.filters}`}>
             <ChoiceSelect
               aria-label="资产来源"
+              className={filters.source !== "all" ? styles.activeFilter : undefined}
               compact
               motionVariant="glide"
               options={sources}
@@ -506,6 +529,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
             <span data-guide="assets-rating">
               <ChoiceSelect
                 aria-label="评级筛选"
+                className={filters.rating !== "all" ? styles.activeFilter : undefined}
                 compact
                 motionVariant="glide"
                 options={ratingFilters}
@@ -515,6 +539,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
             </span>
             <ChoiceSelect
               aria-label="资产排序"
+              className={filters.sort !== "newest" ? styles.activeFilter : undefined}
               compact
               motionVariant="glide"
               options={sorts}
@@ -575,12 +600,24 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                   >
                     <span className={styles.preview}>
                       <AssetThumbnail key={`${asset.id}:${asset.previewUrl}`} asset={asset} />
-                      <span className={styles.typeBadge}>
+                      {asset.kind !== "image" && <span className={styles.typeBadge}>
                         {kinds.find((kind) => kind.value === asset.kind)?.label}
+                      </span>}
+                      {expiry(asset) || asset.status === "unavailable" ? (
+                        <span className={styles.expiredBadge}>{expiry(asset) ?? "暂不可用"}</span>
+                      ) : null}
+                      <span className={styles.expandIcon} aria-hidden="true">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6" />
+                        </svg>
                       </span>
-                      {expiry(asset) ? <span className={styles.expiredBadge}>{expiry(asset)}</span> : null}
                     </span>
-                    <span className={styles.cardTitle}>{asset.title}</span>
+                    <span className={styles.cardHeading}>
+                      <span className={styles.cardTitle}>{asset.title}</span>
+                      <time dateTime={asset.createdAt}>
+                        {new Date(asset.createdAt).toLocaleDateString("zh-CN")}
+                      </time>
+                    </span>
                   </button>
                   <div className={styles.cardInfo}>
                     <p
@@ -594,23 +631,20 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                         : ""}
                       {asset.archived ? "（已归档）" : ""}
                     </p>
-                    <div className={styles.cardFooter}>
-                      <time dateTime={asset.createdAt}>
-                        {new Date(asset.createdAt).toLocaleDateString("zh-CN")}
-                      </time>
-                      <AssetRating
-                        asset={asset}
-                        busy={busy.has(asset.id)}
-                        onRate={(item, rating) => void rate(item, rating)}
-                      />
-                    </div>
+                    <AssetRating
+                      asset={asset}
+                      busy={busy.has(asset.id)}
+                      onRate={(item, rating) => void rate(item, rating)}
+                    />
                   </div>
                 </article>
               ))}
         </div>
         {!query.isPending && !query.isError && !searching && !files.length ? (
           <section className={styles.empty}>
-            <FileIcon kind="image" />
+            <span className={styles.emptyIcon}>
+              {filters.kind === "all" ? <WorkspaceToolIcon name="assets" size={30} /> : <FileIcon kind={filters.kind} />}
+            </span>
             <h2>{filtered ? "没有符合条件的资产" : "还没有设计资产"}</h2>
             {filtered ? (
               <Button
@@ -691,10 +725,11 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
               )}
             </div>
             <aside className={styles.details}>
-              <div>
+              <div className={styles.detailRating}>
                 <h3>个人评级</h3>
                 <AssetRating
                   asset={selected}
+                  showScale
                   busy={busy.has(selected.id)}
                   onRate={(item, rating) => void rate(item, rating)}
                 />
@@ -736,7 +771,7 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                   </div>
                 ) : null}
               </dl>
-              <div>
+              {selected.projects.length > 0 && <div>
                 <h3>关联项目</h3>
                 {selected.projects.map((project) => (
                   <button
@@ -744,12 +779,14 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                     key={project.id}
                     onClick={() => void router.push(`/${project.id}`)}
                   >
-                    {project.name}
-                    {project.archived ? "（已归档）" : ""}
+                    <WorkspaceToolIcon name="projects" size={16} />
+                    <span>{project.name}{project.archived ? "（已归档）" : ""}</span>
                   </button>
                 ))}
-              </div>
+              </div>}
               <div className={styles.detailActions}>
+                {error ? <Notice tone="error">{error}</Notice> : null}
+                <p role="status" className={styles.status}>{notice}</p>
                 <Button
                   variant="primary"
                   disabled={
@@ -760,6 +797,10 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                   loading={downloadBusy}
                   onClick={() => void download(selected)}
                 >
+                  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+                  </svg>
                   下载原文件
                 </Button>
                 {exportProject && selected.contentUrl && !expiry(selected) && <Button
@@ -785,10 +826,6 @@ function AssetLibraryContent({ accountId }: { accountId: string }) {
                   <p>来源已不可用。</p>
                 )}
               </div>
-              {error ? <Notice tone="error">{error}</Notice> : null}
-              <p role="status" className={styles.status}>
-                {notice}
-              </p>
             </aside>
           </div>
         </Dialog>

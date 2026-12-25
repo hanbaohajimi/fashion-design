@@ -1,9 +1,9 @@
 .heading {
   display: flex;
-  align-items: flex-start;
-  gap: 14px;
+  align-items: center;
+  gap: var(--space-3);
   padding: var(--dialog-inset) var(--dialog-inset) 18px;
-  border-bottom: 1px solid var(--color-divider);
+  border-bottom: var(--border-hairline) solid var(--color-divider);
   color: var(--color-ink);
 }
 .symbol {
@@ -12,8 +12,7 @@
   flex: none;
   display: grid;
   place-items: center;
-  border: 1px solid var(--color-navigation-border);
-  border-radius: 13px;
+  border-radius: var(--radius-xl);
   background: var(--color-action-subtle);
   color: var(--color-action);
 }
@@ -23,8 +22,8 @@
 }
 .copy h2 {
   margin: 0;
-  font: var(--font-semibold) clamp(20px, 2vw, 24px)/1.3 var(--font-sans);
-  letter-spacing: -0.035em;
+  font: var(--font-semibold) var(--text-xl)/1.35 var(--font-sans);
+  letter-spacing: var(--tracking-tight);
   overflow-wrap: anywhere;
 }
 .copy p {
@@ -38,13 +37,14 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: var(--control-height-primary);
+  height: var(--control-height-primary);
   padding: 0;
   color: var(--color-ink-secondary);
-  background: var(--surface-1);
-  border: 1px solid var(--color-divider);
-  border-radius: 50%;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  transition: background-color var(--t-state), color var(--t-state);
   cursor: pointer;
 }
 .close:hover:enabled {
@@ -72,7 +72,7 @@
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  padding: 14px var(--dialog-inset);
+  padding: var(--space-4) var(--dialog-inset);
   border-top: 1px solid var(--color-divider);
   background: var(--color-paper);
 }

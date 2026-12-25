@@ -1,0 +1,103 @@
+.toolbar,
+.tabs,
+.actions {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.toolbar {
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-5);
+  padding: 6px;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-workspace-card);
+  background: var(--color-paper);
+}
+
+.tabs,
+.actions {
+  gap: var(--space-1);
+}
+
+.tabs button,
+.toolbar .action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-primary);
+  min-width: 0;
+  padding: 6px var(--space-3);
+  gap: 7px;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--color-ink-secondary);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+  transition:
+    color var(--t-state),
+    background-color var(--t-state);
+}
+
+.tabs button > svg,
+.action > svg {
+  flex: none;
+}
+
+.count {
+  min-width: 2ch;
+  color: var(--color-ink-tertiary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-medium);
+  line-height: 20px;
+  text-align: center;
+}
+
+.tabs button[aria-pressed="true"],
+.toolbar .action[aria-pressed="true"] {
+  background: var(--color-selection-bg);
+  color: var(--color-selection-ink);
+  font-weight: var(--font-semibold);
+}
+
+.tabs button[aria-pressed="true"] .count {
+  color: var(--color-action);
+}
+
+.tabs button:focus-visible,
+.toolbar .action:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tabs button:enabled:hover:not([aria-pressed="true"]),
+  .toolbar .action:hover:not([aria-pressed="true"], :disabled) {
+    background: var(--color-surface);
+    color: var(--color-ink);
+  }
+}
+
+@media (max-width: 767px) {
+  .tabs {
+    width: 100%;
+  }
+
+  .tabs button,
+  .toolbar .action {
+    min-height: var(--control-height-touch);
+    padding-inline: 6px;
+    gap: 4px;
+  }
+
+  .tabs button {
+    flex: 1 0 auto;
+  }
+}

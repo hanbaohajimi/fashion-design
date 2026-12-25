@@ -12,6 +12,8 @@ export function WorkspaceToolIcon({
     | "assets"
     | "trends"
     | "fabrics"
+    | "arrow"
+    | "archive"
     | "plus";
   size?: number;
 }) {
@@ -29,22 +31,26 @@ export function WorkspaceToolIcon({
     >
       {name === "home" ? (
         <>
-          <path d="m3 10 9-7 9 7v10H3Z" />
-          <path d="M9 20v-7h6v7" />
+          <path d="m3.5 9 7-5.5a2.4 2.4 0 0 1 3 0l7 5.5v9.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" />
+          <path d="M9.5 16.5h5" />
         </>
       ) : name === "plus" ? (
         <path d="M12 4v16M4 12h16" />
-      ) : name === "projects" ? (
+      ) : name === "arrow" ? (
+        <path d="M4 12h16m-6-6 6 6-6 6" />
+      ) : name === "archive" ? (
         <>
-          <rect x="3" y="3" width="7" height="7" rx="1" />
-          <rect x="14" y="3" width="7" height="7" rx="1" />
-          <rect x="3" y="14" width="7" height="7" rx="1" />
-          <rect x="14" y="14" width="7" height="7" rx="1" />
+          <rect x="3" y="3.5" width="18" height="4.5" rx="1.5" />
+          <path d="M4.5 8v10.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8m-10 4h5" />
         </>
+      ) : name === "projects" ? (
+        <path d="M2.5 18V6a2 2 0 0 1 2-2h4a2 2 0 0 1 1.5.7L12 7h7.5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2Zm0-8h19" />
       ) : name === "assets" ? (
         <>
-          <rect x="3" y="7" width="13" height="13" rx="2" />
-          <path d="M8 7V4h13v12h-5" />
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="3.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
         </>
       ) : name === "trends" ? (
         <>
@@ -58,11 +64,11 @@ export function WorkspaceToolIcon({
         </>
       ) : name === "fitting-room" ? (
         <>
-          <path d="M10 6a2 2 0 1 1 4 0c0 2-2 2-2 4l9 7v2H3v-2l9-7" />
+          <path d="M9.8 6.7a2.2 2.2 0 1 1 3.5 1.8c-.9.6-1.3.9-1.3 1.8v.7l9 6a1.2 1.2 0 0 1-.7 2.2H3.7A1.2 1.2 0 0 1 3 17l9-6" />
         </>
       ) : name === "runway" ? (
         <>
-          <path d="m8 3-5 18h18L16 3M12 4v3m0 4v3m0 4v2" />
+          <path d="M3 13V4.5h18V13M7 13V8.5h10V13M8.5 13 3 20h18l-5.5-7zM12 13V9" />
         </>
       ) : (
         <>

@@ -49,7 +49,20 @@
   max-width: calc(100% - 32px);
   height: auto;
   min-height: 52px;
-  box-shadow: var(--shadow-ui);
+  /* The floating controls have only 16px of space before the board clips. */
+  box-shadow: var(--shadow-nav-v3);
+}
+
+.toolRail[data-embedded="true"]:not(.sketchToolRail) {
+  border-color: var(--color-border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--color-paper) 95%, transparent);
+}
+
+.toolRail[data-embedded="true"]:not(.sketchToolRail) .toolDivider {
+  height: 24px;
+  margin-inline: 6px;
+  opacity: 1;
 }
 
 .toolRail[data-embedded="true"] .toolScroller {
@@ -150,17 +163,37 @@
   width: 22px;
   height: 22px;
 }
-.toolRail[data-embedded="true"]:not(.sketchToolRail) .toolGroup { gap: 3px; }
-.toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton[aria-pressed="true"] { box-shadow: none; }
+.toolRail[data-embedded="true"]:not(.sketchToolRail) .toolGroup { gap: var(--space-1); }
+.toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton[aria-pressed="true"] {
+  box-shadow: var(--shadow-ui);
+}
+.toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton:hover:enabled {
+  border-color: transparent;
+  background: var(--color-action-subtle);
+  color: var(--color-action);
+}
+.toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton:active:enabled {
+  background: var(--color-selection-bg);
+  transform: scale(.97);
+}
 
 .toolButton.selectButton[aria-pressed="true"] {
-  border-color: var(--color-border);
+  border-color: var(--color-study-outline);
   background: var(--surface-3);
-  color: var(--color-ink);
+  color: var(--color-action);
 }
 .toolButton.selectButton[aria-pressed="true"]:hover:not(:disabled) {
   border-color: var(--color-border-strong);
   background: var(--color-surface);
+}
+@media (prefers-reduced-motion: reduce) {
+  .toolRail[data-embedded="true"],
+  .toolRail[data-embedded="true"] .toolButton {
+    transition: none;
+  }
+  .toolRail[data-embedded="true"]:not(.sketchToolRail) .toolButton:active:enabled {
+    transform: none;
+  }
 }
 
 /* ─── Fashion sketch focus mode ─────────────────────────────────────────── */

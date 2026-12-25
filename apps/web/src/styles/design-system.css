@@ -14,7 +14,8 @@
   --surface-1: #f1f2f4;
   --surface-2: #faf9f9;
   --surface-3: #ffffff;
-  --shadow-input-focus: 0 0 0 2px var(--color-focus-ring), 0 0 0 5px color-mix(in srgb, var(--color-focus-ring) 22%, transparent);
+  --shadow-input-focus: 0 0 0 2px var(--color-focus-ring), 0 0 0 5px color-mix(in srgb, var(--color-focus-ring) 14%, transparent);
+  --shadow-input-error: 0 0 0 2px var(--color-status-error), 0 0 0 5px color-mix(in srgb, var(--color-status-error) 14%, transparent);
   --color-navigation: var(--surface-3);
   --color-navigation-ink: var(--color-ink);
   --color-navigation-muted: var(--color-ink-secondary);
@@ -298,6 +299,8 @@
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-xl: 12px;
+  --radius-control: 10px;
+  --radius-workspace-card: 14px;
   --radius-full: 999px;
 
   /* ============================================================

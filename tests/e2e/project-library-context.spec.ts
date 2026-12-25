@@ -75,7 +75,10 @@ test("项目库重开、返回和关闭新建弹窗保留原搜索及归档范�
   await page.goto("/projects");
   const search = page.getByRole("searchbox", { name: "搜索项目" });
   const archived = page.getByRole("button", { name: "已归档", exact: true });
+  const list = page.getByRole("button", { name: "列表视图" });
   const open = page.getByRole("link", { name: "打开项目 春夏 亚麻" });
+  await list.press("Enter");
+  await expect(list).toHaveAttribute("aria-pressed", "true");
   await archived.click();
   await search.pressSequentially("春夏 亚麻");
   await expect(open).toBeVisible();
@@ -83,6 +86,7 @@ test("项目库重开、返回和关闭新建弹窗保留原搜索及归档范�
   await expect(page).toHaveURL(new RegExp(`/${PROJECT}$`));
   await page.goBack();
   await expect(open).toBeVisible();
+  await expect(list).toHaveAttribute("aria-pressed", "true");
   await expect(search).toHaveValue("春夏 亚麻");
   await expect(archived).toHaveAttribute("aria-pressed", "true");
   const url = new URL(page.url());
@@ -94,8 +98,33 @@ test("项目库重开、返回和关闭新建弹窗保留原搜索及归档范�
   await expect(page).not.toHaveURL(/new=1/);
   await page.reload();
   await expect(search).toHaveValue("春夏 亚麻");
+  await expect(list).toHaveAttribute("aria-pressed", "true");
   await expect(archived).toHaveAttribute("aria-pressed", "true");
   await expect(open).toBeVisible();
+});
+
+test("未知视图显示网格，来回切换列表保留项目改名草稿", async ({ page }) => {
+  await seedVisualApp(page);
+  await page.route("**/api/projects?**", route => route.fulfill({
+    json: { items: [project(PROJECT, "秋冬外套")], total: 1, page: 1, hasMore: false, nextCursor: null },
+  }));
+  await page.goto("/projects?view=unknown");
+  const grid = page.getByRole("button", { name: "网格视图" });
+  const list = page.getByRole("button", { name: "列表视图" });
+  await expect(grid).toHaveAttribute("aria-pressed", "true");
+  await list.click();
+  await expect(page).toHaveURL(/view=list/);
+  await page.locator("[data-project-card] summary").click();
+  await page.getByRole("button", { name: "重命名", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "项目名称", exact: true });
+  await input.fill("尚未保存的新系列名称");
+  await grid.press("Space");
+  await expect(page).not.toHaveURL(/view=/);
+  await expect(input).toHaveValue("尚未保存的新系列名称");
+  await list.click();
+  await expect(input).toHaveValue("尚未保存的新系列名称");
+  await input.press("Escape");
+  await expect(page.getByRole("link", { name: "打开项目 秋冬外套" })).toBeVisible();
 });
 
 test("项目续页失败后保留卡片，重试只取同一游标", async ({ page }) => {

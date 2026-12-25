@@ -23,7 +23,7 @@
   min-height: var(--control-height);
   min-width: var(--control-height);
   border: var(--border-hairline) solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   padding: var(--space-2) var(--space-3);
   background: var(--color-paper);
   color: var(--color-ink);
@@ -36,7 +36,8 @@
 }
 .button[data-variant="primary"] {
   min-height: var(--control-height-primary);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-control);
+  font-weight: var(--font-semibold);
   background: var(--color-primary-fill);
   border-color: var(--color-primary-fill);
   color: var(--color-on-primary-fill);
@@ -180,7 +181,7 @@
   min-width: 0;
   min-height: var(--control-height);
   border: var(--border-hairline) solid var(--color-control-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--color-paper);
   color: var(--color-ink);
   padding: var(--space-2) var(--space-3);
@@ -197,10 +198,11 @@ textarea.input {
   min-width: 0;
   min-height: var(--control-height-primary);
   padding-inline-start: var(--space-3);
-  border: var(--border-hairline) solid var(--color-control-border);
-  border-radius: var(--radius-md);
-  color: var(--color-ink-secondary);
+  border: var(--border-hairline) solid color-mix(in srgb, var(--color-ink) 20%, var(--color-paper));
+  border-radius: var(--radius-control);
+  color: var(--color-ink-tertiary);
   background: var(--color-paper);
+  transition: border-color var(--t-state), box-shadow var(--t-state);
 }
 
 .searchField > svg {
@@ -221,6 +223,7 @@ textarea.input {
 }
 
 .searchField:focus-within {
+  color: var(--color-action);
   border-color: var(--color-focus-ring);
 }
 
@@ -680,7 +683,7 @@ textarea.input {
   margin: auto;
   padding: 0;
   border: 1px solid var(--surface-menu-border);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-2xl);
   background: var(--surface-menu);
   color: var(--color-ink);
   box-shadow: var(--shadow-modal);

@@ -9,20 +9,29 @@
   border: var(--border-hairline) solid var(--color-border);
   border-radius: 14px;
   background: var(--color-paper);
-  color: var(--color-ink-secondary);
-  box-shadow: var(--shadow-ui);
-  font: 500 14px/1 var(--font-sans);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-card-rest);
+  font: var(--font-medium) var(--text-base)/1 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .entry:hover {
-  background: var(--color-surface);
+  background: var(--color-paper);
+  border-color: var(--color-study-outline);
+  box-shadow: var(--shadow-nav-v3);
 }
 
 .entry[aria-expanded="true"] {
-  background: var(--color-action-subtle);
-  color: var(--color-action);
+  background: var(--color-selection-bg);
+  border-color: var(--color-study-outline);
+  color: var(--color-selection-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .entry {
+    transition: border-color var(--t-state), box-shadow var(--t-state);
+  }
 }
 
 .entry:focus-visible {

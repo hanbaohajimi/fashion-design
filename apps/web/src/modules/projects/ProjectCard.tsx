@@ -9,6 +9,7 @@ import type { Project } from "./project-types";
 import styles from "./projects.module.css";
 import motion from "./project-motion.module.css";
 import { useProjectNameValidation } from "./project-name";
+import { ProjectPlaceholder } from "./ProjectPlaceholder";
 
 interface ProjectCardProps {
   readonly duplicating: boolean;
@@ -92,6 +93,11 @@ export function ProjectCard({
     validation.reset();
     finishRename();
   };
+  const cancelDelete = () => {
+    if (deletePending) return;
+    restoreFocus.current = true;
+    setConfirmingDelete(false);
+  };
 
   const submitRename = async (): Promise<void> => {
     if (renameFlight.current) return;
@@ -148,7 +154,7 @@ export function ProjectCard({
     >
       <div className={styles.projectCover} data-has-cover={project.coverUrl ? "true" : undefined}>
         {project.coverUrl ? <ImagePreview src={project.coverUrl} alt={`${project.name} 封面`} retryable={false} />
-          : <span className={styles.coverFallback} aria-hidden="true">▱</span>}
+          : <ProjectPlaceholder />}
       </div>
 
       <div className={styles.cardBody}>
@@ -158,7 +164,7 @@ export function ProjectCard({
               noValidate
               className={styles.renameForm}
               onKeyDown={(event) => {
-                if (event.key === "Escape") {
+                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   cancelRename();
                 }
@@ -188,9 +194,10 @@ export function ProjectCard({
                 onChange={(event) => { setName(event.target.value); setRenameError(null); }}
                 value={name}
               />
-              <Button size="small" loading={renamePending} type="submit">保存</Button>
+              <Button size="small" variant="primary" loading={renamePending} type="submit">保存</Button>
               <Button
                 size="small"
+                variant="ghost"
                 disabled={renamePending}
                 onClick={cancelRename}
                 type="button"
@@ -204,7 +211,12 @@ export function ProjectCard({
           ) : (
             <h2>
               {project.optimistic || deletePending ? project.name : (
-                <Link className={styles.projectOpen} href={`/${project.id}`} aria-label={`打开项目 ${project.name}`}>
+                <Link
+                  className={styles.projectOpen}
+                  href={`/${project.id}`}
+                  aria-label={`打开项目 ${project.name}`}
+                  title={project.name}
+                >
                   {project.name}
                 </Link>
               )}
@@ -212,7 +224,13 @@ export function ProjectCard({
           )}
 
           {!project.optimistic && !renaming ? (
-            <Menu disabled={confirmingDelete} triggerRef={menuTrigger} className={styles.cardMenu} label={`${project.name} 项目操作`} tooltip trigger={<span aria-hidden="true">•••</span>}>
+            <Menu disabled={confirmingDelete} triggerRef={menuTrigger} className={styles.cardMenu} label={`${project.name} 项目操作`} tooltip trigger={
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+                <circle cx="4" cy="10" r="1.5" />
+                <circle cx="10" cy="10" r="1.5" />
+                <circle cx="16" cy="10" r="1.5" />
+              </svg>
+            }>
                 <button
                   onClick={() => {
                     setName(project.name);
@@ -261,7 +279,6 @@ export function ProjectCard({
           ) : null}
         </div>
 
-        {/* 时尚元数据标签 - C级修复 */}
         {project.metadata &&
         (project.metadata.season ||
           project.metadata.style ||
@@ -283,8 +300,7 @@ export function ProjectCard({
                 {getMaterialLabel(project.metadata.materialType)}
               </span>
             )}
-            {project.metadata.fabricCount &&
-              project.metadata.fabricCount > 0 && (
+            {(project.metadata.fabricCount ?? 0) > 0 && (
                 <span className={`${styles.tag} ${styles.tagMaterial}`}>
                   {project.metadata.fabricCount} 款面料
                 </span>
@@ -300,8 +316,18 @@ export function ProjectCard({
         </div>
 
         {confirmingDelete ? (
-          <div className={styles.confirmPanel} role="group">
-            <p>
+          <div
+            className={styles.confirmPanel}
+            role="group"
+            aria-labelledby={`confirm-delete-${project.id}`}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                cancelDelete();
+              }
+            }}
+          >
+            <p id={`confirm-delete-${project.id}`}>
               {contentSummary
                 ? `“${project.name}”含 ${contentSummary}。删除项目及其设计资料后无法找回。`
                 : `确认删除“${project.name}”及其画布和创作记录？删除后无法找回。`}
@@ -311,10 +337,7 @@ export function ProjectCard({
               <button
                 autoFocus
                 disabled={deletePending}
-                onClick={() => {
-                  restoreFocus.current = true;
-                  setConfirmingDelete(false);
-                }}
+                onClick={cancelDelete}
                 type="button"
               >
                 保留

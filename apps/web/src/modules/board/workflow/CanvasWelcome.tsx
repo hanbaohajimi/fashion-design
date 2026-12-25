@@ -1,8 +1,46 @@
 "use client";
 
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
+import { useAssistantWindow } from "../../../components/AssistantWindow";
 import styles from "./canvas-welcome.module.css";
 import { CanvasAction } from "./CanvasAction";
+
+function PatternStudy() {
+  return (
+    <svg
+      className={styles.mark}
+      width="166"
+      height="112"
+      viewBox="0 0 166 112"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <g transform="rotate(-14 55 62)">
+        <rect x="23" y="23" width="58" height="74" rx="4" fill="var(--color-paper)" stroke="var(--assistant-reference-border)" />
+        <rect x="29" y="29" width="45" height="43" rx="2" fill="var(--color-welcome-lavender)" stroke="none" />
+        <path d="M29 40h35m-35 4h35M29 60h35m-35 4h35M37 29v43m4-43v43" stroke="var(--assistant-reference-border)" />
+        <path d="M30 80h25M30 86h15" stroke="var(--assistant-reference-border)" />
+      </g>
+      <g transform="rotate(14 111 62)">
+        <rect x="85" y="23" width="58" height="74" rx="4" fill="var(--color-paper)" stroke="var(--color-study-outline)" />
+        <rect x="111" y="29" width="26" height="18" rx="2" fill="var(--color-welcome-mist)" stroke="none" />
+        <rect x="111" y="51" width="26" height="18" rx="2" fill="var(--color-primary-fill)" stroke="none" />
+        <rect x="111" y="73" width="26" height="18" rx="2" fill="var(--color-action)" stroke="none" />
+      </g>
+      <rect x="48" y="7" width="70" height="92" rx="4" fill="var(--color-paper)" stroke="var(--color-study-outline)" />
+      <path d="M55 30h56M55 54h56M55 83h56M83 12v79" stroke="var(--color-study-outline)" strokeDasharray="2 3" opacity=".65" />
+      <path d="M75 25 78 20h10l3 5 13 5 8 36-8 3-6-22 3 35-15 2-3-4-3 4-15-2 3-35-6 22-8-3 8-36Z" fill="var(--color-action-subtle)" />
+      <path d="m78 20 5 23 5-23m-13 5-3 5 5 1-3 3 9 12v34m8-55 3 5-5 1 3 3-9 12M63 30l5 17m35-17-5 17M70 62l7-3m12 0 7 3M90 42l6-1" />
+      <path d="m55 62 8 3m40 0 8-3M69 79l10 1m8 0 10-1" strokeDasharray="1.5 2" />
+      <circle cx="86" cy="52" r="1" />
+      <circle cx="86" cy="60" r="1" />
+    </svg>
+  );
+}
 
 export function CanvasWelcome({
   canEdit,
@@ -18,42 +56,48 @@ export function CanvasWelcome({
   onSketch: () => void;
 }) {
   const pointer = useRef("mouse");
+  const welcome = useRef<HTMLElement>(null);
+  const assistant = useAssistantWindow();
+  const floatingSurface = assistant?.floatingSurface;
+  const actionLabel = (label: string) =>
+    assistant?.mode === "mobile" ? { label } : { label, text: label };
+
+  // Center only the empty-state controls in the larger free portion of the
+  // board. The assistant can keep a saved position on either side after resize.
+  useLayoutEffect(() => {
+    const frame = welcome.current;
+    const dialog = floatingSurface?.current;
+    if (!frame || !dialog) return;
+    const place = () => {
+      if (!dialog.open || dialog.hasAttribute("data-adjusting")) return;
+      const board = frame.getBoundingClientRect();
+      const panel = dialog.getBoundingClientRect();
+      const left = Math.max(0, panel.left - board.left - 12);
+      const right = Math.max(0, board.right - panel.right - 12);
+      frame.style.paddingLeft = right > left ? `${board.width - right}px` : "";
+      frame.style.paddingRight = right > left ? "" : `${board.width - left}px`;
+    };
+    place();
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    resize?.observe(frame, { box: "border-box" });
+    const move = new MutationObserver(place);
+    move.observe(dialog, { attributeFilter: ["style", "open", "data-adjusting"] });
+    return () => {
+      resize?.disconnect();
+      move.disconnect();
+      frame.style.paddingLeft = "";
+      frame.style.paddingRight = "";
+    };
+  }, [floatingSurface]);
+
   return (
-    <section className={styles.welcome} aria-label="开始创作">
+    <section
+      ref={welcome}
+      className={styles.welcome}
+      aria-label="开始创作"
+    >
       <div className={styles.content}>
-        <svg
-          className={styles.mark}
-          width="64"
-          height="56"
-          viewBox="0 0 64 56"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M10 12h29v33H10z"
-            fill="var(--color-surface)"
-            stroke="currentColor"
-            strokeWidth="1.2"
-          />
-          <path
-            d="m26 6 29 5-6 34-29-5z"
-            fill="var(--color-paper)"
-            stroke="currentColor"
-            strokeWidth="1.2"
-          />
-          <path
-            d="m35 17 8 1 5 7-5 2-3 12-11-2 2-12-4-3 8-5Z"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M9 49h38"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-          />
-        </svg>
+        <PatternStudy />
         <h2>
           {!canEdit
             ? "白板中还没有素材"
@@ -65,7 +109,9 @@ export function CanvasWelcome({
           <>
             <div className={styles.actions}>
               {!assistantOpen && onStart ? (
-                <CanvasAction label="描述设计想法" icon="comment"
+                <CanvasAction
+                  {...actionLabel("描述设计想法")}
+                  icon="comment"
                   className={styles.primary}
                   type="button"
                   onPointerDown={(event) => {
@@ -76,8 +122,8 @@ export function CanvasWelcome({
                   }
                 />
               ) : null}
-              <CanvasAction label="上传参考图" icon="image" onClick={onUpload} />
-              <CanvasAction label="绘制草图" icon="annotate" onClick={onSketch} />
+              <CanvasAction {...actionLabel("上传参考图")} icon="image" onClick={onUpload} />
+              <CanvasAction {...actionLabel("绘制草图")} icon="annotate" onClick={onSketch} />
             </div>
             <small>{assistantOpen ? "选中画布素材即可引用到对话。" : "可直接拖入或粘贴图片。"}</small>
           </>

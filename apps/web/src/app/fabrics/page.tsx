@@ -6,6 +6,7 @@ import { AppHeader } from "../../components/AppHeader";
 import { PageStatus } from "../../components/PageStatus";
 import { SearchField } from "../../components/SearchField";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
+import toolbar from "../../components/library-toolbar.module.css";
 import pageStyles from "../../components/workspace-page.module.css";
 import controls from "../../components/ui.module.css";
 import { Button, EmptyState, Notice, Skeleton, SkeletonGroup } from "../../components/ui";
@@ -20,6 +21,7 @@ import { useFabrics } from "../../modules/fabrics/fabric-api";
 import { FabricVirtualGrid } from "../../modules/fabrics/FabricVirtualGrid";
 import { FabricUploadPanel } from "../../modules/fabrics/FabricCard";
 import { FabricStructuredFilters } from "../../modules/fabrics/FabricStructuredFilters";
+import { FabricToolIcon } from "../../modules/fabrics/FabricToolIcon";
 import { FabricComparison, MAX_COMPARED_FABRICS } from "../../modules/fabrics/FabricComparison";
 import { fabricFilterHref, readFabricFilters } from "../../modules/fabrics/fabric-filters";
 import type {
@@ -154,37 +156,69 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
         <WorkspacePageHeader
           title="面料库"
           showDirectoryToggle
+          context={
+            <span className={styles.resultMeta} aria-live="polite" role="status">
+              {searchState.pending || fabrics.isSearching ? "正在搜索，暂显示上次结果…" : fabrics.isPreviousData
+                ? `仍显示上次结果，共 ${fabrics.total} 项`
+                : fabrics.isLoading || fabrics.error ? null : deferredSearch
+                  ? `“${deferredSearch}”找到 ${fabrics.total} 项`
+                  : `${fabrics.total} 项面料`}
+            </span>
+          }
           actions={
-            <SearchField
-              aria-keyshortcuts="Control+K Meta+K"
-              aria-label="搜索面料"
-              className={styles.librarySearch}
-              clearLabel="清空面料搜索"
-              id="fabric-search"
-              maxLength={120}
-              onChange={(event) => setSearch(event.currentTarget.value)}
-              onCompositionStart={searchState.onCompositionStart}
-              onCompositionEnd={searchState.onCompositionEnd}
-              placeholder="搜索标签、面料名称、编号或供应商…"
-              ref={searchInputRef}
-              value={search}
-              onClear={() => {
-                setSearch("");
-                searchInputRef.current?.focus();
-              }}
-            />
+            <>
+              {projectId ? (
+                <Link className={controls.button} href={`/${encodeURIComponent(projectId)}`}>
+                  <FabricToolIcon name="back" />
+                  返回设计画布
+                </Link>
+              ) : null}
+              <SearchField
+                aria-keyshortcuts="Control+K Meta+K"
+                aria-label="搜索面料"
+                className={styles.librarySearch}
+                clearLabel="清空面料搜索"
+                id="fabric-search"
+                maxLength={120}
+                onChange={(event) => setSearch(event.currentTarget.value)}
+                onCompositionStart={searchState.onCompositionStart}
+                onCompositionEnd={searchState.onCompositionEnd}
+                placeholder="搜索标签、面料名称、编号或供应商…"
+                ref={searchInputRef}
+                value={search}
+                onClear={() => {
+                  setSearch("");
+                  searchInputRef.current?.focus();
+                }}
+              />
+            </>
           }
         />
 
-        <div className={styles.libraryTools}>
-          {projectId ? <Link className={controls.button} href={`/${encodeURIComponent(projectId)}`}>返回设计画布</Link> : null}
+        <div className={`${toolbar.toolbar} ${styles.libraryTools}`}>
+          <nav aria-label="面料分类" className={`${toolbar.tabs} ${styles.scopeTabs}`}>
+            {FABRIC_SCOPE_OPTIONS.map((option) => (
+              <button
+                aria-pressed={scope === option.value}
+                key={option.value}
+                onClick={() => updateFilters({ scope: option.value })}
+                type="button"
+              >
+                <FabricToolIcon name={option.value} />
+                {option.label}
+              </button>
+            ))}
+          </nav>
           <details className={styles.uploadDisclosure}>
-            <summary>上传面料</summary>
+            <summary className={toolbar.action}><FabricToolIcon name="upload" />上传面料</summary>
             <FabricUploadPanel onUploaded={() => fabrics.refresh()} />
           </details>
           <FabricStructuredFilters activeQuery={filters} onApply={specs => updateFilters({ specs })} />
-          <Button data-fabric-compare-mode aria-pressed={compared !== null}
-            onClick={() => setCompared(current => current ? null : [])}>{compared ? "退出对比" : "对比面料"}</Button>
+          <Button className={toolbar.action} data-fabric-compare-mode aria-pressed={compared !== null}
+            onClick={() => setCompared(current => current ? null : [])}>
+            <FabricToolIcon name="compare" />
+            {compared ? "退出对比" : "对比面料"}
+          </Button>
         </div>
         {compared && <FabricComparison fabrics={compared} onRemove={id => setCompared(current => current?.filter(item => item.id !== id) ?? null)}
           onAdd={projectId ? add : undefined} addingId={adding} addFeedback={addFeedback} />}
@@ -204,27 +238,6 @@ function FabricLibrary({ projectId }: { projectId: string | null }) {
         ) : null}
         <div className={styles.libraryBody}>
           <section className={styles.archivePanel} aria-label="面料列表">
-            <div className={styles.resultMeta}>
-              <nav aria-label="面料分类" className={styles.scopeTabs}>
-                {FABRIC_SCOPE_OPTIONS.map((option) => (
-                  <button
-                    aria-pressed={scope === option.value}
-                    key={option.value}
-                    onClick={() => updateFilters({ scope: option.value })}
-                    type="button"
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </nav>
-              <p aria-live="polite" role="status">
-                {searchState.pending || fabrics.isSearching ? "正在搜索，暂显示上次结果…" : fabrics.isPreviousData
-                  ? `仍显示上次结果，共 ${fabrics.total} 项`
-                  : fabrics.isLoading || fabrics.error ? null : deferredSearch
-                    ? `“${deferredSearch}”找到 ${fabrics.total} 项`
-                    : `${fabrics.total} 项面料`}
-              </p>
-            </div>
             {fabrics.isLoading && !fabrics.items.length ? (
               <div
                 aria-label="正在读取面料档案"
