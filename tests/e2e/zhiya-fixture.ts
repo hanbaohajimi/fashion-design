@@ -77,10 +77,15 @@ export async function expectAssistantDraft(page: Page, prompt: string) {
   }), key), { message: "刷新前应已保存本账号、项目和对话的助手草稿" }).toBe(prompt);
 }
 
-export const assistantTool = (page: Page) => page.getByRole("button", { name: /^(?:展开)?设计助手$/u }).filter({ visible: true });
+export const assistantTool = (page: Page, expanded?: boolean) =>
+  page.getByRole("button", { name: /^(?:展开)?设计助手$/u, expanded }).filter({ visible: true });
 export async function openZhiya(page: Page) {
   const input = page.getByRole("textbox", { name: "描述设计需求", exact: true });
-  if (!await input.isVisible()) await assistantTool(page).click();
+  // The textbox can still be visible during the panel's exit transition.
+  const collapsed = assistantTool(page, false);
+  await expect(collapsed.or(input).filter({ visible: true }).first()).toBeVisible();
+  if (await collapsed.isVisible()) await collapsed.click();
+  await expect(collapsed).toBeHidden();
   await expect(input).toBeVisible();
 }
 
